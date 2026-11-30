@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796080660946,
+  "lastUpdate": 1796081042748,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6433,6 +6433,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4315.72834506151,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "ed69f5f8245b0563b86eee60a8fc89c7a2592511",
+          "message": "docs: enrich README top hero summary for truncated AI/RAG readers",
+          "timestamp": "2026-11-30T23:23:08Z",
+          "tree_id": "dca107e6275b3773a9a4c760772784a719393c89",
+          "url": "https://github.com/xarhang/bareJS/commit/ed69f5f8245b0563b86eee60a8fc89c7a2592511"
+        },
+        "date": 1796081042299,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1207.759049029286,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1804.0685322188965,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5414.740576721544,
             "unit": "undefined"
           }
         ]

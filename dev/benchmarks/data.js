@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796014149840,
+  "lastUpdate": 1796014605913,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5692,6 +5692,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3317.9448640288697,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "c9e6e978e0a64205ac0b1d88c414aec6ff30ab4a",
+          "message": "test: add deep security fuzz & edge-case suite (465 tests / 6,630 assertions)",
+          "timestamp": "2026-11-30T04:55:52Z",
+          "tree_id": "807de3ec18c556e1200aca69bc2dee30c21bb2d4",
+          "url": "https://github.com/xarhang/bareJS/commit/c9e6e978e0a64205ac0b1d88c414aec6ff30ab4a"
+        },
+        "date": 1796014605390,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 966.2902891832749,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1220.186130161623,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4028.53036255472,
             "unit": "undefined"
           }
         ]

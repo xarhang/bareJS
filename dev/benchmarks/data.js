@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796015200179,
+  "lastUpdate": 1796015262510,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5848,6 +5848,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5522.193352168855,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "8c693c7c842eae35b0f977799d8e0f350a1a7a61",
+          "message": "security(headers): strip CR/LF in Context.setHeader and EdgeContext.setHeader to prevent HTTP response splitting",
+          "timestamp": "2026-11-30T05:06:54Z",
+          "tree_id": "1bfef9fe52b8974c0cd961cccc682c48517d4329",
+          "url": "https://github.com/xarhang/bareJS/commit/8c693c7c842eae35b0f977799d8e0f350a1a7a61"
+        },
+        "date": 1796015262260,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1005.2039157562573,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1227.6028151331514,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3910.393184172944,
             "unit": "undefined"
           }
         ]

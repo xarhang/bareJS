@@ -905,6 +905,40 @@ export class BareJS<
       return res;
     `;
 
+    const genEncoder = new TextEncoder();
+    const generatorToResponse = (gen: any, status: number, hdrs?: Record<string, string>): Response => {
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const step = await gen.next();
+            if (step.done) {
+              controller.close();
+              return;
+            }
+            const val = step.value;
+            if (val === undefined || val === null) return;
+            if (val instanceof Uint8Array) {
+              controller.enqueue(val);
+            } else if (typeof val === 'string') {
+              controller.enqueue(genEncoder.encode(val));
+            } else {
+              controller.enqueue(genEncoder.encode(JSON.stringify(val) + '\n'));
+            }
+          } catch (err) {
+            controller.error(err);
+          }
+        },
+        cancel() {
+          try { gen.return?.(); } catch {}
+        }
+      });
+      const outHeaders: Record<string, string> = hdrs ? { ...hdrs } : {};
+      if (!outHeaders['content-type'] && !outHeaders['Content-Type']) {
+        outHeaders['content-type'] = 'text/plain; charset=utf-8';
+      }
+      return new Response(stream, { status, headers: outHeaders });
+    };
+
     const buildNonResFinalize = `
       ${logStatusCode}
       let outRes;
@@ -917,6 +951,8 @@ export class BareJS<
             headers: ctx._headers || text200.headers
           });
         }
+      } else if (res !== null && typeof res === 'object' && typeof res.next === 'function') {
+        outRes = genToRes(res, finalStatus, ctx._headers);
       } else if (finalStatus === 200 && !ctx._headers) {
         outRes = Response.json(res ?? null);
       } else if (finalStatus === 200 && ctx._headers === lastHdrs) {
@@ -966,6 +1002,7 @@ export class BareJS<
     const extraNames = [
       'applyShortCircuit',
       'noop',
+      'genToRes',
       ...(rFilter ? ['rFilter'] : []),
       ...(idemCommit ? ['idemCommit'] : []),
       ...(idemRelease ? ['idemRelease'] : [])
@@ -973,6 +1010,7 @@ export class BareJS<
     const extraVals = [
       applyCtxHeadersToRes,
       noop,
+      generatorToResponse,
       ...(rFilter ? [rFilter] : []),
       ...(idemCommit ? [idemCommit] : []),
       ...(idemRelease ? [idemRelease] : [])

@@ -254,4 +254,55 @@ describe('DX Parity Features (Per-Status Response, Strict bareTreaty, Macro, WS 
     expect((await app.request('/api/toString/abc')).status).toBe(404);
     expect((await app.request('/api/constructor/abc')).status).toBe(404);
   });
+
+  it('7. file() 1-liner serves files with MIME/download headers and blocks traversal/null-bytes', async () => {
+    const { file } = await import('../src/index');
+    const app = new BareJS()
+      .get('/pkg', () => file('package.json'))
+      .get('/dl/:name', (ctx) => file(ctx.params.name, { root: '.', download: true }))
+      .get('/missing', () => file('does-not-exist-9999.txt'));
+
+    const r1 = await app.request('/pkg');
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get('content-type')).toContain('application/json');
+    const pkg = await r1.json();
+    expect(pkg.name).toBe('barejs');
+
+    const r2 = await app.request('/dl/package.json');
+    expect(r2.status).toBe(200);
+    expect(r2.headers.get('content-disposition')).toBe('attachment; filename="package.json"');
+
+    // Traversal outside root -> 403
+    const rEsc = await app.request('/dl/..%2F..%2Fetc%2Fpasswd');
+    expect(rEsc.status).toBe(403);
+
+    // Null byte -> 400
+    expect(file('package.json\0.png').status).toBe(400);
+
+    // Missing file -> 404
+    expect((await app.request('/missing')).status).toBe(404);
+  });
+
+  it('8. Sync function* and async function* generators stream responses with pull backpressure', async () => {
+    const app = new BareJS()
+      .get('/stream-text', function* () {
+        yield 'Hello ';
+        yield 'BareJS';
+        yield '!';
+      })
+      .get('/stream-ndjson', async function* () {
+        yield { step: 1 };
+        await Promise.resolve();
+        yield { step: 2 };
+      });
+
+    const r1 = await app.request('/stream-text');
+    expect(r1.status).toBe(200);
+    expect(await r1.text()).toBe('Hello BareJS!');
+
+    const r2 = await app.request('/stream-ndjson');
+    expect(r2.status).toBe(200);
+    const lines = (await r2.text()).trim().split('\n').map((l) => JSON.parse(l));
+    expect(lines).toEqual([{ step: 1 }, { step: 2 }]);
+  });
 });

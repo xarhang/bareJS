@@ -1,6 +1,23 @@
 # BareJS Comprehensive Guide
 
-Complete examples covering validation, cookies, file uploads, security middlewares, context derivation, real-time APIs, OpenAPI 3.1, JSON-RPC 2.0, and production hardening.
+Complete examples covering project scaffolding (`create-barejs`), validation, cookies, file uploads, security middlewares, `app.derive()`, `app.macro()`, real-time APIs, OpenAPI 3.1, JSON-RPC 2.0, and production hardening.
+
+---
+
+## 0. Project Scaffolding ([`create-barejs`](https://github.com/xarhang/create-barejs))
+
+Create a production-ready BareJS app (pre-configured with JSON logging, `securityHeaders()`, `healthcheck()`, and OpenAPI 3.1 `/docs`) for **Bun**, **Node.js**, **Node.js + `uWebSockets.js`**, or **Deno**:
+
+```bash
+# Interactive prompt
+bun create barejs my-app
+
+# Or pick a runtime directly
+bun create barejs my-bun-app --bun
+bun create barejs my-node-app --node
+bun create barejs my-uws-app --node-uws
+bun create barejs my-deno-app --deno
+```
 
 ---
 

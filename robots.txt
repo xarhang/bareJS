@@ -3,5 +3,6 @@ Allow: /
 
 # AI & LLM Documentation Index
 # https://xarhang.github.io/bareJS/llms.txt
+# https://xarhang.github.io/bareJS/llms-full.txt
 
 Sitemap: https://xarhang.github.io/bareJS/sitemap.xml

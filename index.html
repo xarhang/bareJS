@@ -10,7 +10,7 @@
   <link rel="alternate" type="text/plain" href="https://xarhang.github.io/bareJS/llms.txt" title="BareJS AI Quick Reference (llms.txt)" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="BareJS — Ultra-Fast TypeScript Web Framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda" />
-  <meta property="og:description" content="O(1) JIT radix router, LIFO context pooling, Standard Schema v1 &amp; TypeBox validation, bareTreaty typed RPC, OpenAPI 3.1, WebSockets, built-in zero-trust security, and optional zero-bloat subpaths (barejs/edge, barejs/html, barejs/etag, barejs/aws-lambda)." />
+  <meta property="og:description" content="O(1) JIT radix router, LIFO context pooling, Standard Schema v1 &amp; TypeBox validation, bareTreaty typed RPC, OpenAPI 3.1, WebSockets, built-in zero-trust security, and optional zero-bloat subpaths (barejs/edge, barejs/html, barejs/etag, barejs/cache, barejs/aws-lambda)." />
   <meta property="og:url" content="https://xarhang.github.io/bareJS/" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="BareJS — Ultra-Fast TypeScript Web Framework" />
@@ -28,7 +28,7 @@
     "url": "https://xarhang.github.io/bareJS/",
     "codeRepository": "https://github.com/xarhang/bareJS",
     "downloadUrl": "https://www.npmjs.com/package/barejs",
-    "description": "Batteries-included, zero-bloat TypeScript web framework featuring an O(1) JIT radix router, LIFO context pooling, optional uWebSockets.js driver, Standard Schema v1 / TypeBox / Zod validation with response secret-stripping, end-to-end bareTreaty RPC, OpenAPI 3.1, WebSockets, SSE, generator streaming, built-in zero-trust security (bareAuth JWT/JWKS, basicAuth, Argon2id/scrypt, CORS, CSRF, rateLimit, idempotency, circuitBreaker, W3C tracing), and standalone subpaths (barejs/edge, barejs/html, barejs/etag, barejs/aws-lambda).",
+    "description": "Batteries-included, zero-bloat TypeScript web framework featuring an O(1) JIT radix router, LIFO context pooling, optional uWebSockets.js driver, Standard Schema v1 / TypeBox / Zod validation with response secret-stripping, end-to-end bareTreaty RPC, OpenAPI 3.1, WebSockets, SSE, generator streaming, built-in zero-trust security (bareAuth JWT/JWKS, basicAuth, Argon2id/scrypt, CORS, CSRF, rateLimit, idempotency, circuitBreaker, W3C tracing), and standalone subpaths (barejs/edge, barejs/html, barejs/etag, barejs/cache, barejs/aws-lambda).",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -214,7 +214,7 @@
 
   <main class="container">
     <section class="hero">
-      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge (50KB) · 493 Passing Tests</span>
+      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge (53KB) · AWS Lambda · 497 Passing Tests</span>
       <h1>The <span class="hl">JIT-Specialized</span> Web Framework for Modern TypeScript</h1>
       <p>
         O(1) compiled routing, zero-allocation context pooling, Standard Schema v1 / TypeBox / Zod validation,
@@ -349,15 +349,18 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 
       <div id="tab-edge" class="panel">
 <pre>import { BareJS, cors, securityHeaders } from 'barejs/edge';
+import { cache } from 'barejs/cache';       // 1.6 KB — Cache-Control + Edge Cache API
+import { etag } from 'barejs/etag';         // 1.8 KB — Weak/Strong ETag + 304
+import { html } from 'barejs/html';         // 649 B  — XSS-safe HTML templates
+import { awsLambda } from 'barejs/aws-lambda'; // 2.4 KB — API Gateway v1/v2 &amp; ALB
 
-// Zero node:* imports — runs on Cloudflare Workers, Vercel Edge &amp; Deno Deploy
 const app = new BareJS&lt;{ API_KEY: string }&gt;()
-  .use(securityHeaders())
-  .use(cors({ origin: '*' }))
-  .get('/ping', () =&gt; 'pong')
-  .get('/users/:id', (ctx) =&gt; ({ id: ctx.params.id, hasKey: Boolean(ctx.env.API_KEY) }));
+  .use(securityHeaders(), cors({ origin: '*' }))
+  .get('/hello', (ctx) =&gt; html`&lt;h1&gt;Hi ${ctx.query.name ?? 'Edge'}&lt;/h1&gt;`.toResponse())
+  .get('/feed', cache({ cacheControl: 'public, max-age=60' }), etag(), () =&gt; ({ ok: true }));
 
-export default app;</pre>
+export default app;                // Cloudflare Workers / Vercel Edge / Deno Deploy
+export const handler = awsLambda(app); // AWS Lambda</pre>
       </div>
     </section>
 
@@ -370,8 +373,8 @@ export default app;</pre>
           <p>Compiles static &amp; parameterized routes into specialized dispatchers with bounded Context pooling and Bun native static routes.</p>
         </div>
         <div class="card">
-          <h3>Built-in uWebSockets.js &amp; Edge</h3>
-          <p>Optional Node.js <code>uWebSockets.js</code> acceleration with <code>SSLApp</code> TLS &amp; WS pub/sub, plus zero-Node <code>barejs/edge</code> for Workers.</p>
+          <h3>uWebSockets.js, Edge &amp; Zero-Bloat Subpaths</h3>
+          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus standalone subpaths: <code>barejs/edge</code> (53 KB), <code>barejs/html</code> (649 B), <code>barejs/etag</code> (1.8 KB), <code>barejs/cache</code> (1.6 KB) &amp; <code>barejs/aws-lambda</code> (2.4 KB).</p>
         </div>
         <div class="card">
           <h3>Zero-Trust Security Suite</h3>

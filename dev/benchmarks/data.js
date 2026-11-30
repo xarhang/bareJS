@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795676820956,
+  "lastUpdate": 1796009299146,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5224,6 +5224,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5511.2723541082305,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "bc83e49a7d1a1a002e8ab1f51fb6ae9437a21500",
+          "message": "Release v0.2.4: fix uWebSockets.js chunked POST buffer copy & streaming headers",
+          "timestamp": "2026-11-30T03:27:28Z",
+          "tree_id": "b16192e8ec7e31681aaa2b64c1ba4cda1f5666ee",
+          "url": "https://github.com/xarhang/bareJS/commit/bc83e49a7d1a1a002e8ab1f51fb6ae9437a21500"
+        },
+        "date": 1796009298819,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 917.0284717033993,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1171.177490481469,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4429.171298397808,
             "unit": "undefined"
           }
         ]

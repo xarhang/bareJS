@@ -499,6 +499,11 @@ export class Context {
   public get user(): AuthUser | undefined {
     return this.store.get('user');
   }
+
+  public set user(value: AuthUser | undefined) {
+    if (value === undefined) this.store.delete('user');
+    else this.store.set('user', value);
+  }
   
 
   public send(message: string, extra: Record<string, any> = {}): Response {

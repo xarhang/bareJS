@@ -516,16 +516,18 @@ export const basicAuth = (credentials: { user: string; pass: string }) => {
   const mw = async (ctx: any, next: Next) => {
     const authHeader = ctx.req.headers.get('Authorization');
     if (!authHeader?.startsWith('Basic ')) {
-      return ctx.status(401).json({ status: 'error', message: 'Basic Auth required' });
+      return ctx.setHeader('WWW-Authenticate', 'Basic realm="Restricted"').status(401).json({ status: 'error', message: 'Basic Auth required' });
     }
 
     const token = authHeader.slice(6).trim();
-    if (!token) return ctx.status(401).json({ status: 'error', message: 'Missing credentials' });
+    if (!token) {
+      return ctx.setHeader('WWW-Authenticate', 'Basic realm="Restricted"').status(401).json({ status: 'error', message: 'Missing credentials' });
+    }
 
     const decoded = Buffer.from(token, 'base64').toString('utf-8');
     const colonIdx = decoded.indexOf(':');
     if (colonIdx === -1) {
-      return ctx.status(401).json({ status: 'error', message: 'Invalid credentials' });
+      return ctx.setHeader('WWW-Authenticate', 'Basic realm="Restricted"').status(401).json({ status: 'error', message: 'Invalid credentials' });
     }
 
     const user = decoded.slice(0, colonIdx);
@@ -538,7 +540,7 @@ export const basicAuth = (credentials: { user: string; pass: string }) => {
       return next?.();
     }
 
-    return ctx.status(401).json({ status: 'error', message: 'Invalid credentials' });
+    return ctx.setHeader('WWW-Authenticate', 'Basic realm="Restricted"').status(401).json({ status: 'error', message: 'Invalid credentials' });
   };
   (mw as any).__isBasicAuth = true;
   return mw;
@@ -550,7 +552,7 @@ export const basicAuth = (credentials: { user: string; pass: string }) => {
  */
 export const hasRole = (role: string) => {
   return async (ctx: any, next: Next) => {
-    const user = ctx.get('user');
+    const user = ctx.get('user') ?? ctx.user;
     if (!user || user.role !== role) {
       return ctx.status(403).json({ status: 'error', message: `Required role: ${role}` });
     }

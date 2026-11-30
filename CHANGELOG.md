@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.2.5] - 2026-11-30
 
 ### Added
 - **Native TLS Support** (`src/runtime/types.ts`, `src/runtime/bun.ts`, `src/runtime/uws.ts`, `src/runtime/node.ts`, `src/core/bare.ts`):

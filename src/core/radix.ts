@@ -204,47 +204,70 @@ export class RadixNode {
               list.push(key);
             }
             code += `${innerIndent}const seg${level} = ${pathPrefix}.slice(${idxPrefix}, slash${level});\n`;
-            code += `${innerIndent}switch(seg${level}) {\n`;
+
+            const singletons: string[] = [];
+            let groupIdx = 0;
             for (const [tmpl, groupKeys] of byBody) {
               if (groupKeys.length === 1) {
-                const key = groupKeys[0]!;
+                singletons.push(groupKeys[0]!);
+                continue;
+              }
+              const fnLists: Function[][] = [];
+              for (const key of groupKeys) {
+                const child = this.children[key]!;
+                const fns: Function[] = [];
+                child.jitCompile((h) => { fns.push(h); return ''; }, level + 1, pathPrefix, `slash${level} + 1`, paramVars, emitCall);
+                fnLists.push(fns);
+              }
+              const slotCount = fnLists[0]!.length;
+              const gid = `${level}_${groupIdx++}`;
+              const slotVars = Array.from({ length: slotCount }, (_, idx) => `_rh${gid}_${idx}`);
+              let bodyCode = tmpl;
+              for (let si = 0; si < slotCount; si++) {
+                bodyCode = bodyCode.replaceAll(`__H${si}__`, slotVars[si]!);
+              }
+
+              if (slotCount === 0) {
+                const keySet: Record<string, 1> = Object.create(null);
+                for (let gi = 0; gi < groupKeys.length; gi++) keySet[groupKeys[gi]!] = 1;
+                const setVar = register(keySet as any);
+                code += `${innerIndent}if (${setVar}[seg${level}] === 1) {\n`;
+                code += bodyCode;
+                code += `${innerIndent}}\n`;
+              } else if (slotCount === 1) {
+                const dispatchMap: Record<string, Function> = Object.create(null);
+                for (let gi = 0; gi < groupKeys.length; gi++) {
+                  dispatchMap[groupKeys[gi]!] = fnLists[gi]![0]!;
+                }
+                const mapVar = register(dispatchMap as any);
+                code += `${innerIndent}const ${slotVars[0]} = ${mapVar}[seg${level}];\n`;
+                code += `${innerIndent}if (${slotVars[0]} !== undefined) {\n`;
+                code += bodyCode;
+                code += `${innerIndent}}\n`;
+              } else {
+                const dispatchMap: Record<string, Function[]> = Object.create(null);
+                for (let gi = 0; gi < groupKeys.length; gi++) {
+                  dispatchMap[groupKeys[gi]!] = fnLists[gi]!;
+                }
+                const mapVar = register(dispatchMap as any);
+                code += `${innerIndent}const _rm${gid} = ${mapVar}[seg${level}];\n`;
+                code += `${innerIndent}if (_rm${gid} !== undefined) {\n`;
+                code += `${innerIndent}  const ${slotVars.map((sv, si) => `${sv} = _rm${gid}[${si}]`).join(', ')};\n`;
+                code += bodyCode;
+                code += `${innerIndent}}\n`;
+              }
+            }
+
+            if (singletons.length > 0) {
+              code += `${innerIndent}switch(seg${level}) {\n`;
+              for (const key of singletons) {
                 const child = this.children[key]!;
                 code += `${innerIndent}  case ${JSON.stringify(key)}:\n`;
                 code += child.jitCompile(register, level + 1, pathPrefix, `slash${level} + 1`, paramVars, emitCall);
                 code += `${innerIndent}    break;\n`;
-              } else {
-                const fnLists: string[][] = [];
-                for (const key of groupKeys) {
-                  const child = this.children[key]!;
-                  const fns: string[] = [];
-                  child.jitCompile((h) => { const n = register(h); fns.push(n); return n; }, level + 1, pathPrefix, `slash${level} + 1`, paramVars, emitCall);
-                  fnLists.push(fns);
-                }
-                const slotCount = fnLists[0]!.length;
-                const slotVars = Array.from({ length: slotCount }, (_, idx) => `_rh${level}_${idx}`);
-                for (let gi = 0; gi < groupKeys.length; gi++) {
-                  code += `${innerIndent}  case ${JSON.stringify(groupKeys[gi]!)}:\n`;
-                }
-                code += `${innerIndent}  {\n`;
-                if (slotCount > 0) {
-                  code += `${innerIndent}    let ${slotVars.join(', ')};\n`;
-                  code += `${innerIndent}    switch(seg${level}) {\n`;
-                  for (let gi = 0; gi < groupKeys.length; gi++) {
-                    const assigns = slotVars.map((sv, si) => `${sv} = ${fnLists[gi]![si]}`).join('; ');
-                    code += `${innerIndent}      case ${JSON.stringify(groupKeys[gi]!)}: ${assigns}; break;\n`;
-                  }
-                  code += `${innerIndent}    }\n`;
-                }
-                let bodyCode = tmpl;
-                for (let si = 0; si < slotCount; si++) {
-                  bodyCode = bodyCode.replaceAll(`__H${si}__`, slotVars[si]!);
-                }
-                code += bodyCode;
-                code += `${innerIndent}    break;\n`;
-                code += `${innerIndent}  }\n`;
               }
+              code += `${innerIndent}}\n`;
             }
-            code += `${innerIndent}}\n`;
           } else {
             code += `${innerIndent}switch(len${level}) {\n`;
             for (const [kLen, keysForLen] of byLen) {

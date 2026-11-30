@@ -446,8 +446,23 @@ export const nodeDriver: RuntimeDriver = {
           return;
         }
         try {
+          let extra: { query?: any; headers?: any } | undefined;
+          if (matched.handler.__validateUpgrade) {
+            const vr = await matched.handler.__validateUpgrade(req.url || '/', req.headers as Record<string, string>);
+            if (!vr?.ok) {
+              try {
+                socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+              } catch {}
+              socket.destroy();
+              return;
+            }
+            extra = { query: vr.query, headers: vr.headers };
+          }
           const wss = await getWss();
-          const data = matched.params ? { ...matched.handler, params: matched.params } : matched.handler;
+          const data =
+            matched.params || extra
+              ? { ...matched.handler, ...(matched.params ? { params: matched.params } : {}), ...(extra || {}) }
+              : matched.handler;
           if (!wss) {
             handleNativeWsUpgrade(req, socket, head, data);
             return;

@@ -1,0 +1,86 @@
+import type { Context, Middleware, Next } from '../core/context';
+
+export interface TracingSpan {
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string;
+  traceparent: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+}
+
+export interface TracingOptions {
+  /** Metric name emitted in `Server-Timing` header (default: `'app'`). Set `false` to omit. */
+  serverTiming?: string | false;
+  /** Echo W3C `traceparent` response header (default: `true`) */
+  exposeTraceparent?: boolean;
+  /** Optional span callback for forwarding to OTLP / APM / structured logger */
+  onSpan?: (span: TracingSpan) => void;
+}
+
+const TRACEPARENT_RE = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+
+const randomHex = (byteLen: number): string => {
+  const bytes = new Uint8Array(byteLen);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < byteLen; i++) out += HEX[bytes[i]!]!;
+  return out;
+};
+
+/**
+ * Zero-dependency W3C `traceparent` + `Server-Timing` middleware.
+ * Tree-shakeable and Edge-safe (uses Web Crypto `crypto.getRandomValues` + `performance.now()`).
+ */
+export const tracing = (options: TracingOptions = {}): Middleware => {
+  const metricName = options.serverTiming === false ? null : (options.serverTiming || 'app').replace(/[^a-zA-Z0-9_.-]/g, '');
+  const exposeTp = options.exposeTraceparent ?? true;
+  const onSpan = options.onSpan;
+
+  return async (ctx: Context, next: Next) => {
+    const t0 = performance.now();
+    const incoming = ctx.req.headers.get('traceparent')?.trim().toLowerCase();
+    const m = incoming ? TRACEPARENT_RE.exec(incoming) : null;
+
+    const traceId = m && m[2] !== '00000000000000000000000000000000' ? m[2]! : randomHex(16);
+    const parentSpanId = m && m[3] !== '0000000000000000' ? m[3]! : undefined;
+    const flags = m ? m[4]! : '01';
+    const spanId = randomHex(8);
+    const traceparent = `00-${traceId}-${spanId}-${flags}`;
+
+    ctx.set('traceId', traceId);
+    ctx.set('spanId', spanId);
+    if (parentSpanId) ctx.set('parentSpanId', parentSpanId);
+    ctx.set('traceparent', traceparent);
+    if (exposeTp) ctx.setHeader('traceparent', traceparent);
+
+    const res = await next();
+    const durationMs = performance.now() - t0;
+
+    if (metricName) {
+      const timingVal = `${metricName};dur=${durationMs.toFixed(2)}`;
+      if (res instanceof Response) {
+        try { res.headers.append('Server-Timing', timingVal); } catch {}
+      } else {
+        ctx.setHeader('Server-Timing', timingVal);
+      }
+    }
+
+    if (onSpan) {
+      const url = ctx.req.url;
+      const slash = url.indexOf('/', 8);
+      const q = slash === -1 ? -1 : url.indexOf('?', slash);
+      const path = slash === -1 ? '/' : (q === -1 ? url.slice(slash) : url.slice(slash, q));
+      const status = res instanceof Response ? res.status : (ctx._status || 200);
+      onSpan({ traceId, spanId, parentSpanId, traceparent, method: ctx.req.method, path, status, durationMs });
+    }
+
+    return res;
+  };
+};
+
+export const serverTiming = (metricName = 'app'): Middleware =>
+  tracing({ serverTiming: metricName, exposeTraceparent: false });

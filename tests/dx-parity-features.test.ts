@@ -204,4 +204,54 @@ describe('DX Parity Features (Per-Status Response, Strict bareTreaty, Macro, WS 
     expect(inbox).toContainEqual({ echo: 'general:hello' });
     ws.close();
   });
+
+  it('5. tracing() & serverTiming() propagate W3C traceparent, emit Server-Timing, and reject malformed traceparent', async () => {
+    const { tracing, serverTiming } = await import('../src/index');
+    const spans: any[] = [];
+    const app = new BareJS()
+      .use(tracing({ serverTiming: 'api', onSpan: (s) => spans.push(s) }))
+      .get('/ping', (ctx) => ({ traceId: ctx.get('traceId'), spanId: ctx.get('spanId') }));
+
+    const validTp = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+    const r1 = await app.request('/ping', { headers: { traceparent: validTp } });
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get('server-timing')).toMatch(/^api;dur=\d+\.\d{2}$/);
+    const outTp = r1.headers.get('traceparent')!;
+    expect(outTp).toMatch(/^00-4bf92f3577b34da6a3ce929d0e0e4736-[0-9a-f]{16}-01$/);
+    expect(spans.length).toBe(1);
+    expect(spans[0].traceId).toBe('4bf92f3577b34da6a3ce929d0e0e4736');
+    expect(spans[0].parentSpanId).toBe('00f067aa0ba902b7');
+
+    // Malformed / all-zero traceparent must be replaced with a fresh valid traceId
+    const r2 = await app.request('/ping', { headers: { traceparent: '00-00000000000000000000000000000000-0000000000000000-01' } });
+    expect(r2.headers.get('traceparent')).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+    expect(r2.headers.get('traceparent')).not.toContain('00000000000000000000000000000000');
+
+    // serverTiming() shorthand emits Server-Timing without traceparent
+    const app2 = new BareJS().use(serverTiming('db')).get('/ok', () => 'ok');
+    const r3 = await app2.request('/ok');
+    expect(r3.headers.get('server-timing')).toMatch(/^db;dur=\d+\.\d{2}$/);
+    expect(r3.headers.get('traceparent')).toBeNull();
+  });
+
+  it('6. Radix >8 grouped sibling routes use O(1) null-prototype lookup and reject __proto__/toString', async () => {
+    const app = new BareJS();
+    for (let i = 0; i < 20; i++) {
+      app.get(`/api/r${i}/:id`, (ctx) => ({ route: i, id: ctx.params.id }));
+    }
+    app.get('/api/special/:id/extra', (ctx) => ({ special: ctx.params.id }));
+
+    const r1 = await app.request('/api/r15/abc');
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toEqual({ route: 15, id: 'abc' });
+
+    const rSpec = await app.request('/api/special/xyz/extra');
+    expect(rSpec.status).toBe(200);
+    expect(await rSpec.json()).toEqual({ special: 'xyz' });
+
+    // Prototype keys must cleanly 404 (null-prototype dispatch map)
+    expect((await app.request('/api/__proto__/abc')).status).toBe(404);
+    expect((await app.request('/api/toString/abc')).status).toBe(404);
+    expect((await app.request('/api/constructor/abc')).status).toBe(404);
+  });
 });

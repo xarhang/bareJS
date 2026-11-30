@@ -1528,21 +1528,43 @@ export class BareJS<
         if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
           const matched = matchWsRoute(wsRoutes, req.url);
           if (matched) {
-            const { socket, response } = denoUpgrade(req);
-            (socket as any).data = matched.params
-              ? { ...matched.handler, params: matched.params }
-              : matched.handler;
-            if (matched.handler.open) socket.onopen = () => matched.handler.open!(socket);
-            if (matched.handler.message) {
-              socket.onmessage = (ev: MessageEvent) => {
-                const payload = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : ev.data;
-                matched.handler.message!(socket, payload as any);
-              };
+            const completeDenoUpgrade = (extra?: { query?: any; headers?: any }) => {
+              const { socket, response } = denoUpgrade(req);
+              (socket as any).data =
+                matched.params || extra
+                  ? { ...matched.handler, ...(matched.params ? { params: matched.params } : {}), ...(extra || {}) }
+                  : matched.handler;
+              if (matched.handler.open) socket.onopen = () => matched.handler.open!(socket);
+              if (matched.handler.message) {
+                socket.onmessage = (ev: MessageEvent) => {
+                  const payload = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : ev.data;
+                  matched.handler.message!(socket, payload as any);
+                };
+              }
+              if (matched.handler.close) {
+                socket.onclose = (ev: CloseEvent) => matched.handler.close!(socket, ev.code, ev.reason);
+              }
+              return response;
+            };
+            const validate = matched.handler.__validateUpgrade;
+            if (validate) {
+              const vr = validate(req);
+              if (vr && typeof (vr as any).then === 'function') {
+                return (vr as Promise<any>).then((r) =>
+                  r?.ok
+                    ? completeDenoUpgrade({ query: r.query, headers: r.headers })
+                    : Response.json({ status: 'error', code: r?.code || 'WS_UPGRADE_INVALID', error: r?.error }, { status: 400 })
+                );
+              }
+              if (!(vr as any)?.ok) {
+                return Response.json(
+                  { status: 'error', code: (vr as any)?.code || 'WS_UPGRADE_INVALID', error: (vr as any)?.error },
+                  { status: 400 }
+                );
+              }
+              return completeDenoUpgrade({ query: (vr as any).query, headers: (vr as any).headers });
             }
-            if (matched.handler.close) {
-              socket.onclose = (ev: CloseEvent) => matched.handler.close!(socket, ev.code, ev.reason);
-            }
-            return response;
+            return completeDenoUpgrade();
           }
         }
         return compiledFetch(req, peerIp);

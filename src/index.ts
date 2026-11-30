@@ -86,6 +86,7 @@ export { securityHeaders, type SecurityHeadersOptions } from './security/headers
 export { staticFile, type StaticOptions, type StaticMetadataCacheOptions } from './utils/static';
 export { compress, type CompressOptions, type CompressionEncoding } from './utils/compress';
 export { generateOpenAPISpec, renderDocsHTML, type OpenAPIOptions } from './utils/openapi';
+export { tracing, serverTiming, type TracingOptions, type TracingSpan } from './utils/tracing';
 
 // --- 6. Authentication (Bun Native) ---
 // Always deploy using process.env [2026-01-06]

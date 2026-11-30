@@ -468,6 +468,8 @@ export function createSingleflight() {
   };
 }
 
+export { tracing, serverTiming, type TracingOptions, type TracingSpan } from './utils/tracing';
+
 export {
   BareEdge as BareJS,
   BareRouter,

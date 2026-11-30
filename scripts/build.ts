@@ -39,7 +39,8 @@ const edgeBuild = await Bun.build({
   outdir: './dist',
   target: 'browser',
   minify: true,
-  naming: "[name].[ext]"
+  naming: "[name].[ext]",
+  external: ['@sinclair/typebox', '@sinclair/typebox/compiler', 'zod']
 });
 
 if (!edgeBuild.success) {

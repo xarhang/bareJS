@@ -581,16 +581,56 @@ export function serveUws(
           res.writeStatus('404 Not Found').end();
           return;
         }
-        const handler: any = matched.params
-          ? { ...matched.handler, params: matched.params }
-          : matched.handler;
-        res.upgrade(
-          { handler, wrapped: null },
-          req.getHeader('sec-websocket-key'),
-          req.getHeader('sec-websocket-protocol'),
-          req.getHeader('sec-websocket-extensions'),
-          context
-        );
+        const wsKey = req.getHeader('sec-websocket-key');
+        const wsProto = req.getHeader('sec-websocket-protocol');
+        const wsExt = req.getHeader('sec-websocket-extensions');
+        const validate = matched.handler.__validateUpgrade;
+        if (!validate) {
+          const handler: any = matched.params
+            ? { ...matched.handler, params: matched.params }
+            : matched.handler;
+          res.upgrade({ handler, wrapped: null }, wsKey, wsProto, wsExt, context);
+          return;
+        }
+
+        const hdrs: Record<string, string> = {};
+        req.forEach((k: string, v: string) => {
+          const lower = k.toLowerCase();
+          if (lower !== '__proto__' && lower !== 'constructor' && lower !== 'prototype') hdrs[lower] = v;
+        });
+
+        const finishUpgrade = (vr: any, isAsync: boolean) => {
+          if (!vr?.ok) {
+            const body = JSON.stringify({ status: 'error', code: vr?.code || 'WS_UPGRADE_INVALID', error: vr?.error });
+            const sendErr = () => {
+              res.writeStatus('400 Bad Request').writeHeader('content-type', 'application/json').end(body);
+            };
+            if (isAsync) res.cork(sendErr);
+            else sendErr();
+            return;
+          }
+          const handler: any = {
+            ...matched.handler,
+            ...(matched.params ? { params: matched.params } : {}),
+            ...(vr.query !== undefined ? { query: vr.query } : {}),
+            ...(vr.headers !== undefined ? { headers: vr.headers } : {})
+          };
+          const doUp = () => res.upgrade({ handler, wrapped: null }, wsKey, wsProto, wsExt, context);
+          if (isAsync) res.cork(doUp);
+          else doUp();
+        };
+
+        const vr = validate(fullUrl, hdrs);
+        if (vr && typeof (vr as any).then === 'function') {
+          let aborted = false;
+          res.onAborted(() => { aborted = true; });
+          (vr as Promise<any>).then(
+            (resolved) => { if (!aborted) finishUpgrade(resolved, true); },
+            () => { if (!aborted) finishUpgrade({ ok: false, code: 'WS_UPGRADE_INVALID' }, true); }
+          );
+          return;
+        }
+        finishUpgrade(vr, false);
       },
       open(ws: any) {
         wsCfg.adapter.open(getWrapped(ws));

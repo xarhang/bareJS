@@ -37,7 +37,7 @@ import { Type } from "@sinclair/typebox";
 export { Type, Type as T, Type as TypeBox };
 
 // --- 4. The Validation Suite (Engines - สำหรับเป็น Middleware) ---
-import { typebox, zod, native, validate, schemaValidator, createResponseFilter, Z, type RouteSchemas, type RouteDetail } from './security/validators';
+import { typebox, zod, native, standard, validate, schemaValidator, createResponseFilter, Z, type RouteSchemas, type RouteDetail, type StandardSchemaV1 } from './security/validators';
 export { 
   // TypeBox Engine
   typebox, 
@@ -50,6 +50,8 @@ export {
   // Native Engine
   native, 
   native as n,
+  // Standard Schema v1 Engine (Valibot, ArkType, Zod 4, Effect, etc.)
+  standard,
   // Auto-Detect Engine
   validate, 
   validate as v,
@@ -57,7 +59,8 @@ export {
   schemaValidator,
   createResponseFilter,
   type RouteSchemas,
-  type RouteDetail
+  type RouteDetail,
+  type StandardSchemaV1
 };
 
 // --- 5. Middlewares & Utilities ---
@@ -89,10 +92,15 @@ export { bareAuth, createToken, basicAuth, hasRole, revokeToken, isTokenRevoked,
 // --- 7. Hashing ---
 export { Hash as Password, Hash } from './security/hash';
 
-// --- 8. Type-Safe RPC Client ---
+// --- 8. Type-Safe RPC Client & Treaty ---
 export {
   bareClient,
+  bareTreaty,
   type BareClient,
+  type BareSafeClient,
+  type BareTreatyNode,
+  type BareClientResult,
+  type BareWsClient,
   type BareClientOptions,
   type ClientRequestOptions,
   type RouteEndpoint,

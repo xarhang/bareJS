@@ -652,8 +652,7 @@ export class BareJS<
     `;
 
     // Inline Finalizer
-    const finalizeCode = `
-      ${rFilter ? 'res = rFilter(res);' : ''}
+    const finalizeBody = `
       if (res instanceof Response) {
         ${idemCommit ? 'const ic = idemCommit(ctx, res, res.status); if (ic && ic.then) return ic.then(() => { ' + buildResFinalize + ' });' : ''}
         ${buildResFinalize}
@@ -663,6 +662,15 @@ export class BareJS<
       ${idemCommit ? 'const ic = idemCommit(ctx, res, finalStatus); if (ic && ic.then) return ic.then(() => { ' + buildNonResFinalize + ' });' : ''}
       ${buildNonResFinalize}
     `;
+    const finalizeCode = rFilter
+      ? `
+      res = rFilter(res);
+      if (res && typeof res.then === 'function') {
+        return res.then((v) => { res = v; ${finalizeBody} });
+      }
+      ${finalizeBody}
+    `
+      : finalizeBody;
 
     const argSig = isLog ? 'ctx, doLog' : 'ctx';
     const noop = () => { };

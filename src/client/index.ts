@@ -10,6 +10,19 @@ export interface BareClientOptions {
   fetch?: typeof fetch;
 }
 
+export type BareClientResult<T = any, E = any> =
+  | { ok: true; data: T; error: null; status: number; headers: Headers }
+  | { ok: false; data: null; error: E; status: number; headers: Headers };
+
+export interface BareWsClient<In = any, Out = In> {
+  send(data: Out): void;
+  onMessage(cb: (data: In) => void): () => void;
+  onOpen(cb: () => void): () => void;
+  onClose(cb: (code: number, reason: string) => void): () => void;
+  close(code?: number, reason?: string): void;
+  readonly readyState: number;
+}
+
 type ExtractParams<Path extends string> =
   Path extends `${string}:${infer Param}/${infer Rest}`
     ? { [K in Param | keyof ExtractParams<`/${Rest}`>]: string | number }
@@ -51,6 +64,57 @@ type EndpointOptions<R extends RouteEndpoint, P extends string, WithBody extends
     headers?: R['headers'] extends Record<string, any> ? R['headers'] & Record<string, string> : ClientRequestOptions['headers'];
   } & (WithBody extends true ? { body?: R['body'] } : {});
 
+export interface BareSafeClient<Routes extends RouteSchema = RouteSchema> {
+  get<P extends PathsForMethod<Routes, 'GET'> | (string & {})>(
+    path: P,
+    options?: LookupRoute<Routes, 'GET', P & string> extends infer R extends RouteEndpoint
+      ? EndpointOptions<R, P & string, false>
+      : ClientRequestOptions
+  ): Promise<BareClientResult<LookupRoute<Routes, 'GET', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+
+  post<P extends PathsForMethod<Routes, 'POST'> | (string & {})>(
+    path: P,
+    options?: LookupRoute<Routes, 'POST', P & string> extends infer R extends RouteEndpoint
+      ? EndpointOptions<R, P & string, true>
+      : ClientRequestOptions
+  ): Promise<BareClientResult<LookupRoute<Routes, 'POST', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+
+  put<P extends PathsForMethod<Routes, 'PUT'> | (string & {})>(
+    path: P,
+    options?: LookupRoute<Routes, 'PUT', P & string> extends infer R extends RouteEndpoint
+      ? EndpointOptions<R, P & string, true>
+      : ClientRequestOptions
+  ): Promise<BareClientResult<LookupRoute<Routes, 'PUT', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+
+  patch<P extends PathsForMethod<Routes, 'PATCH'> | (string & {})>(
+    path: P,
+    options?: LookupRoute<Routes, 'PATCH', P & string> extends infer R extends RouteEndpoint
+      ? EndpointOptions<R, P & string, true>
+      : ClientRequestOptions
+  ): Promise<BareClientResult<LookupRoute<Routes, 'PATCH', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+
+  delete<P extends PathsForMethod<Routes, 'DELETE'> | (string & {})>(
+    path: P,
+    options?: LookupRoute<Routes, 'DELETE', P & string> extends infer R extends RouteEndpoint
+      ? EndpointOptions<R, P & string, false>
+      : ClientRequestOptions
+  ): Promise<BareClientResult<LookupRoute<Routes, 'DELETE', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+}
+
+// Chained Proxy RPC type (Eden Treaty-style):
+// Supports api.users({ id: 42 }).get({ query }), api.orders.post({ body }), etc.
+export type BareTreatyNode = {
+  get<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
+  post<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
+  put<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
+  patch<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
+  delete<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
+  subscribe<In = any, Out = In>(options?: { query?: Record<string, string | number | boolean | undefined> }): BareWsClient<In, Out>;
+  (params: Record<string, string | number> | string | number): BareTreatyNode;
+} & {
+  [segment: string]: BareTreatyNode;
+};
+
 export interface BareClient<Routes extends RouteSchema = RouteSchema> {
   get<P extends PathsForMethod<Routes, 'GET'> | (string & {})>(
     path: P,
@@ -86,6 +150,18 @@ export interface BareClient<Routes extends RouteSchema = RouteSchema> {
       ? EndpointOptions<R, P & string, false>
       : ClientRequestOptions
   ): Promise<LookupRoute<Routes, 'DELETE', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>;
+
+  /** Discriminated Result Union client (never throws on 4xx/5xx) */
+  safe: BareSafeClient<Routes>;
+
+  /** Chained Proxy RPC client (api.users({ id: 42 }).get()) returning BareClientResult */
+  treaty: BareTreatyNode;
+
+  /** Typed WebSocket client (supports both ws:// network URLs and in-memory BareJS app testing) */
+  ws<In = any, Out = In>(
+    path: string,
+    options?: { params?: Record<string, string | number>; query?: Record<string, string | number | boolean | undefined> }
+  ): BareWsClient<In, Out>;
 }
 
 const buildUrl = (baseUrl: string, path: string, options?: ClientRequestOptions): string => {
@@ -111,6 +187,152 @@ const buildUrl = (baseUrl: string, path: string, options?: ClientRequestOptions)
   return url;
 };
 
+const parseWsPayload = (raw: any): any => {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        return raw;
+      }
+    }
+  }
+  return raw;
+};
+
+const serializeWsPayload = (data: any): any => {
+  if (typeof data === 'string' || data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+    return data;
+  }
+  return JSON.stringify(data);
+};
+
+const createInMemoryWsClient = <In = any, Out = In>(app: any, url: string): BareWsClient<In, Out> => {
+  const msgListeners = new Set<(data: In) => void>();
+  const openListeners = new Set<() => void>();
+  const closeListeners = new Set<(code: number, reason: string) => void>();
+  let readyState = 1; // OPEN
+
+  const parsed = new URL(url);
+  const wsRoutes: Map<string, any> | undefined = app?.wsRoutes;
+  let matchedHandler: any = null;
+  let matchedParams: Record<string, string> = {};
+
+  if (wsRoutes && wsRoutes.size > 0) {
+    const exact = wsRoutes.get(parsed.pathname);
+    if (exact) {
+      matchedHandler = exact;
+    } else {
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      for (const [pattern, handler] of wsRoutes.entries()) {
+        const pSegs = pattern.split('/').filter(Boolean);
+        if (pSegs.length !== segs.length) continue;
+        const params: Record<string, string> = {};
+        let ok = true;
+        for (let i = 0; i < pSegs.length; i++) {
+          if (pSegs[i]!.startsWith(':')) params[pSegs[i]!.slice(1)] = decodeURIComponent(segs[i]!);
+          else if (pSegs[i] !== segs[i]) { ok = false; break; }
+        }
+        if (ok) {
+          matchedHandler = handler;
+          matchedParams = params;
+          break;
+        }
+      }
+    }
+  }
+
+  const serverWs = {
+    data: matchedHandler ? { ...matchedHandler, params: matchedParams } : { params: matchedParams },
+    send(payload: any) {
+      if (readyState !== 1) return;
+      const decoded = parseWsPayload(payload);
+      for (const cb of msgListeners) cb(decoded);
+    },
+    close(code = 1000, reason = '') {
+      if (readyState === 3) return;
+      readyState = 3;
+      for (const cb of closeListeners) cb(code, reason);
+    }
+  };
+
+  queueMicrotask(() => {
+    if (readyState !== 1) return;
+    matchedHandler?.open?.(serverWs);
+    for (const cb of openListeners) cb();
+  });
+
+  return {
+    get readyState() { return readyState; },
+    send(data: Out) {
+      if (readyState !== 1) throw new Error('WebSocket is closed');
+      matchedHandler?.message?.(serverWs, serializeWsPayload(data));
+    },
+    onMessage(cb) {
+      msgListeners.add(cb);
+      return () => msgListeners.delete(cb);
+    },
+    onOpen(cb) {
+      openListeners.add(cb);
+      return () => openListeners.delete(cb);
+    },
+    onClose(cb) {
+      closeListeners.add(cb);
+      return () => closeListeners.delete(cb);
+    },
+    close(code = 1000, reason = '') {
+      if (readyState === 3) return;
+      readyState = 3;
+      matchedHandler?.close?.(serverWs, code, reason);
+      for (const cb of closeListeners) cb(code, reason);
+    }
+  };
+};
+
+const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsClient<In, Out> => {
+  const wsUrl = url.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  const socket = new WebSocket(wsUrl);
+  const msgListeners = new Set<(data: In) => void>();
+  const openListeners = new Set<() => void>();
+  const closeListeners = new Set<(code: number, reason: string) => void>();
+
+  socket.onmessage = (ev) => {
+    const decoded = parseWsPayload(ev.data);
+    for (const cb of msgListeners) cb(decoded);
+  };
+  socket.onopen = () => {
+    for (const cb of openListeners) cb();
+  };
+  socket.onclose = (ev) => {
+    for (const cb of closeListeners) cb(ev.code, ev.reason);
+  };
+
+  return {
+    get readyState() { return socket.readyState; },
+    send(data: Out) {
+      socket.send(serializeWsPayload(data));
+    },
+    onMessage(cb) {
+      msgListeners.add(cb);
+      return () => msgListeners.delete(cb);
+    },
+    onOpen(cb) {
+      openListeners.add(cb);
+      return () => openListeners.delete(cb);
+    },
+    onClose(cb) {
+      closeListeners.add(cb);
+      return () => closeListeners.delete(cb);
+    },
+    close(code?: number, reason?: string) {
+      socket.close(code, reason);
+    }
+  };
+};
+
+const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete']);
+
 export const bareClient = <AppOrRoutes = any>(
   baseUrlOrApp: string | ({ fetch: (req: Request) => any } & AppOrRoutes),
   clientOptions: BareClientOptions = {}
@@ -120,7 +342,7 @@ export const bareClient = <AppOrRoutes = any>(
   const fetchImpl = clientOptions.fetch ?? (isApp ? ((input: any, init?: RequestInit) => baseUrlOrApp.fetch(new Request(String(input), init))) as any : fetch);
   const defaultHeaders = clientOptions.headers ?? {};
 
-  const request = async (method: string, path: string, options?: ClientRequestOptions) => {
+  const requestRaw = async (method: string, path: string, options?: ClientRequestOptions): Promise<BareClientResult> => {
     const url = buildUrl(baseUrl, path, options);
     const headers = new Headers();
     for (const [k, v] of Object.entries(defaultHeaders)) {
@@ -175,12 +397,66 @@ export const bareClient = <AppOrRoutes = any>(
       }
     }
     if (!res.ok) {
-      const err: any = new Error(`HTTP ${res.status}`);
-      err.status = res.status;
-      err.data = data;
+      return { ok: false, data: null, error: data, status: res.status, headers: res.headers };
+    }
+    return { ok: true, data, error: null, status: res.status, headers: res.headers };
+  };
+
+  const request = async (method: string, path: string, options?: ClientRequestOptions) => {
+    const result = await requestRaw(method, path, options);
+    if (!result.ok) {
+      const err: any = new Error(`HTTP ${result.status}`);
+      err.status = result.status;
+      err.data = result.error;
       throw err;
     }
-    return data;
+    return result.data;
+  };
+
+  const openWs = <In = any, Out = In>(
+    path: string,
+    options?: { params?: Record<string, string | number>; query?: Record<string, string | number | boolean | undefined> }
+  ): BareWsClient<In, Out> => {
+    const url = buildUrl(baseUrl, path, options);
+    return isApp ? createInMemoryWsClient<In, Out>(baseUrlOrApp, url) : createNetworkWsClient<In, Out>(url);
+  };
+
+  const makeTreatyProxy = (segments: string[]): BareTreatyNode => {
+    const target = ((paramArg: Record<string, string | number> | string | number) => {
+      if (typeof paramArg === 'string' || typeof paramArg === 'number') {
+        return makeTreatyProxy([...segments, encodeURIComponent(String(paramArg))]);
+      }
+      const nextSegs = [...segments];
+      for (const val of Object.values(paramArg)) {
+        nextSegs.push(encodeURIComponent(String(val)));
+      }
+      return makeTreatyProxy(nextSegs);
+    }) as any;
+
+    return new Proxy(target, {
+      get(_t, prop: string | symbol) {
+        if (typeof prop === 'symbol') return undefined;
+        if (prop === 'then' || prop === 'catch' || prop === 'finally') return undefined;
+        if (HTTP_METHODS.has(prop)) {
+          const method = prop.toUpperCase();
+          const path = '/' + segments.join('/');
+          return (options?: ClientRequestOptions) => requestRaw(method, path, options);
+        }
+        if (prop === 'subscribe') {
+          const path = '/' + segments.join('/');
+          return (options?: { query?: Record<string, string | number | boolean | undefined> }) => openWs(path, options);
+        }
+        return makeTreatyProxy([...segments, prop]);
+      }
+    });
+  };
+
+  const safe = {
+    get: (path: string, options?: ClientRequestOptions) => requestRaw('GET', path, options),
+    post: (path: string, options?: ClientRequestOptions) => requestRaw('POST', path, options),
+    put: (path: string, options?: ClientRequestOptions) => requestRaw('PUT', path, options),
+    patch: (path: string, options?: ClientRequestOptions) => requestRaw('PATCH', path, options),
+    delete: (path: string, options?: ClientRequestOptions) => requestRaw('DELETE', path, options)
   };
 
   return {
@@ -188,6 +464,18 @@ export const bareClient = <AppOrRoutes = any>(
     post: (path: string, options?: ClientRequestOptions) => request('POST', path, options),
     put: (path: string, options?: ClientRequestOptions) => request('PUT', path, options),
     patch: (path: string, options?: ClientRequestOptions) => request('PATCH', path, options),
-    delete: (path: string, options?: ClientRequestOptions) => request('DELETE', path, options)
+    delete: (path: string, options?: ClientRequestOptions) => request('DELETE', path, options),
+    safe,
+    treaty: makeTreatyProxy([]),
+    ws: openWs
   } as any;
 };
+
+/**
+ * Chained Proxy RPC client (Eden Treaty-style) returning discriminated BareClientResult unions.
+ * Works both in-memory (`bareTreaty(app)`) and over network (`bareTreaty('https://api.example.com')`).
+ */
+export const bareTreaty = <AppOrRoutes = any>(
+  baseUrlOrApp: string | ({ fetch: (req: Request) => any } & AppOrRoutes),
+  clientOptions: BareClientOptions = {}
+): BareTreatyNode => bareClient(baseUrlOrApp, clientOptions).treaty;

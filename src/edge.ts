@@ -1,7 +1,7 @@
 import { BareRouter } from './core/router';
 import { Type, Type as t } from '@sinclair/typebox';
-import { Z, Z as z, native } from './security/validators';
-import { bareClient } from './client/index';
+import { Z, Z as z, native, standard } from './security/validators';
+import { bareClient, bareTreaty } from './client/index';
 import { cors } from './security/cors';
 import { securityHeaders } from './security/headers';
 import { rateLimit } from './security/rateLimit';
@@ -467,7 +467,9 @@ export {
   Z,
   z,
   native,
+  standard,
   bareClient,
+  bareTreaty,
   cors,
   securityHeaders,
   rateLimit,

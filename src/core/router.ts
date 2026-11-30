@@ -10,7 +10,8 @@ import type { RouteEndpoint, RouteSchema } from '../client/index';
 type HandlersChain = (Middleware | Handler | RouteSchemas)[];
 
 export type InferSchema<S> =
-  S extends { static: infer T } ? T
+  S extends { '~standard': { types?: { output: infer T } } } ? T
+  : S extends { static: infer T } ? T
   : S extends { _output: infer T } ? T
   : any;
 

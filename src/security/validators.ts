@@ -126,11 +126,98 @@ export const zod = (schema: z.ZodSchema): Middleware => {
   return mw;
 };
 
+export interface StandardSchemaV1Issue {
+  readonly message: string;
+  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>;
+}
+
+export type StandardSchemaV1Result<Output = unknown> =
+  | { readonly value: Output; readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<StandardSchemaV1Issue> };
+
+/**
+ * Standard Schema v1 interface (https://standardschema.dev)
+ * Supported natively by Zod 4, Valibot, ArkType, Effect, Typia, and custom validators.
+ */
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly '~standard': {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (
+      value: unknown
+    ) => StandardSchemaV1Result<Output> | Promise<StandardSchemaV1Result<Output>>;
+    readonly types?: {
+      readonly input: Input;
+      readonly output: Output;
+    };
+  };
+}
+
+export const isStandardSchema = (schema: any): schema is StandardSchemaV1 =>
+  Boolean(
+    schema &&
+    typeof schema === 'object' &&
+    '~standard' in schema &&
+    schema['~standard'] &&
+    typeof schema['~standard'].validate === 'function'
+  );
+
+const formatStandardResult = (res: any): { ok: boolean; data?: any; error?: any } => {
+  if (!res || typeof res !== 'object') {
+    return { ok: false, error: { message: 'Invalid validator result' } };
+  }
+  if (Array.isArray(res.issues)) {
+    return {
+      ok: false,
+      error: res.issues.map((iss: any) => ({
+        message: iss?.message || 'Validation failed',
+        ...(iss?.path ? { path: iss.path.map((p: any) => (typeof p === 'object' && p !== null && 'key' in p ? p.key : p)) } : {})
+      }))
+    };
+  }
+  if ('value' in res) {
+    return { ok: true, data: res.value };
+  }
+  return { ok: false, error: { message: 'Invalid validator result' } };
+};
+
+/**
+ * Universal Standard Schema v1 Engine (Valibot, ArkType, Zod 4, Effect, etc.)
+ * Always awaits async validators and fails closed on issues or thrown errors.
+ */
+export const standard = (schema: StandardSchemaV1): Middleware => {
+  const mw: Middleware = async (ctx: any, next?: any) => {
+    try {
+      const isCtx = ctx instanceof Object && 'req' in ctx;
+      const body = isCtx ? await ctx.jsonBody() : await ctx.json();
+      const raw = await schema['~standard'].validate(body);
+      const r = formatStandardResult(raw);
+      if (!r.ok) {
+        return errorJSON({
+          status: 'error',
+          code: 'VALIDATION_FAILED',
+          errors: r.error
+        });
+      }
+      if (isCtx) (ctx as any).body = r.data;
+      return next ? next() : undefined;
+    } catch (e: any) {
+      if (e?.status === 413) {
+        return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
+      }
+      return errorJSON({ status: 'error', message: 'Invalid JSON payload' });
+    }
+  };
+  (mw as any).__schema = schema;
+  return mw;
+};
+
 /**
  * Smart Dispatcher (v)
  */
 export const validate = (schema: any): Middleware => {
   if (schema && '_def' in schema) return zod(schema);
+  if (isStandardSchema(schema)) return standard(schema);
   if (schema && (schema.kind || schema[Symbol.for('TypeBox.Kind')])) {
     return typebox(schema);
   }
@@ -437,11 +524,27 @@ const compileNativeCheck = (schema: any): ((val: any) => { ok: boolean; data?: a
   };
 };
 
-const compileSingleSchema = (schema: any): ((val: any) => { ok: boolean; data?: any; error?: any }) => {
+type CheckResult = { ok: boolean; data?: any; error?: any };
+type SchemaChecker = (val: any) => CheckResult | Promise<CheckResult>;
+
+const compileSingleSchema = (schema: any): SchemaChecker => {
   if (schema && '_def' in schema) {
     return (val: any) => {
       const r = schema.safeParse(val);
       return r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() };
+    };
+  }
+  if (isStandardSchema(schema)) {
+    const fn = schema['~standard'].validate;
+    return (val: any) => {
+      const raw = fn(val);
+      if (raw && typeof (raw as any).then === 'function') {
+        return (raw as Promise<any>).then(
+          (resolved) => formatStandardResult(resolved),
+          () => ({ ok: false, error: { message: 'Validation failed' } })
+        );
+      }
+      return formatStandardResult(raw);
     };
   }
   try {
@@ -573,7 +676,7 @@ const projectWithSchema = (val: any, schema: any): any => {
   if (Array.isArray(branches) && branches.length > 0) {
     let matchedBranch: any = null;
     for (const b of branches) {
-      if (b && typeof b === 'object' && compileSingleSchema(b)(val).ok) {
+      if (b && typeof b === 'object' && (compileSingleSchema(b)(val) as CheckResult).ok) {
         matchedBranch = b;
         break;
       }
@@ -650,7 +753,7 @@ const projectWithSchema = (val: any, schema: any): any => {
 };
 
 const compileProjector = (schema: any): ((val: any) => any) | null => {
-  if (!schema || '_def' in schema) return null; // Zod safeParse strips unknown keys natively
+  if (!schema || '_def' in schema || isStandardSchema(schema)) return null; // Zod & Standard Schema produce validated output directly
   if (schemaNeedsFallbackProjector(schema)) {
     return (val: any) => projectWithSchema(val, schema);
   }
@@ -695,14 +798,21 @@ export const createResponseFilter = (schema: any): ((val: any) => any) => {
   const check = compileSingleSchema(schema);
   const project = compileProjector(schema);
 
-  return (val: any) => {
-    if (val instanceof Response) return val;
-    const filtered = project ? project(val) : val;
-    const r = check(filtered);
+  const finalize = (r: CheckResult) => {
     if (!r.ok) {
       return errorJSON({ status: 'error', code: 'RESPONSE_VALIDATION_FAILED', error: r.error }, 500);
     }
     return r.data;
+  };
+
+  return (val: any) => {
+    if (val instanceof Response) return val;
+    const filtered = project ? project(val) : val;
+    const r = check(filtered);
+    if (r && typeof (r as any).then === 'function') {
+      return (r as Promise<CheckResult>).then(finalize);
+    }
+    return finalize(r as CheckResult);
   };
 };
 
@@ -789,24 +899,9 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   }
   const hasSyncParts = Boolean(paramsCheck || queryCheck || headersCheck);
 
-  const validateSyncParts = (ctx: Context): Response | undefined => {
-    if (paramsCheck) {
-      const coerced = coerceFields(ctx.params, schemas.params);
-      const r = paramsCheck(coerced);
-      if (!r.ok) return errorJSON({ status: 'error', code: 'PARAMS_INVALID', error: r.error });
-      ctx.params = paramsProjector ? paramsProjector(r.data) : r.data;
-    }
-    if (queryCheck) {
-      const coerced = coerceFields(ctx.query, schemas.query);
-      for (const k of queryArrayKeys) {
-        const all = ctx.queryAll(k);
-        if (all.length > 0) coerced[k] = all.map((v) => (queryArrayNumeric.has(k) && NUMERIC_RE.test(v) ? Number(v) : v));
-      }
-      const r = queryCheck(coerced);
-      if (!r.ok) return errorJSON({ status: 'error', code: 'QUERY_INVALID', error: r.error });
-      ctx._query = queryProjector ? queryProjector(r.data) : r.data;
-    }
-    if (headersCheck) {
+  const validateSyncParts = (ctx: Context): Response | undefined | Promise<Response | undefined> => {
+    const runHeaders = (): Response | undefined | Promise<Response | undefined> => {
+      if (!headersCheck) return undefined;
       const hdrObj: Record<string, string> = {};
       ctx.req.headers.forEach((v, k) => {
         const lower = k.toLowerCase();
@@ -815,16 +910,64 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
         }
       });
       const r = headersCheck(hdrObj);
-      if (!r.ok) return errorJSON({ status: 'error', code: 'HEADERS_INVALID', error: r.error });
+      if (r && typeof (r as any).then === 'function') {
+        return (r as Promise<CheckResult>).then((res) =>
+          res.ok ? undefined : errorJSON({ status: 'error', code: 'HEADERS_INVALID', error: res.error })
+        );
+      }
+      const syncR = r as CheckResult;
+      if (!syncR.ok) return errorJSON({ status: 'error', code: 'HEADERS_INVALID', error: syncR.error });
+      return undefined;
+    };
+
+    const runQuery = (): Response | undefined | Promise<Response | undefined> => {
+      if (!queryCheck) return runHeaders();
+      const coerced = coerceFields(ctx.query, schemas.query);
+      for (const k of queryArrayKeys) {
+        const all = ctx.queryAll(k);
+        if (all.length > 0) coerced[k] = all.map((v) => (queryArrayNumeric.has(k) && NUMERIC_RE.test(v) ? Number(v) : v));
+      }
+      const r = queryCheck(coerced);
+      if (r && typeof (r as any).then === 'function') {
+        return (r as Promise<CheckResult>).then((res) => {
+          if (!res.ok) return errorJSON({ status: 'error', code: 'QUERY_INVALID', error: res.error });
+          ctx._query = queryProjector ? queryProjector(res.data) : res.data;
+          return runHeaders();
+        });
+      }
+      const syncR = r as CheckResult;
+      if (!syncR.ok) return errorJSON({ status: 'error', code: 'QUERY_INVALID', error: syncR.error });
+      ctx._query = queryProjector ? queryProjector(syncR.data) : syncR.data;
+      return runHeaders();
+    };
+
+    if (paramsCheck) {
+      const coerced = coerceFields(ctx.params, schemas.params);
+      const r = paramsCheck(coerced);
+      if (r && typeof (r as any).then === 'function') {
+        return (r as Promise<CheckResult>).then((res) => {
+          if (!res.ok) return errorJSON({ status: 'error', code: 'PARAMS_INVALID', error: res.error });
+          ctx.params = paramsProjector ? paramsProjector(res.data) : res.data;
+          return runQuery();
+        });
+      }
+      const syncR = r as CheckResult;
+      if (!syncR.ok) return errorJSON({ status: 'error', code: 'PARAMS_INVALID', error: syncR.error });
+      ctx.params = paramsProjector ? paramsProjector(syncR.data) : syncR.data;
     }
-    return undefined;
+    return runQuery();
   };
 
   if (!bodyCheck) {
     const syncMw: Middleware = (ctx: Context, next?: Next) => {
       if (hasSyncParts) {
         const errRes = validateSyncParts(ctx);
-        if (errRes) return errRes;
+        if (errRes && typeof (errRes as any).then === 'function') {
+          return (errRes as Promise<Response | undefined>).then((resolved) =>
+            resolved ? resolved : (next ? next() : undefined)
+          );
+        }
+        if (errRes) return errRes as Response;
       }
       return next ? next() : undefined;
     };
@@ -834,8 +977,13 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   }
 
   const isZodBody = Boolean(schemas.body && '_def' in schemas.body);
+  const finishBodyResult = (ctx: Context, r: CheckResult, next?: Next) => {
+    if (!r.ok) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: r.error });
+    ctx.body = bodyProjector ? bodyProjector(r.data) : r.data;
+    return next ? next() : undefined;
+  };
   const finishBodyValidation = (ctx: Context, body: any, next?: Next): any => {
-    let r: { ok: boolean; data?: any; error?: any };
+    let r: CheckResult | Promise<CheckResult>;
     try {
       r = bodyCheck(body);
     } catch {
@@ -848,17 +996,13 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
       }
       r = { ok: false, error: { message: 'Validation failed' } };
     }
-    if (!r.ok) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: r.error });
-    ctx.body = bodyProjector ? bodyProjector(r.data) : r.data;
-    return next ? next() : undefined;
+    if (r && typeof (r as any).then === 'function') {
+      return (r as Promise<CheckResult>).then((resolved) => finishBodyResult(ctx, resolved, next));
+    }
+    return finishBodyResult(ctx, r as CheckResult, next);
   };
 
-  const mw: Middleware = (ctx: Context, next?: Next) => {
-    if (hasSyncParts) {
-      const errRes = validateSyncParts(ctx);
-      if (errRes) return errRes;
-    }
-
+  const runBodyStep = (ctx: Context, next?: Next): any => {
     let bodyOrPromise: any;
     try {
       bodyOrPromise = (ctx as any).jsonBodySyncOrAsync(maxBodySize);
@@ -880,6 +1024,19 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
       );
     }
     return finishBodyValidation(ctx, bodyOrPromise, next);
+  };
+
+  const mw: Middleware = (ctx: Context, next?: Next) => {
+    if (hasSyncParts) {
+      const errRes = validateSyncParts(ctx);
+      if (errRes && typeof (errRes as any).then === 'function') {
+        return (errRes as Promise<Response | undefined>).then((resolved) =>
+          resolved ? resolved : runBodyStep(ctx, next)
+        );
+      }
+      if (errRes) return errRes as Response;
+    }
+    return runBodyStep(ctx, next);
   };
   (mw as any).__schema = schemas.body;
   (mw as any).__routeSchemas = schemas;

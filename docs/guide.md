@@ -229,20 +229,30 @@ const remoteRes = await httpClient.get('/api/users/:id', { params: { id: 42 }, q
 
 ---
 
-## 6. Production Observability & Zero-Trust Hardening
+## 6. Production Observability, Hooks & Zero-Trust Hardening
 
 ```typescript
-import { BareJS, logger, healthcheck, bareAuth, revokeToken } from 'barejs';
+import { BareJS, healthcheck, bareAuth, revokeToken, staticFile } from 'barejs';
 
 const app = new BareJS()
-  .trustProxy(false)
-  .use(logger({ format: 'json' }))
+  // Trust only your internal load balancer CIDRs (prevents X-Forwarded-For spoofing)
+  .trustProxy(['10.0.0.0/8', '127.0.0.1'])
+  // Built-in structured JSON access logging (or pass custom onLog callback)
+  .useLog({ format: 'json' })
+  // Zero-overhead request/response lifecycle hooks
+  .onRequest((ctx) => ctx.set('startedAt', performance.now()))
+  .onResponse((ctx, res) => {
+    const ms = (performance.now() - (ctx.get('startedAt') ?? 0)).toFixed(2);
+    console.log(`[${ctx.requestId}] ${ctx.req.method} ${res.status} (${ms}ms)`);
+  })
   .use(healthcheck({
     path: '/health',
     readyPath: '/ready',
     version: '1.0.0',
     checks: { db: async () => true }
   }))
+  // Serve frontend SPA with automatic index.html fallback & production metadata cache
+  .use(staticFile('public', { spa: true, maxAge: 3600 }))
   .use(bareAuth({
     secret: process.env.JWT_SECRET!,
     isRevoked: async (payload) => isBlockedInRedis(payload.jti)
@@ -250,12 +260,36 @@ const app = new BareJS()
 
 revokeToken('compromised-jti-123', 3600_000);
 
-app.docs('/docs', {
-  title: 'Production API',
-  securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
-  security: [{ bearerAuth: [] }]
-});
+// OpenAPI 3.1 auto-detects bareAuth (bearerAuth) & basicAuth schemes automatically
+app.docs({ title: 'Production API', version: '1.0.0' });
 
 // Enforce server-level maxRequestBodySize (default: 10MB)
 app.listen(3000, '0.0.0.0', true, { maxRequestBodySize: 2 * 1024 * 1024 });
 ```
+
+---
+
+## 7. Multi-Core Clustering (`listenCluster`) & Node.js `uWebSockets.js` Driver
+
+BareJS runs natively on **Bun**, **Node.js**, and **Deno**. On Node.js, installing `uWebSockets.js` automatically enables BareJS's built-in `uWebSockets.js` driver (with streaming backpressure, native WebSocket pub/sub, and graceful `drain()`):
+
+```typescript
+import { BareJS } from 'barejs';
+
+const app = new BareJS();
+
+app.get('/ping', () => 'pong');
+
+app.ws('/ws/room', {
+  open(ws) { ws.subscribe('lobby'); },
+  message(ws, msg) { ws.publish('lobby', msg); }
+});
+
+// One-line multi-core clustering (Bun reusePort workers or Node.js cluster)
+app.listenCluster(3000, {
+  hostname: '0.0.0.0',
+  workers: 4,      // defaults to available CPU cores
+  engine: 'auto'   // 'auto' | 'uws' | 'http' (Node.js)
+});
+```
+

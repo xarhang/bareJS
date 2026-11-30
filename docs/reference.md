@@ -29,10 +29,27 @@
 
 ---
 
+## `BareJS` Application Methods
+
+| Method | Description |
+| :--- | :--- |
+| `app.listen(port?, host?, reusePort?, opts?)` | Starts the HTTP/WebSocket server (`maxRequestBodySize`, `trustProxy`, `engine: 'auto' \| 'uws' \| 'http'`). |
+| `app.listenCluster(port?, opts?)` | Spawns multi-core workers automatically (Bun `reusePort` or Node.js `cluster`). |
+| `app.trustProxy(boolean \| string[])` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
+| `app.useLog(boolean \| { format, onLog })` | Built-in request logger (`'pretty'` or structured `'json'`). |
+| `app.onRequest(fn)` / `app.onResponse(fn)` | Lifecycle hooks executed before/after route dispatch (zero overhead when unused). |
+| `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | Server startup, in-flight drain, and graceful shutdown hooks. |
+| `app.docs(path?, opts?)` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects `bareAuth` & `basicAuth`). |
+| `app.ws(path, handlers)` | Native WebSocket route with `subscribe`, `unsubscribe`, `publish`, and `drain` support (Bun & `uWebSockets.js`). |
+| `staticFile(root, { spa, cacheMetadata, etag })` | Static file middleware with SPA fallback (`index.html`) and production LRU metadata cache. |
+
+---
+
 ## Performance & Environment Configuration
 
 | Variable / File | Default | Description |
 | :--- | :--- | :--- |
 | `bare.config.ts` | Optional | Centralized config for `port` and Argon2/bcrypt `hash` parameters. |
 | `poolSize` | `1024` | `new BareJS(poolSize)` — maximum number of released `Context` instances retained in the lazy bounded LIFO stack (`0..65536`; `0` disables retention). |
-| `NODE_ENV` | `development` | Set to `production` to mask 500 stack traces, disable the startup banner, and disable the dev-mode Context Use-After-Free Proxy guard. |
+| `NODE_ENV` | `development` | Set to `production` to mask 500 stack traces, disable the startup banner, enable `staticFile` metadata caching by default, and disable the dev-mode Context Use-After-Free Proxy guard. |
+

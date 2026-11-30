@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BareJS — Ultra-Fast TypeScript Web Framework for Bun, Node.js &amp; Deno</title>
+  <meta name="description" content="Batteries-included TypeScript web framework with O(1) JIT routing, zero-allocation context pooling, built-in security, OpenAPI 3.1, WebSockets, and optional uWebSockets.js driver." />
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --surface: #121620;
+      --surface-2: #181e2c;
+      --border: #242c3f;
+      --text: #e8edf7;
+      --muted: #93a1be;
+      --accent: #f5b942;
+      --accent-2: #38bdf8;
+      --green: #34d399;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(900px 500px at 50% -120px, rgba(245, 185, 66, 0.12), transparent 70%), var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent-2); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+    header {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(12px);
+      background: rgba(11, 13, 18, 0.8);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 64px; gap: 16px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 800; font-size: 1.15rem; color: var(--text); letter-spacing: -0.02em;
+    }
+    .brand span {
+      background: linear-gradient(135deg, var(--accent), #fb923c);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .badge {
+      font-family: var(--mono); font-size: 0.72rem; font-weight: 600;
+      padding: 3px 8px; border-radius: 999px;
+      background: rgba(245, 185, 66, 0.14); color: var(--accent);
+      border: 1px solid rgba(245, 185, 66, 0.35);
+    }
+    .nav-links { display: flex; align-items: center; gap: 20px; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); font-weight: 500; }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    .hero { padding: 72px 0 52px; text-align: center; }
+    .hero h1 {
+      font-size: clamp(2.2rem, 5vw, 3.6rem);
+      font-weight: 800; letter-spacing: -0.03em; line-height: 1.12;
+      max-width: 820px; margin: 16px auto 18px;
+    }
+    .hero h1 .hl {
+      background: linear-gradient(135deg, var(--accent), #fb923c 55%, var(--accent-2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero p {
+      color: var(--muted); font-size: 1.12rem; max-width: 680px; margin: 0 auto 28px;
+    }
+    .actions {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 24px;
+    }
+    .install-box {
+      display: inline-flex; align-items: center; gap: 12px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 14px; font-family: var(--mono); font-size: 0.92rem;
+    }
+    .install-box code { color: var(--green); }
+    .copy-btn {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 4px 10px; font-size: 0.78rem; cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 0.94rem;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #f59e0b);
+      color: #0b0d12; border-color: transparent;
+    }
+    .btn:hover { text-decoration: none; filter: brightness(1.07); }
+
+    .stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 14px; margin: 36px 0 56px;
+    }
+    .stat {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px 16px; text-align: center;
+    }
+    .stat .val {
+      font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em;
+      color: var(--accent); font-family: var(--mono);
+    }
+    .stat .lbl { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+
+    section { padding: 36px 0; }
+    section h2 {
+      font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 8px;
+    }
+    section .sub { color: var(--muted); margin-bottom: 22px; font-size: 0.98rem; }
+
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .tab {
+      background: var(--surface); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 13px; font-size: 0.86rem; font-weight: 600; cursor: pointer;
+    }
+    .tab.active {
+      background: rgba(245, 185, 66, 0.14); color: var(--accent); border-color: rgba(245, 185, 66, 0.45);
+    }
+    pre {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px; overflow-x: auto;
+      font-family: var(--mono); font-size: 0.88rem; line-height: 1.55; color: #dbe5f8;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px;
+    }
+    .card h3 { font-size: 1.04rem; margin-bottom: 8px; color: var(--text); }
+    .card p { font-size: 0.9rem; color: var(--muted); }
+
+    .doc-links {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px; margin-top: 16px;
+    }
+    .doc-card {
+      display: block; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px; color: var(--text);
+      transition: border-color 0.15s ease;
+    }
+    .doc-card:hover { border-color: var(--accent); text-decoration: none; }
+    .doc-card strong { display: block; margin-bottom: 4px; color: var(--accent-2); }
+    .doc-card span { font-size: 0.86rem; color: var(--muted); }
+
+    footer {
+      margin-top: 56px; padding: 28px 0 44px;
+      border-top: 1px solid var(--border); color: var(--muted); font-size: 0.88rem;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <div class="brand">
+        <span>BareJS</span>
+        <span class="badge">v0.2.4</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#examples">Examples</a>
+        <a href="#features">Features</a>
+        <a href="#docs">Docs</a>
+        <a href="./dev/bench/">Benchmarks</a>
+        <a href="https://github.com/xarhang/bareJS" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · 434 Passing Tests</span>
+      <h1>The <span class="hl">JIT-Specialized</span> Web Framework for Modern TypeScript</h1>
+      <p>
+        O(1) compiled routing, zero-allocation context pooling, TypeBox/Zod validation,
+        OpenAPI 3.1, native WebSockets, and a complete production security suite — out of the box.
+      </p>
+      <div class="actions">
+        <div class="install-box">
+          <code id="install-cmd">bun add barejs</code>
+          <button class="copy-btn" onclick="copyInstall()">Copy</button>
+        </div>
+        <a class="btn btn-primary" href="https://github.com/xarhang/bareJS/blob/main/docs/guide.md" target="_blank" rel="noopener">Read the Guide</a>
+        <a class="btn" href="./dev/bench/">CI Benchmarks</a>
+        <a class="btn" href="https://http-arena.com/frameworks/barejs/" target="_blank" rel="noopener">HttpArena Results</a>
+      </div>
+
+      <div class="stats">
+        <div class="stat">
+          <div class="val">1.94M</div>
+          <div class="lbl">HTTP/1.1 req/s (HttpArena)</div>
+        </div>
+        <div class="stat">
+          <div class="val">8.00M</div>
+          <div class="lbl">HTTP/2 h2c req/s</div>
+        </div>
+        <div class="stat">
+          <div class="val">3.60M</div>
+          <div class="lbl">HTTP/3 QUIC req/s</div>
+        </div>
+        <div class="stat">
+          <div class="val">43.6M</div>
+          <div class="lbl">WebSocket pipeline msg/s</div>
+        </div>
+        <div class="stat">
+          <div class="val">250k</div>
+          <div class="lbl">Postgres async-db req/s</div>
+        </div>
+        <div class="stat">
+          <div class="val">244/244</div>
+          <div class="lbl">WebSocket Spec (100%)</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="examples">
+      <h2>Quick Start &amp; Patterns</h2>
+      <p class="sub">Zero-boilerplate APIs with full TypeScript inference and native multi-core scaling.</p>
+
+      <div class="tabs">
+        <button class="tab active" onclick="showTab('quick', this)">Quick Start</button>
+        <button class="tab" onclick="showTab('validation', this)">Validation &amp; OpenAPI</button>
+        <button class="tab" onclick="showTab('security', this)">Security &amp; Observability</button>
+        <button class="tab" onclick="showTab('cluster', this)">WebSockets &amp; uWS Cluster</button>
+      </div>
+
+      <div id="tab-quick" class="panel active">
+<pre>import { BareJS } from 'barejs';
+
+const app = new BareJS();
+
+app.get('/ping', () =&gt; 'pong');
+app.get('/users/:id', (ctx) =&gt; ({ id: ctx.params.id, q: ctx.query }));
+
+// Native Bun.serve({ routes }) fast-path or auto-detected uWebSockets.js on Node.js
+app.listen(3000);</pre>
+      </div>
+
+      <div id="tab-validation" class="panel">
+<pre>import { BareJS, Type, bareClient } from 'barejs';
+
+const app = new BareJS()
+  .post('/orders/:id', {
+    detail: { summary: 'Create Order', tags: ['Orders'] },
+    params: Type.Object({ id: Type.Integer() }),
+    body: Type.Object({ item: Type.String(), qty: Type.Integer({ minimum: 1 }) }),
+    response: Type.Object({ id: Type.Number(), item: Type.String(), qty: Type.Number() })
+  }, (ctx) =&gt; ({
+    id: ctx.params.id,
+    item: ctx.body.item,
+    qty: ctx.body.qty,
+    internalCost: 999 // automatically stripped by response schema
+  }))
+  .docs({ title: 'Orders API', version: '1.0.0' }); // OpenAPI 3.1 + Scalar UI
+
+// End-to-end typed client (in-memory for tests or remote HTTP URL)
+const api = bareClient(app);</pre>
+      </div>
+
+      <div id="tab-security" class="panel">
+<pre>import {
+  BareJS, securityHeaders, cors, csrf, rateLimit,
+  idempotency, bareAuth, staticFile, healthcheck
+} from 'barejs';
+
+const app = new BareJS()
+  .trustProxy(['10.0.0.0/8', '127.0.0.1'])
+  .useLog({ format: 'json' })
+  .onRequest((ctx) =&gt; ctx.set('t0', performance.now()))
+  .onResponse((ctx, res) =&gt; console.log(ctx.requestId, res.status))
+  .use(securityHeaders())
+  .use(cors({ origin: ['https://app.example.com'], credentials: true }))
+  .use(csrf({ allowedOrigins: ['https://app.example.com'] }))
+  .use(rateLimit({ windowMs: 60_000, max: 100 }))
+  .use(healthcheck({ path: '/health', readyPath: '/ready' }))
+  .use(staticFile('public', { spa: true }));
+
+app.post('/pay', bareAuth({ secret: process.env.JWT_SECRET! }), idempotency(), (ctx) =&gt; ({
+  ok: true, user: ctx.user
+}));</pre>
+      </div>
+
+      <div id="tab-cluster" class="panel">
+<pre>import { BareJS } from 'barejs';
+
+const app = new BareJS();
+
+// Native WebSocket pub/sub on both Bun and Node.js (uWebSockets.js)
+app.ws('/ws/chat', {
+  open(ws) { ws.subscribe('lobby'); },
+  message(ws, msg) { ws.publish('lobby', msg); }
+});
+
+// One-line multi-core clustering (Bun reusePort or Node.js cluster + uWebSockets.js)
+app.listenCluster(3000, { engine: 'auto' });</pre>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2>Built for Production</h2>
+      <p class="sub">Everything you need for high-throughput APIs without gluing together 15 packages.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>JIT Radix Router &amp; Context Pool</h3>
+          <p>Compiles static &amp; parameterized routes into specialized dispatchers with bounded Context pooling and Bun native static routes.</p>
+        </div>
+        <div class="card">
+          <h3>Built-in uWebSockets.js Driver</h3>
+          <p>Zero-dependency optional Node.js acceleration with streaming backpressure, native WebSocket pub/sub, and graceful drain().</p>
+        </div>
+        <div class="card">
+          <h3>Zero-Trust Security Suite</h3>
+          <p>HS256/RS256/ES256 JWKS auth, Argon2id/bcrypt hashing, CIDR trustProxy, CSRF, CORS, rate limiting, and prototype-pollution guards.</p>
+        </div>
+        <div class="card">
+          <h3>Resilience &amp; Observability</h3>
+          <p>Idempotency keys, singleflight cache-stampede protection, circuit breaker, structured JSON logging, healthchecks, and lifecycle hooks.</p>
+        </div>
+        <div class="card">
+          <h3>Validation, OpenAPI 3.1 &amp; RPC</h3>
+          <p>Unified TypeBox, Zod, and native JSON Schema validation with response field stripping, auto Scalar UI docs, and JSON-RPC 2.0.</p>
+        </div>
+        <div class="card">
+          <h3>Real-Time &amp; Static Files</h3>
+          <p>Native WebSockets, SSE streaming, multipart streaming uploads, zstd/br/gzip compression, and SPA-ready static file serving.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="docs">
+      <h2>Documentation</h2>
+      <div class="doc-links">
+        <a class="doc-card" href="https://github.com/xarhang/bareJS/blob/main/docs/guide.md" target="_blank" rel="noopener">
+          <strong>Comprehensive Guide &rarr;</strong>
+          <span>Validation, cookies, uploads, security, hooks, WebSockets, and clustering.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/xarhang/bareJS/blob/main/docs/reference.md" target="_blank" rel="noopener">
+          <strong>API &amp; Config Reference &rarr;</strong>
+          <span>Full Context methods, BareJS app methods, and environment options.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/xarhang/bareJS/blob/main/docs/integrations.md" target="_blank" rel="noopener">
+          <strong>Ecosystem Integrations &rarr;</strong>
+          <span>Drizzle, Prisma, Redis, PostgreSQL, and production deployment recipes.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/xarhang/bareJS/blob/main/llms.txt" target="_blank" rel="noopener">
+          <strong>llms.txt &rarr;</strong>
+          <span>Concise AI/LLM-ready documentation for coding agents.</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container">
+    <div>MIT License &copy; BareJS Contributors</div>
+    <div>
+      <a href="https://www.npmjs.com/package/barejs" target="_blank" rel="noopener">npm</a> ·
+      <a href="https://github.com/xarhang/bareJS" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/xarhang/bareJS/releases" target="_blank" rel="noopener">Releases</a> ·
+      <a href="./dev/bench/">Benchmarks</a>
+    </div>
+  </footer>
+
+  <script>
+    function showTab(name, btn) {
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      btn.classList.add('active');
+    }
+    function copyInstall() {
+      const text = document.getElementById('install-cmd').textContent;
+      navigator.clipboard?.writeText(text);
+      const btn = document.querySelector('.copy-btn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+    }
+  </script>
+</body>
+</html>

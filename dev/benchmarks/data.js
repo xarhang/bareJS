@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796015058258,
+  "lastUpdate": 1796015200179,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5809,6 +5809,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3212.797375481162,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "0dc9f69ca528d09f2019da8fc6f7e15913dc5bb7",
+          "message": "fix(edge): strip CRLF in EdgeContext.setCookie/redirect, return 400 on malformed JSON, and add Edge/lifecycle audit tests (483 tests)",
+          "timestamp": "2026-11-30T05:05:47Z",
+          "tree_id": "41466080235aa5fa421e2e8661a7671e40864366",
+          "url": "https://github.com/xarhang/bareJS/commit/0dc9f69ca528d09f2019da8fc6f7e15913dc5bb7"
+        },
+        "date": 1796015199717,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1560.6524985947913,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1950.722373825078,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5522.193352168855,
             "unit": "undefined"
           }
         ]

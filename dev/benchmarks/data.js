@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796028070236,
+  "lastUpdate": 1796029033175,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6199,6 +6199,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4493.423641866589,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "946fc08d0f14fcb6fcd304a52b6683fe411dfade",
+          "message": "feat: add ergonomic file() helper (with root jail & traversal protection) and zero-overhead generator streaming (491 tests)",
+          "timestamp": "2026-11-30T08:56:22Z",
+          "tree_id": "d708b85e2eb6ec832b5878f8e453be8304960e7c",
+          "url": "https://github.com/xarhang/bareJS/commit/946fc08d0f14fcb6fcd304a52b6683fe411dfade"
+        },
+        "date": 1796029032750,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 533.8643896054548,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 786.7460438554427,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 2715.3262037405493,
             "unit": "undefined"
           }
         ]

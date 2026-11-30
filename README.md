@@ -12,9 +12,16 @@
 <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-%3E%3D20.0.0-339933?style=for-the-badge&logo=nodedotjs" alt="Node.js"></a>
 <a href="https://deno.com"><img src="https://img.shields.io/badge/Deno-%3E%3D2.0-000000?style=for-the-badge&logo=deno" alt="Deno"></a>
 <a href="https://xarhang.github.io/bareJS/"><img src="https://img.shields.io/badge/Docs-GitHub_Pages-f5b942?style=for-the-badge&logo=readthedocs&logoColor=black" alt="Docs"></a>
-<a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/badge/HttpArena-Benchmarked-0ea5e9?style=for-the-badge&logo=speedtest&logoColor=white" alt="HttpArena"></a>
 <a href="https://web-frameworks-benchmark.vercel.app/result?l=javascript"><img src="https://img.shields.io/badge/Web_Frameworks-Benchmarked-10b981?style=for-the-badge&logo=vercel&logoColor=white" alt="Web Frameworks Benchmark"></a>
 <a href="https://github.com/xarhang/bareJS/blob/main/LICENSE"><img src="https://img.shields.io/github/license/xarhang/bareJS?style=for-the-badge&color=blue" alt="License"></a>
+</p>
+<p>
+<a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/h1.json&style=for-the-badge" alt="HTTP Arena H/1.1"></a>
+<a href="https://http-arena.com/#type=emerging,flagship&tuned=0&lang=TS"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/h1-ts.json&style=for-the-badge" alt="HTTP Arena H/1.1 (TS)"></a>
+<a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/h2.json&style=for-the-badge" alt="HTTP Arena H/2"></a>
+<a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/h3.json&style=for-the-badge" alt="HTTP Arena H/3"></a>
+<a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/ws.json&style=for-the-badge" alt="HTTP Arena WebSocket"></a>
+<a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/db.json&style=for-the-badge" alt="HTTP Arena Database"></a>
 </p>
 </div>
 

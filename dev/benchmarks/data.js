@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796029161208,
+  "lastUpdate": 1796029520443,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6277,6 +6277,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4248.441741736796,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "36d331c975fe5276b44ef4f4b19bf33728df633c",
+          "message": "feat: add declarative RouteSchemas.cookies validation (+ OpenAPI), composable plugin macros via app.use(), and Docs Ctrl+K Search + TOC (493 tests)",
+          "timestamp": "2026-11-30T09:04:26Z",
+          "tree_id": "77b7f17ea6f334916b0540014d2954ff6a3f1fd4",
+          "url": "https://github.com/xarhang/bareJS/commit/36d331c975fe5276b44ef4f4b19bf33728df633c"
+        },
+        "date": 1796029519828,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1193.9697837763395,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1787.4872683229114,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5517.972009658878,
             "unit": "undefined"
           }
         ]

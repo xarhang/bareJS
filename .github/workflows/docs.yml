@@ -1,0 +1,51 @@
+name: Deploy Docs to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'llms.txt'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gh-pages-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stage docs site
+        run: |
+          mkdir -p /tmp/site/docs
+          cp docs/index.html /tmp/site/index.html
+          cp docs/docs.html /tmp/site/docs.html
+          cp docs/*.md /tmp/site/docs/
+          cp llms.txt /tmp/site/llms.txt
+
+      - name: Publish to gh-pages (preserving dev/benchmarks)
+        run: |
+          git fetch origin gh-pages
+          git worktree add --detach /tmp/gh-pages FETCH_HEAD
+          cp /tmp/site/index.html /tmp/gh-pages/index.html
+          cp /tmp/site/docs.html /tmp/gh-pages/docs.html
+          cp /tmp/site/llms.txt /tmp/gh-pages/llms.txt
+          mkdir -p /tmp/gh-pages/docs
+          cp /tmp/site/docs/*.md /tmp/gh-pages/docs/
+          cd /tmp/gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html docs.html llms.txt docs/
+          if git diff --cached --quiet; then
+            echo "No documentation changes to deploy."
+          else
+            git commit -m "docs: deploy updated BareJS documentation (${GITHUB_SHA::7})"
+            git push origin HEAD:gh-pages
+          fi

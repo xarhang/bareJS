@@ -183,11 +183,11 @@
 
   <main class="container">
     <section class="hero">
-      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge · 483 Passing Tests</span>
+      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge · 483 Tests (6,740 Assertions)</span>
       <h1>The <span class="hl">JIT-Specialized</span> Web Framework for Modern TypeScript</h1>
       <p>
-        O(1) compiled routing, zero-allocation context pooling, TypeBox/Zod validation,
-        OpenAPI 3.1, native WebSockets, and a complete production security suite — out of the box.
+        O(1) compiled routing, zero-allocation context pooling, Standard Schema v1 / TypeBox / Zod validation,
+        <code>bareTreaty</code> RPC &amp; typed WebSockets, OpenAPI 3.1, native TLS, and a complete zero-trust security suite.
       </p>
       <div class="actions">
         <div class="install-box">
@@ -268,8 +268,9 @@ const app = new BareJS()
   }))
   .docs({ title: 'Orders API', version: '1.0.0' }); // OpenAPI 3.1 + Scalar UI
 
-// End-to-end typed client (in-memory for tests or remote HTTP URL)
-const api = bareClient(app);</pre>
+// End-to-end typed client (in-memory for tests or remote HTTP/WS URL)
+const api = bareClient(app);
+// Or chained Proxy RPC: bareTreaty(app).orders({ id: 42 }).post({ body: { item: 'book', qty: 1 } });</pre>
       </div>
 
       <div id="tab-security" class="panel">
@@ -336,20 +337,20 @@ export default app;</pre>
           <p>Compiles static &amp; parameterized routes into specialized dispatchers with bounded Context pooling and Bun native static routes.</p>
         </div>
         <div class="card">
-          <h3>Built-in uWebSockets.js Driver</h3>
-          <p>Zero-dependency optional Node.js acceleration with streaming backpressure, native WebSocket pub/sub, and graceful drain().</p>
+          <h3>Built-in uWebSockets.js &amp; Edge</h3>
+          <p>Optional Node.js <code>uWebSockets.js</code> acceleration with <code>SSLApp</code> TLS &amp; WS pub/sub, plus zero-Node <code>barejs/edge</code> for Workers.</p>
         </div>
         <div class="card">
           <h3>Zero-Trust Security Suite</h3>
-          <p>HS256/RS256/ES256 JWKS auth, Argon2id/bcrypt hashing, CIDR trustProxy, CSRF, CORS, rate limiting, and prototype-pollution guards.</p>
+          <p>HS256/RS256/ES256 JWKS auth, Argon2id/scrypt hashing, CIDR trustProxy, CRLF header/cookie guards, CSRF, CORS, and rate limiting.</p>
         </div>
         <div class="card">
           <h3>Resilience &amp; Observability</h3>
           <p>Idempotency keys, singleflight cache-stampede protection, circuit breaker, structured JSON logging, healthchecks, and lifecycle hooks.</p>
         </div>
         <div class="card">
-          <h3>Validation, OpenAPI 3.1 &amp; RPC</h3>
-          <p>Unified TypeBox, Zod, and native JSON Schema validation with response field stripping, auto Scalar UI docs, and JSON-RPC 2.0.</p>
+          <h3>Standard Schema, OpenAPI &amp; Treaty</h3>
+          <p>Fail-closed Standard Schema v1 (Valibot, ArkType, Zod 4), TypeBox &amp; JSON Schema validation, Scalar UI docs, and <code>bareTreaty</code> RPC.</p>
         </div>
         <div class="card">
           <h3>Real-Time &amp; Static Files</h3>

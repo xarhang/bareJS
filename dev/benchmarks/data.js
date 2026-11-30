@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796014771197,
+  "lastUpdate": 1796015058258,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5770,6 +5770,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 6415.5880991974545,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "b3da6812e26add309debec042d86cce0f6faf76c",
+          "message": "test: add protocol, CRLF, SSE injection & sub-router isolation audit tests (478 tests / 6,693 assertions)",
+          "timestamp": "2026-11-30T05:03:24Z",
+          "tree_id": "5442fc6ec6fd931ffa73935e1a47d16cc3b06672",
+          "url": "https://github.com/xarhang/bareJS/commit/b3da6812e26add309debec042d86cce0f6faf76c"
+        },
+        "date": 1796015057834,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 635.3322512154595,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 842.2754711771919,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3212.797375481162,
             "unit": "undefined"
           }
         ]

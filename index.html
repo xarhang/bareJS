@@ -183,7 +183,7 @@
 
   <main class="container">
     <section class="hero">
-      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge (50KB) · 489 Tests (6,789 Assertions)</span>
+      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge (50KB) · 491 Tests (6,801 Assertions)</span>
       <h1>The <span class="hl">JIT-Specialized</span> Web Framework for Modern TypeScript</h1>
       <p>
         O(1) compiled routing, zero-allocation context pooling, Standard Schema v1 / TypeBox / Zod validation,
@@ -241,12 +241,13 @@
       </div>
 
       <div id="tab-quick" class="panel active">
-<pre>import { BareJS } from 'barejs';
+<pre>import { BareJS, file } from 'barejs';
 
-const app = new BareJS();
-
-app.get('/ping', () =&gt; 'pong');
-app.get('/users/:id', (ctx) =&gt; ({ id: ctx.params.id, q: ctx.query }));
+const app = new BareJS()
+  .get('/ping', () =&gt; 'pong')
+  .get('/users/:id', (ctx) =&gt; ({ id: ctx.params.id, q: ctx.query }))
+  .get('/logo', () =&gt; file('public/logo.png'))
+  .get('/stream', function* () { yield 'Hello '; yield 'BareJS!'; });
 
 // Native Bun.serve({ routes }) fast-path or auto-detected uWebSockets.js on Node.js
 app.listen(3000);</pre>

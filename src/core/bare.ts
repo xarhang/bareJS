@@ -1,4 +1,4 @@
-import { BareRouter, type InferSchema, type PrefixRoutes } from './router';
+import { BareRouter, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes } from './router';
 import { RadixNode } from './radix';
 import { Context } from './context';
 import { Type as typebox, Type as t } from '@sinclair/typebox';
@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { bootstrapConfig } from "./loader";
 import { BARE_CONFIG } from "./config";
 import { generateOpenAPISpec, renderDocsHTML, type OpenAPIOptions } from "../utils/openapi";
-import type { RouteSchemas } from "../security/validators";
+import { compileSingleSchema, type RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
@@ -86,19 +86,58 @@ export interface UseLogOptions {
   onLog?: (entry: UseLogEntry) => void;
 }
 
-type TypedRouteHandler<Derived, S extends RouteSchemas, Res> = (
-  ctx: Context & Derived & {
+export interface MacroDefinition<
+  OptVal = any,
+  Derived extends Record<string, any> = {},
+  Out extends Record<string, any> = {}
+> {
+  /** Runs before the route handler when enabled on a route; return a Response to short-circuit */
+  beforeHandle?: (ctx: Context & Derived, value: OptVal) => Response | void | Promise<Response | void>;
+  /** Resolves per-route derived properties attached to ctx (auto-cleaned on pool release) */
+  resolve?: (ctx: Context & Derived, value: OptVal) => Out | Promise<Out>;
+}
+
+type UnionToIntersection<U> = (U extends any ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
+
+type MacroOptions<Macros extends Record<string, MacroDefinition<any, any, any>>> = {
+  [K in keyof Macros]?: Macros[K] extends MacroDefinition<infer V, any, any> ? V | false : any;
+};
+
+type MacroResolved<
+  Macros extends Record<string, MacroDefinition<any, any, any>>,
+  S
+> = [keyof Macros & keyof S] extends [never]
+  ? {}
+  : UnionToIntersection<{
+      [K in keyof Macros & keyof S]: S[K] extends false | undefined
+        ? {}
+        : Macros[K] extends { resolve: (...args: any[]) => infer R }
+          ? Awaited<R>
+          : {};
+    }[keyof Macros & keyof S]>;
+
+type TypedRouteHandler<Derived, Macros extends Record<string, MacroDefinition<any, any, any>>, S, Res> = (
+  ctx: Context & Derived & MacroResolved<Macros, S> & {
     body: S extends { body: infer B } ? InferSchema<B> : any;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, string>;
     params: S extends { params: infer Pa } ? InferSchema<Pa> : Record<string, any>;
   }
 ) => Res | Promise<Res>;
 
-type AddRoute<Derived extends Record<string, any>, Routes extends RouteSchema, M extends string> = {
-  <P extends string, S extends RouteSchemas, Res = S extends { response: infer R } ? InferSchema<R> : any>(
+type AddRoute<
+  Derived extends Record<string, any>,
+  Routes extends RouteSchema,
+  M extends string,
+  Macros extends Record<string, MacroDefinition<any, any, any>> = {}
+> = {
+  <
+    P extends string,
+    S extends RouteSchemas & MacroOptions<Macros>,
+    Res = S extends { response: infer R } ? (InferResponseSuccess<R> | InferResponseError<R>) : any
+  >(
     path: P,
     schemas: S,
-    handler: TypedRouteHandler<Derived, S, Res>
+    handler: TypedRouteHandler<Derived, Macros, S, Res>
   ): BareJS<Derived, Routes & Record<`${M} ${P}`, {
     method: M;
     path: P;
@@ -106,17 +145,19 @@ type AddRoute<Derived extends Record<string, any>, Routes extends RouteSchema, M
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, any>;
     headers: S extends { headers: infer H } ? InferSchema<H> : Record<string, string>;
     body: S extends { body: infer B } ? InferSchema<B> : any;
-    response: S extends { response: infer R } ? InferSchema<R> : Awaited<Res>;
-  }>>;
+    response: S extends { response: infer R } ? InferResponseSuccess<R> : Awaited<Res>;
+    error: S extends { response: infer R } ? InferResponseError<R> : any;
+  }>, Macros>;
   <P extends string, Res = any>(
     path: P,
     ...handlers: any[]
-  ): BareJS<Derived, Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res> }>>;
+  ): BareJS<Derived, Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res>; error: any }>, Macros>;
 };
 
 export class BareJS<
   Derived extends Record<string, any> = {},
-  Routes extends RouteSchema = {}
+  Routes extends RouteSchema = {},
+  Macros extends Record<string, MacroDefinition<any, any, any>> = {}
 > extends BareRouter<Routes> {
   declare readonly __routes: Routes;
   private tree = new RadixNode();
@@ -130,6 +171,7 @@ export class BareJS<
   private _logFormat: 'pretty' | 'json' = 'pretty';
   private _logSink?: (entry: UseLogEntry) => void;
   private _trustProxyBox: { val: boolean | string[] } = { val: false };
+  private macros: Record<string, MacroDefinition<any, any, any>> = Object.create(null);
 
   protected override _onRouteMutate(): void {
     if (this.compiled) {
@@ -314,10 +356,178 @@ export class BareJS<
     return this;
   }
 
-  public ws(path: string, handler: WebSocketRouteHandler): this {
+  public ws<
+    P extends string,
+    BodySchema = undefined,
+    QuerySchema = undefined,
+    HeadersSchema = undefined,
+    ResponseSchema = undefined
+  >(
+    path: P,
+    handler: Omit<WebSocketRouteHandler<any, any, any, any>, 'body' | 'query' | 'headers' | 'response' | 'message'> & {
+      body?: BodySchema;
+      query?: QuerySchema;
+      headers?: HeadersSchema;
+      response?: ResponseSchema;
+      message?: (
+        ws: any,
+        message: BodySchema extends undefined ? (string | Buffer) : InferSchema<BodySchema>
+      ) => void | Promise<void>;
+    }
+  ): BareJS<
+    Derived,
+    Routes & Record<`WS ${P}`, {
+      method: 'WS';
+      path: P;
+      query: QuerySchema extends undefined ? Record<string, string> : InferSchema<QuerySchema>;
+      headers: HeadersSchema extends undefined ? Record<string, string> : InferSchema<HeadersSchema>;
+      body: BodySchema extends undefined ? any : InferSchema<BodySchema>;
+      response: ResponseSchema extends undefined ? any : InferSchema<ResponseSchema>;
+      error: any;
+    }>,
+    Macros
+  > {
     const normalized = ('/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-    this.wsRoutes.set(normalized, handler);
-    return this;
+    const hasBody = Boolean(handler.body);
+    const hasQuery = Boolean(handler.query);
+    const hasHeaders = Boolean(handler.headers);
+
+    // Zero-overhead fast-path when no WS schemas are declared (preserves raw native speed)
+    if (!hasBody && !hasQuery && !hasHeaders) {
+      this.wsRoutes.set(normalized, handler as WebSocketRouteHandler);
+      return this as any;
+    }
+
+    const bodyCheck = hasBody ? compileSingleSchema(handler.body) : null;
+    const queryCheck = hasQuery ? compileSingleSchema(handler.query) : null;
+    const headersCheck = hasHeaders ? compileSingleSchema(handler.headers) : null;
+
+    const wrapped: WebSocketRouteHandler = {
+      ...(handler as any),
+      message: bodyCheck && handler.message
+        ? (ws: any, raw: any) => {
+            const reportErr = (code: string, error: any) => {
+              if (handler.onValidationError) {
+                handler.onValidationError(ws, { code, error, raw });
+              } else {
+                try {
+                  ws.send?.(JSON.stringify({ status: 'error', code, error }));
+                } catch {}
+              }
+            };
+
+            let parsed: any = raw;
+            if (typeof raw === 'string') {
+              try {
+                parsed = JSON.parse(raw);
+              } catch {
+                reportErr('WS_INVALID_JSON', 'Malformed JSON message');
+                return;
+              }
+            } else if (raw instanceof Uint8Array || Buffer.isBuffer(raw)) {
+              try {
+                parsed = JSON.parse(new TextDecoder().decode(raw));
+              } catch {
+                reportErr('WS_INVALID_JSON', 'Malformed JSON message');
+                return;
+              }
+            }
+
+            let res: any;
+            try {
+              res = bodyCheck(parsed);
+            } catch (e: any) {
+              reportErr('WS_VALIDATION_FAILED', e?.message || 'Validation failed');
+              return;
+            }
+
+            if (res && typeof res.then === 'function') {
+              return (res as Promise<{ ok: boolean; data?: any; error?: any }>).then(
+                (resolved) => {
+                  if (!resolved || !resolved.ok) {
+                    reportErr('WS_VALIDATION_FAILED', resolved?.error ?? 'Validation failed');
+                    return;
+                  }
+                  return handler.message!(ws, resolved.data);
+                },
+                (err) => {
+                  reportErr('WS_VALIDATION_FAILED', err?.message || 'Validation failed');
+                }
+              );
+            }
+
+            if (!res || !res.ok) {
+              reportErr('WS_VALIDATION_FAILED', res?.error ?? 'Validation failed');
+              return;
+            }
+            return handler.message!(ws, res.data);
+          }
+        : (handler.message as any)
+    };
+
+    if (queryCheck || headersCheck) {
+      wrapped.__validateUpgrade = (urlOrReq: string | Request, rawHeaders?: Record<string, string> | Headers) => {
+        const urlStr = typeof urlOrReq === 'string' ? urlOrReq : urlOrReq.url;
+        const runHeaders = (validQuery?: any): any => {
+          if (!headersCheck) return { ok: true, query: validQuery };
+          const hdrObj: Record<string, string> = {};
+          const src = rawHeaders ?? (typeof urlOrReq !== 'string' ? urlOrReq.headers : undefined);
+          if (src) {
+            if (typeof (src as Headers).forEach === 'function') {
+              (src as Headers).forEach((v, k) => {
+                const lower = k.toLowerCase();
+                if (lower !== '__proto__' && lower !== 'constructor' && lower !== 'prototype') hdrObj[lower] = v;
+              });
+            } else {
+              for (const [k, v] of Object.entries(src as Record<string, string>)) {
+                const lower = k.toLowerCase();
+                if (lower !== '__proto__' && lower !== 'constructor' && lower !== 'prototype') hdrObj[lower] = String(v);
+              }
+            }
+          }
+          try {
+            const hr: any = headersCheck(hdrObj);
+            if (hr && typeof hr.then === 'function') {
+              return (hr as Promise<any>).then(
+                (r) => (r?.ok ? { ok: true, query: validQuery, headers: r.data } : { ok: false, code: 'WS_HEADERS_INVALID', error: r?.error }),
+                (e) => ({ ok: false, code: 'WS_HEADERS_INVALID', error: e?.message || 'Validation failed' })
+              );
+            }
+            return hr?.ok ? { ok: true, query: validQuery, headers: hr.data } : { ok: false, code: 'WS_HEADERS_INVALID', error: hr?.error };
+          } catch (e: any) {
+            return { ok: false, code: 'WS_HEADERS_INVALID', error: e?.message || 'Validation failed' };
+          }
+        };
+
+        if (queryCheck) {
+          const qIdx = urlStr.indexOf('?');
+          const qObj: Record<string, string> = {};
+          if (qIdx !== -1) {
+            const sp = new URLSearchParams(urlStr.slice(qIdx + 1));
+            sp.forEach((v, k) => {
+              if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') qObj[k] = v;
+            });
+          }
+          try {
+            const qr: any = queryCheck(qObj);
+            if (qr && typeof qr.then === 'function') {
+              return (qr as Promise<any>).then(
+                (r) => (r?.ok ? runHeaders(r.data) : { ok: false, code: 'WS_QUERY_INVALID', error: r?.error }),
+                (e) => ({ ok: false, code: 'WS_QUERY_INVALID', error: e?.message || 'Validation failed' })
+              );
+            }
+            if (!qr?.ok) return { ok: false, code: 'WS_QUERY_INVALID', error: qr?.error };
+            return runHeaders(qr.data);
+          } catch (e: any) {
+            return { ok: false, code: 'WS_QUERY_INVALID', error: e?.message || 'Validation failed' };
+          }
+        }
+        return runHeaders();
+      };
+    }
+
+    this.wsRoutes.set(normalized, wrapped);
+    return this as any;
   }
 
   public docs(pathOrOptions: string | OpenAPIOptions = '/docs', options: OpenAPIOptions = {}): this {
@@ -400,25 +610,103 @@ export class BareJS<
   }
 
 
-  declare public get: AddRoute<Derived, Routes, 'GET'>;
-  declare public post: AddRoute<Derived, Routes, 'POST'>;
-  declare public put: AddRoute<Derived, Routes, 'PUT'>;
-  declare public patch: AddRoute<Derived, Routes, 'PATCH'>;
-  declare public delete: AddRoute<Derived, Routes, 'DELETE'>;
-  declare public options: AddRoute<Derived, Routes, 'OPTIONS'>;
-  declare public head: AddRoute<Derived, Routes, 'HEAD'>;
-  declare public all: AddRoute<Derived, Routes, 'ALL'>;
+  declare public get: AddRoute<Derived, Routes, 'GET', Macros>;
+  declare public post: AddRoute<Derived, Routes, 'POST', Macros>;
+  declare public put: AddRoute<Derived, Routes, 'PUT', Macros>;
+  declare public patch: AddRoute<Derived, Routes, 'PATCH', Macros>;
+  declare public delete: AddRoute<Derived, Routes, 'DELETE', Macros>;
+  declare public options: AddRoute<Derived, Routes, 'OPTIONS', Macros>;
+  declare public head: AddRoute<Derived, Routes, 'HEAD', Macros>;
+  declare public all: AddRoute<Derived, Routes, 'ALL', Macros>;
 
   declare public route: <P extends string, R2 extends RouteSchema = {}>(
     prefix: P,
     router: BareRouter<R2>
-  ) => BareJS<Derived, Routes & PrefixRoutes<P, R2>>;
+  ) => BareJS<Derived, Routes & PrefixRoutes<P, R2>, Macros>;
 
   declare public use: {
-    <R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareJS<Derived, Routes & R2>;
-    <P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareJS<Derived, Routes & PrefixRoutes<P, R2>>;
-    (mw: any): BareJS<Derived, Routes>;
+    <R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareJS<Derived, Routes & R2, Macros>;
+    <P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareJS<Derived, Routes & PrefixRoutes<P, R2>, Macros>;
+    (mw: any): BareJS<Derived, Routes, Macros>;
   };
+
+  /**
+   * Registers declarative per-route macros (`beforeHandle` and/or `resolve`).
+   * Zero overhead on routes that do not opt into a macro.
+   */
+  public macro<M extends Record<string, MacroDefinition<any, Derived, any>>>(
+    defs: M
+  ): BareJS<Derived, Routes, Macros & M> {
+    for (const [name, def] of Object.entries(defs)) {
+      if (name === '__proto__' || name === 'constructor' || name === 'prototype') continue;
+      if (def && typeof def === 'object') {
+        this.macros[name] = def;
+      }
+    }
+    return this as any;
+  }
+
+  protected override _add(method: string, path: string, handlers: any[]) {
+    const macroKeys = Object.keys(this.macros);
+    if (macroKeys.length === 0) {
+      return super._add(method, path, handlers);
+    }
+
+    const expanded: any[] = [];
+    for (let i = 0; i < handlers.length; i++) {
+      const h = handlers[i];
+      if (h && typeof h === 'object' && typeof h !== 'function') {
+        const macroMws: any[] = [];
+        for (let m = 0; m < macroKeys.length; m++) {
+          const mk = macroKeys[m]!;
+          if (!Object.hasOwn(h, mk)) continue;
+          const optVal = (h as any)[mk];
+          if (optVal === undefined || optVal === false) continue;
+          const def = this.macros[mk]!;
+          if (def.beforeHandle) {
+            const bh = def.beforeHandle;
+            macroMws.push((ctx: any, next: any) => {
+              const r = bh(ctx, optVal);
+              if (r && typeof (r as any).then === 'function') {
+                return (r as Promise<any>).then((res) => (res !== undefined ? res : next()));
+              }
+              return r !== undefined ? r : next();
+            });
+          }
+          if (def.resolve) {
+            const resFn = def.resolve;
+            const resolveMw: any = async (ctx: any, next: any) => {
+              const resolved = await resFn(ctx, optVal);
+              if (resolved && typeof resolved === 'object') {
+                const keys = Object.keys(resolved);
+                if (!ctx._derivedKeys) ctx._derivedKeys = [];
+                for (let kIdx = 0; kIdx < keys.length; kIdx++) {
+                  const k = keys[kIdx]!;
+                  if (k === 'user') {
+                    ctx.set('user', (resolved as any)[k]);
+                  } else if (!BareJS.DERIVE_RESERVED.has(k)) {
+                    ctx[k] = (resolved as any)[k];
+                    ctx._derivedKeys.push(k);
+                  }
+                }
+              }
+              return next();
+            };
+            resolveMw.__isDerive = true;
+            macroMws.push(resolveMw);
+          }
+        }
+        // Only pass schemaValidator if any RouteSchemas key is present
+        const hasSchemaKey =
+          'body' in h || 'query' in h || 'params' in h || 'headers' in h || 'response' in h || 'detail' in h || 'maxBodySize' in h;
+        if (hasSchemaKey) expanded.push(h);
+        for (let j = 0; j < macroMws.length; j++) expanded.push(macroMws[j]);
+      } else {
+        expanded.push(h);
+      }
+    }
+    return super._add(method, path, expanded);
+  }
 
   private _hasDerive = false;
   private static readonly DERIVE_RESERVED = new Set([
@@ -432,7 +720,7 @@ export class BareJS<
     '_requestId', '_peerIp', '_trustProxy', '_detached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight'
   ]);
-  public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes> {
+  public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes, Macros> {
     this._hasDerive = true;
     const deriveMw = async (ctx: any, next: any) => {
       const derived = await fn(ctx);
@@ -664,7 +952,7 @@ export class BareJS<
     `;
     const finalizeCode = rFilter
       ? `
-      res = rFilter(res);
+      res = rFilter(res, ctx._status || 200);
       if (res && typeof res.then === 'function') {
         return res.then((v) => { res = v; ${finalizeBody} });
       }

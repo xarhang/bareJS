@@ -527,7 +527,7 @@ const compileNativeCheck = (schema: any): ((val: any) => { ok: boolean; data?: a
 type CheckResult = { ok: boolean; data?: any; error?: any };
 type SchemaChecker = (val: any) => CheckResult | Promise<CheckResult>;
 
-const compileSingleSchema = (schema: any): SchemaChecker => {
+export const compileSingleSchema = (schema: any): SchemaChecker => {
   if (schema && '_def' in schema) {
     return (val: any) => {
       const r = schema.safeParse(val);
@@ -794,7 +794,52 @@ const compileProjector = (schema: any): ((val: any) => any) | null => {
   )();
 };
 
-export const createResponseFilter = (schema: any): ((val: any) => any) => {
+const STATUS_CODE_RE = /^[1-5]\d\d$/;
+
+/**
+ * Detects whether a `response` option is a per-status schema map
+ * (e.g. `{ 200: UserSchema, 404: NotFoundSchema }`) rather than a single schema.
+ */
+export const isStatusResponseMap = (schema: any): boolean => {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return false;
+  if (
+    '~standard' in schema ||
+    '_def' in schema ||
+    typeof schema.parse === 'function' ||
+    'type' in schema ||
+    'properties' in schema ||
+    'anyOf' in schema ||
+    'oneOf' in schema ||
+    'allOf' in schema ||
+    '$ref' in schema ||
+    Symbol.for('TypeBox.Kind') in schema
+  ) {
+    return false;
+  }
+  const keys = Object.keys(schema);
+  if (keys.length === 0) return false;
+  for (let i = 0; i < keys.length; i++) {
+    if (!STATUS_CODE_RE.test(keys[i]!)) return false;
+  }
+  return true;
+};
+
+export const createResponseFilter = (schema: any): ((val: any, status?: number) => any) => {
+  if (isStatusResponseMap(schema)) {
+    const byStatus = new Map<number, (val: any, status?: number) => any>();
+    for (const [codeStr, subSchema] of Object.entries(schema)) {
+      const code = Number(codeStr);
+      if (Number.isInteger(code) && code >= 100 && code <= 599) {
+        byStatus.set(code, createResponseFilter(subSchema));
+      }
+    }
+    return (val: any, status?: number) => {
+      const code = status ?? (val instanceof Response ? val.status : 200);
+      const filter = byStatus.get(code);
+      return filter ? filter(val, code) : val;
+    };
+  }
+
   const check = compileSingleSchema(schema);
   const project = compileProjector(schema);
 

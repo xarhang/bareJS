@@ -15,6 +15,37 @@ export type InferSchema<S> =
   : S extends { _output: infer T } ? T
   : any;
 
+type SuccessStatusKey = 200 | 201 | 202 | 203 | 204 | '200' | '201' | '202' | '203' | '204';
+type ErrorStatusKey =
+  | 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503
+  | '400' | '401' | '403' | '404' | '409' | '413' | '415' | '422' | '429' | '500' | '502' | '503';
+
+type IsSingleSchema<S> =
+  S extends { '~standard': any } ? true
+  : S extends { static: any } ? true
+  : S extends { _output: any } ? true
+  : S extends { type: string } ? true
+  : S extends { properties: Record<string, any> } ? true
+  : false;
+
+export type InferResponseSuccess<R> =
+  IsSingleSchema<R> extends true
+    ? InferSchema<R>
+    : R extends Record<string | number, any>
+      ? ([Extract<keyof R, SuccessStatusKey>] extends [never]
+          ? InferSchema<R[keyof R]>
+          : InferSchema<R[Extract<keyof R, SuccessStatusKey>]>)
+      : InferSchema<R>;
+
+export type InferResponseError<R> =
+  IsSingleSchema<R> extends true
+    ? any
+    : R extends Record<string | number, any>
+      ? ([Extract<keyof R, ErrorStatusKey>] extends [never]
+          ? any
+          : InferSchema<R[Extract<keyof R, ErrorStatusKey>]>)
+      : any;
+
 type StripLeadingSlash<S extends string> = S extends `/${infer Rest}` ? StripLeadingSlash<Rest> : S;
 type StripTrailingSlash<S extends string> = S extends `${infer Rest}/` ? StripTrailingSlash<Rest> : S;
 type NormalizePrefix<P extends string> = StripTrailingSlash<StripLeadingSlash<P>> extends ''
@@ -49,7 +80,7 @@ type TypedRouterHandler<S extends RouteSchemas, Res> = (
 ) => Res | Promise<Res>;
 
 type AddRouterRoute<Routes extends RouteSchema, M extends string> = {
-  <P extends string, S extends RouteSchemas, Res = S extends { response: infer R } ? InferSchema<R> : any>(
+  <P extends string, S extends RouteSchemas, Res = S extends { response: infer R } ? (InferResponseSuccess<R> | InferResponseError<R>) : any>(
     path: P,
     schemas: S,
     handler: TypedRouterHandler<S, Res>
@@ -60,12 +91,13 @@ type AddRouterRoute<Routes extends RouteSchema, M extends string> = {
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, any>;
     headers: S extends { headers: infer H } ? InferSchema<H> : Record<string, string>;
     body: S extends { body: infer B } ? InferSchema<B> : any;
-    response: S extends { response: infer R } ? InferSchema<R> : Awaited<Res>;
+    response: S extends { response: infer R } ? InferResponseSuccess<R> : Awaited<Res>;
+    error: S extends { response: infer R } ? InferResponseError<R> : any;
   }>>;
   <P extends string, Res = any>(
     path: P,
     ...handlers: any[]
-  ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res> }>>;
+  ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res>; error: any }>>;
 };
 
 export class BareRouter<Routes extends RouteSchema = {}> {

@@ -1,3 +1,5 @@
+import { isStatusResponseMap } from '../security/validators';
+
 export interface OpenAPIOptions {
   title?: string;
   version?: string;
@@ -119,7 +121,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
           }
         }
         if (rs.response) {
-          responseSchema = extractSchema(rs.response);
+          responseSchema = rs.response;
         }
       }
       if ((h as any).__schema && !requestBody) {
@@ -151,6 +153,41 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
     }
     const allParams = [...pathParams, ...params];
 
+    const STATUS_DESCRIPTIONS: Record<string, string> = {
+      '200': 'Success',
+      '201': 'Created',
+      '202': 'Accepted',
+      '204': 'No Content',
+      '400': 'Bad Request',
+      '401': 'Unauthorized',
+      '403': 'Forbidden',
+      '404': 'Not Found',
+      '409': 'Conflict',
+      '413': 'Payload Too Large',
+      '415': 'Unsupported Media Type',
+      '422': 'Unprocessable Entity',
+      '429': 'Too Many Requests',
+      '500': 'Internal Server Error',
+      '503': 'Service Unavailable'
+    };
+
+    const responses: Record<string, any> = {};
+    if (responseSchema && isStatusResponseMap(responseSchema)) {
+      for (const [code, subSchema] of Object.entries(responseSchema)) {
+        responses[code] = {
+          description: STATUS_DESCRIPTIONS[code] || `Response ${code}`,
+          content: { 'application/json': { schema: extractSchema(subSchema) } }
+        };
+      }
+    } else {
+      responses['200'] = {
+        description: 'Success',
+        ...(responseSchema
+          ? { content: { 'application/json': { schema: extractSchema(responseSchema) } } }
+          : {})
+      };
+    }
+
     paths[openApiPath][method] = {
       summary: detail?.summary || `${route.method} ${openApiPath}`,
       ...(detail?.description ? { description: detail.description } : {}),
@@ -158,14 +195,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
       ...(routeSecurity.length ? { security: routeSecurity } : {}),
       ...(allParams.length ? { parameters: allParams } : {}),
       ...(requestBody ? { requestBody } : {}),
-      responses: {
-        '200': {
-          description: 'Success',
-          ...(responseSchema
-            ? { content: { 'application/json': { schema: responseSchema } } }
-            : {})
-        }
-      }
+      responses
     };
   }
 

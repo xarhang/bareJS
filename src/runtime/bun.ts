@@ -34,13 +34,33 @@ export const bunDriver: RuntimeDriver = {
             fetch(req: Request, srv: any) {
               if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
                 const matched = matchWsRoute(wsCfg.routes, req.url);
-                if (
-                  matched &&
-                  srv.upgrade(req, {
-                    data: matched.params ? { ...matched.handler, params: matched.params } : matched.handler
-                  })
-                ) {
-                  return undefined as any;
+                if (matched) {
+                  const doUpgrade = (extra?: { query?: any; headers?: any }) => {
+                    const data =
+                      matched.params || extra
+                        ? { ...matched.handler, ...(matched.params ? { params: matched.params } : {}), ...(extra || {}) }
+                        : matched.handler;
+                    return srv.upgrade(req, { data }) ? (undefined as any) : new Response('Upgrade failed', { status: 400 });
+                  };
+                  const validate = matched.handler.__validateUpgrade;
+                  if (validate) {
+                    const vr = validate(req);
+                    if (vr && typeof (vr as any).then === 'function') {
+                      return (vr as Promise<any>).then((r) =>
+                        r?.ok
+                          ? doUpgrade({ query: r.query, headers: r.headers })
+                          : Response.json({ status: 'error', code: r?.code || 'WS_UPGRADE_INVALID', error: r?.error }, { status: 400 })
+                      );
+                    }
+                    if (!(vr as any)?.ok) {
+                      return Response.json(
+                        { status: 'error', code: (vr as any)?.code || 'WS_UPGRADE_INVALID', error: (vr as any)?.error },
+                        { status: 400 }
+                      );
+                    }
+                    return doUpgrade({ query: (vr as any).query, headers: (vr as any).headers });
+                  }
+                  if (doUpgrade() === undefined) return undefined as any;
                 }
               }
               return opts.fetch(req, srv?.requestIP?.(req)?.address);

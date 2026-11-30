@@ -1,8 +1,23 @@
-export interface WebSocketRouteHandler {
+export interface WebSocketRouteHandler<Body = string | Buffer, Query = any, Headers = any, Res = any> {
+  /** Optional schema (Standard Schema v1 / TypeBox / Zod / Native) for incoming JSON messages */
+  body?: any;
+  /** Optional schema for WebSocket upgrade query parameters */
+  query?: any;
+  /** Optional schema for WebSocket upgrade request headers */
+  headers?: any;
+  /** Optional schema describing outgoing server messages (for typed bareTreaty/bareClient) */
+  response?: any;
+  /** Optional error callback when an incoming WS message fails `body` validation */
+  onValidationError?: (ws: any, error: { code: string; error: any; raw: any }) => void;
   open?: (ws: any) => void;
-  message?: (ws: any, message: string | Buffer) => void;
+  message?: (ws: any, message: Body) => void | Promise<void>;
   close?: (ws: any, code: number, reason: string) => void;
   drain?: (ws: any) => void;
+  /** @internal Pre-compiled fail-closed upgrade validator (only present when query/headers schema is set) */
+  __validateUpgrade?: (urlOrReq: string | Request, headers?: Record<string, string> | Headers) =>
+    | { ok: true; query?: Query; headers?: Headers }
+    | { ok: false; code: string; error: any }
+    | Promise<{ ok: true; query?: Query; headers?: Headers } | { ok: false; code: string; error: any }>;
 }
 
 export interface WsMatchResult {

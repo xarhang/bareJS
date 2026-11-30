@@ -6,8 +6,8 @@
  */
 
 // --- 1. Core Engine ---
-export { BareJS, normalizePoolSize, type WebSocketRouteHandler, type CronOptions, type NotFoundResponse } from './core/bare';
-export { BareRouter, type InferSchema, type PrefixRoutes } from './core/router';
+export { BareJS, normalizePoolSize, type MacroDefinition, type WebSocketRouteHandler, type CronOptions, type NotFoundResponse } from './core/bare';
+export { BareRouter, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes } from './core/router';
 
 /**
  * Plugin Interface for BareJS
@@ -37,7 +37,7 @@ import { Type } from "@sinclair/typebox";
 export { Type, Type as T, Type as TypeBox };
 
 // --- 4. The Validation Suite (Engines - สำหรับเป็น Middleware) ---
-import { typebox, zod, native, standard, validate, schemaValidator, createResponseFilter, Z, type RouteSchemas, type RouteDetail, type StandardSchemaV1 } from './security/validators';
+import { typebox, zod, native, standard, validate, schemaValidator, createResponseFilter, isStatusResponseMap, Z, type RouteSchemas, type RouteDetail, type StandardSchemaV1 } from './security/validators';
 export { 
   // TypeBox Engine
   typebox, 
@@ -58,6 +58,7 @@ export {
   // Unified Route Schema Engine (body, query, params, headers, response, detail, maxBodySize)
   schemaValidator,
   createResponseFilter,
+  isStatusResponseMap,
   type RouteSchemas,
   type RouteDetail,
   type StandardSchemaV1
@@ -99,6 +100,7 @@ export {
   type BareClient,
   type BareSafeClient,
   type BareTreatyNode,
+  type TreatyTree,
   type BareClientResult,
   type BareWsClient,
   type BareClientOptions,

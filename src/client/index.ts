@@ -38,6 +38,7 @@ export interface RouteEndpoint {
   headers?: Record<string, any>;
   body?: any;
   response?: any;
+  error?: any;
 }
 
 export type RouteSchema = Record<string, RouteEndpoint>;
@@ -64,56 +65,129 @@ type EndpointOptions<R extends RouteEndpoint, P extends string, WithBody extends
     headers?: R['headers'] extends Record<string, any> ? R['headers'] & Record<string, string> : ClientRequestOptions['headers'];
   } & (WithBody extends true ? { body?: R['body'] } : {});
 
+type TreatyMethodOptions<R extends RouteEndpoint, WithBody extends boolean> =
+  Omit<ClientRequestOptions, 'params' | 'query' | 'headers' | (WithBody extends true ? 'body' : never)> & {
+    query?: R['query'] extends Record<string, any> ? R['query'] : ClientRequestOptions['query'];
+    headers?: R['headers'] extends Record<string, any> ? R['headers'] & Record<string, string> : ClientRequestOptions['headers'];
+  } & (WithBody extends true ? { body?: R['body'] } : {});
+
+type EndpointError<R extends RouteEndpoint> = 'error' extends keyof R ? R['error'] : any;
+
 export interface BareSafeClient<Routes extends RouteSchema = RouteSchema> {
   get<P extends PathsForMethod<Routes, 'GET'> | (string & {})>(
     path: P,
     options?: LookupRoute<Routes, 'GET', P & string> extends infer R extends RouteEndpoint
       ? EndpointOptions<R, P & string, false>
       : ClientRequestOptions
-  ): Promise<BareClientResult<LookupRoute<Routes, 'GET', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+  ): Promise<BareClientResult<
+    LookupRoute<Routes, 'GET', P & string> extends infer R extends RouteEndpoint ? R['response'] : any,
+    LookupRoute<Routes, 'GET', P & string> extends infer R extends RouteEndpoint ? EndpointError<R> : any
+  >>;
 
   post<P extends PathsForMethod<Routes, 'POST'> | (string & {})>(
     path: P,
     options?: LookupRoute<Routes, 'POST', P & string> extends infer R extends RouteEndpoint
       ? EndpointOptions<R, P & string, true>
       : ClientRequestOptions
-  ): Promise<BareClientResult<LookupRoute<Routes, 'POST', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+  ): Promise<BareClientResult<
+    LookupRoute<Routes, 'POST', P & string> extends infer R extends RouteEndpoint ? R['response'] : any,
+    LookupRoute<Routes, 'POST', P & string> extends infer R extends RouteEndpoint ? EndpointError<R> : any
+  >>;
 
   put<P extends PathsForMethod<Routes, 'PUT'> | (string & {})>(
     path: P,
     options?: LookupRoute<Routes, 'PUT', P & string> extends infer R extends RouteEndpoint
       ? EndpointOptions<R, P & string, true>
       : ClientRequestOptions
-  ): Promise<BareClientResult<LookupRoute<Routes, 'PUT', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+  ): Promise<BareClientResult<
+    LookupRoute<Routes, 'PUT', P & string> extends infer R extends RouteEndpoint ? R['response'] : any,
+    LookupRoute<Routes, 'PUT', P & string> extends infer R extends RouteEndpoint ? EndpointError<R> : any
+  >>;
 
   patch<P extends PathsForMethod<Routes, 'PATCH'> | (string & {})>(
     path: P,
     options?: LookupRoute<Routes, 'PATCH', P & string> extends infer R extends RouteEndpoint
       ? EndpointOptions<R, P & string, true>
       : ClientRequestOptions
-  ): Promise<BareClientResult<LookupRoute<Routes, 'PATCH', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+  ): Promise<BareClientResult<
+    LookupRoute<Routes, 'PATCH', P & string> extends infer R extends RouteEndpoint ? R['response'] : any,
+    LookupRoute<Routes, 'PATCH', P & string> extends infer R extends RouteEndpoint ? EndpointError<R> : any
+  >>;
 
   delete<P extends PathsForMethod<Routes, 'DELETE'> | (string & {})>(
     path: P,
     options?: LookupRoute<Routes, 'DELETE', P & string> extends infer R extends RouteEndpoint
       ? EndpointOptions<R, P & string, false>
       : ClientRequestOptions
-  ): Promise<BareClientResult<LookupRoute<Routes, 'DELETE', P & string> extends infer R extends RouteEndpoint ? R['response'] : any>>;
+  ): Promise<BareClientResult<
+    LookupRoute<Routes, 'DELETE', P & string> extends infer R extends RouteEndpoint ? R['response'] : any,
+    LookupRoute<Routes, 'DELETE', P & string> extends infer R extends RouteEndpoint ? EndpointError<R> : any
+  >>;
 }
 
-// Chained Proxy RPC type (Eden Treaty-style):
-// Supports api.users({ id: 42 }).get({ query }), api.orders.post({ body }), etc.
+// Chained Proxy RPC fallback type (for untyped remote URLs)
 export type BareTreatyNode = {
-  get<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
-  post<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
-  put<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
-  patch<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
-  delete<T = any>(options?: ClientRequestOptions): Promise<BareClientResult<T>>;
-  subscribe<In = any, Out = In>(options?: { query?: Record<string, string | number | boolean | undefined> }): BareWsClient<In, Out>;
+  get<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
+  post<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
+  put<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
+  patch<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
+  delete<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
+  subscribe<In = any, Out = In>(options?: { query?: Record<string, string | number | boolean | undefined>; headers?: Record<string, string> }): BareWsClient<In, Out>;
   (params: Record<string, string | number> | string | number): BareTreatyNode;
 } & {
   [segment: string]: BareTreatyNode;
 };
+
+// Strict compile-time path-tree builder for Eden Treaty-style autocomplete (0 runtime overhead)
+type UnionToIntersection<U> = (U extends any ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
+type TrimLeadingSlash<P extends string> = P extends `/${infer Rest}` ? TrimLeadingSlash<Rest> : P;
+
+type TreatyLeaf<R extends RouteEndpoint> =
+  R['method'] extends 'GET'
+    ? { get(options?: TreatyMethodOptions<R, false>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+  : R['method'] extends 'POST'
+    ? { post(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+  : R['method'] extends 'PUT'
+    ? { put(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+  : R['method'] extends 'PATCH'
+    ? { patch(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+  : R['method'] extends 'DELETE'
+    ? { delete(options?: TreatyMethodOptions<R, false>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+  : R['method'] extends 'WS'
+    ? {
+        subscribe(options?: {
+          query?: R['query'] extends Record<string, any> ? R['query'] : Record<string, string | number | boolean | undefined>;
+          headers?: R['headers'] extends Record<string, any> ? R['headers'] : Record<string, string>;
+        }): BareWsClient<R['response'], R['body']>;
+      }
+  : {};
+
+type PathToTree<Path extends string, Leaf> =
+  Path extends ''
+    ? Leaf
+    : Path extends `:${infer Param}/${infer Rest}`
+      ? { (params: Record<Param, string | number> | string | number): PathToTree<Rest, Leaf> }
+      : Path extends `:${infer Param}`
+        ? { (params: Record<Param, string | number> | string | number): Leaf }
+        : Path extends `${infer Seg}/${infer Rest}`
+          ? { [K in Seg]: PathToTree<Rest, Leaf> }
+          : { [K in Path]: Leaf };
+
+export type TreatyTree<Routes extends RouteSchema> =
+  string extends keyof Routes
+    ? BareTreatyNode
+    : [keyof Routes] extends [never]
+      ? BareTreatyNode
+      : UnionToIntersection<
+          {
+            [K in keyof Routes]: Routes[K] extends infer R extends RouteEndpoint
+              ? PathToTree<
+                  TrimLeadingSlash<R['path'] extends string ? R['path'] : (K extends `${string} ${infer P}` ? P : '')>,
+                  TreatyLeaf<R>
+                >
+              : never;
+          }[keyof Routes]
+        >;
 
 export interface BareClient<Routes extends RouteSchema = RouteSchema> {
   get<P extends PathsForMethod<Routes, 'GET'> | (string & {})>(
@@ -154,13 +228,17 @@ export interface BareClient<Routes extends RouteSchema = RouteSchema> {
   /** Discriminated Result Union client (never throws on 4xx/5xx) */
   safe: BareSafeClient<Routes>;
 
-  /** Chained Proxy RPC client (api.users({ id: 42 }).get()) returning BareClientResult */
-  treaty: BareTreatyNode;
+  /** Chained Proxy RPC client (api.users({ id: 42 }).get()) returning BareClientResult with strict compile-time inference */
+  treaty: TreatyTree<Routes>;
 
   /** Typed WebSocket client (supports both ws:// network URLs and in-memory BareJS app testing) */
   ws<In = any, Out = In>(
     path: string,
-    options?: { params?: Record<string, string | number>; query?: Record<string, string | number | boolean | undefined> }
+    options?: {
+      params?: Record<string, string | number>;
+      query?: Record<string, string | number | boolean | undefined>;
+      headers?: Record<string, string>;
+    }
   ): BareWsClient<In, Out>;
 }
 
@@ -208,7 +286,11 @@ const serializeWsPayload = (data: any): any => {
   return JSON.stringify(data);
 };
 
-const createInMemoryWsClient = <In = any, Out = In>(app: any, url: string): BareWsClient<In, Out> => {
+const createInMemoryWsClient = <In = any, Out = In>(
+  app: any,
+  url: string,
+  headers?: Record<string, string>
+): BareWsClient<In, Out> => {
   const msgListeners = new Set<(data: In) => void>();
   const openListeners = new Set<() => void>();
   const closeListeners = new Set<(code: number, reason: string) => void>();
@@ -257,7 +339,22 @@ const createInMemoryWsClient = <In = any, Out = In>(app: any, url: string): Bare
     }
   };
 
-  queueMicrotask(() => {
+  queueMicrotask(async () => {
+    if (readyState !== 1) return;
+    if (matchedHandler?.__validateUpgrade) {
+      try {
+        const vr = await matchedHandler.__validateUpgrade(url, headers);
+        if (!vr?.ok) {
+          serverWs.close(1008, vr?.code || 'WS_UPGRADE_INVALID');
+          return;
+        }
+        if (vr.query !== undefined) serverWs.data.query = vr.query;
+        if (vr.headers !== undefined) serverWs.data.headers = vr.headers;
+      } catch {
+        serverWs.close(1008, 'WS_UPGRADE_INVALID');
+        return;
+      }
+    }
     if (readyState !== 1) return;
     matchedHandler?.open?.(serverWs);
     for (const cb of openListeners) cb();
@@ -415,10 +512,15 @@ export const bareClient = <AppOrRoutes = any>(
 
   const openWs = <In = any, Out = In>(
     path: string,
-    options?: { params?: Record<string, string | number>; query?: Record<string, string | number | boolean | undefined> }
+    options?: {
+      params?: Record<string, string | number>;
+      query?: Record<string, string | number | boolean | undefined>;
+      headers?: Record<string, string>;
+    }
   ): BareWsClient<In, Out> => {
     const url = buildUrl(baseUrl, path, options);
-    return isApp ? createInMemoryWsClient<In, Out>(baseUrlOrApp, url) : createNetworkWsClient<In, Out>(url);
+    const mergedHeaders = { ...defaultHeaders, ...(options?.headers || {}) };
+    return isApp ? createInMemoryWsClient<In, Out>(baseUrlOrApp, url, mergedHeaders) : createNetworkWsClient<In, Out>(url);
   };
 
   const makeTreatyProxy = (segments: string[]): BareTreatyNode => {
@@ -444,7 +546,8 @@ export const bareClient = <AppOrRoutes = any>(
         }
         if (prop === 'subscribe') {
           const path = '/' + segments.join('/');
-          return (options?: { query?: Record<string, string | number | boolean | undefined> }) => openWs(path, options);
+          return (options?: { query?: Record<string, string | number | boolean | undefined>; headers?: Record<string, string> }) =>
+            openWs(path, options);
         }
         return makeTreatyProxy([...segments, prop]);
       }
@@ -472,10 +575,12 @@ export const bareClient = <AppOrRoutes = any>(
 };
 
 /**
- * Chained Proxy RPC client (Eden Treaty-style) returning discriminated BareClientResult unions.
- * Works both in-memory (`bareTreaty(app)`) and over network (`bareTreaty('https://api.example.com')`).
+ * Chained Proxy RPC client (Eden Treaty-style) with strict compile-time route,
+ * param, body, response, and per-status error inference (zero runtime overhead).
+ * Works both in-memory (`bareTreaty(app)`) and over network (`bareTreaty<typeof app>('https://api.example.com')`).
  */
 export const bareTreaty = <AppOrRoutes = any>(
   baseUrlOrApp: string | ({ fetch: (req: Request) => any } & AppOrRoutes),
   clientOptions: BareClientOptions = {}
-): BareTreatyNode => bareClient(baseUrlOrApp, clientOptions).treaty;
+): TreatyTree<AppOrRoutes extends { __routes?: infer R extends RouteSchema } ? R : RouteSchema> =>
+  bareClient<AppOrRoutes>(baseUrlOrApp, clientOptions).treaty as any;

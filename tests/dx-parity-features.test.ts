@@ -1,0 +1,207 @@
+import { describe, it, expect } from 'bun:test';
+import {
+  BareJS,
+  Type,
+  bareTreaty,
+  bareClient,
+  generateOpenAPISpec,
+  isStatusResponseMap,
+  type StandardSchemaV1
+} from '../src/index';
+
+describe('DX Parity Features (Per-Status Response, Strict bareTreaty, Macro, WS Schema)', () => {
+  it('1. Per-status response schemas strip secrets per status code and emit full OpenAPI 3.1 responses', async () => {
+    expect(isStatusResponseMap({ 200: Type.Object({ ok: Type.Boolean() }), 404: Type.Object({ error: Type.String() }) })).toBe(true);
+    expect(isStatusResponseMap(Type.Object({ ok: Type.Boolean() }))).toBe(false);
+
+    const app = new BareJS()
+      .get('/items/:id', {
+        params: Type.Object({ id: Type.Integer() }),
+        response: {
+          200: Type.Object({ id: Type.Number(), name: Type.String() }),
+          404: Type.Object({ code: Type.String(), message: Type.String() })
+        }
+      }, (ctx) => {
+        if (ctx.params.id === 0) {
+          ctx.status(404);
+          return { code: 'NOT_FOUND', message: 'Item missing', internalStack: 'SECRET_STACK' };
+        }
+        return { id: ctx.params.id, name: 'Widget', internalCost: 9999 };
+      });
+
+    const okRes = await app.request('/items/42');
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({ id: 42, name: 'Widget' });
+
+    const errRes = await app.request('/items/0');
+    expect(errRes.status).toBe(404);
+    expect(await errRes.json()).toEqual({ code: 'NOT_FOUND', message: 'Item missing' });
+
+    const spec = generateOpenAPISpec(app.routes);
+    const responses = spec.paths['/items/{id}'].get.responses;
+    expect(responses['200'].description).toBe('Success');
+    expect(responses['200'].content['application/json'].schema.properties.name.type).toBe('string');
+    expect(responses['404'].description).toBe('Not Found');
+    expect(responses['404'].content['application/json'].schema.properties.code.type).toBe('string');
+  });
+
+  it('2. Strict compile-time bareTreaty infers nested paths, params, body, response, and per-status errors', async () => {
+    const app = new BareJS()
+      .get('/users/:id/profile', {
+        params: Type.Object({ id: Type.Integer() }),
+        response: {
+          200: Type.Object({ id: Type.Number(), role: Type.String() }),
+          404: Type.Object({ reason: Type.String() })
+        }
+      }, (ctx) => {
+        if (ctx.params.id === 999) {
+          ctx.status(404);
+          return { reason: 'missing' };
+        }
+        return { id: ctx.params.id, role: 'admin', secret: 'hidden' };
+      })
+      .post('/orders', {
+        body: Type.Object({ item: Type.String(), qty: Type.Integer({ minimum: 1 }) }),
+        response: Type.Object({ orderId: Type.String(), total: Type.Number() })
+      }, (ctx) => ({ orderId: 'ord_1', total: ctx.body.qty * 10 }));
+
+    const treaty = bareTreaty(app);
+
+    const r1 = await treaty.users({ id: 7 }).profile.get();
+    expect(r1.ok).toBe(true);
+    if (r1.ok) {
+      const role: string = r1.data.role;
+      expect(role).toBe('admin');
+      expect((r1.data as any).secret).toBeUndefined();
+    }
+
+    const r404 = await treaty.users({ id: 999 }).profile.get();
+    expect(r404.ok).toBe(false);
+    expect(r404.status).toBe(404);
+    if (!r404.ok) {
+      const reason: string = r404.error.reason;
+      expect(reason).toBe('missing');
+    }
+
+    const rPost = await treaty.orders.post({ body: { item: 'coffee', qty: 3 } });
+    expect(rPost.ok).toBe(true);
+    if (rPost.ok) {
+      expect(rPost.data).toEqual({ orderId: 'ord_1', total: 30 });
+    }
+
+    // Also verify bareClient().safe gets typed errors
+    const safeRes = await bareClient(app).safe.get('/users/:id/profile', { params: { id: 999 } });
+    expect(safeRes.ok).toBe(false);
+    if (!safeRes.ok) expect(safeRes.error.reason).toBe('missing');
+  });
+
+  it('3. Declarative app.macro() enforces beforeHandle, resolves typed ctx props, and isolates pool state', async () => {
+    const app = new BareJS()
+      .macro({
+        requireApiKey: {
+          beforeHandle(ctx, expected: string) {
+            if (ctx.req.headers.get('x-api-key') !== expected) {
+              return Response.json({ error: 'Unauthorized' }, { status: 401 });
+            }
+          }
+        },
+        withTenant: {
+          resolve(ctx, _enabled: boolean) {
+            return { tenantId: ctx.req.headers.get('x-tenant') || 'default' };
+          }
+        }
+      })
+      .get('/public', () => ({ open: true }))
+      .get('/secret', { requireApiKey: 'top-secret', withTenant: true }, (ctx) => ({
+        tenant: ctx.tenantId,
+        ok: true
+      }))
+      .get('/opt-out', { requireApiKey: false, withTenant: false }, (ctx) => ({
+        hasTenant: 'tenantId' in ctx
+      }));
+
+    expect((await app.request('/public')).status).toBe(200);
+    expect((await app.request('/secret')).status).toBe(401);
+
+    const authRes = await app.request('/secret', {
+      headers: { 'x-api-key': 'top-secret', 'x-tenant': 'acme' }
+    });
+    expect(authRes.status).toBe(200);
+    expect(await authRes.json()).toEqual({ tenant: 'acme', ok: true });
+
+    // Verify pool cleanup & opt-out isolation
+    const optOut = await app.request('/opt-out');
+    expect(optOut.status).toBe(200);
+    expect(await optOut.json()).toEqual({ hasTenant: false });
+  });
+
+  it('4. WebSocket schema validation fails closed on malformed JSON, sync/async Standard Schema errors, and bad upgrade query/headers', async () => {
+    const asyncMsgSchema: StandardSchemaV1<{ text: string; room: string }> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test-async',
+        async validate(input: unknown) {
+          await Promise.resolve();
+          if (
+            input &&
+            typeof input === 'object' &&
+            typeof (input as any).text === 'string' &&
+            (input as any).text.length > 0 &&
+            typeof (input as any).room === 'string'
+          ) {
+            return { value: { text: (input as any).text, room: (input as any).room } };
+          }
+          return { issues: [{ message: 'Invalid WS message payload' }] };
+        }
+      }
+    };
+
+    const received: Array<{ text: string; room: string }> = [];
+    const errors: string[] = [];
+
+    const app = new BareJS()
+      .ws('/ws/chat', {
+        query: Type.Object({ token: Type.String({ minLength: 4 }) }),
+        body: asyncMsgSchema,
+        response: Type.Object({ echo: Type.String() }),
+        onValidationError(ws, err) {
+          errors.push(err.code);
+          ws.send(JSON.stringify({ rejected: err.code }));
+        },
+        message(ws, msg) {
+          received.push(msg);
+          ws.send(JSON.stringify({ echo: `${msg.room}:${msg.text}` }));
+        }
+      });
+
+    const treaty = bareTreaty(app);
+
+    // 4a. Upgrade with invalid query token must fail closed (close 1008)
+    const badWs = treaty.ws.chat.subscribe({ query: { token: 'no' } });
+    let closedCode = 0;
+    badWs.onClose((code) => { closedCode = code; });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(closedCode).toBe(1008);
+
+    // 4b. Upgrade with valid query token succeeds and validates async Standard Schema messages
+    const ws = treaty.ws.chat.subscribe({ query: { token: 'valid-token' } });
+    const inbox: any[] = [];
+    ws.onMessage((d) => inbox.push(d));
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Malformed JSON -> fail closed
+    ws.send('{not-json' as any);
+    // Invalid schema payload -> fail closed (async Standard Schema)
+    ws.send({ text: '', room: 'general' });
+    // Valid payload -> accepted and echoed
+    ws.send({ text: 'hello', room: 'general' });
+
+    await new Promise((r) => setTimeout(r, 25));
+    expect(received).toEqual([{ text: 'hello', room: 'general' }]);
+    expect(errors).toEqual(['WS_INVALID_JSON', 'WS_VALIDATION_FAILED']);
+    expect(inbox).toContainEqual({ rejected: 'WS_INVALID_JSON' });
+    expect(inbox).toContainEqual({ rejected: 'WS_VALIDATION_FAILED' });
+    expect(inbox).toContainEqual({ echo: 'general:hello' });
+    ws.close();
+  });
+});

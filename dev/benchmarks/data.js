@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796009299146,
+  "lastUpdate": 1796010879311,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5263,6 +5263,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4429.171298397808,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "029cec5134b03fbe6cdabd6c1b31f1522f39e478",
+          "message": "docs: update guide/reference for v0.2.4 and add GitHub Pages landing site",
+          "timestamp": "2026-11-30T03:53:47Z",
+          "tree_id": "889d9f8d8fbdf4f778f33dbc2bd74ece8952b565",
+          "url": "https://github.com/xarhang/bareJS/commit/029cec5134b03fbe6cdabd6c1b31f1522f39e478"
+        },
+        "date": 1796010878800,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 949.2897879803849,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1173.6984895217429,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4372.942953076755,
             "unit": "undefined"
           }
         ]

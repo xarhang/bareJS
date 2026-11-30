@@ -27,6 +27,8 @@ jobs:
         run: bun install
 
       - name: Run Benchmark Engine
+        env:
+          NODE_ENV: production
         run: |
           # Ensure we run the benchmarks which generate result JSON files
           bun run bench

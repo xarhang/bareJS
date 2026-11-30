@@ -183,7 +183,7 @@
 
   <main class="container">
     <section class="hero">
-      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · 434 Passing Tests</span>
+      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge · 439 Passing Tests</span>
       <h1>The <span class="hl">JIT-Specialized</span> Web Framework for Modern TypeScript</h1>
       <p>
         O(1) compiled routing, zero-allocation context pooling, TypeBox/Zod validation,
@@ -235,7 +235,8 @@
         <button class="tab active" onclick="showTab('quick', this)">Quick Start</button>
         <button class="tab" onclick="showTab('validation', this)">Validation &amp; OpenAPI</button>
         <button class="tab" onclick="showTab('security', this)">Security &amp; Observability</button>
-        <button class="tab" onclick="showTab('cluster', this)">WebSockets &amp; uWS Cluster</button>
+        <button class="tab" onclick="showTab('cluster', this)">WebSockets, TLS &amp; uWS</button>
+        <button class="tab" onclick="showTab('edge', this)">Edge Workers</button>
       </div>
 
       <div id="tab-quick" class="panel active">
@@ -305,8 +306,24 @@ app.ws('/ws/chat', {
   message(ws, msg) { ws.publish('lobby', msg); }
 });
 
-// One-line multi-core clustering (Bun reusePort or Node.js cluster + uWebSockets.js)
-app.listenCluster(3000, { engine: 'auto' });</pre>
+// Multi-core clustering with native TLS (Bun, uWS.SSLApp, or Node https)
+app.listenCluster(8443, undefined, '0.0.0.0', {
+  engine: 'auto',
+  tls: { keyFileName: '/certs/server.key', certFileName: '/certs/server.crt' }
+});</pre>
+      </div>
+
+      <div id="tab-edge" class="panel">
+<pre>import { BareJS, cors, securityHeaders } from 'barejs/edge';
+
+// Zero node:* imports — runs on Cloudflare Workers, Vercel Edge &amp; Deno Deploy
+const app = new BareJS&lt;{ API_KEY: string }&gt;()
+  .use(securityHeaders())
+  .use(cors({ origin: '*' }))
+  .get('/ping', () =&gt; 'pong')
+  .get('/users/:id', (ctx) =&gt; ({ id: ctx.params.id, hasKey: Boolean(ctx.env.API_KEY) }));
+
+export default app;</pre>
       </div>
     </section>
 

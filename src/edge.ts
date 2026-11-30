@@ -469,6 +469,8 @@ export function createSingleflight() {
 }
 
 export { tracing, serverTiming, type TracingOptions, type TracingSpan } from './utils/tracing';
+export { html, raw, escapeHtml, type HtmlString } from './utils/html';
+export { etag, type EtagOptions } from './utils/etag';
 
 export {
   BareEdge as BareJS,

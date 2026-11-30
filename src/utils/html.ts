@@ -1,0 +1,72 @@
+const RAW_BRAND = Symbol('BareRawHtml');
+
+export interface HtmlString {
+  readonly [RAW_BRAND]: true;
+  readonly value: string;
+  toString(): string;
+  toResponse(status?: number, headers?: Record<string, string>): Response;
+}
+
+const ESC_MAP: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;'
+};
+
+const ESC_RE = /[&<>"']/g;
+
+export const escapeHtml = (input: string): string =>
+  input.replace(ESC_RE, (ch) => ESC_MAP[ch]!);
+
+const makeHtmlString = (value: string): HtmlString => ({
+  [RAW_BRAND]: true,
+  value,
+  toString() {
+    return value;
+  },
+  toResponse(status = 200, headers?: Record<string, string>): Response {
+    return new Response(value, {
+      status,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        ...(headers || {})
+      }
+    });
+  }
+});
+
+/**
+ * Marks a trusted HTML string so `html` tagged templates will not double-escape it.
+ * Only pass sanitized or static trusted markup.
+ */
+export const raw = (trustedHtml: string): HtmlString => makeHtmlString(String(trustedHtml));
+
+const renderPart = (part: unknown): string => {
+  if (part === null || part === undefined || part === false) return '';
+  if (typeof part === 'object' && (part as any)[RAW_BRAND] === true) {
+    return (part as HtmlString).value;
+  }
+  if (Array.isArray(part)) {
+    let out = '';
+    for (let i = 0; i < part.length; i++) out += renderPart(part[i]);
+    return out;
+  }
+  return escapeHtml(String(part));
+};
+
+/**
+ * XSS-safe HTML tagged template literal (Edge-safe, zero dependencies).
+ *
+ * Example:
+ *   `app.get('/hi', (ctx) => html\`<h1>Hello ${ctx.query.name}</h1>\`.toResponse())`
+ *   `app.get('/hi', (ctx) => ctx.html(String(html\`<h1>Hello ${ctx.query.name}</h1>\`)))`
+ */
+export const html = (strings: TemplateStringsArray, ...values: unknown[]): HtmlString => {
+  let out = strings[0] ?? '';
+  for (let i = 0; i < values.length; i++) {
+    out += renderPart(values[i]) + (strings[i + 1] ?? '');
+  }
+  return makeHtmlString(out);
+};

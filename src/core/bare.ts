@@ -807,6 +807,17 @@ export class BareJS<
       };
     }
 
+    const postIdx = pipeline.findIndex((fn) => fn?.__postResponse);
+    if (postIdx !== -1) {
+      const applyPost = pipeline[postIdx]!.__postResponse;
+      const innerPipeline = pipeline.filter((_, i) => i !== postIdx);
+      const innerCompiled = this.compileHandler(innerPipeline, isLog);
+      return async (ctx: Context, doLog?: any) => {
+        const res = await innerCompiled(ctx, doLog);
+        return applyPost(ctx, res);
+      };
+    }
+
     const cbIdx = pipeline.findIndex((fn) => fn?.__circuitBreaker);
     if (cbIdx !== -1) {
       const cbMw = pipeline[cbIdx]!;

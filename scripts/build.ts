@@ -49,5 +49,19 @@ if (!edgeBuild.success) {
 }
 console.log("✅ Build edge (zero-node) target success!");
 
+const optionalBuild = await Bun.build({
+  entrypoints: ['./src/utils/html.ts', './src/utils/etag.ts', './src/adapters/aws-lambda.ts'],
+  outdir: './dist',
+  target: 'browser',
+  minify: true,
+  naming: "[name].[ext]"
+});
+
+if (!optionalBuild.success) {
+  console.error("❌ Optional subpath build failed", optionalBuild.logs);
+  process.exit(1);
+}
+console.log("✅ Build optional subpaths (html, etag, aws-lambda) success!");
+
 await $`bun x tsc`;
 console.log("🚀 BareJS is ready to fly!");

@@ -88,6 +88,8 @@ export { file, type FileResponseOptions } from './utils/file';
 export { compress, type CompressOptions, type CompressionEncoding } from './utils/compress';
 export { generateOpenAPISpec, renderDocsHTML, type OpenAPIOptions } from './utils/openapi';
 export { tracing, serverTiming, type TracingOptions, type TracingSpan } from './utils/tracing';
+export { html, raw, escapeHtml, type HtmlString } from './utils/html';
+export { etag, type EtagOptions } from './utils/etag';
 
 // --- 6. Authentication (Bun Native) ---
 // Always deploy using process.env [2026-01-06]

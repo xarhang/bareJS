@@ -21,6 +21,18 @@
     "./edge": {
       "types": "./dist/types/edge.d.ts",
       "import": "./dist/edge.js"
+    },
+    "./html": {
+      "types": "./dist/types/utils/html.d.ts",
+      "import": "./dist/html.js"
+    },
+    "./etag": {
+      "types": "./dist/types/utils/etag.d.ts",
+      "import": "./dist/etag.js"
+    },
+    "./aws-lambda": {
+      "types": "./dist/types/adapters/aws-lambda.d.ts",
+      "import": "./dist/aws-lambda.js"
     }
   },
   "engines": {

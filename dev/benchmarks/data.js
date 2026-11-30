@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796014605913,
+  "lastUpdate": 1796014771197,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5731,6 +5731,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4028.53036255472,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "fb557fae93a156c7532cb200e27409d6d9f51017",
+          "message": "fix(auth,context): add WWW-Authenticate on basicAuth 401, add ctx.user setter, and add deep security audit tests (472 tests)",
+          "timestamp": "2026-11-30T04:58:40Z",
+          "tree_id": "940de9bf7460927981872aeb3eb7c724882ff27b",
+          "url": "https://github.com/xarhang/bareJS/commit/fb557fae93a156c7532cb200e27409d6d9f51017"
+        },
+        "date": 1796014770926,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1810.705317577548,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 2054.218341372697,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 6415.5880991974545,
             "unit": "undefined"
           }
         ]

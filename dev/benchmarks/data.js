@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796012178354,
+  "lastUpdate": 1796012843344,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5536,6 +5536,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3222.3335068856895,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "613b1efbd68e5d7efc19992ec7f840e0bcebd31b",
+          "message": "feat: add native tls option (Bun, uWebSockets.js SSLApp, Node https) and zero-Node barejs/edge entrypoint",
+          "timestamp": "2026-11-30T04:26:32Z",
+          "tree_id": "e4310cdf51dddc359b0142f245f1b7d6e3471661",
+          "url": "https://github.com/xarhang/bareJS/commit/613b1efbd68e5d7efc19992ec7f840e0bcebd31b"
+        },
+        "date": 1796012843086,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1358.7296862648896,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1695.919042443497,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5285.2911549978135,
             "unit": "undefined"
           }
         ]

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796012843344,
+  "lastUpdate": 1796012991759,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5575,6 +5575,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5285.2911549978135,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "4690773c560cbcbcb49df6537364479777cada1f",
+          "message": "docs: document native TLS option and zero-Node barejs/edge runtime across README and docs site",
+          "timestamp": "2026-11-30T04:29:03Z",
+          "tree_id": "5dbce0cb5f58a10e9fee7d70d53ca2b283b0cc96",
+          "url": "https://github.com/xarhang/bareJS/commit/4690773c560cbcbcb49df6537364479777cada1f"
+        },
+        "date": 1796012991469,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 751.0355237796405,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 913.6728529167052,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 2748.846953937593,
             "unit": "undefined"
           }
         ]

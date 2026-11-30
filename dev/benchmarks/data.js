@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796031626965,
+  "lastUpdate": 1796079911364,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6355,6 +6355,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5658.052579259417,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "3c111a84c54ae3abd3168b5b499e3ccaf7a11cea",
+          "message": "feat: add optional zero-bloat subpaths (barejs/html, barejs/etag, barejs/aws-lambda)",
+          "timestamp": "2026-11-30T23:04:20Z",
+          "tree_id": "cc5412bc625de308ed91e47c078cdafdfc70da12",
+          "url": "https://github.com/xarhang/bareJS/commit/3c111a84c54ae3abd3168b5b499e3ccaf7a11cea"
+        },
+        "date": 1796079911071,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 844.6907480221706,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1165.054676293392,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4103.3606904735,
             "unit": "undefined"
           }
         ]

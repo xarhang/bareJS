@@ -34,5 +34,19 @@ if (!nodeBuild.success) {
 }
 console.log("✅ Build node target success!");
 
+const edgeBuild = await Bun.build({
+  entrypoints: ['./src/edge.ts'],
+  outdir: './dist',
+  target: 'browser',
+  minify: true,
+  naming: "[name].[ext]"
+});
+
+if (!edgeBuild.success) {
+  console.error("❌ Edge build failed", edgeBuild.logs);
+  process.exit(1);
+}
+console.log("✅ Build edge (zero-node) target success!");
+
 await $`bun x tsc`;
 console.log("🚀 BareJS is ready to fly!");

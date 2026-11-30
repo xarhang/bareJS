@@ -1,5 +1,20 @@
 import type { WebSocketRouteHandler } from '../core/ws-match';
 
+export interface ServeTlsOptions {
+  /** Path to TLS private key file, or PEM string/bytes (Bun & Node https) */
+  key?: string | Uint8Array;
+  /** Path to TLS certificate file, or PEM string/bytes (Bun & Node https) */
+  cert?: string | Uint8Array;
+  /** Optional key file path alias (uWebSockets.js parity) */
+  keyFileName?: string;
+  /** Optional cert file path alias (uWebSockets.js parity) */
+  certFileName?: string;
+  /** Optional passphrase for encrypted private key */
+  passphrase?: string;
+  /** Optional CA certificate file path or PEM bytes */
+  ca?: string | Uint8Array;
+}
+
 export interface ServeOptions {
   port: number;
   hostname: string;
@@ -8,6 +23,7 @@ export interface ServeOptions {
   fetch: (req: Request, peerIp?: string) => Response | Promise<Response>;
   routes?: Record<string, any>;
   engine?: 'auto' | 'http' | 'uws';
+  tls?: ServeTlsOptions;
   uwsRoutes?: any[];
   ws?: {
     routes: Map<string, WebSocketRouteHandler>;

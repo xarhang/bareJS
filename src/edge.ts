@@ -1,0 +1,481 @@
+import { BareRouter } from './core/router';
+import { Type, Type as t } from '@sinclair/typebox';
+import { Z, Z as z, native } from './security/validators';
+import { bareClient } from './client/index';
+import { cors } from './security/cors';
+import { securityHeaders } from './security/headers';
+import { rateLimit } from './security/rateLimit';
+import { timeout } from './security/timeout';
+import { circuitBreaker } from './security/resilience';
+import { redisStore } from './security/store';
+import { healthcheck } from './utils/health';
+import { logger } from './utils/logger';
+import { generateOpenAPISpec, renderDocsHTML } from './utils/openapi';
+
+export type EdgeNext = () => Promise<any> | any;
+export type EdgeMiddleware<Env = Record<string, any>> = (ctx: EdgeContext<Env>, next: EdgeNext) => Promise<any> | any;
+export type EdgeHandler<Env = Record<string, any>> = (ctx: EdgeContext<Env>) => Promise<any> | any;
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Pure Web-Standard request/response Context for Edge runtimes
+ * (Cloudflare Workers, Vercel Edge, Deno Deploy, Fastly Compute, Bun).
+ * Zero `node:*` imports.
+ */
+export class EdgeContext<Env = Record<string, any>> {
+  public req: Request;
+  public params: Record<string, string>;
+  public env: Env;
+  public executionCtx: any;
+  public store: Map<string, any> = new Map();
+  public body: any = undefined;
+  public user: any = undefined;
+
+  public _status: number = 200;
+  public _headers: Record<string, string> | undefined = undefined;
+  public _setCookies: string[] | undefined = undefined;
+  private _query: Record<string, string> | null = null;
+  private _cookies: Record<string, string> | null = null;
+  private _jsonCache: any = undefined;
+  private _jsonParsed: boolean = false;
+  private _requestId: string | null = null;
+
+  constructor(req: Request, params: Record<string, string> = {}, env: Env = {} as Env, executionCtx?: any) {
+    this.req = req;
+    this.params = params;
+    this.env = env;
+    this.executionCtx = executionCtx;
+  }
+
+  public get requestId(): string {
+    if (!this._requestId) {
+      this._requestId = this.req.headers.get('x-request-id') || crypto.randomUUID();
+    }
+    return this._requestId;
+  }
+
+  public get ip(): string {
+    return (
+      this.req.headers.get('cf-connecting-ip') ||
+      this.req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      this.req.headers.get('x-real-ip') ||
+      '127.0.0.1'
+    );
+  }
+
+  public get query(): Record<string, string> {
+    if (this._query) return this._query;
+    const out: Record<string, string> = Object.create(null);
+    const qIdx = this.req.url.indexOf('?');
+    if (qIdx !== -1) {
+      const sp = new URLSearchParams(this.req.url.slice(qIdx + 1));
+      for (const [k, v] of sp) {
+        if (!FORBIDDEN_KEYS.has(k)) out[k] = v;
+      }
+    }
+    this._query = out;
+    return out;
+  }
+
+  public get cookies(): Record<string, string> {
+    if (this._cookies) return this._cookies;
+    const out: Record<string, string> = Object.create(null);
+    const header = this.req.headers.get('cookie');
+    if (header) {
+      for (const pair of header.split(';')) {
+        const eq = pair.indexOf('=');
+        if (eq === -1) continue;
+        const k = pair.slice(0, eq).trim();
+        if (!k || FORBIDDEN_KEYS.has(k)) continue;
+        try {
+          out[k] = decodeURIComponent(pair.slice(eq + 1).trim());
+        } catch {
+          out[k] = pair.slice(eq + 1).trim();
+        }
+      }
+    }
+    this._cookies = out;
+    return out;
+  }
+
+  public get(key: string): any {
+    return this.store.get(key);
+  }
+
+  public set(key: string, value: any): this {
+    this.store.set(key, value);
+    return this;
+  }
+
+  public status(code: number): this {
+    this._status = code;
+    return this;
+  }
+
+  public setHeader(name: string, value: string): this {
+    if (!this._headers) this._headers = Object.create(null);
+    else if (Object.getPrototypeOf(this._headers) === Object.prototype) {
+      this._headers = { ...this._headers };
+    }
+    this._headers![name.toLowerCase()] = value;
+    return this;
+  }
+
+  public appendHeader(name: string, value: string): this {
+    if (name.toLowerCase() === 'set-cookie') {
+      if (!this._setCookies) this._setCookies = [];
+      this._setCookies.push(value);
+      return this;
+    }
+    return this.setHeader(name, value);
+  }
+
+  public setCookie(
+    name: string,
+    value: string,
+    opts: { maxAge?: number; path?: string; domain?: string; httpOnly?: boolean; secure?: boolean; sameSite?: 'Strict' | 'Lax' | 'None' } = {}
+  ): this {
+    const parts = [`${name}=${encodeURIComponent(value)}`];
+    parts.push(`Path=${opts.path ?? '/'}`);
+    if (opts.maxAge !== undefined) parts.push(`Max-Age=${Math.floor(opts.maxAge)}`);
+    if (opts.domain) parts.push(`Domain=${opts.domain}`);
+    if (opts.httpOnly !== false) parts.push('HttpOnly');
+    if (opts.secure) parts.push('Secure');
+    parts.push(`SameSite=${opts.sameSite ?? 'Lax'}`);
+    return this.appendHeader('Set-Cookie', parts.join('; '));
+  }
+
+  public deleteCookie(name: string, path: string = '/'): this {
+    return this.setCookie(name, '', { maxAge: 0, path });
+  }
+
+  public async jsonBody(maxBytes: number = 1024 * 1024): Promise<any> {
+    if (this._jsonParsed) return this._jsonCache;
+    const raw = await this.req.text();
+    if (new TextEncoder().encode(raw).byteLength > maxBytes) {
+      const err: any = new Error('Payload Too Large');
+      err.status = 413;
+      throw err;
+    }
+    this._jsonCache = raw ? JSON.parse(raw) : null;
+    this._jsonParsed = true;
+    return this._jsonCache;
+  }
+
+  public async textBody(): Promise<string> {
+    return this.req.text();
+  }
+
+  private buildHeaders(defaultContentType: string): Headers {
+    const h = new Headers();
+    if (this._headers) {
+      for (const k in this._headers) {
+        h.set(k, this._headers[k]!);
+      }
+    }
+    if (this._setCookies) {
+      for (let i = 0; i < this._setCookies.length; i++) {
+        h.append('set-cookie', this._setCookies[i]!);
+      }
+    }
+    if (!h.has('content-type')) h.set('content-type', defaultContentType);
+    return h;
+  }
+
+  public json(data: any, status?: number): Response {
+    return new Response(JSON.stringify(data), {
+      status: status ?? this._status,
+      headers: this.buildHeaders('application/json; charset=utf-8')
+    });
+  }
+
+  public text(data: string, status?: number): Response {
+    return new Response(data, {
+      status: status ?? this._status,
+      headers: this.buildHeaders('text/plain; charset=utf-8')
+    });
+  }
+
+  public html(data: string, status?: number): Response {
+    return new Response(data, {
+      status: status ?? this._status,
+      headers: this.buildHeaders('text/html; charset=utf-8')
+    });
+  }
+
+  public send(msg: string, extra?: Record<string, any>): Response {
+    return this.json({ status: this._status, msg, ...extra });
+  }
+
+  public redirect(url: string, status: number = 302): Response {
+    const h = new Headers();
+    if (this._headers) {
+      for (const k in this._headers) h.set(k, this._headers[k]!);
+    }
+    h.set('location', url);
+    return new Response(null, { status, headers: h });
+  }
+}
+
+interface EdgeRouteEntry<Env> {
+  middlewares: EdgeMiddleware<Env>[];
+  handler: EdgeHandler<Env>;
+}
+
+class EdgeRadixNode<Env> {
+  children: Record<string, EdgeRadixNode<Env>> = Object.create(null);
+  paramNode: EdgeRadixNode<Env> | null = null;
+  wildcardNode: EdgeRadixNode<Env> | null = null;
+  entry: EdgeRouteEntry<Env> | null = null;
+  paramNames: string[] = [];
+
+  insert(path: string, entry: EdgeRouteEntry<Env>): void {
+    let node: EdgeRadixNode<Env> = this;
+    const parts = path.split('/').filter(Boolean);
+    const paramNames: string[] = [];
+    for (const part of parts) {
+      if (part === '*') {
+        if (!node.wildcardNode) node.wildcardNode = new EdgeRadixNode<Env>();
+        node = node.wildcardNode;
+        break;
+      } else if (part.startsWith(':')) {
+        if (!node.paramNode) node.paramNode = new EdgeRadixNode<Env>();
+        paramNames.push(part.slice(1));
+        node = node.paramNode;
+      } else {
+        if (!node.children[part]) node.children[part] = new EdgeRadixNode<Env>();
+        node = node.children[part]!;
+      }
+    }
+    node.entry = entry;
+    node.paramNames = paramNames;
+  }
+
+  search(pathname: string): { entry: EdgeRouteEntry<Env>; params: Record<string, string> } | null {
+    const parts = pathname.split('/').filter(Boolean);
+    const match = (
+      node: EdgeRadixNode<Env>,
+      idx: number,
+      vals: string[]
+    ): { entry: EdgeRouteEntry<Env>; params: Record<string, string> } | null => {
+      if (idx === parts.length) {
+        if (!node.entry) return null;
+        const params: Record<string, string> = Object.create(null);
+        for (let i = 0; i < node.paramNames.length; i++) {
+          const name = node.paramNames[i]!;
+          if (!FORBIDDEN_KEYS.has(name)) params[name] = vals[i]!;
+        }
+        return { entry: node.entry, params };
+      }
+      const seg = parts[idx]!;
+      const child = node.children[seg];
+      if (child) {
+        const res = match(child, idx + 1, vals);
+        if (res) return res;
+      }
+      if (node.paramNode) {
+        vals.push(seg);
+        const res = match(node.paramNode, idx + 1, vals);
+        if (res) return res;
+        vals.pop();
+      }
+      if (node.wildcardNode && node.wildcardNode.entry) {
+        const params: Record<string, string> = Object.create(null);
+        for (let i = 0; i < node.wildcardNode.paramNames.length; i++) {
+          const name = node.wildcardNode.paramNames[i]!;
+          if (!FORBIDDEN_KEYS.has(name)) params[name] = vals[i]!;
+        }
+        params['*'] = parts.slice(idx).join('/');
+        return { entry: node.wildcardNode.entry, params };
+      }
+      return null;
+    };
+    return match(this, 0, []);
+  }
+}
+
+/**
+ * Zero-Node Edge Web Framework (`barejs/edge`).
+ * Drop-in `export default app` for Cloudflare Workers, Vercel Edge, Deno Deploy, and Bun.
+ */
+export class BareEdge<Env = Record<string, any>> {
+  private staticRoutes: Map<string, EdgeRouteEntry<Env>> = new Map();
+  private dynamicTrees: Map<string, EdgeRadixNode<Env>> = new Map();
+  private middlewares: EdgeMiddleware<Env>[] = [];
+  private requestHooks: Array<(ctx: EdgeContext<Env>) => Promise<void> | void> = [];
+  private responseHooks: Array<(ctx: EdgeContext<Env>, res: Response) => Promise<void> | void> = [];
+  private errorHandler: ((err: any, ctx: EdgeContext<Env>) => Response | Promise<Response>) | null = null;
+
+  public use(mw: EdgeMiddleware<Env>): this {
+    this.middlewares.push(mw);
+    return this;
+  }
+
+  public onRequest(fn: (ctx: EdgeContext<Env>) => Promise<void> | void): this {
+    this.requestHooks.push(fn);
+    return this;
+  }
+
+  public onResponse(fn: (ctx: EdgeContext<Env>, res: Response) => Promise<void> | void): this {
+    this.responseHooks.push(fn);
+    return this;
+  }
+
+  public onError(fn: (err: any, ctx: EdgeContext<Env>) => Response | Promise<Response>): this {
+    this.errorHandler = fn;
+    return this;
+  }
+
+  private add(method: string, path: string, ...fns: EdgeMiddleware<Env>[]): this {
+    if (fns.length === 0) return this;
+    const handler = fns[fns.length - 1] as EdgeHandler<Env>;
+    const middlewares = fns.slice(0, -1);
+    const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    const entry: EdgeRouteEntry<Env> = { middlewares, handler };
+
+    if (!cleanPath.includes(':') && !cleanPath.includes('*')) {
+      this.staticRoutes.set(`${method}:${cleanPath}`, entry);
+    } else {
+      let tree = this.dynamicTrees.get(method);
+      if (!tree) {
+        tree = new EdgeRadixNode<Env>();
+        this.dynamicTrees.set(method, tree);
+      }
+      tree.insert(cleanPath, entry);
+    }
+    return this;
+  }
+
+  public get(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('GET', path, ...fns); }
+  public post(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('POST', path, ...fns); }
+  public put(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('PUT', path, ...fns); }
+  public patch(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('PATCH', path, ...fns); }
+  public delete(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('DELETE', path, ...fns); }
+  public options(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('OPTIONS', path, ...fns); }
+  public head(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('HEAD', path, ...fns); }
+  public all(path: string, ...fns: EdgeMiddleware<Env>[]): this {
+    for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']) {
+      this.add(m, path, ...fns);
+    }
+    return this;
+  }
+
+  private normalizeResponse(ctx: EdgeContext<Env>, out: any): Response {
+    if (out instanceof Response) return out;
+    if (typeof out === 'string') return ctx.text(out);
+    if (out === null || out === undefined) return new Response(null, { status: 204 });
+    return ctx.json(out);
+  }
+
+  public fetch = async (req: Request, env?: Env, executionCtx?: any): Promise<Response> => {
+    const url = req.url;
+    const pathStart = url.indexOf('/', 8);
+    const qStart = pathStart === -1 ? -1 : url.indexOf('?', pathStart);
+    const pathname = pathStart === -1 ? '/' : (qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart));
+    const method = req.method;
+
+    let entry: EdgeRouteEntry<Env> | undefined = this.staticRoutes.get(`${method}:${pathname}`);
+    let params: Record<string, string> = {};
+
+    if (!entry) {
+      const tree = this.dynamicTrees.get(method);
+      if (tree) {
+        const matched = tree.search(pathname);
+        if (matched) {
+          entry = matched.entry;
+          params = matched.params;
+        }
+      }
+    }
+
+    const ctx = new EdgeContext<Env>(req, params, env ?? ({} as Env), executionCtx);
+
+    try {
+      for (let i = 0; i < this.requestHooks.length; i++) {
+        await this.requestHooks[i]!(ctx);
+      }
+
+      const chain: EdgeMiddleware<Env>[] = entry
+        ? [...this.middlewares, ...entry.middlewares, entry.handler]
+        : [...this.middlewares, () => new Response(JSON.stringify({ status: 404, message: 'Not Found' }), {
+            status: 404,
+            headers: { 'content-type': 'application/json; charset=utf-8' }
+          })];
+
+      let idx = -1;
+      const dispatch = async (i: number): Promise<any> => {
+        if (i <= idx) throw new Error('next() called multiple times');
+        idx = i;
+        const fn = chain[i];
+        if (!fn) return undefined;
+        return fn(ctx, () => dispatch(i + 1));
+      };
+
+      const raw = await dispatch(0);
+      const res = this.normalizeResponse(ctx, raw);
+
+      for (let i = 0; i < this.responseHooks.length; i++) {
+        await this.responseHooks[i]!(ctx, res);
+      }
+      return res;
+    } catch (err: any) {
+      if (this.errorHandler) {
+        return this.errorHandler(err, ctx);
+      }
+      const status = err?.status >= 400 && err?.status < 600 ? err.status : 500;
+      return new Response(
+        JSON.stringify({ status, message: status < 500 ? (err?.message || 'Bad Request') : 'Internal Server Error' }),
+        { status, headers: { 'content-type': 'application/json; charset=utf-8' } }
+      );
+    }
+  };
+
+  public request(path: string, init?: RequestInit, env?: Env): Promise<Response> {
+    const url = path.startsWith('http://') || path.startsWith('https://')
+      ? path
+      : `http://localhost${path.startsWith('/') ? path : `/${path}`}`;
+    return this.fetch(new Request(url, init), env);
+  }
+}
+
+export function createSingleflight() {
+  const inflight = new Map<string, Promise<any>>();
+  return {
+    do<T>(key: string, fn: () => Promise<T>): Promise<T> {
+      const existing = inflight.get(key);
+      if (existing) return existing;
+      const p = Promise.resolve()
+        .then(fn)
+        .finally(() => {
+          inflight.delete(key);
+        });
+      inflight.set(key, p);
+      return p;
+    },
+    size(): number {
+      return inflight.size;
+    }
+  };
+}
+
+export {
+  BareEdge as BareJS,
+  BareRouter,
+  Type,
+  t,
+  Z,
+  z,
+  native,
+  bareClient,
+  cors,
+  securityHeaders,
+  rateLimit,
+  timeout,
+  circuitBreaker,
+  redisStore,
+  healthcheck,
+  logger,
+  generateOpenAPISpec,
+  renderDocsHTML
+};

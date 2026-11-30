@@ -10,9 +10,10 @@ import { generateOpenAPISpec, renderDocsHTML, type OpenAPIOptions } from "../uti
 import type { RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
+import type { ServeTlsOptions } from "../runtime/types";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
 
-export type { WebSocketRouteHandler };
+export type { WebSocketRouteHandler, ServeTlsOptions };
 
 export function normalizePoolSize(
   poolSize: number,
@@ -1504,7 +1505,7 @@ export class BareJS<
     port?: number,
     hostname: string = '0.0.0.0',
     reusePort: boolean = true,
-    options: { maxRequestBodySize?: number; trustProxy?: boolean | string[]; engine?: 'auto' | 'http' | 'uws' } = {}
+    options: { maxRequestBodySize?: number; trustProxy?: boolean | string[]; engine?: 'auto' | 'http' | 'uws'; tls?: ServeTlsOptions } = {}
   ) {
     if (options.trustProxy !== undefined) {
       this.trustProxy(options.trustProxy);
@@ -1542,6 +1543,7 @@ export class BareJS<
       maxRequestBodySize,
       routes: bunRoutes,
       engine: options.engine,
+      tls: options.tls,
       uwsRoutes,
       fetch(req: Request, peerIp?: string) {
         return self.fetch(req, peerIp);
@@ -1592,7 +1594,7 @@ export class BareJS<
     port?: number,
     workers?: number,
     hostname: string = '0.0.0.0',
-    options: { maxRequestBodySize?: number; trustProxy?: boolean | string[]; engine?: 'auto' | 'http' | 'uws' } = {}
+    options: { maxRequestBodySize?: number; trustProxy?: boolean | string[]; engine?: 'auto' | 'http' | 'uws'; tls?: ServeTlsOptions } = {}
   ): Promise<{ stop: () => Promise<void> | void; workers: number }> {
     const os = await import('node:os');
     const count = Math.max(1, workers ?? (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));

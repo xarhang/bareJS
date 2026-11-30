@@ -17,6 +17,10 @@
     "./node": {
       "types": "./dist/types/node.d.ts",
       "import": "./dist/node.js"
+    },
+    "./edge": {
+      "types": "./dist/types/edge.d.ts",
+      "import": "./dist/edge.js"
     }
   },
   "engines": {

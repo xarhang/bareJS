@@ -348,7 +348,15 @@ export function serveUws(
   opts: ServeOptions & { uwsRoutes?: UwsRouteEntry[] },
   uwsMod: any
 ): ServerHandle {
-  const app = uwsMod.App();
+  const isTls = Boolean(opts.tls);
+  const app = opts.tls
+    ? uwsMod.SSLApp({
+        key_file_name: opts.tls.keyFileName ?? (typeof opts.tls.key === 'string' ? opts.tls.key : undefined),
+        cert_file_name: opts.tls.certFileName ?? (typeof opts.tls.cert === 'string' ? opts.tls.cert : undefined),
+        ...(opts.tls.passphrase ? { passphrase: opts.tls.passphrase } : {}),
+        ...(opts.tls.ca && typeof opts.tls.ca === 'string' ? { ca_file_name: opts.tls.ca } : {})
+      })
+    : uwsMod.App();
   const isProd = process.env.NODE_ENV === 'production';
   const pool: UwsContext[] = [];
   const maxPool = 4096;
@@ -477,7 +485,7 @@ export function serveUws(
       if (k === 'host') host = v;
       headers.append(k, v);
     });
-    const fullUrl = `http://${host}${urlPath}${queryStr ? `?${queryStr}` : ''}`;
+    const fullUrl = `${isTls ? 'https' : 'http'}://${host}${urlPath}${queryStr ? `?${queryStr}` : ''}`;
     let peerIp = '127.0.0.1';
     try {
       peerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || '127.0.0.1';

@@ -11,6 +11,16 @@ export const bunDriver: RuntimeDriver = {
   serve(opts: ServeOptions): ServerHandle {
     const wsCfg = opts.ws;
     const routes = opts.routes;
+    const toBunPem = (v?: string | Uint8Array) =>
+      typeof v === 'string' && !v.includes('-----BEGIN') ? Bun.file(v) : v;
+    const tls = opts.tls
+      ? {
+          key: toBunPem(opts.tls.keyFileName ?? opts.tls.key),
+          cert: toBunPem(opts.tls.certFileName ?? opts.tls.cert),
+          ...(opts.tls.passphrase ? { passphrase: opts.tls.passphrase } : {}),
+          ...(opts.tls.ca ? { ca: toBunPem(opts.tls.ca) } : {})
+        }
+      : undefined;
     let server: any;
     try {
       server = wsCfg
@@ -20,6 +30,7 @@ export const bunDriver: RuntimeDriver = {
             reusePort: opts.reusePort,
             maxRequestBodySize: opts.maxRequestBodySize,
             ...(routes ? { routes } : {}),
+            ...(tls ? { tls } : {}),
             fetch(req: Request, srv: any) {
               if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
                 const matched = matchWsRoute(wsCfg.routes, req.url);
@@ -42,6 +53,7 @@ export const bunDriver: RuntimeDriver = {
             reusePort: opts.reusePort,
             maxRequestBodySize: opts.maxRequestBodySize,
             ...(routes ? { routes } : {}),
+            ...(tls ? { tls } : {}),
             fetch(req: Request, srv: any) {
               return opts.fetch(req, srv?.requestIP?.(req)?.address);
             }

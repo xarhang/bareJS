@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { createReadStream } from 'node:fs';
+import { createServer as createHttpsServer } from 'node:https';
+import { createReadStream, readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
@@ -206,7 +207,7 @@ export const nodeDriver: RuntimeDriver = {
         throw new Error("[BareJS] engine: 'uws' was requested, but 'uWebSockets.js' is not installed.");
       }
     }
-    const server = createServer(async (req, res) => {
+    const reqHandler = async (req: IncomingMessage, res: ServerResponse) => {
       const parsed = toWebRequest(req, opts.maxRequestBodySize);
       if (parsed.errorStatus === 413 || !parsed.request) {
         res.writeHead(413, { 'content-type': 'application/json' });
@@ -228,7 +229,24 @@ export const nodeDriver: RuntimeDriver = {
           res.end();
         }
       }
-    });
+    };
+    const toNodePem = (v?: string | Uint8Array): string | Buffer | undefined =>
+      v === undefined
+        ? undefined
+        : typeof v === 'string'
+          ? (v.includes('-----BEGIN') ? v : readFileSync(v))
+          : Buffer.from(v);
+    const server = opts.tls
+      ? createHttpsServer(
+          {
+            key: toNodePem(opts.tls.keyFileName ?? opts.tls.key),
+            cert: toNodePem(opts.tls.certFileName ?? opts.tls.cert),
+            ...(opts.tls.passphrase ? { passphrase: opts.tls.passphrase } : {}),
+            ...(opts.tls.ca ? { ca: toNodePem(opts.tls.ca) } : {})
+          },
+          reqHandler
+        )
+      : createServer(reqHandler);
 
     if (opts.ws) {
       const wsCfg = opts.ws;

@@ -118,7 +118,9 @@ export class EdgeContext<Env = Record<string, any>> {
     else if (Object.getPrototypeOf(this._headers) === Object.prototype) {
       this._headers = { ...this._headers };
     }
-    this._headers![name.toLowerCase()] = value;
+    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
+    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
+    this._headers![safeName.toLowerCase()] = safeVal;
     return this;
   }
 

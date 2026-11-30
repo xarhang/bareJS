@@ -29,6 +29,13 @@ describe('Protocol, Header Injection, SSE & Sub-Router Isolation Audit', () => {
     const loc = r2.headers.get('location') || '';
     expect(loc).not.toContain('\r');
     expect(loc).not.toContain('\n');
+
+    const hdrApp = new BareJS().get('/hdr', (ctx) => ctx.setHeader('X-Trace', 'ok\r\nX-Injected: evil').json({ ok: true }));
+    const r3 = await hdrApp.request('/hdr');
+    expect(r3.status).toBe(200);
+    expect(r3.headers.get('x-injected')).toBeNull();
+    expect(r3.headers.get('x-trace')).not.toContain('\r');
+    expect(r3.headers.get('x-trace')).not.toContain('\n');
   });
 
   // ── 2. SSE Frame Injection Resistance (event / id with CRLF) ──

@@ -484,14 +484,16 @@ export class Context {
   public setHeader(name: string, value: string): this {
     if (!this._headers) this._headers = {};
     else if (Object.isFrozen(this._headers)) this._headers = { ...this._headers };
-    const lower = name.toLowerCase();
+    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
+    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
+    const lower = safeName.toLowerCase();
     if (lower === 'vary' && this._headers['vary']) {
       const existing = this._headers['vary'];
       const parts = existing.toLowerCase().split(',').map((s) => s.trim());
-      const toAdd = value.split(',').map((s) => s.trim()).filter((s) => s && !parts.includes(s.toLowerCase()));
+      const toAdd = safeVal.split(',').map((s) => s.trim()).filter((s) => s && !parts.includes(s.toLowerCase()));
       this._headers['vary'] = toAdd.length > 0 ? `${existing}, ${toAdd.join(', ')}` : existing;
     } else {
-      this._headers[lower] = value;
+      this._headers[lower] = safeVal;
     }
     return this;
   }

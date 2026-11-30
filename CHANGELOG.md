@@ -2,6 +2,24 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.7] - 2026-11-30
+
+### Added
+- **Ergonomic `file()` 1-Liner Helper** (`src/utils/file.ts`, `src/index.ts`):
+  - Serve files directly with `app.get('/logo', () => file('public/logo.png'))` or `file(ctx.params.name, { root: './uploads', download: true })` using zero-copy `Bun.file` on Bun and streaming `fs.createReadStream` on Node.js.
+  - Enforces null-byte rejection (`400`), percent-decoded path traversal & symlink containment (`403`), missing file handling (`404`), and CRLF-safe `Content-Disposition` headers.
+- **Generator Streaming (`function*` & `async function*`)** (`src/core/bare.ts`):
+  - Directly return sync or async generators from any handler for pull-based `ReadableStream<Uint8Array>` backpressure streaming (text, binary, or NDJSON objects) with automatic `gen.return()` cleanup on client abort (zero allocation overhead on normal JSON routes).
+- **Declarative `RouteSchemas.cookies` Validation + OpenAPI 3.1** (`src/security/validators.ts`, `src/utils/openapi.ts`, `src/core/router.ts`, `src/core/bare.ts`):
+  - Validate and auto-coerce `ctx.cookies` fail-closed (returning `400 COOKIES_INVALID` on error), with full TypeScript `ctx.cookies` inference and OpenAPI 3.1 `in: 'cookie'` parameter generation (0 overhead when unused).
+- **Composable Plugin Macros (`app.use(plugin)`)** (`src/core/bare.ts`):
+  - Mounting a modular `BareJS` plugin via `app.use(plugin)` now merges both `routes` and `macros` with full compile-time TypeScript inference.
+- **Interactive Docs Site (`docs/docs.html`)**:
+  - Added cross-doc Instant Search (`Ctrl+K` / `/`) and sticky auto-generated **On This Page** Table of Contents sidebar on GitHub Pages.
+
+### Tests
+- Expanded `tests/dx-parity-features.test.ts` to 10 tests covering `file()`, generator streaming, `RouteSchemas.cookies`, and composable plugin macros (**493 tests** across 35 files).
+
 ## [0.2.6] - 2026-11-30
 
 ### Added

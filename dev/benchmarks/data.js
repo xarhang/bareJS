@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796019670739,
+  "lastUpdate": 1796021107015,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6004,6 +6004,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5280.286222162597,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "071ae2b826ccc98d09d8321fce77c72e1f0d72f2",
+          "message": "feat: add per-status response schemas, strict bareTreaty inference, declarative app.macro(), and fail-closed WS schema validation (487 tests)",
+          "timestamp": "2026-11-30T06:44:15Z",
+          "tree_id": "09e711a75c37a7661c1d4176cb6198a4c9a50121",
+          "url": "https://github.com/xarhang/bareJS/commit/071ae2b826ccc98d09d8321fce77c72e1f0d72f2"
+        },
+        "date": 1796021106588,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 691.5555462184874,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 898.8748255408234,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 2998.1490009005283,
             "unit": "undefined"
           }
         ]

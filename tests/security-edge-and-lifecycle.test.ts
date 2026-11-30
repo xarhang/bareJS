@@ -1,0 +1,124 @@
+import { describe, expect, test } from 'bun:test';
+import { BareJS, healthcheck, securityHeaders } from '../src/index';
+import { BareEdge } from '../src/edge';
+
+describe('Edge Security, Healthcheck, Derive Isolation & Lifecycle Audit', () => {
+  // ── 1. BareEdge CRLF Injection & Malformed JSON (400 vs 500) ──
+  test('BareEdge strips CRLF in setCookie/redirect and returns 400 on malformed JSON body', async () => {
+    const app = new BareEdge()
+      .get('/edge-cookie', (ctx) => {
+        ctx.setCookie('sid', 'val', { path: '/\r\nX-Injected: 1', domain: 'example.com\r\nX-Bad: 1' });
+        return { ok: true };
+      })
+      .get('/edge-redir', (ctx) => ctx.redirect('https://example.com/\r\nX-Evil: 1'))
+      .post('/edge-json', async (ctx) => {
+        const b = await ctx.jsonBody();
+        return { b };
+      });
+
+    const r1 = await app.request('/edge-cookie');
+    expect(r1.status).toBe(200);
+    const sc = r1.headers.get('set-cookie') || '';
+    expect(sc).not.toContain('\r');
+    expect(sc).not.toContain('\n');
+    expect(r1.headers.get('x-injected')).toBeNull();
+
+    const r2 = await app.request('/edge-redir');
+    expect(r2.status).toBe(302);
+    expect(r2.headers.get('x-evil')).toBeNull();
+    const loc = r2.headers.get('location') || '';
+    expect(loc).not.toContain('\r');
+    expect(loc).not.toContain('\n');
+
+    const r3 = await app.request('/edge-json', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{invalid-json'
+    });
+    expect(r3.status).toBe(400);
+  });
+
+  // ── 2. healthcheck() Readiness Failure & Exception Safety ──
+  test('healthcheck returns 503 when a readiness check returns false or throws', async () => {
+    const app = new BareJS().use(
+      healthcheck({
+        path: '/health',
+        readyPath: '/ready',
+        checks: {
+          db: async () => true,
+          cache: async () => { throw new Error('redis unreachable'); }
+        }
+      })
+    );
+
+    const rHealth = await app.request('/health');
+    expect(rHealth.status).toBe(503);
+
+    const rReady = await app.request('/ready');
+    expect(rReady.status).toBe(503);
+    const j = await rReady.json();
+    expect(j.checks?.db).toBe('ok');
+    expect(j.checks?.cache).toBe('fail');
+  });
+
+  // ── 3. app.derive() Pool Isolation & Error Handling ──
+  test('app.derive isolates derived properties across pooled requests and routes errors to onError', async () => {
+    const app = new BareJS(4)
+      .derive((ctx) => {
+        const user = ctx.req.headers.get('x-user');
+        if (user === 'boom') throw Object.assign(new Error('derive failed'), { status: 403 });
+        return { currentUser: user || 'anon' };
+      })
+      .onError((err, ctx) => ctx.status(err.status || 500).json({ caught: err.message }))
+      .get('/who', (ctx) => ({ user: ctx.currentUser }));
+
+    const r1 = await app.request('/who', { headers: { 'x-user': 'alice' } });
+    expect(await r1.json()).toEqual({ user: 'alice' });
+
+    const r2 = await app.request('/who');
+    expect(await r2.json()).toEqual({ user: 'anon' });
+
+    const r3 = await app.request('/who', { headers: { 'x-user': 'boom' } });
+    expect(r3.status).toBe(403);
+    expect(await r3.json()).toEqual({ caught: 'derive failed' });
+  });
+
+  // ── 4. securityHeaders() Presence on 200 Responses ──
+  test('securityHeaders attaches nosniff, frame-options, and referrer-policy', async () => {
+    const app = new BareJS()
+      .use(securityHeaders())
+      .get('/ok', () => ({ ok: true }));
+
+    const r = await app.request('/ok');
+    expect(r.status).toBe(200);
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(r.headers.get('x-frame-options')).toBeTruthy();
+    expect(r.headers.get('referrer-policy')).toBeTruthy();
+  });
+
+  // ── 5. BareEdge Custom onError & Per-Request Store Isolation ──
+  test('BareEdge isolates ctx.store across concurrent requests and invokes custom onError', async () => {
+    const app = new BareEdge()
+      .onError((err, ctx) => ctx.status(418).json({ edgeError: err.message }))
+      .get('/store/:id', async (ctx) => {
+        ctx.set('id', ctx.params.id);
+        await Bun.sleep(5);
+        return { id: ctx.get('id') };
+      })
+      .get('/err', () => { throw new Error('edge-boom'); });
+
+    const batch = await Promise.all(
+      Array.from({ length: 20 }, async (_, i) => {
+        const r = await app.request(`/store/${i}`);
+        return { i, body: await r.json() };
+      })
+    );
+    for (const item of batch) {
+      expect(item.body).toEqual({ id: String(item.i) });
+    }
+
+    const rErr = await app.request('/err');
+    expect(rErr.status).toBe(418);
+    expect(await rErr.json()).toEqual({ edgeError: 'edge-boom' });
+  });
+});

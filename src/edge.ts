@@ -136,10 +136,11 @@ export class EdgeContext<Env = Record<string, any>> {
     value: string,
     opts: { maxAge?: number; path?: string; domain?: string; httpOnly?: boolean; secure?: boolean; sameSite?: 'Strict' | 'Lax' | 'None' } = {}
   ): this {
-    const parts = [`${name}=${encodeURIComponent(value)}`];
-    parts.push(`Path=${opts.path ?? '/'}`);
+    const cleanName = name.replace(/[\r\n;= ]+/g, '');
+    const parts = [`${cleanName}=${encodeURIComponent(value)}`];
+    parts.push(`Path=${(opts.path ?? '/').replace(/[\r\n;]+/g, '')}`);
     if (opts.maxAge !== undefined) parts.push(`Max-Age=${Math.floor(opts.maxAge)}`);
-    if (opts.domain) parts.push(`Domain=${opts.domain}`);
+    if (opts.domain) parts.push(`Domain=${opts.domain.replace(/[\r\n;]+/g, '')}`);
     if (opts.httpOnly !== false) parts.push('HttpOnly');
     if (opts.secure) parts.push('Secure');
     parts.push(`SameSite=${opts.sameSite ?? 'Lax'}`);
@@ -158,7 +159,13 @@ export class EdgeContext<Env = Record<string, any>> {
       err.status = 413;
       throw err;
     }
-    this._jsonCache = raw ? JSON.parse(raw) : null;
+    try {
+      this._jsonCache = raw ? JSON.parse(raw) : null;
+    } catch {
+      const err: any = new Error('Malformed JSON payload');
+      err.status = 400;
+      throw err;
+    }
     this._jsonParsed = true;
     return this._jsonCache;
   }
@@ -213,7 +220,7 @@ export class EdgeContext<Env = Record<string, any>> {
     if (this._headers) {
       for (const k in this._headers) h.set(k, this._headers[k]!);
     }
-    h.set('location', url);
+    h.set('location', url.replace(/[\r\n]+/g, ''));
     return new Response(null, { status, headers: h });
   }
 }

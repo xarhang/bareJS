@@ -79,6 +79,42 @@
       background: rgba(245, 185, 66, 0.14); color: var(--accent);
       border-color: rgba(245, 185, 66, 0.35);
     }
+    .search-box {
+      position: relative; margin-bottom: 12px;
+    }
+    .search-box input {
+      width: 100%; background: #0d111a; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 34px 8px 10px; font-size: 0.85rem; outline: none;
+    }
+    .search-box input:focus { border-color: var(--accent); }
+    .search-kbd {
+      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+      font-family: var(--mono); font-size: 0.68rem; color: var(--muted);
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 4px; padding: 1px 5px; pointer-events: none;
+    }
+    .search-results {
+      display: none; margin-top: 6px; max-height: 240px; overflow-y: auto;
+      background: #0d111a; border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+    }
+    .search-results.open { display: block; }
+    .search-hit {
+      display: block; padding: 6px 8px; border-radius: 6px; font-size: 0.82rem;
+      color: var(--text); cursor: pointer;
+    }
+    .search-hit:hover { background: var(--surface-2); text-decoration: none; }
+    .search-hit small { display: block; color: var(--muted); font-size: 0.72rem; }
+    .toc-wrap {
+      margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
+      max-height: 46vh; overflow-y: auto;
+    }
+    .toc-link {
+      display: block; padding: 4px 10px; font-size: 0.8rem; color: var(--muted);
+      border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .toc-link.lvl3 { padding-left: 20px; font-size: 0.76rem; }
+    .toc-link:hover { background: var(--surface-2); color: var(--accent); text-decoration: none; }
 
     article {
       min-width: 0;
@@ -93,8 +129,9 @@
     article h2 {
       font-size: 1.38rem; font-weight: 700; margin: 32px 0 12px;
       padding-bottom: 8px; border-bottom: 1px solid var(--border);
+      scroll-margin-top: 76px;
     }
-    article h3 { font-size: 1.1rem; font-weight: 700; margin: 22px 0 8px; color: var(--accent); }
+    article h3 { font-size: 1.1rem; font-weight: 700; margin: 22px 0 8px; color: var(--accent); scroll-margin-top: 76px; }
     article p { margin: 10px 0 14px; color: #d5def0; }
     article ul, article ol { margin: 10px 0 16px 22px; color: #d5def0; }
     article li { margin-bottom: 6px; }
@@ -149,11 +186,20 @@
 
   <div class="layout">
     <aside>
+      <div class="search-box">
+        <input id="doc-search" type="search" placeholder="Search docs..." autocomplete="off" />
+        <span class="search-kbd">/</span>
+        <div id="search-results" class="search-results"></div>
+      </div>
       <div class="side-title">Documentation</div>
       <a class="side-link" data-doc="guide" href="#guide">Comprehensive Guide</a>
       <a class="side-link" data-doc="reference" href="#reference">API &amp; Config Reference</a>
       <a class="side-link" data-doc="integrations" href="#integrations">Ecosystem Integrations</a>
       <a class="side-link" data-doc="llms" href="#llms">AI / llms.txt</a>
+      <div id="toc-wrap" class="toc-wrap" style="display:none;">
+        <div class="side-title">On This Page</div>
+        <div id="toc-list"></div>
+      </div>
     </aside>
 
     <article id="content">
@@ -163,14 +209,20 @@
 
   <script>
     const DOCS = {
-      guide: { file: './docs/guide.md', title: 'Comprehensive Guide — BareJS' },
-      reference: { file: './docs/reference.md', title: 'API & Config Reference — BareJS' },
-      integrations: { file: './docs/integrations.md', title: 'Ecosystem Integrations — BareJS' },
-      llms: { file: './llms.txt', title: 'llms.txt — BareJS' }
+      guide: { file: './docs/guide.md', title: 'Comprehensive Guide — BareJS', label: 'Guide' },
+      reference: { file: './docs/reference.md', title: 'API & Config Reference — BareJS', label: 'Reference' },
+      integrations: { file: './docs/integrations.md', title: 'Ecosystem Integrations — BareJS', label: 'Integrations' },
+      llms: { file: './llms.txt', title: 'llms.txt — BareJS', label: 'llms.txt' }
     };
+    const DOC_CACHE = {};
+    let currentDocKey = 'guide';
 
     function esc(s) {
       return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function slugify(text) {
+      return text.toLowerCase().replace(/`[^`]*`/g, (m) => m.slice(1, -1)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'section';
     }
 
     function inlineMd(text) {
@@ -185,12 +237,13 @@
     function renderMarkdown(md) {
       const lines = md.replace(/\r\n/g, '\n').split('\n');
       let html = '';
+      const toc = [];
+      const seenIds = {};
       let i = 0;
 
       while (i < lines.length) {
         const line = lines[i];
 
-        // Fenced code block
         if (line.trim().startsWith('```')) {
           const codeLines = [];
           i++;
@@ -204,23 +257,25 @@
           continue;
         }
 
-        // Horizontal rule
         if (/^---+$/.test(line.trim())) {
           html += '<hr />';
           i++;
           continue;
         }
 
-        // Headings
         const hMatch = line.match(/^(#{1,3})\s+(.*)$/);
         if (hMatch) {
           const lvl = hMatch[1].length;
-          html += `<h${lvl}>${inlineMd(hMatch[2])}</h${lvl}>`;
+          const rawTitle = hMatch[2].replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*]/g, '');
+          let id = slugify(rawTitle);
+          seenIds[id] = (seenIds[id] || 0) + 1;
+          if (seenIds[id] > 1) id += '-' + seenIds[id];
+          if (lvl === 2 || lvl === 3) toc.push({ lvl, id, title: rawTitle });
+          html += `<h${lvl} id="${id}">${inlineMd(hMatch[2])}</h${lvl}>`;
           i++;
           continue;
         }
 
-        // Table
         if (line.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
           const splitRow = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
           const headers = splitRow(line);
@@ -235,7 +290,6 @@
           continue;
         }
 
-        // Unordered list
         if (/^\s*[-*]\s+/.test(line)) {
           let items = '';
           while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
@@ -246,7 +300,6 @@
           continue;
         }
 
-        // Blockquote
         if (line.startsWith('>')) {
           let bq = '';
           while (i < lines.length && lines[i].startsWith('>')) {
@@ -257,13 +310,11 @@
           continue;
         }
 
-        // Blank line
         if (line.trim() === '') {
           i++;
           continue;
         }
 
-        // Paragraph
         let para = [];
         while (
           i < lines.length &&
@@ -279,7 +330,7 @@
         }
         html += `<p>${inlineMd(para.join(' '))}</p>`;
       }
-      return html;
+      return { html, toc };
     }
 
     function copyCode(btn) {
@@ -289,27 +340,134 @@
       setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
     }
 
-    async function loadDoc() {
-      const key = (location.hash.replace('#', '') || 'guide').toLowerCase();
-      const entry = DOCS[key] || DOCS.guide;
+    async function fetchDocText(key) {
+      if (DOC_CACHE[key]) return DOC_CACHE[key];
+      const res = await fetch(DOCS[key].file);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      DOC_CACHE[key] = text;
+      return text;
+    }
+
+    async function loadDoc(scrollToId) {
+      const rawHash = location.hash.replace('#', '');
+      const [docPart, secPart] = rawHash.split('/');
+      const key = (docPart && DOCS[docPart.toLowerCase()]) ? docPart.toLowerCase() : 'guide';
+      const targetId = scrollToId || secPart || '';
+      currentDocKey = key;
+      const entry = DOCS[key];
       document.title = entry.title;
       document.querySelectorAll('.side-link').forEach(el => {
-        el.classList.toggle('active', el.dataset.doc === (DOCS[key] ? key : 'guide'));
+        el.classList.toggle('active', el.dataset.doc === key);
       });
       const container = document.getElementById('content');
       container.innerHTML = '<div class="loading">Loading...</div>';
       try {
-        const res = await fetch(entry.file);
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const text = await res.text();
-        container.innerHTML = renderMarkdown(text);
-        window.scrollTo(0, 0);
+        const text = await fetchDocText(key);
+        const { html, toc } = renderMarkdown(text);
+        container.innerHTML = html;
+
+        const tocWrap = document.getElementById('toc-wrap');
+        const tocList = document.getElementById('toc-list');
+        if (toc.length > 0) {
+          tocList.innerHTML = toc.map(t =>
+            `<a class="toc-link ${t.lvl === 3 ? 'lvl3' : ''}" href="#${key}/${t.id}" onclick="scrollToHeading('${t.id}', event)">${esc(t.title)}</a>`
+          ).join('');
+          tocWrap.style.display = 'block';
+        } else {
+          tocWrap.style.display = 'none';
+        }
+
+        if (targetId) {
+          const targetEl = document.getElementById(targetId);
+          if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth' });
+          else window.scrollTo(0, 0);
+        } else {
+          window.scrollTo(0, 0);
+        }
       } catch (err) {
         container.innerHTML = `<p>Failed to load <code>${esc(entry.file)}</code> (${esc(String(err))}).</p>`;
       }
     }
 
-    window.addEventListener('hashchange', loadDoc);
+    function scrollToHeading(id, ev) {
+      if (ev) ev.preventDefault();
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    // Instant cross-doc search (Ctrl+K or /)
+    const searchInput = document.getElementById('doc-search');
+    const searchResults = document.getElementById('search-results');
+    let searchIndexReady = false;
+    const searchIndex = [];
+
+    async function ensureSearchIndex() {
+      if (searchIndexReady) return;
+      searchIndexReady = true;
+      await Promise.all(Object.keys(DOCS).map(async (key) => {
+        try {
+          const text = await fetchDocText(key);
+          const { toc } = renderMarkdown(text);
+          const lines = text.split('\n');
+          for (const item of toc) {
+            searchIndex.push({ docKey: key, label: DOCS[key].label, id: item.id, title: item.title, haystack: item.title.toLowerCase() });
+          }
+          // Also index code/keyword lines under nearest heading
+          let curId = toc[0]?.id || '';
+          let curTitle = DOCS[key].label;
+          for (const l of lines) {
+            const hm = l.match(/^#{2,3}\s+(.*)$/);
+            if (hm) {
+              curTitle = hm[1].replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*]/g, '');
+              curId = slugify(curTitle);
+            } else if (l.trim().length > 10 && !l.trim().startsWith('```')) {
+              const existing = searchIndex.find(e => e.docKey === key && e.id === curId);
+              if (existing && existing.haystack.length < 400) existing.haystack += ' ' + l.toLowerCase();
+            }
+          }
+        } catch {}
+      }));
+    }
+
+    searchInput.addEventListener('focus', () => { ensureSearchIndex(); });
+    searchInput.addEventListener('input', async () => {
+      const q = searchInput.value.trim().toLowerCase();
+      if (!q) { searchResults.classList.remove('open'); searchResults.innerHTML = ''; return; }
+      await ensureSearchIndex();
+      const hits = searchIndex.filter(e => e.haystack.includes(q)).slice(0, 10);
+      if (hits.length === 0) {
+        searchResults.innerHTML = '<div class="search-hit"><small>No matches found</small></div>';
+      } else {
+        searchResults.innerHTML = hits.map(h =>
+          `<a class="search-hit" href="#${h.docKey}/${h.id}" onclick="jumpSearch('${h.docKey}','${h.id}',event)">${esc(h.title)}<small>${esc(h.label)}</small></a>`
+        ).join('');
+      }
+      searchResults.classList.add('open');
+    });
+
+    function jumpSearch(docKey, id, ev) {
+      if (ev) ev.preventDefault();
+      searchResults.classList.remove('open');
+      searchInput.value = '';
+      if (docKey === currentDocKey) {
+        scrollToHeading(id);
+      } else {
+        location.hash = `#${docKey}/${id}`;
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if ((e.key === '/' && document.activeElement.tagName !== 'INPUT') || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+        e.preventDefault();
+        searchInput.focus();
+      } else if (e.key === 'Escape') {
+        searchResults.classList.remove('open');
+        searchInput.blur();
+      }
+    });
+
+    window.addEventListener('hashchange', () => loadDoc());
     loadDoc();
   </script>
 </body>

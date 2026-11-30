@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796079911364,
+  "lastUpdate": 1796080660946,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6394,6 +6394,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4103.3606904735,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "6e4a7922883d2fd54d9d09b93a114b903a4ccb80",
+          "message": "docs: restructure README & llms.txt for human + AI scannability and document optional subpaths",
+          "timestamp": "2026-11-30T23:16:49Z",
+          "tree_id": "df545bcf90559ce411d28c68dd01e493a62d27db",
+          "url": "https://github.com/xarhang/bareJS/commit/6e4a7922883d2fd54d9d09b93a114b903a4ccb80"
+        },
+        "date": 1796080660618,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 682.4814814814815,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1161.1002168209968,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4315.72834506151,
             "unit": "undefined"
           }
         ]

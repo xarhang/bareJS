@@ -2,6 +2,34 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Native TLS Support** (`src/runtime/types.ts`, `src/runtime/bun.ts`, `src/runtime/uws.ts`, `src/runtime/node.ts`, `src/core/bare.ts`):
+  - Added unified `tls` (`ServeTlsOptions`) support to `app.listen()` and `app.listenCluster()` across **Bun** (`Bun.serve({ tls })`), **Node.js `uWebSockets.js`** (`uWS.SSLApp`), and **Node.js `https`** (`node:https`).
+- **Zero-Node Edge Runtime (`barejs/edge`)** (`src/edge.ts`, `scripts/build.ts`, `package.json`):
+  - Added a dedicated `"./edge"` export (`dist/edge.js`, ~195 KB, zero `node:*` imports) for **Cloudflare Workers**, **Vercel Edge**, and **Deno Deploy** with `BareEdge` (aliased as `BareJS`), `EdgeContext`, `EdgeRadixNode`, pure-JS `createSingleflight()`, and Edge-safe middlewares.
+- **Universal Standard Schema v1 (`~standard`) Validation** (`src/security/validators.ts`, `src/core/router.ts`, `src/core/bare.ts`):
+  - Added native sync & async fail-closed support for any Standard Schema v1 library (**Valibot**, **ArkType**, **Zod 4**, **Effect**, etc.) across `params`, `query`, `headers`, `body`, and `response`, plus `isStandardSchema()` and `standard()` helpers.
+- **Upgraded `bareClient` & `bareTreaty` Chained RPC / Typed WebSockets** (`src/client/index.ts`):
+  - Added discriminated `BareClientResult<T, E>` union with non-throwing `client.safe.*` methods.
+  - Added chained Proxy RPC (`bareTreaty(app | url)` / `client.treaty`) supporting `.get()`, `.post()`, `.put()`, `.patch()`, `.delete()`, and `.subscribe()` with automatic path-param URL encoding.
+  - Added typed WebSocket client (`client.ws()` / `treaty.subscribe()`) supporting both `ws://` network servers and zero-network in-memory `BareJS` `wsRoutes`.
+- **GitHub Pages Documentation Site** (`docs/index.html`, `docs/docs.html`, `.github/workflows/docs.yml`):
+  - Added landing page, in-site Markdown documentation reader (`guide.md`, `reference.md`, `integrations.md`, `llms.txt`), and automated `gh-pages` deployment preserving `dev/benchmarks/`.
+
+### Security & Fixed
+- **HTTP Response Splitting / CRLF Injection Protection** (`src/core/context.ts`, `src/edge.ts`):
+  - Stripped `\r`/`\n` in `Context.setHeader()`, `EdgeContext.setHeader()`, `EdgeContext.setCookie()`, and `EdgeContext.redirect()` with a zero-allocation fast path when values are clean.
+- **Edge Malformed JSON Handling** (`src/edge.ts`):
+  - `EdgeContext.jsonBody()` now throws `{ status: 400 }` on malformed JSON instead of returning `500`.
+- **Auth & Context Ergonomics** (`src/security/auth.ts`, `src/core/context.ts`):
+  - `basicAuth()` now sends RFC 7617 `WWW-Authenticate: Basic realm="Restricted"` on `401` responses.
+  - Added `set user(value)` setter on `Context` (backed by `ctx.store`) and updated `hasRole()` to check `ctx.get('user') ?? ctx.user`.
+
+### Tests
+- Added 7 comprehensive feature & security audit test suites (`tests/tls-and-edge.test.ts`, `tests/standard-schema-and-treaty.test.ts`, `tests/security-regression.test.ts`, `tests/security-fuzz-edgecases.test.ts`, `tests/security-deep-audit.test.ts`, `tests/security-protocol-audit.test.ts`, `tests/security-edge-and-lifecycle.test.ts`) covering RCE codegen safety, async fail-closed validation, CRLF/SSE injection, prototype pollution, symlink traversal, CORS/CSRF/JWT/cookie tampering, and Edge/lifecycle isolation (**483 tests / 6,740 assertions** across 34 files).
+
 ## [0.2.4] - 2026-11-29
 
 ### Fixed

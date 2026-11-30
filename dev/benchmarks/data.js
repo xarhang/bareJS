@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796012991759,
+  "lastUpdate": 1796013965077,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5614,6 +5614,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 2748.846953937593,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "85d8300302300dd5374b19bd1d1e8edd389bce62",
+          "message": "feat: add fail-closed Standard Schema v1 support and bareTreaty / safe / typed WebSocket client",
+          "timestamp": "2026-11-30T04:45:13Z",
+          "tree_id": "35f6d7c4c471e5fbfde5bd1cc931294d3f275d01",
+          "url": "https://github.com/xarhang/bareJS/commit/85d8300302300dd5374b19bd1d1e8edd389bce62"
+        },
+        "date": 1796013964696,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 995.9074264602722,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1198.2096954423337,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3964.9096005606166,
             "unit": "undefined"
           }
         ]

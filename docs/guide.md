@@ -334,4 +334,44 @@ const app = new BareJS<{ API_KEY: string }>()
 export default app;
 ```
 
+---
+
+## 9. Optional Zero-Bloat Subpaths (`barejs/html`, `barejs/etag`, `barejs/aws-lambda`)
+
+Import standalone subpaths with zero core bloat:
+
+### XSS-Safe HTML Templates (`barejs/html` — `649 B`)
+```typescript
+import { BareJS } from 'barejs';
+import { html, raw } from 'barejs/html';
+
+const app = new BareJS().get('/profile', (ctx) => {
+  const name = ctx.query.name || 'Guest';
+  const badge = raw('<span class="verified">✓</span>');
+  return html`<h1>Hello ${name}</h1>${badge}`.toResponse();
+});
+```
+
+### Dynamic API ETag Middleware (`barejs/etag` — `1.8 KB`)
+```typescript
+import { BareJS } from 'barejs';
+import { etag } from 'barejs/etag';
+
+// Weak FNV-1a 64-bit ETag by default (zero-async), or { weak: false } for strong SHA-256
+const app = new BareJS()
+  .use(etag())
+  .get('/items', () => ({ items: [1, 2, 3] }));
+```
+
+### AWS Lambda Adapter (`barejs/aws-lambda` — `2.4 KB`)
+```typescript
+import { BareJS } from 'barejs/edge';
+import { awsLambda } from 'barejs/aws-lambda';
+
+const app = new BareJS().get('/hello/:name', (ctx) => ({ hello: ctx.params.name }));
+
+// Supports API Gateway v2 (HTTP API), REST API v1, ALB, Set-Cookie, and binary base64
+export const handler = awsLambda(app);
+```
+
 

@@ -1,0 +1,55 @@
+# BareJS API & Configuration Reference
+
+## `Context` (`ctx`) Reference
+
+| Method / Property | Description |
+| :--- | :--- |
+| `ctx.req` | Raw incoming Web Standard `Request` object. |
+| `ctx.params` | Route parameters (`:id` or `ctx.params['*']` for wildcard routes). |
+| `ctx.query` / `ctx.getQuery(k)` / `ctx.queryAll(k)` | Lazy, prototype-pollution-safe parsed query parameters. |
+| `await ctx.jsonBody(maxBytes?)` | Parses & caches JSON body (enforces `413` limit, default 1MB). |
+| `await ctx.upload(options?)` | Safe `multipart/form-data` upload parser (`maxFileSize`, `maxFiles`, `allowedTypes`). |
+| `ctx.uploadStream(options?)` | Streaming `multipart/form-data` async generator (`ReadableStream` per file part, $O(\text{chunk})$ memory). |
+| `ctx.cookies` | Lazy parsed request cookies (`Record<string, string>`). |
+| `await ctx.setCookie(k, v, opts?)` | Sets a cookie (`HttpOnly; SameSite=Lax` default, optional HMAC `secret`). |
+| `await ctx.getSignedCookie(k, s)` | Verifies HMAC-SHA256 signed cookie in constant time. |
+| `ctx.deleteCookie(k, opts?)` | Expires a cookie immediately. |
+| `ctx.user` | Authenticated user payload from `bareAuth` or `basicAuth`. |
+| `ctx.requestId` | Incoming `x-request-id` header or generated UUIDv4. |
+| `ctx.ip` | Client IP from `x-forwarded-for`, `x-real-ip`, or `cf-connecting-ip` (when `trustProxy` is enabled), else peer IP. |
+| `ctx.status(code)` | Sets HTTP response status code (chainable). |
+| `ctx.setHeader(name, value)` | Sets response header (chainable, copy-on-write safe). |
+| `ctx.json(data)` | Returns `application/json` response. |
+| `ctx.send(msg, extra?)` | Returns standardized `{ status, msg, ...extra }` JSON response. |
+| `ctx.html(html, status?)` | Returns `text/html; charset=utf-8` response. |
+| `ctx.text(text, status?)` | Returns `text/plain; charset=utf-8` response. |
+| `ctx.redirect(url, status?)` | Returns HTTP redirect response (default `302`). |
+| `ctx.sse(source)` | Streams Server-Sent Events (`text/event-stream`). |
+| `ctx.set(k, v)` / `ctx.get(k)` | Per-request key-value storage (cleared on pool release). |
+
+---
+
+## `BareJS` Application Methods
+
+| Method | Description |
+| :--- | :--- |
+| `app.listen(port?, host?, reusePort?, opts?)` | Starts the HTTP/WebSocket server (`maxRequestBodySize`, `trustProxy`, `engine: 'auto' \| 'uws' \| 'http'`). |
+| `app.listenCluster(port?, opts?)` | Spawns multi-core workers automatically (Bun `reusePort` or Node.js `cluster`). |
+| `app.trustProxy(boolean \| string[])` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
+| `app.useLog(boolean \| { format, onLog })` | Built-in request logger (`'pretty'` or structured `'json'`). |
+| `app.onRequest(fn)` / `app.onResponse(fn)` | Lifecycle hooks executed before/after route dispatch (zero overhead when unused). |
+| `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | Server startup, in-flight drain, and graceful shutdown hooks. |
+| `app.docs(path?, opts?)` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects `bareAuth` & `basicAuth`). |
+| `app.ws(path, handlers)` | Native WebSocket route with `subscribe`, `unsubscribe`, `publish`, and `drain` support (Bun & `uWebSockets.js`). |
+| `staticFile(root, { spa, cacheMetadata, etag })` | Static file middleware with SPA fallback (`index.html`) and production LRU metadata cache. |
+
+---
+
+## Performance & Environment Configuration
+
+| Variable / File | Default | Description |
+| :--- | :--- | :--- |
+| `bare.config.ts` | Optional | Centralized config for `port` and Argon2/bcrypt `hash` parameters. |
+| `poolSize` | `1024` | `new BareJS(poolSize)` — maximum number of released `Context` instances retained in the lazy bounded LIFO stack (`0..65536`; `0` disables retention). |
+| `NODE_ENV` | `development` | Set to `production` to mask 500 stack traces, disable the startup banner, enable `staticFile` metadata caching by default, and disable the dev-mode Context Use-After-Free Proxy guard. |
+

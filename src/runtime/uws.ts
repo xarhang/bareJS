@@ -230,7 +230,9 @@ function writeUwsHeaders(res: any, webRes: Response): void {
   const status = webRes.status;
   if (status !== 200) res.writeStatus(statusLine(status));
   webRes.headers.forEach((value, key) => {
-    res.writeHeader(key, value);
+    if (key !== 'content-length' && key !== 'transfer-encoding') {
+      res.writeHeader(key, value);
+    }
   });
   const anyHeaders = webRes.headers as any;
   if (typeof anyHeaders.getSetCookie === 'function') {
@@ -514,7 +516,7 @@ export function serveUws(
 
     res.onData((ab: ArrayBuffer, isLast: boolean) => {
       if (aborted || rejected) return;
-      const chunk = Buffer.from(ab);
+      const chunk = Buffer.from(new Uint8Array(ab));
       totalLen += chunk.length;
       if (totalLen > maxBody) {
         rejected = true;

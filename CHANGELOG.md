@@ -2,6 +2,13 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.4] - 2026-11-29
+
+### Fixed
+- **`uWebSockets.js` Driver (`src/runtime/uws.ts`)**:
+  - Copy ephemeral `ArrayBuffer` chunks in `res.onData` (`Buffer.from(new Uint8Array(ab))`) instead of creating a zero-copy view, fixing corrupted/empty bodies and crashes on chunked or TCP-fragmented `POST`/`PUT`/`PATCH` requests.
+  - Skip `content-length` and `transfer-encoding` in `writeUwsHeaders` so `uWebSockets.js` manages framing headers cleanly when streaming `ReadableStream` responses (e.g. `staticFile()`).
+
 ## [0.2.3] - 2026-11-25
 
 ### Added & Improved

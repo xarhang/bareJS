@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796021107015,
+  "lastUpdate": 1796023409194,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6043,6 +6043,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 2998.1490009005283,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "79281084ad07ee437b2a674addf992bcdf4e43d5",
+          "message": "docs: feature official create-barejs scaffolding CLI across README, GitHub Pages, guide, and llms.txt",
+          "timestamp": "2026-11-30T07:22:36Z",
+          "tree_id": "699739ebeaacece502d3c8423b472dd74d71b2c8",
+          "url": "https://github.com/xarhang/bareJS/commit/79281084ad07ee437b2a674addf992bcdf4e43d5"
+        },
+        "date": 1796023408938,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1656.2209130252688,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1759.9470110208172,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5636.672328860201,
             "unit": "undefined"
           }
         ]

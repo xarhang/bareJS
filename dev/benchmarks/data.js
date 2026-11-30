@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796013965077,
+  "lastUpdate": 1796014149840,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -5653,6 +5653,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3964.9096005606166,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "65597d9672f42fa4381863f1a2d113795495af2e",
+          "message": "test: add security & regression hardening suite (456 tests / 6,432 assertions)",
+          "timestamp": "2026-11-30T04:48:20Z",
+          "tree_id": "f6c1da7646362caba68949de6c15adcddf123ddf",
+          "url": "https://github.com/xarhang/bareJS/commit/65597d9672f42fa4381863f1a2d113795495af2e"
+        },
+        "date": 1796014149450,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 652.8383315668059,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 826.6557768052517,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3317.9448640288697,
             "unit": "undefined"
           }
         ]

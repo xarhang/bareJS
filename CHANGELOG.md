@@ -2,6 +2,28 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.6] - 2026-11-30
+
+### Added
+- **Per-Status Response Schemas** (`src/security/validators.ts`, `src/core/router.ts`, `src/core/bare.ts`, `src/utils/openapi.ts`):
+  - `response: { 200: UserSchema, 404: ErrorSchema }` compiles per-status secret-stripping filters at registration time (0 overhead on single-schema routes), emits full per-status OpenAPI 3.1 `responses`, and infers typed `data` (2xx) and `error` (4xx/5xx) unions in `bareClient().safe` and `bareTreaty()`.
+- **Strict Compile-Time `bareTreaty` Path & Error Inference** (`src/client/index.ts`):
+  - Added pure type-level `TreatyTree<Routes>` (0 runtime overhead) providing full autocomplete across nested path segments, params, body, response, per-status errors, and `.subscribe()` WebSockets for both `bareTreaty(app)` and `bareTreaty<typeof app>(url)`.
+- **Declarative Route `app.macro()` System** (`src/core/bare.ts`):
+  - Added `app.macro({ name: { beforeHandle, resolve } })` with per-route TypeScript context inference, automatic pool cleanup (`__isDerive`), prototype-key guards, and zero overhead on routes that do not opt in.
+- **Fail-Closed WebSocket Schema Validation Across All Runtimes** (`src/core/ws-match.ts`, `src/core/bare.ts`, `src/runtime/bun.ts`, `src/runtime/node.ts`, `src/runtime/uws.ts`, `src/client/index.ts`):
+  - Added optional `body`, `query`, `headers`, `response`, and `onValidationError` schemas on `app.ws()`, preserving raw native zero-overhead speed when no schemas are declared and enforcing sync/async fail-closed validation across Bun, Node.js, `uWebSockets.js`, Deno, and in-memory clients.
+- **Zero-Dependency W3C `tracing()` & `serverTiming()` Middleware** (`src/utils/tracing.ts`, `src/index.ts`, `src/edge.ts`):
+  - Added Edge-safe W3C `traceparent` propagation, `Server-Timing` header emission, and optional `onSpan` callback with 0 dependencies.
+
+### Performance
+- **4x Smaller Edge Bundle (`dist/edge.js`: `201 KB` → `50 KB`)** (`scripts/build.ts`): Externalized optional peer validators (`@sinclair/typebox`, `zod`) from `barejs/edge` while preserving zero `node:*` imports.
+- **O(1) Grouped Radix Dispatch** (`src/core/radix.ts`): Replaced double string `switch` in `RadixNode.jitCompile()` for >8 identical-shape sibling routes with a single `Object.create(null)` O(1) lookup table.
+- **Production-Mode CI Benchmarks** (`.github/workflows/bench.yml`, `package.json`): Enabled `NODE_ENV=production` across all benchmarked frameworks (BareJS, ElysiaJS, Hono) for fair production parity (**7/7 scenarios faster on both mean and p99**).
+
+### Tests
+- Added `tests/dx-parity-features.test.ts` (**489 tests / 6,789 assertions** across 35 files).
+
 ## [0.2.5] - 2026-11-30
 
 ### Added

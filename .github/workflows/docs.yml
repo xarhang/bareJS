@@ -27,6 +27,8 @@ jobs:
           mkdir -p /tmp/site/docs
           cp docs/index.html /tmp/site/index.html
           cp docs/docs.html /tmp/site/docs.html
+          cp docs/robots.txt /tmp/site/robots.txt
+          cp docs/sitemap.xml /tmp/site/sitemap.xml
           cp docs/*.md /tmp/site/docs/
           cp llms.txt /tmp/site/llms.txt
 
@@ -36,13 +38,15 @@ jobs:
           git worktree add --detach /tmp/gh-pages FETCH_HEAD
           cp /tmp/site/index.html /tmp/gh-pages/index.html
           cp /tmp/site/docs.html /tmp/gh-pages/docs.html
+          cp /tmp/site/robots.txt /tmp/gh-pages/robots.txt
+          cp /tmp/site/sitemap.xml /tmp/gh-pages/sitemap.xml
           cp /tmp/site/llms.txt /tmp/gh-pages/llms.txt
           mkdir -p /tmp/gh-pages/docs
           cp /tmp/site/docs/*.md /tmp/gh-pages/docs/
           cd /tmp/gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html docs.html llms.txt docs/
+          git add index.html docs.html robots.txt sitemap.xml llms.txt docs/
           if git diff --cached --quiet; then
             echo "No documentation changes to deploy."
           else

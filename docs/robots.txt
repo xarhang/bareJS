@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+
+# AI & LLM Documentation Index
+# https://xarhang.github.io/bareJS/llms.txt
+
+Sitemap: https://xarhang.github.io/bareJS/sitemap.xml

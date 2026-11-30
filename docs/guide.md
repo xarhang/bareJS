@@ -285,11 +285,36 @@ app.ws('/ws/room', {
   message(ws, msg) { ws.publish('lobby', msg); }
 });
 
-// One-line multi-core clustering (Bun reusePort workers or Node.js cluster)
-app.listenCluster(3000, {
-  hostname: '0.0.0.0',
-  workers: 4,      // defaults to available CPU cores
-  engine: 'auto'   // 'auto' | 'uws' | 'http' (Node.js)
+// One-line multi-core clustering with optional native TLS (Bun, uWS.SSLApp, or Node https)
+app.listenCluster(8443, 4, '0.0.0.0', {
+  engine: 'auto', // 'auto' | 'uws' | 'http' (Node.js)
+  tls: { keyFileName: '/certs/server.key', certFileName: '/certs/server.crt' }
 });
 ```
+
+---
+
+## 8. Zero-Node Edge Runtime (`barejs/edge`)
+
+Deploy directly to **Cloudflare Workers**, **Vercel Edge**, **Deno Deploy**, or **Fastly Compute** with zero `node:*` imports:
+
+```typescript
+import { BareJS, cors, securityHeaders, createSingleflight } from 'barejs/edge';
+
+const sf = createSingleflight();
+
+const app = new BareJS<{ API_KEY: string }>()
+  .use(securityHeaders())
+  .use(cors({ origin: '*' }))
+  .get('/ping', () => 'pong')
+  .get('/users/:id', (ctx) => ({
+    id: ctx.params.id,
+    region: ctx.req.headers.get('cf-ipcountry'),
+    hasKey: Boolean(ctx.env.API_KEY)
+  }))
+  .get('/cached', () => sf.do('report', async () => ({ generatedAt: Date.now() })));
+
+export default app;
+```
+
 

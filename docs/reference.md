@@ -33,8 +33,9 @@
 
 | Method | Description |
 | :--- | :--- |
-| `app.listen(port?, host?, reusePort?, opts?)` | Starts the HTTP/WebSocket server (`maxRequestBodySize`, `trustProxy`, `engine: 'auto' \| 'uws' \| 'http'`). |
-| `app.listenCluster(port?, opts?)` | Spawns multi-core workers automatically (Bun `reusePort` or Node.js `cluster`). |
+| `app.listen(port?, host?, reusePort?, opts?)` | Starts the HTTP/WebSocket server (`maxRequestBodySize`, `trustProxy`, `engine: 'auto' \| 'uws' \| 'http'`, `tls: { key, cert, keyFileName, certFileName, passphrase, ca }`). |
+| `app.listenCluster(port?, workers?, host?, opts?)` | Spawns multi-core workers automatically (Bun `reusePort` or Node.js `cluster`) with full `listen()` options including `tls`. |
+| `barejs/edge` (`BareEdge` / `BareJS`) | Zero-Node Edge runtime entrypoint (`dist/edge.js`) for Cloudflare Workers, Vercel Edge, and Deno Deploy (`export default app`). |
 | `app.trustProxy(boolean \| string[])` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
 | `app.useLog(boolean \| { format, onLog })` | Built-in request logger (`'pretty'` or structured `'json'`). |
 | `app.onRequest(fn)` / `app.onResponse(fn)` | Lifecycle hooks executed before/after route dispatch (zero overhead when unused). |

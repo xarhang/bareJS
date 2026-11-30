@@ -305,4 +305,59 @@ describe('DX Parity Features (Per-Status Response, Strict bareTreaty, Macro, WS 
     const lines = (await r2.text()).trim().split('\n').map((l) => JSON.parse(l));
     expect(lines).toEqual([{ step: 1 }, { step: 2 }]);
   });
+
+  it('9. Declarative RouteSchemas.cookies validates fail-closed, coerces types, and emits OpenAPI cookie params', async () => {
+    const app = new BareJS().get('/session', {
+      cookies: Type.Object({
+        sid: Type.String({ minLength: 4 }),
+        visits: Type.Optional(Type.Integer())
+      })
+    }, (ctx) => ({ sid: ctx.cookies.sid, visits: ctx.cookies.visits }));
+
+    // Missing required cookie -> 400 COOKIES_INVALID
+    const bad = await app.request('/session');
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).code).toBe('COOKIES_INVALID');
+
+    // Valid cookie with auto-coerced integer -> 200
+    const ok = await app.request('/session', { headers: { cookie: 'sid=abcd1234; visits=5' } });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ sid: 'abcd1234', visits: 5 });
+
+    // OpenAPI 3.1 emits in: 'cookie'
+    const spec = generateOpenAPISpec(app.routes);
+    const cookieParams = spec.paths['/session'].get.parameters.filter((p: any) => p.in === 'cookie');
+    expect(cookieParams.length).toBe(2);
+    expect(cookieParams.find((p: any) => p.name === 'sid')?.required).toBe(true);
+  });
+
+  it('10. Composable app.use(plugin) inherits macros and routes across modular BareJS instances', async () => {
+    const authPlugin = new BareJS()
+      .macro({
+        requireRole: {
+          beforeHandle(ctx, role: string) {
+            if (ctx.req.headers.get('x-role') !== role) {
+              return Response.json({ error: 'Forbidden' }, { status: 403 });
+            }
+          },
+          resolve(ctx, role: string) {
+            return { verifiedRole: role };
+          }
+        }
+      })
+      .get('/plugin-ping', () => 'plugin-pong');
+
+    const app = new BareJS()
+      .use(authPlugin)
+      .get('/admin-panel', { requireRole: 'superadmin' }, (ctx) => ({
+        role: ctx.verifiedRole
+      }));
+
+    expect(await (await app.request('/plugin-ping')).text()).toBe('plugin-pong');
+    expect((await app.request('/admin-panel')).status).toBe(403);
+
+    const ok = await app.request('/admin-panel', { headers: { 'x-role': 'superadmin' } });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ role: 'superadmin' });
+  });
 });

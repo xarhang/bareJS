@@ -120,6 +120,13 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
             params.push({ name: k, in: 'header', required: hReq.has(k), schema: prop });
           }
         }
+        if (rs.cookies) {
+          const cSchema = extractSchema(rs.cookies);
+          const cReq = new Set<string>(cSchema.required || []);
+          for (const [k, prop] of Object.entries(cSchema.properties || {})) {
+            params.push({ name: k, in: 'cookie', required: cReq.has(k), schema: prop });
+          }
+        }
         if (rs.response) {
           responseSchema = rs.response;
         }

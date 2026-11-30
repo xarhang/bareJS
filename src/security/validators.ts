@@ -244,6 +244,7 @@ export interface RouteSchemas {
   query?: any;
   params?: any;
   headers?: any;
+  cookies?: any;
   response?: any;
   /** Strip undeclared properties from validated body using JIT projector (prevents Mass Assignment) */
   stripUnknown?: boolean;
@@ -909,9 +910,11 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   const queryCheck = schemas.query ? compileSingleSchema(schemas.query) : null;
   const paramsCheck = schemas.params ? compileSingleSchema(schemas.params) : null;
   const headersCheck = schemas.headers ? compileSingleSchema(schemas.headers) : null;
+  const cookiesCheck = schemas.cookies ? compileSingleSchema(schemas.cookies) : null;
   const bodyProjector = schemas.stripUnknown && schemas.body ? compileProjector(schemas.body) : null;
   const queryProjector = schemas.stripUnknown && schemas.query ? compileProjector(schemas.query) : null;
   const paramsProjector = schemas.stripUnknown && schemas.params ? compileProjector(schemas.params) : null;
+  const cookiesProjector = schemas.stripUnknown && schemas.cookies ? compileProjector(schemas.cookies) : null;
   const responseFilter = schemas.response ? createResponseFilter(schemas.response) : null;
   const maxBodySize = schemas.maxBodySize ?? 1048576;
   const queryArrayKeys: string[] = [];
@@ -942,11 +945,28 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
       }
     }
   }
-  const hasSyncParts = Boolean(paramsCheck || queryCheck || headersCheck);
+  const hasSyncParts = Boolean(paramsCheck || queryCheck || headersCheck || cookiesCheck);
 
   const validateSyncParts = (ctx: Context): Response | undefined | Promise<Response | undefined> => {
+    const runCookies = (): Response | undefined | Promise<Response | undefined> => {
+      if (!cookiesCheck) return undefined;
+      const coerced = coerceFields(ctx.cookies, schemas.cookies);
+      const r = cookiesCheck(coerced);
+      if (r && typeof (r as any).then === 'function') {
+        return (r as Promise<CheckResult>).then((res) => {
+          if (!res.ok) return errorJSON({ status: 'error', code: 'COOKIES_INVALID', error: res.error });
+          ctx._cookies = cookiesProjector ? cookiesProjector(res.data) : res.data;
+          return undefined;
+        });
+      }
+      const syncR = r as CheckResult;
+      if (!syncR.ok) return errorJSON({ status: 'error', code: 'COOKIES_INVALID', error: syncR.error });
+      ctx._cookies = cookiesProjector ? cookiesProjector(syncR.data) : syncR.data;
+      return undefined;
+    };
+
     const runHeaders = (): Response | undefined | Promise<Response | undefined> => {
-      if (!headersCheck) return undefined;
+      if (!headersCheck) return runCookies();
       const hdrObj: Record<string, string> = {};
       ctx.req.headers.forEach((v, k) => {
         const lower = k.toLowerCase();
@@ -957,12 +977,12 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
       const r = headersCheck(hdrObj);
       if (r && typeof (r as any).then === 'function') {
         return (r as Promise<CheckResult>).then((res) =>
-          res.ok ? undefined : errorJSON({ status: 'error', code: 'HEADERS_INVALID', error: res.error })
+          res.ok ? runCookies() : errorJSON({ status: 'error', code: 'HEADERS_INVALID', error: res.error })
         );
       }
       const syncR = r as CheckResult;
       if (!syncR.ok) return errorJSON({ status: 'error', code: 'HEADERS_INVALID', error: syncR.error });
-      return undefined;
+      return runCookies();
     };
 
     const runQuery = (): Response | undefined | Promise<Response | undefined> => {

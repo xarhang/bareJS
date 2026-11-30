@@ -121,6 +121,7 @@ type TypedRouteHandler<Derived, Macros extends Record<string, MacroDefinition<an
     body: S extends { body: infer B } ? InferSchema<B> : any;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, string>;
     params: S extends { params: infer Pa } ? InferSchema<Pa> : Record<string, any>;
+    cookies: S extends { cookies: infer C } ? InferSchema<C> : Record<string, string>;
   }
 ) => Res | Promise<Res>;
 
@@ -624,11 +625,29 @@ export class BareJS<
     router: BareRouter<R2>
   ) => BareJS<Derived, Routes & PrefixRoutes<P, R2>, Macros>;
 
-  declare public use: {
-    <R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareJS<Derived, Routes & R2, Macros>;
-    <P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareJS<Derived, Routes & PrefixRoutes<P, R2>, Macros>;
-    (mw: any): BareJS<Derived, Routes, Macros>;
-  };
+  public override use<D2 extends Record<string, any> = {}, R2 extends RouteSchema = {}, M2 extends Record<string, MacroDefinition<any, any, any>> = {}>(
+    mw: BareJS<D2, R2, M2>
+  ): BareJS<Derived & D2, Routes & R2, Macros & M2>;
+  public override use<P extends string, D2 extends Record<string, any> = {}, R2 extends RouteSchema = {}, M2 extends Record<string, MacroDefinition<any, any, any>> = {}>(
+    prefix: P,
+    mw: BareJS<D2, R2, M2>
+  ): BareJS<Derived & D2, Routes & PrefixRoutes<P, R2>, Macros & M2>;
+  public override use<R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareJS<Derived, Routes & R2, Macros>;
+  public override use<P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareJS<Derived, Routes & PrefixRoutes<P, R2>, Macros>;
+  public override use(...mws: any[]): BareJS<Derived, Routes, Macros>;
+  public override use(prefixOrMw: any, ...rest: any[]): any {
+    const mergeMacrosFrom = (candidate: any) => {
+      if (candidate && typeof candidate === 'object' && candidate.macros && typeof candidate.macros === 'object') {
+        for (const [k, def] of Object.entries(candidate.macros)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+          if (def && typeof def === 'object') this.macros[k] = def as any;
+        }
+      }
+    };
+    mergeMacrosFrom(prefixOrMw);
+    for (let i = 0; i < rest.length; i++) mergeMacrosFrom(rest[i]);
+    return super.use(prefixOrMw, ...rest);
+  }
 
   /**
    * Registers declarative per-route macros (`beforeHandle` and/or `resolve`).
@@ -698,7 +717,7 @@ export class BareJS<
         }
         // Only pass schemaValidator if any RouteSchemas key is present
         const hasSchemaKey =
-          'body' in h || 'query' in h || 'params' in h || 'headers' in h || 'response' in h || 'detail' in h || 'maxBodySize' in h;
+          'body' in h || 'query' in h || 'params' in h || 'headers' in h || 'cookies' in h || 'response' in h || 'detail' in h || 'maxBodySize' in h;
         if (hasSchemaKey) expanded.push(h);
         for (let j = 0; j < macroMws.length; j++) expanded.push(macroMws[j]);
       } else {

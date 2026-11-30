@@ -76,6 +76,7 @@ type TypedRouterHandler<S extends RouteSchemas, Res> = (
     body: S extends { body: infer B } ? InferSchema<B> : any;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, string>;
     params: S extends { params: infer Pa } ? InferSchema<Pa> : Record<string, any>;
+    cookies: S extends { cookies: infer C } ? InferSchema<C> : Record<string, string>;
   }
 ) => Res | Promise<Res>;
 

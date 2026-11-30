@@ -30,6 +30,10 @@
       "types": "./dist/types/utils/etag.d.ts",
       "import": "./dist/etag.js"
     },
+    "./cache": {
+      "types": "./dist/types/utils/cache.d.ts",
+      "import": "./dist/cache.js"
+    },
     "./aws-lambda": {
       "types": "./dist/types/adapters/aws-lambda.d.ts",
       "import": "./dist/aws-lambda.js"

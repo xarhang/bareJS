@@ -2,7 +2,7 @@
 <br />
 <h1>Bare<span style="color: #F7DF1E;">JS</span></h1>
 <p><strong>The batteries-included, zero-bloat web framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda.</strong></p>
-<p><i>JIT-compiled O(1) radix router, LIFO context pooling &amp; optional <code>uWebSockets.js</code> · Unified validation (Standard Schema v1: Valibot, ArkType, Zod 4 · TypeBox · JSON Schema) with response secret-stripping · End-to-end <code>bareTreaty</code> RPC, typed WebSockets, SSE, generator streaming, OpenAPI 3.1 &amp; JSON-RPC 2.0 · Built-in <code>bareAuth</code> (JWT/JWKS), <code>basicAuth</code>, <code>Hash</code> (Argon2id/scrypt), <code>cors</code>, <code>csrf</code>, <code>rateLimit</code>, <code>idempotency</code>, <code>circuitBreaker</code>, <code>compress</code> (zstd/br/gzip), <code>file()</code>/<code>staticFile</code>, <code>app.macro()</code>, <code>app.cron()</code> &amp; W3C <code>tracing()</code> · Standalone zero-bloat subpaths: <code>barejs/edge</code> (53 KB), <code>barejs/html</code> (649 B), <code>barejs/etag</code> (1.8 KB) &amp; <code>barejs/aws-lambda</code> (2.4 KB).</i></p>
+<p><i>JIT-compiled O(1) radix router, LIFO context pooling &amp; optional <code>uWebSockets.js</code> · Unified validation (Standard Schema v1: Valibot, ArkType, Zod 4 · TypeBox · JSON Schema) with response secret-stripping · End-to-end <code>bareTreaty</code> RPC, typed WebSockets, SSE, generator streaming, OpenAPI 3.1 &amp; JSON-RPC 2.0 · Built-in <code>bareAuth</code> (JWT/JWKS), <code>basicAuth</code>, <code>Hash</code> (Argon2id/scrypt), <code>cors</code>, <code>csrf</code>, <code>rateLimit</code>, <code>idempotency</code>, <code>circuitBreaker</code>, <code>compress</code> (zstd/br/gzip), <code>file()</code>/<code>staticFile</code>, <code>app.macro()</code>, <code>app.cron()</code> &amp; W3C <code>tracing()</code> · Standalone zero-bloat subpaths: <code>barejs/edge</code> (53 KB), <code>barejs/html</code> (649 B), <code>barejs/etag</code> (1.8 KB), <code>barejs/cache</code> (1.6 KB) &amp; <code>barejs/aws-lambda</code> (2.4 KB).</i></p>
 
 <p>
 <a href="https://www.npmjs.com/package/barejs"><img src="https://img.shields.io/npm/v/barejs?style=for-the-badge&logo=npm&color=CB3837" alt="NPM Version"></a>
@@ -76,6 +76,7 @@ Import only what you need — optional modules ship as standalone tree-shakeable
 | `barejs/edge` | `53 KB` | Zero-`node:*` Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
 | `barejs/html` | `649 B` | XSS-safe `html` tagged template literal + `raw()` + `escapeHtml()` + `.toResponse()` |
 | `barejs/etag` | `1.8 KB` | Edge-safe dynamic `etag()` middleware (`304 Not Modified`, weak FNV-1a default / strong SHA-256) |
+| `barejs/cache` | `1.6 KB` | Edge-safe `cache()` middleware (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
 | `barejs/aws-lambda` | `2.4 KB` | AWS Lambda adapter (`awsLambda` / `handle`) for API Gateway v1, v2 & ALB (0 bytes in core/edge) |
 
 ---
@@ -219,6 +220,6 @@ See **[BENCHMARKS.md](./BENCHMARKS.md)** for all 7 scenarios & reproduction step
 ## Documentation & Status
 
 - **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search, sticky TOC, and live benchmark dashboard.
-- **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Integrations](./docs/integrations.md)** · **[Benchmarks](./BENCHMARKS.md)** · **[Security](./SECURITY.md)** · **[Changelog](./CHANGELOG.md)** · **[`llms.txt`](./llms.txt)** (AI quick reference)
-- **Status:** Active `0.2.x` (**496 tests / 6,838 assertions across 36 files**), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 20 & 22**, and **Deno 2**.
+- **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Benchmarks](./BENCHMARKS.md)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs)
+- **Status:** Active `0.2.x` (**497 tests across 36 files**), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 20 & 22**, and **Deno 2**.
 - **License:** [MIT](./LICENSE) — Maintained by [xarhang](https://github.com/xarhang).

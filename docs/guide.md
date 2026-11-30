@@ -363,6 +363,17 @@ const app = new BareJS()
   .get('/items', () => ({ items: [1, 2, 3] }));
 ```
 
+### Edge Cache & `Cache-Control` Middleware (`barejs/cache` — `1.6 KB`)
+```typescript
+import { BareJS } from 'barejs/edge';
+import { cache } from 'barejs/cache';
+
+// Sets Cache-Control / Vary and caches GET/HEAD via Web Cache API (caches.default)
+const app = new BareJS()
+  .use(cache({ cacheControl: 'public, max-age=60, stale-while-revalidate=30', vary: 'Accept-Encoding' }))
+  .get('/feed', () => ({ updatedAt: Date.now() }));
+```
+
 ### AWS Lambda Adapter (`barejs/aws-lambda` — `2.4 KB`)
 ```typescript
 import { BareJS } from 'barejs/edge';

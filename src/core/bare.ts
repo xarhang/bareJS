@@ -818,6 +818,16 @@ export class BareJS<
       };
     }
 
+    const wrapIdx = pipeline.findIndex((fn) => fn?.__wrapHandler);
+    if (wrapIdx !== -1) {
+      const applyWrap = pipeline[wrapIdx]!.__wrapHandler;
+      const innerPipeline = pipeline.filter((_, i) => i !== wrapIdx);
+      const innerCompiled = this.compileHandler(innerPipeline, isLog);
+      return async (ctx: Context, doLog?: any) => {
+        return applyWrap(ctx, () => innerCompiled(ctx, doLog));
+      };
+    }
+
     const cbIdx = pipeline.findIndex((fn) => fn?.__circuitBreaker);
     if (cbIdx !== -1) {
       const cbMw = pipeline[cbIdx]!;

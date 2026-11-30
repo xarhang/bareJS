@@ -40,9 +40,24 @@
 | `app.useLog(boolean \| { format, onLog })` | Built-in request logger (`'pretty'` or structured `'json'`). |
 | `app.onRequest(fn)` / `app.onResponse(fn)` | Lifecycle hooks executed before/after route dispatch (zero overhead when unused). |
 | `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | Server startup, in-flight drain, and graceful shutdown hooks. |
-| `app.docs(path?, opts?)` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects `bareAuth` & `basicAuth`). |
-| `app.ws(path, handlers)` | Native WebSocket route with `subscribe`, `unsubscribe`, `publish`, and `drain` support (Bun & `uWebSockets.js`). |
+| `app.docs(path?, opts?)` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects `bareAuth`, `basicAuth`, per-status responses & cookie schemas). |
+| `app.macro(name, { beforeHandle?, resolve? })` | Registers declarative route macros inherited across composable `app.use(plugin)` modules. |
+| `app.ws(path, handlers)` | Native WebSocket route with fail-closed `body`/`query`/`headers` schemas, `subscribe`, `unsubscribe`, `publish`, and `drain` (Bun & `uWebSockets.js`). |
+| `file(path, { root?, download?, contentType? })` | Ergonomic 1-liner static/download file response with root-jail traversal protection. |
 | `staticFile(root, { spa, cacheMetadata, etag })` | Static file middleware with SPA fallback (`index.html`) and production LRU metadata cache. |
+| `tracing(opts?)` / `serverTiming(name?)` | Zero-dependency W3C `traceparent` + `Server-Timing` observability middleware. |
+
+---
+
+## Optional Zero-Bloat Subpaths
+
+| Subpath | Bundle Size | Exports |
+| :--- | :---: | :--- |
+| `barejs/edge` | `53 KB` | Zero-`node:*` Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
+| `barejs/html` | `649 B` | `html`, `raw`, `escapeHtml`, `type HtmlString` (XSS-safe tagged template + `.toResponse()`) |
+| `barejs/etag` | `1.8 KB` | `etag(opts?)`, `type EtagOptions` (weak FNV-1a / strong SHA-256 + `304 Not Modified`) |
+| `barejs/cache` | `1.6 KB` | `cache(opts?)`, `type CacheOptions` (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
+| `barejs/aws-lambda` | `2.4 KB` | `awsLambda(app)`, `handle(app)` (API Gateway v1/v2 & ALB, cookies, binary base64) |
 
 ---
 

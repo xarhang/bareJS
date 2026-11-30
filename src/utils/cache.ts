@@ -1,0 +1,125 @@
+import type { Context, Middleware, Next } from '../core/context';
+
+export interface CacheOptions {
+  /** Cache name for Web Cache API (`caches.open(cacheName)`). Falls back to `caches.default` on Cloudflare Workers. */
+  cacheName?: string;
+  /** `Cache-Control` header value applied to cacheable 200 OK responses (e.g. `'public, max-age=60, stale-while-revalidate=30'`). */
+  cacheControl?: string;
+  /** Optional `Vary` header(s) appended to responses (e.g. `'Accept-Encoding'` or `['Accept', 'Accept-Language']`). */
+  vary?: string | string[];
+  /** Custom cache key generator (defaults to `ctx.req.url`). */
+  keyGenerator?: (ctx: Context) => string;
+  /** Await `cache.put()` before returning the response (default: `false`; uses `executionCtx.waitUntil` when available). */
+  wait?: boolean;
+  /** HTTP status codes eligible for caching (default: `[200]`). */
+  cacheableStatuses?: number[];
+}
+
+interface CacheLike {
+  match(request: Request | string): Promise<Response | undefined>;
+  put(request: Request | string, response: Response): Promise<void>;
+}
+
+const resolveWebCache = async (cacheName?: string): Promise<CacheLike | null> => {
+  const g = globalThis as any;
+  const storage = g.caches;
+  if (!storage) return null;
+  if (cacheName && typeof storage.open === 'function') {
+    return await storage.open(cacheName);
+  }
+  if (storage.default && typeof storage.default.match === 'function') {
+    return storage.default as CacheLike;
+  }
+  if (typeof storage.open === 'function') {
+    return await storage.open('barejs-default');
+  }
+  return null;
+};
+
+const mergeVary = (headers: Headers, vary: string | string[]) => {
+  const incoming = Array.isArray(vary) ? vary : [vary];
+  const existing = headers.get('vary');
+  const set = new Set<string>(
+    existing ? existing.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : []
+  );
+  const out = existing ? existing.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  for (let i = 0; i < incoming.length; i++) {
+    const v = incoming[i]!.trim();
+    if (!v) continue;
+    const lower = v.toLowerCase();
+    if (!set.has(lower)) {
+      set.add(lower);
+      out.push(v);
+    }
+  }
+  if (out.length > 0) headers.set('vary', out.join(', '));
+};
+
+/**
+ * Zero-dependency HTTP `Cache-Control` + Web Cache API (`caches.default` / `caches.open`) middleware.
+ * Edge-safe (Cloudflare Workers, Deno Deploy, Bun, Node.js). Caches GET/HEAD responses only.
+ */
+export const cache = (options: CacheOptions = {}): Middleware => {
+  const cacheName = options.cacheName;
+  const cacheControl = options.cacheControl;
+  const vary = options.vary;
+  const keyGenerator = options.keyGenerator;
+  const wait = options.wait ?? false;
+  const allowedStatuses = new Set<number>(options.cacheableStatuses ?? [200]);
+
+  const wrapCache = async (ctx: Context, next: () => Promise<any>): Promise<any> => {
+    const method = ctx.req.method;
+    if (method !== 'GET' && method !== 'HEAD') {
+      return next();
+    }
+
+    const webCache = await resolveWebCache(cacheName);
+    const cacheKey = keyGenerator ? keyGenerator(ctx) : ctx.req.url;
+    const cacheReq = new Request(cacheKey, { method: 'GET' });
+
+    if (webCache) {
+      const hit = await webCache.match(cacheReq);
+      if (hit) {
+        if (method === 'HEAD') {
+          return new Response(null, { status: hit.status, headers: hit.headers });
+        }
+        return hit;
+      }
+    }
+
+    const res = await next();
+    if (!(res instanceof Response)) return res;
+
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/event-stream')) return res;
+    if (!allowedStatuses.has(res.status)) return res;
+
+    let out = res;
+    if (cacheControl || vary) {
+      const headers = new Headers(res.headers);
+      if (cacheControl && !headers.has('cache-control')) {
+        headers.set('cache-control', cacheControl);
+      }
+      if (vary) mergeVary(headers, vary);
+      out = new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    }
+
+    if (webCache && method === 'GET') {
+      const putPromise = webCache.put(cacheReq, out.clone() as any).catch(() => {});
+      const execCtx = (ctx as any).executionCtx;
+      if (wait) {
+        await putPromise;
+      } else if (execCtx && typeof execCtx.waitUntil === 'function') {
+        execCtx.waitUntil(putPromise);
+      }
+    }
+
+    return out;
+  };
+
+  const mw: Middleware = async (ctx: Context, next?: Next) => {
+    return wrapCache(ctx, () => Promise.resolve(next ? next() : undefined));
+  };
+  (mw as any).__wrapHandler = wrapCache;
+  return mw;
+};

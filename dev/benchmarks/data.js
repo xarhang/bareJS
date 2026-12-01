@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796116062260,
+  "lastUpdate": 1796119954710,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6940,6 +6940,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4216.910771065182,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@github.com",
+            "name": "Antigravity",
+            "username": "web-flow"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "Antigravity",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "492d7992efb39b96a5981b7c5b8909c505f21183",
+          "message": "feat: add meta framework integration support (prefix, basePath, safe fetch peerIp)",
+          "timestamp": "2026-12-01T10:11:39Z",
+          "tree_id": "3af9daf2136430d8bfcdcebf10a69ce477532ece",
+          "url": "https://github.com/xarhang/bareJS/commit/492d7992efb39b96a5981b7c5b8909c505f21183"
+        },
+        "date": 1796119954220,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1199.0447824812852,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1743.9636393823675,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4969.699523574832,
             "unit": "undefined"
           }
         ]

@@ -5,6 +5,7 @@ export class RadixNode {
   public staticKeys: string[] = [];
   public paramNode: RadixNode | null = null;
   public paramName: string | null = null;
+  public regexParamNodes: Array<{ regex: RegExp; pattern: string; node: RadixNode }> = [];
   public wildcardNode: RadixNode | null = null;
   public handlers: Record<string, Function> = Object.create(null);
   public handlerParams: Record<string, string[]> = Object.create(null);
@@ -19,11 +20,24 @@ export class RadixNode {
         node = node.wildcardNode;
         break;
       } else if (part.startsWith(':')) {
-        if (!node.paramNode) node.paramNode = new RadixNode();
-        const pName = part.slice(1);
-        if (!node.paramName) node.paramName = pName;
-        paramNames.push(pName);
-        node = node.paramNode;
+        const braceIdx = part.indexOf('{');
+        if (braceIdx !== -1 && part.endsWith('}')) {
+          const pName = part.slice(1, braceIdx);
+          const pattern = part.slice(braceIdx + 1, -1);
+          let entry = node.regexParamNodes.find((e) => e.pattern === pattern);
+          if (!entry) {
+            entry = { regex: new RegExp(`^(?:${pattern})$`), pattern, node: new RadixNode() };
+            node.regexParamNodes.push(entry);
+          }
+          paramNames.push(pName);
+          node = entry.node;
+        } else {
+          if (!node.paramNode) node.paramNode = new RadixNode();
+          const pName = part.slice(1);
+          if (!node.paramName) node.paramName = pName;
+          paramNames.push(pName);
+          node = node.paramNode;
+        }
       } else {
         if (!node.children[part]) {
           node.children[part] = new RadixNode();
@@ -101,6 +115,19 @@ export class RadixNode {
         if (res) return res;
       }
 
+      if (node.regexParamNodes.length > 0 && segmentLen > 0) {
+        const seg = url.slice(pos, j);
+        for (let r = 0; r < node.regexParamNodes.length; r++) {
+          const entry = node.regexParamNodes[r]!;
+          if (entry.regex.test(seg)) {
+            pVals.push(seg);
+            const res = matchNode(entry.node, j + 1, pVals);
+            if (res) return res;
+            pVals.pop();
+          }
+        }
+      }
+
       if (node.paramNode && segmentLen > 0) {
         pVals.push(url.slice(pos, j));
         const res = matchNode(node.paramNode, j + 1, pVals);
@@ -157,7 +184,7 @@ export class RadixNode {
       code += `${indent}}\n`;
     }
 
-    const hasChildren = this.staticKeys.length > 0 || this.paramNode !== null;
+    const hasChildren = this.staticKeys.length > 0 || this.regexParamNodes.length > 0 || this.paramNode !== null;
     if (hasChildren) {
       const innerIndent = indent + '  ';
       code += `${indent}if (${idxPrefix} < urlLen) {\n`;
@@ -291,8 +318,7 @@ export class RadixNode {
         }
       }
 
-      if (this.paramNode) {
-        const pNode = this.paramNode;
+      if (this.regexParamNodes.length > 0 || this.paramNode) {
         if (this.staticKeys.length <= 1) {
           code += `${innerIndent}let slash${level} = ${pathPrefix}.indexOf('/', ${idxPrefix});\n`;
           code += `${innerIndent}if (slash${level} === -1 || slash${level} > urlLen) slash${level} = urlLen;\n`;
@@ -301,9 +327,19 @@ export class RadixNode {
         const pVar = `pL${level}`;
         code += `${innerIndent}if (slash${level} > ${idxPrefix}) {\n`;
         code += `${innerIndent}  const ${pVar} = ${pathPrefix}.slice(${idxPrefix}, slash${level});\n`;
-
         const newVars = [...paramVars, pVar];
-        code += pNode.jitCompile(register, level + 1, pathPrefix, `slash${level} + 1`, newVars, emitCall);
+
+        for (let r = 0; r < this.regexParamNodes.length; r++) {
+          const entry = this.regexParamNodes[r]!;
+          const reVar = register(entry.regex as any);
+          code += `${innerIndent}  if (${reVar}.test(${pVar})) {\n`;
+          code += entry.node.jitCompile(register, level + 2, pathPrefix, `slash${level} + 1`, newVars, emitCall);
+          code += `${innerIndent}  }\n`;
+        }
+
+        if (this.paramNode) {
+          code += this.paramNode.jitCompile(register, level + 1, pathPrefix, `slash${level} + 1`, newVars, emitCall);
+        }
         code += `${innerIndent}}\n`;
       }
 

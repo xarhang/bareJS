@@ -56,8 +56,12 @@
 | `barejs/edge` | `53 KB` | Zero-`node:*` Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
 | `barejs/html` | `649 B` | `html`, `raw`, `escapeHtml`, `type HtmlString` (XSS-safe tagged template + `.toResponse()`) |
 | `barejs/etag` | `1.8 KB` | `etag(opts?)`, `type EtagOptions` (weak FNV-1a / strong SHA-256 + `304 Not Modified`) |
-| `barejs/cache` | `1.6 KB` | `cache(opts?)`, `type CacheOptions` (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
-| `barejs/aws-lambda` | `2.4 KB` | `awsLambda(app)`, `handle(app)` (API Gateway v1/v2 & ALB, cookies, binary base64) |
+| `barejs/cache` | `2.2 KB` | `cache(opts?)`, `type CacheOptions` (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
+| `barejs/jsx` / `barejs/jsx-runtime` | `4.5 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` |
+| `barejs/ssg` | `2.1 KB` | `toSSG(app, opts?)` (build-time Static Site Generator) |
+| `barejs/aws-lambda` | `3.0 KB` | `awsLambda(app)`, `handle(app)` (API Gateway v1/v2 & ALB, cookies, binary base64) |
+| `barejs/cloudflare-pages` | `768 B` | `handle(app)` / `cloudflarePages(app)` (`onRequest` Pages Functions adapter) |
+| `barejs/netlify` | `752 B` | `handle(app)` / `netlify(app)` (Netlify Functions v2 adapter) |
 
 ---
 

@@ -1,0 +1,217 @@
+import { escapeHtml, raw, type HtmlString } from './html';
+
+export { escapeHtml, raw, type HtmlString };
+
+export type JSXChild =
+  | JSXNode
+  | HtmlString
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | JSXChild[];
+
+export type Component<P = any> = (props: P) => JSXChild | Promise<JSXChild>;
+
+export interface JSXNode {
+  readonly $$bareJsx: true;
+  type: string | typeof Fragment | typeof Suspense | Component<any>;
+  props: Record<string, any>;
+}
+
+export const Fragment = Symbol.for('barejs.jsx.Fragment');
+export const Suspense = Symbol.for('barejs.jsx.Suspense');
+
+const VOID_ELEMENTS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr'
+]);
+
+const BOOLEAN_ATTRS = new Set([
+  'allowfullscreen', 'async', 'autofocus', 'autoplay', 'checked', 'controls',
+  'default', 'defer', 'disabled', 'formnovalidate', 'hidden', 'inert', 'ismap',
+  'loop', 'multiple', 'muted', 'nomodule', 'novalidate', 'open', 'playsinline',
+  'readonly', 'required', 'reversed', 'selected'
+]);
+
+export const jsx = (
+  type: JSXNode['type'],
+  props: Record<string, any> | null
+): JSXNode => ({
+  $$bareJsx: true,
+  type,
+  props: props ?? {}
+});
+
+export const jsxs = jsx;
+export const jsxDEV = jsx;
+
+const isJsxNode = (v: unknown): v is JSXNode =>
+  typeof v === 'object' && v !== null && (v as any).$$bareJsx === true;
+
+const isHtmlString = (v: unknown): v is HtmlString =>
+  typeof v === 'object' && v !== null && (v as any).__bareHtml === true;
+
+const styleToString = (style: Record<string, any>): string => {
+  let out = '';
+  for (const [k, v] of Object.entries(style)) {
+    if (v === null || v === undefined || v === false) continue;
+    const prop = k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+    out += `${prop}:${String(v)};`;
+  }
+  return out;
+};
+
+const renderAttrs = (props: Record<string, any>): string => {
+  let out = '';
+  for (const [rawKey, val] of Object.entries(props)) {
+    if (rawKey === 'children' || rawKey === 'key' || rawKey === 'dangerouslySetInnerHTML') continue;
+    if (val === null || val === undefined || val === false) continue;
+    const key = rawKey === 'className' ? 'class' : rawKey === 'htmlFor' ? 'for' : rawKey;
+    if (key === 'style' && typeof val === 'object') {
+      const css = styleToString(val);
+      if (css) out += ` style="${escapeHtml(css)}"`;
+      continue;
+    }
+    if (val === true) {
+      out += BOOLEAN_ATTRS.has(key.toLowerCase()) ? ` ${key}` : ` ${key}="true"`;
+      continue;
+    }
+    out += ` ${key}="${escapeHtml(String(val))}"`;
+  }
+  return out;
+};
+
+interface PendingSuspense {
+  id: number;
+  promise: Promise<string>;
+}
+
+const renderNodeInternal = async (
+  node: JSXChild | Promise<JSXChild>,
+  pending?: PendingSuspense[]
+): Promise<string> => {
+  const resolved = node instanceof Promise ? await node : node;
+  if (resolved === null || resolved === undefined || typeof resolved === 'boolean') return '';
+  if (typeof resolved === 'string') return escapeHtml(resolved);
+  if (typeof resolved === 'number') return String(resolved);
+  if (isHtmlString(resolved)) return resolved.value;
+  if (Array.isArray(resolved)) {
+    let out = '';
+    for (let i = 0; i < resolved.length; i++) {
+      out += await renderNodeInternal(resolved[i], pending);
+    }
+    return out;
+  }
+  if (!isJsxNode(resolved)) return escapeHtml(String(resolved));
+
+  const { type, props } = resolved;
+
+  if (type === Fragment) {
+    return renderNodeInternal(props.children, pending);
+  }
+
+  if (type === Suspense) {
+    if (pending) {
+      const id = pending.length;
+      const fallbackHtml = await renderNodeInternal(props.fallback ?? '', undefined);
+      const childPromise = renderNodeInternal(props.children, pending);
+      pending.push({ id, promise: childPromise });
+      return `<template id="B:${id}"></template>${fallbackHtml}<!--/B:${id}-->`;
+    }
+    return renderNodeInternal(props.children, undefined);
+  }
+
+  if (typeof type === 'function') {
+    const out = type(props);
+    return renderNodeInternal(out, pending);
+  }
+
+  const tag = String(type);
+  const attrs = renderAttrs(props);
+  if (VOID_ELEMENTS.has(tag.toLowerCase())) {
+    return `<${tag}${attrs}>`;
+  }
+  if (props.dangerouslySetInnerHTML && typeof props.dangerouslySetInnerHTML.__html === 'string') {
+    return `<${tag}${attrs}>${props.dangerouslySetInnerHTML.__html}</${tag}>`;
+  }
+  const inner = await renderNodeInternal(props.children, pending);
+  return `<${tag}${attrs}>${inner}</${tag}>`;
+};
+
+/** Renders a JSX tree (including async components) to an HTML string. */
+export const renderToString = async (node: JSXChild): Promise<string> => {
+  return renderNodeInternal(node, undefined);
+};
+
+const SWAP_SCRIPT_FN =
+  '<script>function $B(i,t){var a=document.getElementById("B:"+i),b=document.getElementById("S:"+i);if(!a||!b)return;var p=a.parentNode,n=a.nextSibling;while(n&&!(n.nodeType===8&&n.data==="/B:"+i)){var x=n.nextSibling;p.removeChild(n);n=x;}p.insertBefore(b.content,n);p.removeChild(a);if(n)p.removeChild(n);b.remove();}</script>';
+
+/**
+ * Streams a JSX tree as a Web `ReadableStream<Uint8Array>`, flushing `<Suspense fallback>`
+ * immediately and streaming out-of-order `<template>` replacement chunks as async children resolve.
+ */
+export const renderToReadableStream = (node: JSXChild): ReadableStream<Uint8Array> => {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        const pending: PendingSuspense[] = [];
+        const shell = await renderNodeInternal(node, pending);
+        controller.enqueue(encoder.encode(shell));
+
+        if (pending.length > 0) {
+          controller.enqueue(encoder.encode(SWAP_SCRIPT_FN));
+          const settled = new Set<number>();
+          while (settled.size < pending.length) {
+            const batch = pending.filter((p) => !settled.has(p.id));
+            await Promise.all(
+              batch.map(async (item) => {
+                settled.add(item.id);
+                const html = await item.promise;
+                const chunk = `<template id="S:${item.id}">${html}</template><script>$B(${item.id})</script>`;
+                controller.enqueue(encoder.encode(chunk));
+              })
+            );
+          }
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      }
+    }
+  });
+};
+
+/** Convenience helper returning a `text/html; charset=utf-8` Response from a JSX tree. */
+export const htmlResponse = async (
+  node: JSXChild,
+  status = 200,
+  headers?: Record<string, string> | Headers
+): Promise<Response> => {
+  const h = new Headers(headers as any);
+  if (!h.has('content-type')) h.set('content-type', 'text/html; charset=utf-8');
+  return new Response(await renderToString(node), { status, headers: h });
+};
+
+/** Convenience helper returning a streaming `text/html; charset=utf-8` Response with `<Suspense>` support. */
+export const streamResponse = (
+  node: JSXChild,
+  status = 200,
+  headers?: Record<string, string> | Headers
+): Response => {
+  const h = new Headers(headers as any);
+  if (!h.has('content-type')) h.set('content-type', 'text/html; charset=utf-8');
+  return new Response(renderToReadableStream(node), { status, headers: h });
+};
+
+export namespace JSX {
+  export type Element = JSXNode;
+  export interface ElementChildrenAttribute {
+    children: {};
+  }
+  export interface IntrinsicElements {
+    [elemName: string]: Record<string, any>;
+  }
+}

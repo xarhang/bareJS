@@ -1735,7 +1735,7 @@ export class BareJS<
     let count = 0;
     for (const route of this.routes) {
       if (route.method === 'ALL') continue;
-      if (route.path.includes('*') || route.path.includes('?') || route.path.includes('(')) continue;
+      if (route.path.includes('*') || route.path.includes('?') || route.path.includes('(') || route.path.includes('{')) continue;
       if (route.handlers.length !== 1) continue;
 
       const rawHandler = route.handlers[0] as any;
@@ -1868,7 +1868,7 @@ export class BareJS<
 
     for (const route of this.routes) {
       if (route.method !== 'GET' && route.method !== 'HEAD' && route.method !== 'DELETE' && route.method !== 'OPTIONS') continue;
-      if (route.path.includes('*') || route.path.includes('?') || route.path.includes('(')) continue;
+      if (route.path.includes('*') || route.path.includes('?') || route.path.includes('(') || route.path.includes('{')) continue;
       if (route.handlers.length !== 1) continue;
 
       const rawHandler = route.handlers[0] as any;

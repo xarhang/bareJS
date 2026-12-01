@@ -34,9 +34,33 @@
       "types": "./dist/types/utils/cache.d.ts",
       "import": "./dist/cache.js"
     },
+    "./jsx": {
+      "types": "./dist/types/utils/jsx.d.ts",
+      "import": "./dist/jsx.js"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/types/utils/jsx.d.ts",
+      "import": "./dist/jsx.js"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/types/utils/jsx.d.ts",
+      "import": "./dist/jsx.js"
+    },
+    "./ssg": {
+      "types": "./dist/types/utils/ssg.d.ts",
+      "import": "./dist/ssg.js"
+    },
     "./aws-lambda": {
       "types": "./dist/types/adapters/aws-lambda.d.ts",
       "import": "./dist/aws-lambda.js"
+    },
+    "./cloudflare-pages": {
+      "types": "./dist/types/adapters/cloudflare-pages.d.ts",
+      "import": "./dist/cloudflare-pages.js"
+    },
+    "./netlify": {
+      "types": "./dist/types/adapters/netlify.d.ts",
+      "import": "./dist/netlify.js"
     }
   },
   "engines": {

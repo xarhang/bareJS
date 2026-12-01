@@ -50,18 +50,28 @@ if (!edgeBuild.success) {
 console.log("✅ Build edge (zero-node) target success!");
 
 const optionalBuild = await Bun.build({
-  entrypoints: ['./src/utils/html.ts', './src/utils/etag.ts', './src/utils/cache.ts', './src/adapters/aws-lambda.ts'],
+  entrypoints: [
+    './src/utils/html.ts',
+    './src/utils/etag.ts',
+    './src/utils/cache.ts',
+    './src/utils/jsx.ts',
+    './src/utils/ssg.ts',
+    './src/adapters/aws-lambda.ts',
+    './src/adapters/cloudflare-pages.ts',
+    './src/adapters/netlify.ts'
+  ],
   outdir: './dist',
   target: 'browser',
   minify: true,
-  naming: "[name].[ext]"
+  naming: "[name].[ext]",
+  external: ['node:fs/promises']
 });
 
 if (!optionalBuild.success) {
   console.error("❌ Optional subpath build failed", optionalBuild.logs);
   process.exit(1);
 }
-console.log("✅ Build optional subpaths (html, etag, cache, aws-lambda) success!");
+console.log("✅ Build optional subpaths (html, etag, cache, jsx, ssg, aws-lambda, cloudflare-pages, netlify) success!");
 
 await $`bun x tsc`;
 console.log("🚀 BareJS is ready to fly!");

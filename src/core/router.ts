@@ -111,6 +111,32 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     public groupMiddleware: any[] = []
   ) { }
 
+  private static expandOptionalPaths(fullPath: string): string[] {
+    if (!fullPath.includes('?')) return [fullPath];
+    const parts = fullPath.split('/').filter(Boolean);
+    const hasOptParam = parts.some((p) => p.startsWith(':') && p.endsWith('?'));
+    if (!hasOptParam) return [fullPath];
+
+    let paths: string[] = [''];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!;
+      if (part.startsWith(':') && part.endsWith('?')) {
+        const concrete = part.slice(0, -1);
+        const next: string[] = [];
+        for (let j = 0; j < paths.length; j++) {
+          next.push(paths[j]!); // omitted
+          next.push(paths[j]! + '/' + concrete); // included
+        }
+        paths = next;
+      } else {
+        for (let j = 0; j < paths.length; j++) {
+          paths[j] = paths[j]! + '/' + part;
+        }
+      }
+    }
+    return Array.from(new Set(paths));
+  }
+
   protected _add(method: string, path: string, handlers: HandlersChain) {
     let fullPath = (this.prefix + "/" + path)
         .replace(/\/+/g, "/");
@@ -127,14 +153,18 @@ export class BareRouter<Routes extends RouteSchema = {}> {
       }
     }
 
-    this.routes.push({
-      method: method.toUpperCase(),
-      path: fullPath || "", 
-      handlers: [...this.groupMiddleware, ...resolvedHandlers]
-    });
+    const expanded = BareRouter.expandOptionalPaths(fullPath || "");
+    const upperMethod = method.toUpperCase();
+    for (let i = 0; i < expanded.length; i++) {
+      this.routes.push({
+        method: upperMethod,
+        path: expanded[i]!,
+        handlers: [...this.groupMiddleware, ...resolvedHandlers]
+      });
+    }
     this._onRouteMutate?.();
     return this;
-}
+  }
 
   public get: AddRouterRoute<Routes, 'GET'> = ((path: string, ...h: HandlersChain) => this._add("GET", path, h)) as any;
   public post: AddRouterRoute<Routes, 'POST'> = ((path: string, ...h: HandlersChain) => this._add("POST", path, h)) as any;

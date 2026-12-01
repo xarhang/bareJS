@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796120476560,
+  "lastUpdate": 1796120710634,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7096,6 +7096,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 2700.771546021546,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "f98436353fa29fa705e2b4c2cd20a639a95cb216",
+          "message": "docs: add Prisma, Drizzle, Kysely, TypeORM, PostgreSQL, MySQL, Oracle, MongoDB, Redis & Frontend SSR recipes",
+          "timestamp": "2026-12-01T10:24:14Z",
+          "tree_id": "61b41df63492a4cd48c258d37c63a33508b7c4f4",
+          "url": "https://github.com/xarhang/bareJS/commit/f98436353fa29fa705e2b4c2cd20a639a95cb216"
+        },
+        "date": 1796120710036,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1105.0152960085722,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1539.123774343374,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5132.440757349277,
             "unit": "undefined"
           }
         ]

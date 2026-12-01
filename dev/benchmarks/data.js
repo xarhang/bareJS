@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796084280507,
+  "lastUpdate": 1796090415670,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6706,6 +6706,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4799.652657004831,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "4e7132b47c445c501595498f0cf6916cc7f6e1fa",
+          "message": "docs: remove marketing buzzwords (zero-bloat, ultra-fast) for cleaner engineering copy",
+          "timestamp": "2026-12-01T01:59:20Z",
+          "tree_id": "2033d09a0cc3cd709a38fdd9103b33e63afda1e5",
+          "url": "https://github.com/xarhang/bareJS/commit/4e7132b47c445c501595498f0cf6916cc7f6e1fa"
+        },
+        "date": 1796090415344,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1406.11124708293,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1780.905387752926,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5301.090871836902,
             "unit": "undefined"
           }
         ]

@@ -192,6 +192,7 @@ const app = new BareJS()
 | `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning (`ctx` is LIFO-pooled) |
 | `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()` from `'barejs'` |
 
+- **ORMs & Databases (Prisma, Drizzle, Kysely, TypeORM, PostgreSQL, MySQL, Oracle `oracledb`, SQLite, MongoDB):** Inject via module scope or `app.derive()`, declare `response` schemas to strip secret columns, and always close pools in `app.onStop(async () => ...)` — see `docs/integrations.md`.
 - **In-memory testing:** Use `await app.request('/path', { method: 'POST', body: JSON.stringify(...) })` or `bareTreaty(app)` — no port binding needed.
 - **Production mode:** Always set `NODE_ENV=production` to enable static route fast-paths, disable dev UAF Proxy overhead, mask 500 stack traces, and enable `staticFile` metadata caching.
 - **Full reference:** See `https://xarhang.github.io/bareJS/llms.txt` or `https://xarhang.github.io/bareJS/llms-full.txt`.

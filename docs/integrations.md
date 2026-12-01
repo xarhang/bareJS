@@ -55,14 +55,14 @@ import { BareJS, bareAuth } from 'barejs';
 
 const app = new BareJS();
 
-app.use('/api/*', bareAuth({
+app.group('/api', bareAuth({
   algorithms: ['RS256'],
   jwksUri: 'https://YOUR_TENANT.auth0.com/.well-known/jwks.json',
   issuer: 'https://YOUR_TENANT.auth0.com/',
   audience: 'https://api.example.com'
-}));
-
-app.get('/api/profile', (ctx) => ({ user: ctx.user }));
+}), (api) => {
+  api.get('/profile', (ctx) => ({ user: ctx.user }));
+});
 ```
 
 ---
@@ -78,13 +78,15 @@ import { createClerkClient } from '@clerk/backend';
 const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY! });
 const app = new BareJS();
 
-app.use('/api/*', async (ctx, next) => {
+app.group('/api', async (ctx, next) => {
   const requestState = await clerk.authenticateRequest(ctx.req);
   if (!requestState.isSignedIn) {
     return ctx.status(401).json({ error: 'Unauthorized' });
   }
   ctx.set('auth', requestState.toAuth());
   return next();
+}, (api) => {
+  api.get('/me', (ctx) => ({ auth: ctx.get('auth') }));
 });
 ```
 
@@ -241,3 +243,197 @@ const app = new BareJS({ prefix: '/api' })
 export const loader = ({ request }: { request: Request }) => app.fetch(request);
 export const action = ({ request }: { request: Request }) => app.fetch(request);
 ```
+
+---
+
+## 8. ORMs (Prisma, Drizzle, Kysely, TypeORM)
+
+Inject your ORM client via module scope or `app.derive()`, declare `response` schemas to strip internal columns automatically, and close connections cleanly in `app.onStop()`:
+
+### Prisma (`@prisma/client`)
+
+```typescript
+import { BareJS, Type } from 'barejs';
+import { PrismaClient } from '@prisma/client';
+
+const prisma = new PrismaClient();
+
+const UserPublic = Type.Object({
+  id: Type.Integer(),
+  email: Type.String(),
+  name: Type.String()
+});
+
+const app = new BareJS()
+  .get('/users/:id{[0-9]+}', {
+    params: Type.Object({ id: Type.Integer() }),
+    response: { 200: UserPublic, 404: Type.Object({ error: Type.String() }) }
+  }, async (ctx) => {
+    const user = await prisma.user.findUnique({ where: { id: ctx.params.id } });
+    if (!user) {
+      ctx.status(404);
+      return { error: 'Not found' };
+    }
+    return user; // passwordHash / undeclared fields are automatically stripped
+  })
+  .onStop(async () => {
+    await prisma.$disconnect();
+  });
+```
+
+### Drizzle ORM (`drizzle-orm`)
+
+```typescript
+import { BareJS, Type } from 'barejs';
+import { drizzle } from 'drizzle-orm/node-postgres'; // or 'drizzle-orm/bun-sqlite' | 'drizzle-orm/mysql2'
+import { eq } from 'drizzle-orm';
+import { Pool } from 'pg';
+import { users } from './schema';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const db = drizzle(pool);
+
+const app = new BareJS()
+  .get('/users/:id{[0-9]+}', {
+    params: Type.Object({ id: Type.Integer() })
+  }, async (ctx) => {
+    const [row] = await db.select().from(users).where(eq(users.id, ctx.params.id));
+    if (!row) return ctx.status(404).json({ error: 'Not found' });
+    return row;
+  })
+  .onStop(async () => {
+    await pool.end();
+  });
+```
+
+### Kysely (`kysely`)
+
+```typescript
+import { BareJS } from 'barejs';
+import { Kysely, PostgresDialect } from 'kysely';
+import { Pool } from 'pg';
+
+const db = new Kysely<Database>({
+  dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) })
+});
+
+const app = new BareJS()
+  .get('/products', () => db.selectFrom('products').selectAll().execute())
+  .onStop(async () => {
+    await db.destroy();
+  });
+```
+
+### TypeORM (`typeorm`)
+
+```typescript
+import 'reflect-metadata';
+import { BareJS } from 'barejs/node';
+import { DataSource } from 'typeorm';
+import { Order } from './entities/Order';
+
+const dataSource = new DataSource({
+  type: 'postgres', // 'mysql' | 'oracle' | 'sqlite'
+  url: process.env.DATABASE_URL,
+  entities: [Order]
+});
+await dataSource.initialize();
+
+const app = new BareJS()
+  .get('/orders', () => dataSource.getRepository(Order).find())
+  .onStop(async () => {
+    if (dataSource.isInitialized) await dataSource.destroy();
+  });
+```
+
+---
+
+## 9. Native Database Drivers (PostgreSQL, MySQL, Oracle, SQLite, MongoDB, Redis)
+
+### PostgreSQL (`Bun.sql` / `postgres` / `pg`)
+
+```typescript
+// Bun native SQL (zero external driver):
+import { sql } from 'bun';
+import { BareJS } from 'barejs';
+
+const app = new BareJS()
+  .get('/users', async () => await sql`SELECT id, email FROM users LIMIT 50`);
+
+// Or Node.js / Bun with `pg`:
+// import { Pool } from 'pg';
+// const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 20 });
+// app.get('/users', async () => (await pool.query('SELECT id, email FROM users LIMIT 50')).rows);
+// app.onStop(() => pool.end());
+```
+
+### MySQL / MariaDB (`mysql2/promise`)
+
+```typescript
+import { BareJS, Type } from 'barejs';
+import mysql from 'mysql2/promise';
+
+const pool = mysql.createPool({
+  uri: process.env.MYSQL_URL,
+  connectionLimit: 20
+});
+
+const app = new BareJS()
+  .get('/orders/:id{[0-9]+}', { params: Type.Object({ id: Type.Integer() }) }, async (ctx) => {
+    const [rows] = await pool.execute('SELECT id, total FROM orders WHERE id = ?', [ctx.params.id]);
+    return rows;
+  })
+  .onStop(() => pool.end());
+```
+
+### Oracle Database (`oracledb` — Thin Mode, Zero Instant Client)
+
+```typescript
+import { BareJS, Type } from 'barejs/node';
+import oracledb from 'oracledb';
+
+oracledb.outFormat = oracledb.OUT_FORMAT_OBJECT;
+
+const pool = await oracledb.createPool({
+  user: process.env.ORACLE_USER,
+  password: process.env.ORACLE_PASSWORD,
+  connectString: process.env.ORACLE_CONNECT_STRING, // e.g. 'localhost:1521/FREEPDB1'
+  poolMin: 2,
+  poolMax: 20
+});
+
+const app = new BareJS()
+  .get('/employees/:id{[0-9]+}', { params: Type.Object({ id: Type.Integer() }) }, async (ctx) => {
+    const conn = await pool.getConnection();
+    try {
+      const result = await conn.execute(
+        'SELECT employee_id, first_name, email FROM employees WHERE employee_id = :id',
+        { id: ctx.params.id }
+      );
+      return result.rows ?? [];
+    } finally {
+      await conn.close();
+    }
+  })
+  .onStop(async () => {
+    await pool.close(10);
+  });
+```
+
+### SQLite (`bun:sqlite` / `better-sqlite3`), MongoDB & Redis
+
+- **SQLite (`bun:sqlite`):** `const db = new Database('app.db'); db.run('PRAGMA journal_mode = WAL');` (see [`examples/sqlite-rest-api.ts`](../examples/sqlite-rest-api.ts)).
+- **MongoDB (`mongodb`):** `const client = new MongoClient(process.env.MONGO_URL!); await client.connect(); app.onStop(() => client.close());`
+- **Redis (`Bun.redis` / `ioredis`):** BareJS includes `redisStore(client, { prefix })` out of the box for distributed `rateLimit()`, `idempotency()`, and `bareAuth()` token revocation.
+
+---
+
+## 10. Frontend SSR, SPA & Full-Stack Patterns
+
+- **Next.js / Astro / SvelteKit / Nuxt / Remix SSR:** Mount `export const GET = app.fetch` (Section 7) and call `bareTreaty(app)` in Server Components / loaders for **zero-network in-process typed RPC** during SSR, and `bareTreaty<App>('/api')` in the browser.
+- **Vite / React / Vue / Svelte SPA:** Serve the built frontend bundle with `app.use(staticFile('./dist', { spa: true, etag: true }))` alongside your `/api/*` routes.
+- **Zero-Bundle Server-Rendered HTML & Streaming SSR:**
+  - Lightweight templates / HTMX: `import { html, raw } from 'barejs/html';`
+  - Component SSR + streaming `<Suspense>`: `import { jsx, Suspense, streamResponse } from 'barejs/jsx';`
+  - Pre-rendered static sites: `import { toSSG } from 'barejs/ssg';`
+

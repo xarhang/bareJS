@@ -1,0 +1,141 @@
+---
+name: barejs
+description: Build fast, type-safe backend APIs, WebSockets, SSR, Edge Workers, and serverless apps with BareJS across Bun, Node.js (uWebSockets.js), Deno 2, Edge, AWS Lambda, Cloudflare Pages, and Netlify. Use when creating, editing, testing, or debugging BareJS applications.
+---
+
+# BareJS Agent Skill
+
+Use this skill whenever working on a project that uses **BareJS** (`barejs`).
+
+## 1. Entrypoints & Modular Subpaths (Check Exports First)
+
+Never install redundant third-party packages for features BareJS already ships:
+
+| Import Path | Use For | Key Exports |
+| :--- | :--- | :--- |
+| `barejs` | Bun & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
+| `barejs/node` | Node.js `>= 20` | Same exports + `node:http`, native RFC 6455 WS, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
+| `barejs/edge` | Edge Workers (`53 KB`, zero `node:*`) | `BareJS`, `BareEdge`, `BareRouter`, Web Crypto auth/cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
+| `barejs/html` | XSS-safe HTML templates | `html`, `raw`, `escapeHtml` (`.toResponse()`) |
+| `barejs/etag` | Dynamic API ETag + `304` | `etag({ weak?: boolean })` |
+| `barejs/cache` | `Cache-Control` + Web Cache API | `cache({ cacheControl?, vary?, cacheName?, cache? })` |
+| `barejs/jsx` | JSX/TSX SSR + streaming `<Suspense>` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` (also `barejs/jsx-runtime`) |
+| `barejs/ssg` | Build-time Static Site Generator | `toSSG(app, { dir?, routes?, dirIndex? })` |
+| `barejs/aws-lambda` | AWS Lambda (API GW v1/v2 & ALB) | `awsLambda(app)` / `handle(app)` |
+| `barejs/cloudflare-pages` | Cloudflare Pages Functions | `handle(app)` (`export const onRequest = handle(app)`) |
+| `barejs/netlify` | Netlify Functions v2 | `handle(app)` (`export default handle(app)`) |
+
+## 2. Scaffolding & Setup
+
+```bash
+bun create barejs my-app              # Interactive (Bun, Node.js, Node.js + uWS, Deno)
+bun create barejs my-app --bun        # --bun | --node | --node-uws | --deno
+```
+
+## 3. Routing, Validation & Secret Stripping
+
+- Always chain route methods (`.get()`, `.post()`, `.use()`, `.derive()`, `.macro()`, `.route()`) on `new BareJS()` when you want end-to-end `bareTreaty` / `bareClient` type inference.
+- Supported path patterns: static (`/users`), named params (`/users/:id`), optional params (`/animals/:type?`, `/posts/:year?/:month?`), regex-constrained params (`/users/:id{[0-9]+}` with automatic fall-through to `/users/:slug`), and wildcards (`/files/*` → `ctx.params['*']`).
+- Pass a `RouteSchemas` object directly before the handler. Supports **Standard Schema v1** (Valibot, ArkType, Zod 4, Effect), **TypeBox** (`Type`/`t`), **Zod**, or **Native JSON Schema** (`native()`):
+
+```ts
+import { BareJS, Type, type Context } from 'barejs';
+
+const app = new BareJS()
+  .post('/orders/:id{[0-9]+}', {
+    detail: { summary: 'Create order', tags: ['Orders'] },
+    params: Type.Object({ id: Type.Integer() }),
+    query: Type.Object({ dryRun: Type.Optional(Type.Boolean()) }),
+    cookies: Type.Object({ session: Type.Optional(Type.String()) }),
+    body: Type.Object({ item: Type.String({ minLength: 1 }), qty: Type.Integer({ minimum: 1 }) }),
+    response: {
+      200: Type.Object({ id: Type.Number(), item: Type.String(), qty: Type.Number() }),
+      404: Type.Object({ error: Type.String() })
+    },
+    stripUnknown: true,
+    maxBodySize: 1024 * 1024
+  }, (ctx: Context) => ({
+    id: ctx.params.id,       // auto-coerced to number
+    ...ctx.body,
+    internal_cost: 9999      // automatically stripped by declared response schema!
+  }))
+  .docs('/docs', { title: 'Orders API', version: '1.0.0' });
+```
+
+## 4. End-to-End Type-Safe RPC (`bareTreaty` & `bareClient`)
+
+```ts
+import { bareTreaty, bareClient } from 'barejs';
+
+// Zero-network in-memory (great for tests & SSR) OR remote URL:
+const api = bareTreaty(app); // or bareTreaty<typeof app>('https://api.example.com')
+const { data, error, status } = await api.orders({ id: 42 }).post({
+  body: { item: 'book', qty: 2 }
+});
+
+// Typed WebSocket client:
+const ws = api.ws.chat.subscribe();
+
+// Non-throwing client alternative:
+const client = bareClient(app);
+const res = await client.safe.get('/orders/:id', { params: { id: 42 } });
+```
+
+## 5. Modular Plugins, `app.derive()` & `app.macro()`
+
+```ts
+const authPlugin = new BareJS()
+  .macro('auth', {
+    beforeHandle: (ctx, role: string) =>
+      ctx.user?.role === role ? undefined : ctx.status(403).json({ error: 'Forbidden' })
+  });
+
+const app = new BareJS()
+  .use(bareAuth({ secret: process.env.JWT_SECRET! }))
+  .use(authPlugin)
+  .derive((ctx) => ({ tenant: ctx.req.headers.get('x-tenant') ?? 'public' }))
+  .get('/admin', { auth: 'admin' }, (ctx) => ({ tenant: ctx.tenant, user: ctx.user }));
+```
+
+## 6. Security, Resilience & Observability
+
+```ts
+import {
+  BareJS, securityHeaders, cors, csrf, rateLimit, timeout,
+  idempotency, createSingleflight, circuitBreaker, compress,
+  bareAuth, basicAuth, hasRole, Hash, tracing, healthcheck, redisStore
+} from 'barejs';
+import { etag } from 'barejs/etag';
+
+const store = redisStore(Bun.redis, { prefix: 'app:' }); // optional shared Redis store
+const sf = createSingleflight();
+
+const app = new BareJS()
+  .use(securityHeaders(), cors({ origin: ['https://app.example.com'], credentials: true }))
+  .use(tracing(), compress(), etag())
+  .use(rateLimit({ windowMs: 60_000, max: 100, store }))
+  .get('/health', healthcheck())
+  .post('/pay', idempotency({ ttlMs: 86_400_000, store }), () => ({ paid: true }))
+  .get('/report', () => sf('report', async () => ({ total: 100 })))
+  .get('/metrics', basicAuth({ username: 'ops', password: process.env.OPS_PASS! }), () => 'ok');
+```
+
+## 7. Files, Streaming, WebSockets, JSX & Edge/Serverless
+
+- **1-line file serving (with root jail):** `app.get('/dl/:name', (ctx) => file(ctx.params.name, { root: './uploads', download: true }))`
+- **Generator streaming:** `app.get('/stream', async function* () { yield 'chunk-1\n'; yield 'chunk-2\n'; })`
+- **SSE:** `app.get('/events', (ctx) => ctx.sse(async (send) => { send({ ok: true }, 'ping'); }))`
+- **Typed WebSockets:** `app.ws('/ws/:room', { body: MsgSchema, open(ws) { ws.subscribe(ws.data.params.room); }, message(ws, data) { ... } })`
+- **JSX Streaming SSR:** `import { jsx, Suspense, streamResponse } from 'barejs/jsx'`
+- **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;`
+- **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);`
+- **Cloudflare Pages:** `import { handle } from 'barejs/cloudflare-pages'; export const onRequest = handle(app);`
+- **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
+
+## 8. Testing & Important Pitfalls to Avoid
+
+- **In-memory testing:** Use `await app.request('/path', { method: 'POST', body: JSON.stringify(...) })` or `bareTreaty(app)` — no port binding needed.
+- **Context pooling (LIFO):** Never retain a reference to `ctx` after the route handler finishes (e.g., inside an unawaited `setTimeout`); read values from `ctx` before returning. In dev mode, BareJS's Proxy Use-After-Free guard will catch this automatically.
+- **Production mode:** Always set `NODE_ENV=production` in production to enable static route fast-paths, disable dev UAF Proxy overhead, mask 500 stack traces, and enable `staticFile` metadata caching.
+- **Node.js entrypoint:** Import from `'barejs/node'` (not `'barejs'`) when running on Node.js `>= 20`.
+- **Full reference:** See `https://xarhang.github.io/bareJS/llms.txt` or `https://xarhang.github.io/bareJS/llms-full.txt`.

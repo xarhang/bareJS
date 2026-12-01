@@ -44,6 +44,9 @@ app.listen(3000);
 ```bash
 # Official multi-runtime starter CLI (Bun, Node.js, Node.js + uWebSockets.js, Deno)
 bun create barejs my-app            # or --bun | --node | --node-uws | --deno
+
+# Optional: Install the official BareJS AI Agent Skill (Claude Code, Cursor, Codex, OpenCode)
+bunx skills add xarhang/bareJS
 ```
 
 <details>

@@ -817,3 +817,104 @@ app.use(async (ctx, next) => {
   });
 });
 ```
+
+---
+
+## 7. Meta Frameworks (Next.js, Astro, SvelteKit, Nuxt, Remix, SolidStart, TanStack Start)
+
+Because `app.fetch` (and `BareEdge.fetch` in `barejs/edge`) is a Web Standard `(req: Request) => Response | Promise<Response>` handler and safely ignores non-string framework context arguments, you can mount a BareJS API inside any Web Standard meta framework using `new BareJS({ prefix: '/api' })` or `new BareJS().basePath('/api')`.
+
+### Next.js (App Router)
+
+Mount a catch-all API route at `app/api/[[...slug]]/route.ts`:
+
+```typescript
+import { BareJS, Type } from 'barejs';
+
+const app = new BareJS({ prefix: '/api' })
+  .get('/health', () => ({ ok: true }))
+  .post(
+    '/echo',
+    { body: Type.Object({ message: Type.String() }) },
+    (ctx) => ({ echoed: ctx.body.message })
+  );
+
+export type App = typeof app;
+
+export const GET = app.fetch;
+export const POST = app.fetch;
+export const PUT = app.fetch;
+export const PATCH = app.fetch;
+export const DELETE = app.fetch;
+export const OPTIONS = app.fetch;
+export const HEAD = app.fetch;
+```
+
+> **Edge Runtime:** If you export `export const runtime = 'edge';` in Next.js, import `BareEdge` from `'barejs/edge'` instead of `'barejs'` (`new BareEdge({ prefix: '/api' })`).
+
+Use `bareTreaty` from Client or Server Components for end-to-end type safety:
+
+```typescript
+import { bareTreaty } from 'barejs';
+import type { App } from '@/app/api/[[...slug]]/route';
+
+const api = bareTreaty<App>('/api');
+const { data } = await api.echo.post({ body: { message: 'hello' } });
+```
+
+### Astro
+
+Create `src/pages/api/[...slug].ts`:
+
+```typescript
+import type { APIRoute } from 'astro';
+import { BareJS } from 'barejs';
+
+const app = new BareJS({ prefix: '/api' })
+  .get('/hello', () => ({ message: 'Hello from BareJS + Astro!' }));
+
+export const ALL: APIRoute = ({ request }) => app.fetch(request);
+```
+
+### SvelteKit
+
+Create `src/routes/api/[...slug]/+server.ts`:
+
+```typescript
+import type { RequestHandler } from './$types';
+import { BareJS } from 'barejs';
+
+const app = new BareJS({ prefix: '/api' })
+  .get('/hello', () => ({ message: 'Hello from BareJS + SvelteKit!' }));
+
+export const fallback: RequestHandler = ({ request }) => app.fetch(request);
+```
+
+### Nuxt 3 / Nitro
+
+Create `server/api/[...].ts`:
+
+```typescript
+import { defineEventHandler, toWebRequest } from 'h3';
+import { BareJS } from 'barejs';
+
+const app = new BareJS({ prefix: '/api' })
+  .get('/hello', () => ({ message: 'Hello from BareJS + Nuxt!' }));
+
+export default defineEventHandler((event) => app.fetch(toWebRequest(event)));
+```
+
+### Remix / React Router v7 / SolidStart / TanStack Start
+
+Forward the Web Standard `request` directly to `app.fetch(request)` in any catch-all API route:
+
+```typescript
+// Remix / React Router v7 — app/routes/api.$.ts
+import { BareJS } from 'barejs';
+
+const app = new BareJS({ prefix: '/api' })
+  .get('/hello', () => ({ message: 'Hello from BareJS!' }));
+
+export const loader = ({ request }: { request: Request }) => app.fetch(request);
+export const action = ({ request }: { request: Request }) => app.fetch(request);
+```

@@ -49,7 +49,7 @@
 
 ---
 
-## Optional Zero-Bloat Subpaths
+## Optional Modular Subpaths
 
 | Subpath | Bundle Size | Exports |
 | :--- | :---: | :--- |

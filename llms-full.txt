@@ -1,6 +1,6 @@
 # BareJS (`barejs`) — AI Quick Reference (`llms.txt`)
 
-> BareJS is an ultra-fast, zero-allocation JIT-compiled web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno**, **Edge Workers** (`barejs/edge` — `53 KB`, zero `node:*` imports), **AWS Lambda**, **Cloudflare Pages**, and **Netlify** with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)** and **502 tests across 37 files verified in CI (Bun, Node.js 20/22, Deno 2)**.
+> BareJS is a batteries-included, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno**, **Edge Workers** (`barejs/edge` — `53 KB`, zero `node:*` imports), **AWS Lambda**, **Cloudflare Pages**, and **Netlify** with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)** and **502 tests across 37 files verified in CI (Bun, Node.js 20/22, Deno 2)**.
 
 ## 0. Complete Export & Subpath Index (Check Here First!)
 - `barejs` (core): `BareJS`, `BareRouter`, `Context`, `Type`/`T`/`TypeBox`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards)
@@ -511,9 +511,9 @@ export default app;
 
 ---
 
-## 9. Optional Zero-Bloat Subpaths (`barejs/html`, `barejs/etag`, `barejs/aws-lambda`)
+## 9. Optional Modular Subpaths (`barejs/html`, `barejs/etag`, `barejs/cache`, `barejs/aws-lambda`)
 
-Import standalone subpaths with zero core bloat:
+Import standalone subpaths individually:
 
 ### XSS-Safe HTML Templates (`barejs/html` — `649 B`)
 ```typescript
@@ -616,7 +616,7 @@ export const handler = awsLambda(app);
 
 ---
 
-## Optional Zero-Bloat Subpaths
+## Optional Modular Subpaths
 
 | Subpath | Bundle Size | Exports |
 | :--- | :---: | :--- |

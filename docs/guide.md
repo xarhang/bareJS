@@ -336,9 +336,9 @@ export default app;
 
 ---
 
-## 9. Optional Zero-Bloat Subpaths (`barejs/html`, `barejs/etag`, `barejs/aws-lambda`)
+## 9. Optional Modular Subpaths (`barejs/html`, `barejs/etag`, `barejs/cache`, `barejs/aws-lambda`)
 
-Import standalone subpaths with zero core bloat:
+Import standalone subpaths individually:
 
 ### XSS-Safe HTML Templates (`barejs/html` — `649 B`)
 ```typescript

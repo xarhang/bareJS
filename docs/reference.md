@@ -33,6 +33,7 @@
 
 | Method | Description |
 | :--- | :--- |
+| `new BareJS({ prefix?, poolSize? })` / `app.basePath(path)` | Sets a base path prefix (e.g. `'/api'` for Next.js / Astro / SvelteKit) and optional Context pool size (`0..65536`, default `1024`). Also available on `BareEdge`. |
 | `app.listen(port?, host?, reusePort?, opts?)` | Starts the HTTP/WebSocket server (`maxRequestBodySize`, `trustProxy`, `engine: 'auto' \| 'uws' \| 'http'`, `tls: { key, cert, keyFileName, certFileName, passphrase, ca }`). |
 | `app.listenCluster(port?, workers?, host?, opts?)` | Spawns multi-core workers automatically (Bun `reusePort` or Node.js `cluster`) with full `listen()` options including `tls`. |
 | `barejs/edge` (`BareEdge` / `BareJS`) | Zero-Node Edge runtime entrypoint (`dist/edge.js`) for Cloudflare Workers, Vercel Edge, and Deno Deploy (`export default app`). |

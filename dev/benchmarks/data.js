@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796120710634,
+  "lastUpdate": 1796121798101,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7135,6 +7135,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5132.440757349277,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "904b32019b52115fb054e8af71a42207a56e47ea",
+          "message": "fix: eliminate zod/typebox imports from barejs/edge (33KB), fix BareEdge.use/JSX Suspense/bareTreaty regex types & SKILL.md",
+          "timestamp": "2026-12-01T10:42:20Z",
+          "tree_id": "63836a4b3d3a39e92ff0d1919e08f15ae469889f",
+          "url": "https://github.com/xarhang/bareJS/commit/904b32019b52115fb054e8af71a42207a56e47ea"
+        },
+        "date": 1796121797610,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 512.1045686323492,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 855.9081876665674,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3180.404980051958,
             "unit": "undefined"
           }
         ]

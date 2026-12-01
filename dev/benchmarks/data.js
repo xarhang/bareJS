@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796090517301,
+  "lastUpdate": 1796114442592,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6784,6 +6784,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5340.174084709261,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "265d1f6787041d6e95dfa87229f10846671d0d23",
+          "message": "feat: add official AI Agent Skill (skills/barejs/SKILL.md) for bunx skills add xarhang/bareJS",
+          "timestamp": "2026-12-01T08:39:51Z",
+          "tree_id": "b6426a3a22a4793a11e21b0c4981ae620fea062a",
+          "url": "https://github.com/xarhang/bareJS/commit/265d1f6787041d6e95dfa87229f10846671d0d23"
+        },
+        "date": 1796114442115,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 513.085070137205,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 902.6611209761872,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3626.9753325566903,
             "unit": "undefined"
           }
         ]

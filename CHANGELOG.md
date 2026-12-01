@@ -2,6 +2,27 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.8] - 2026-11-30
+
+### Added
+- **Optional & Regex-Constrained Route Parameters** (`src/core/router.ts`, `src/core/radix.ts`, `src/core/bare.ts`):
+  - Registration-time expansion for optional route params (`/api/animals/:type?`, `/posts/:year?/:month?`) with 0 ns runtime overhead.
+  - Inline JIT-compiled regex-constrained params (`/users/:id{[0-9]+}`) with automatic fall-through to generic params (`/users/:slug`) and 0 ns overhead on non-regex routes.
+- **Zero-Bloat Optional Subpath Exports** (`package.json`, `scripts/build.ts`, `src/core/bare.ts`):
+  - `barejs/html` (`1.3 KB`): XSS-safe `html` tagged template literal + `raw()` + `escapeHtml()` + `.toResponse()`.
+  - `barejs/etag` (`2.4 KB`): Edge-safe dynamic `etag()` middleware (`304 Not Modified`, weak FNV-1a 64-bit default / strong SHA-256) wired via `__postResponse`.
+  - `barejs/cache` (`2.2 KB`): Edge-safe `cache()` middleware (`Cache-Control`, `Vary`, Web Cache API `caches.default`, custom `CacheLike` store option) wired via `__wrapHandler`.
+  - `barejs/jsx` & `barejs/jsx-runtime` (`4.5 KB`): Zero-dep JSX/TSX SSR engine with async components and out-of-order streaming `<Suspense>` (`renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse`).
+  - `barejs/ssg` (`2.1 KB`): Build-time Static Site Generator (`toSSG(app, { dir, routes, dirIndex })`).
+  - `barejs/aws-lambda` (`3.0 KB`): AWS Lambda adapter (`awsLambda` / `handle`) for API Gateway v1/v2 & ALB with cookies & binary base64.
+  - `barejs/cloudflare-pages` (`768 B`) & `barejs/netlify` (`752 B`): Dedicated serverless adapters (`handle(app)`).
+- **Production Examples & AI/SEO Discovery**:
+  - Added copy-paste production starters in `examples/` (`sqlite-rest-api.ts`, `realtime-ws-chat.ts`, `cloudflare-worker.ts`, `aws-lambda.ts`).
+  - Restructured `README.md` & `llms.txt` for instant human + AI scannability, added `docs/robots.txt`, `docs/sitemap.xml`, JSON-LD structured data in `docs/index.html`, and automatic `llms-full.txt` deployment on GitHub Pages.
+
+### Tests
+- Added `tests/optional-subpaths.test.ts` and `tests/advanced-routing-ssr-adapters.test.ts` (**502 tests / 6,880 assertions across 37 files**, verified in CI across Bun, Node.js 20/22, and Deno 2).
+
 ## [0.2.7] - 2026-11-30
 
 ### Added

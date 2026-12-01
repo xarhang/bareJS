@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796115214374,
+  "lastUpdate": 1796116062260,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6901,6 +6901,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3039.8283057304316,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "e7f24fd0b52f0d2734185a92312eab0df6b28ca1",
+          "message": "fix(docs): correct app.macro() object signature, secret-stripping pattern, and skill guidance from blind eval",
+          "timestamp": "2026-12-01T09:06:48Z",
+          "tree_id": "a2685c5085b6b3676629e1f55a34ea1f88a66a4d",
+          "url": "https://github.com/xarhang/bareJS/commit/e7f24fd0b52f0d2734185a92312eab0df6b28ca1"
+        },
+        "date": 1796116061606,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 889.7217293864974,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1278.5266681062405,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4216.910771065182,
             "unit": "undefined"
           }
         ]

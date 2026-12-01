@@ -194,6 +194,15 @@ bun create barejs my-uws-app --node-uws
 bun create barejs my-deno-app --deno
 ```
 
+### AI Agent Skill (Claude Code, Cursor, Codex, OpenCode)
+
+Install the official BareJS skill so your AI coding agent knows every BareJS API, subpath, and best practice:
+
+```bash
+bunx skills add xarhang/bareJS
+# or: npx skills add xarhang/bareJS
+```
+
 ---
 
 ## 1. Unified Route Validation & Auto-Coercion (`body`, `query`, `params`, `headers`)

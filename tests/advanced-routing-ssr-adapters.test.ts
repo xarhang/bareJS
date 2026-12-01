@@ -6,7 +6,7 @@ import { toSSG } from '../src/utils/ssg';
 import { handle as handleCfPages } from '../src/adapters/cloudflare-pages';
 import { handle as handleNetlify } from '../src/adapters/netlify';
 
-describe('Hono-Parity Advanced Features (Optional/Regex Params, JSX SSR, SSG, CF Pages, Netlify)', () => {
+describe('Advanced Routing, JSX SSR, SSG & Edge Adapters', () => {
   it('1. Optional route params (:type? and multi-optional :year?/:month?) expand cleanly at registration time', async () => {
     const app = new BareJS()
       .get('/api/animals/:type?', (ctx) => ({ type: ctx.params.type ?? 'all' }))

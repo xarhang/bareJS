@@ -372,9 +372,10 @@ export class BareJS<
     status: 404,
     message: "Route not found"
   });
-  public setNotFound(handler: () => NotFoundResponse) {
+  public setNotFound(handler: () => NotFoundResponse): this {
     this.notFoundHandler = handler;
     this._onRouteMutate();
+    return this;
   }
 
   public onError(handler: (err: any, ctx: Context) => any): this {
@@ -689,6 +690,13 @@ export class BareJS<
       }
     }
     return this as any;
+  }
+
+  protected override _createGroupRouter(prefix: string, middleware: any[]): BareRouter<any> {
+    const sub = new BareJS({ prefix });
+    sub.groupMiddleware = middleware;
+    sub.macros = { ...this.macros };
+    return sub;
   }
 
   protected override _add(method: string, path: string, handlers: any[]) {
@@ -1310,15 +1318,14 @@ export class BareJS<
     const hasIdem = this.routes.some((r: any) => r.handlers.some((h: any) => h?.__idempotencyCommit)) ||
       this.groupMiddleware.some((m: any) => m?.__idempotencyCommit);
     const hasDerive = this._hasDerive || this.routes.some((r: any) => r.handlers.some((h: any) => h?.__isDerive));
-    const deriveCleanup = hasDerive
-      ? `if (ctx._derivedKeys) { for (let i = 0; i < ctx._derivedKeys.length; i++) delete ctx[ctx._derivedKeys[i]]; ctx._derivedKeys = undefined; }`
-      : '';
-    const idemCleanup = hasIdem
-      ? `if (ctx._idempotencyKey) { if (ctx._idemInFlight) ctx._idemInFlight.delete(ctx._idempotencyKey); ctx._idempotencyKey = undefined; ctx._idemInFlight = undefined; }`
-      : '';
-
     const isDevUaf = process.env.NODE_ENV === 'development' || !process.env.NODE_ENV;
     const ctxVar = isDevUaf ? 'rawCtx' : 'ctx';
+    const deriveCleanup = hasDerive
+      ? `if (${ctxVar}._derivedKeys) { for (let i = 0; i < ${ctxVar}._derivedKeys.length; i++) delete ${ctxVar}[${ctxVar}._derivedKeys[i]]; ${ctxVar}._derivedKeys = undefined; }`
+      : '';
+    const idemCleanup = hasIdem
+      ? `if (${ctxVar}._idempotencyKey) { if (${ctxVar}._idemInFlight) ${ctxVar}._idemInFlight.delete(${ctxVar}._idempotencyKey); ${ctxVar}._idempotencyKey = undefined; ${ctxVar}._idemInFlight = undefined; }`
+      : '';
     const wrapUaf = isDevUaf
       ? (rawCtx: Context, state: { released: boolean }): Context => {
           const warn = (prop: string | symbol) => {
@@ -1354,8 +1361,8 @@ export class BareJS<
       if (!${ctxVar}._detached) {
         ${isDevUaf ? '_uaf.released = true;' : ''}
         if (${ctxVar}.store.size > 0) ${ctxVar}.store.clear();
-        ${deriveCleanup.replaceAll('ctx.', `${ctxVar}.`).replaceAll('[ctx.', `[${ctxVar}.`)}
-        ${idemCleanup.replaceAll('ctx.', `${ctxVar}.`)}
+        ${deriveCleanup}
+        ${idemCleanup}
         ${ctxVar}.req = undefined;
         ${ctxVar}._status = 200;
         ${ctxVar}.body = undefined;

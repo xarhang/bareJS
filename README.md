@@ -144,7 +144,7 @@ const app = new BareJS()
   .use(securityHeaders(), cors({ origin: 'https://app.example.com' }), etag())
   .get('/catalog', () => ({ items: ['a', 'b'] })) // Automatic W/"..." ETag & 304 Not Modified
   .post('/charge', idempotency({ ttlMs: 86_400_000 }), () => ({ paid: true }))
-  .get('/metrics', basicAuth({ username: 'ops', password: process.env.OPS_PASSWORD! }), () => 'ok');
+  .get('/metrics', basicAuth({ user: 'ops', pass: process.env.OPS_PASSWORD! }), () => 'ok');
 ```
 
 </details>

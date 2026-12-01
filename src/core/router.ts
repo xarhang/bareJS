@@ -180,12 +180,16 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     return this;
   }) as any;
 
+  protected _createGroupRouter(prefix: string, middleware: any[]): BareRouter<any> {
+    return new BareRouter(prefix, middleware);
+  }
+
   public group = (path: string, ...args: any[]) => {
     const callback = args.pop();
     const middleware = args;
 
     const newPrefix = (this.prefix + "/" + path).replace(/\/+/g, "/");
-    const subRouter = new BareRouter(newPrefix, [...this.groupMiddleware, ...middleware]);
+    const subRouter = this._createGroupRouter(newPrefix, [...this.groupMiddleware, ...middleware]);
 
     callback(subRouter);
     this.routes.push(...subRouter.routes);

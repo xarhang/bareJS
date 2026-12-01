@@ -130,21 +130,28 @@ const app = new BareJS()
   .use(securityHeaders(), cors({ origin: ['https://app.example.com'], credentials: true }))
   .use(tracing(), compress(), etag())
   .use(rateLimit({ windowMs: 60_000, max: 100, store }))
-  .get('/health', healthcheck())
+  .use(healthcheck()) // healthcheck() returns a BarePlugin -> mount via .use(), NOT .get()
   // idempotency() reads `Idempotency-Key` header by default (replays cached response + X-Idempotent-Replayed: true)
   .post('/pay', idempotency({ ttlMs: 86_400_000, store }), () => ({ paid: true }))
-  .get('/report', () => sf('report', async () => ({ total: 100 })))
-  .get('/metrics', basicAuth({ username: 'ops', password: process.env.OPS_PASS! }), () => 'ok');
+  // createSingleflight() returns Promise<{ data, shared }>
+  .get('/report', async () => (await sf('report', async () => ({ total: 100 }))).data)
+  .get('/upstream', circuitBreaker({ failureThreshold: 3, resetTimeoutMs: 5_000 }), () => ({ ok: true }))
+  // basicAuth() uses `{ user, pass }` (NOT username/password)
+  .get('/metrics', basicAuth({ user: 'ops', pass: process.env.OPS_PASS! }), () => 'ok');
 ```
 
-## 7. Files, Streaming, WebSockets, JSX & Edge/Serverless
+## 7. Files, Streaming, WebSockets, JSX, Edge & Meta Frameworks
 
 - **1-line file serving (with root jail):** `app.get('/dl/:name', (ctx) => file(ctx.params.name, { root: './uploads', download: true }))`
+- **Static files:** `app.use(staticFile('./public', { spa: true }))` (middleware — mount via `.use()`, not `.get()`)
 - **Generator streaming:** `app.get('/stream', async function* () { yield 'chunk-1\n'; yield 'chunk-2\n'; })`
 - **SSE:** `app.get('/events', (ctx) => ctx.sse(async (send) => { send({ ok: true }, 'ping'); }))`
 - **Typed WebSockets:** `app.ws('/ws/:room', { body: MsgSchema, open(ws) { ws.subscribe(ws.data.params.room); }, message(ws, data) { ... } })`
 - **JSX Streaming SSR:** `import { jsx, Suspense, streamResponse } from 'barejs/jsx'`
 - **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;`
+- **Meta Frameworks (Next.js App Router, Astro, SvelteKit, Nuxt 3, Remix):**
+  - `const app = new BareJS({ prefix: '/api' }).get('/hello', () => ({ ok: true }));` (or `new BareJS().basePath('/api')`)
+  - `export const GET = app.fetch; export const POST = app.fetch;` (`app.fetch` safely ignores non-string framework `context` 2nd arg)
 - **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);`
 - **Cloudflare Pages:** `import { handle } from 'barejs/cloudflare-pages'; export const onRequest = handle(app);`
 - **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
@@ -153,18 +160,19 @@ const app = new BareJS()
 
 - **Signed Cookies:** `await ctx.setCookie('sid', 'val', { secret, httpOnly: true, sameSite: 'Lax', maxAge: 3600 })`, `await ctx.getSignedCookie('sid', secret)`, `ctx.deleteCookie('sid')`.
 - **File Uploads:**
-  - Buffered: `const { fields, files } = await ctx.upload({ maxFileSize: 10e6, maxFiles: 5, allowedTypes: ['image/png'] });` (use `file.safeName`).
+  - Buffered: `const { fields, files } = await ctx.upload({ maxFileSize: 10e6, maxFiles: 5, allowedTypes: ['image/png'] });` — each item has `f.safeName` and `f.file` (`File`, e.g. `await Bun.write(dest, f.file)`).
   - Streaming ($O(\text{chunk})$ memory): `for await (const part of ctx.uploadStream({ maxFileSize: 100e6 })) { if (part.type === 'file') { /* part.stream */ } }`
 - **Sub-Routers & Route Groups:**
   - `const v1 = new BareRouter().get('/items', () => []); const typed = app.route('/api/v1', v1);`
-  - `app.group('/admin', bareAuth({ secret }), (g) => { g.get('/stats', () => ({ ok: true })); });`
+  - `app.group('/admin', bareAuth({ secret }), (g) => { g.get('/stats', { auth: 'admin' }, () => ({ ok: true })); });`
 - **JSON-RPC 2.0:** `app.rpc('/rpc', { add: ({ a, b }, ctx) => a + b }, { maxBatchSize: 100 })`
 - **Overlap-Safe Cron:** `app.cron('cleanup', 60_000, async () => { /* ... */ })` (auto-cleared on `app.stop()`).
 - **Lifecycle, Error Handling, TLS & Cluster:**
   - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)`
   - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
-  - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))`
+  - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
+  - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports); `await app.stop()` cleans up server & cron timers.
   - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`
 
 ## 9. Testing, Common Mistakes (Do / Don't) & Production Rules
@@ -172,6 +180,8 @@ const app = new BareJS()
 | Don't (Express / Hono / Elysia habit) | Do (Correct BareJS) |
 | :--- | :--- |
 | `app.macro('auth', { beforeHandle })` (2 args) | `app.macro({ auth: { beforeHandle } })` (single object map) |
+| `basicAuth({ username, password })` | `basicAuth({ user, pass })` |
+| `app.get('/health', healthcheck())` | `app.use(healthcheck())` (`healthcheck()` is a `BarePlugin`) |
 | `ctx.json(data, 201)` | `ctx.status(201).json(data)` (`ctx.json` takes 1 arg) |
 | `return ctx.status(201).json(obj)` on response-schema routes | `ctx.status(201); return obj;` (returning a `Response` bypasses secret stripping!) |
 | `app.use('/api', authMw)` (Express prefix mw) | `app.group('/api', authMw, (g) => { ... })` or `app.route('/api', subRouter)` |

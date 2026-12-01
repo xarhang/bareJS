@@ -135,4 +135,51 @@ describe('Advanced Routing, JSX SSR, SSG & Edge Adapters', () => {
     expect(nfRes.status).toBe(200);
     expect(await nfRes.json()).toEqual({ country: 'LA' });
   });
+
+  it('6. app.derive() works cleanly across 20+ routes without JIT _rel ReferenceError', async () => {
+    let app: any = new BareJS().derive((ctx) => ({ tenant: ctx.req.headers.get('x-tenant') ?? 'acme' }));
+    for (let i = 1; i <= 20; i++) {
+      app = app.get(`/r${i}`, async (ctx: any) => ({ route: i, tenant: ctx.tenant }));
+    }
+    const r1 = await app.request('/r1', { headers: { 'x-tenant': 'vte' } });
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toEqual({ route: 1, tenant: 'vte' });
+
+    const r20 = await app.request('/r20');
+    expect(r20.status).toBe(200);
+    expect(await r20.json()).toEqual({ route: 20, tenant: 'acme' });
+  });
+
+  it('7. app.macro() enforces beforeHandle inside app.group() and nested groups (no silent bypass)', async () => {
+    const app = new BareJS()
+      .macro({
+        requireRole: {
+          beforeHandle: (ctx, role: string) =>
+            ctx.req.headers.get('x-role') === role ? undefined : ctx.status(403).json({ error: 'Forbidden' })
+        }
+      })
+      .get('/direct', { requireRole: 'admin' } as any, () => ({ ok: 'direct' }))
+      .group('/admin', (g) => {
+        g.get('/panel', { requireRole: 'admin' } as any, () => ({ ok: 'panel' }));
+      });
+
+    expect((await app.request('/direct')).status).toBe(403);
+    expect((await app.request('/direct', { headers: { 'x-role': 'admin' } })).status).toBe(200);
+
+    expect((await app.request('/admin/panel')).status).toBe(403);
+    const okRes = await app.request('/admin/panel', { headers: { 'x-role': 'admin' } });
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({ ok: 'panel' });
+  });
+
+  it('8. app.setNotFound() returns this for fluent chaining', async () => {
+    const app = new BareJS()
+      .get('/ok', () => ({ ok: true }))
+      .setNotFound(() => ({ status: 404, message: 'Custom 404' }));
+
+    expect(app).toBeDefined();
+    const res = await app.request('/missing');
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ status: 404, message: 'Custom 404' });
+  });
 });

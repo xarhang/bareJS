@@ -166,7 +166,7 @@ await app.stop(); // Graceful shutdown & removes SIGINT/SIGTERM listeners
 - **HTML Templates (`barejs/html`, `649 B`)**: `html\`<h1>Hello ${name}</h1>${raw('<span>✓</span>')}\`.toResponse()` — auto-escapes XSS, supports nested `html`, arrays, and falsy values.
 - **Dynamic ETag (`barejs/etag`, `1.8 KB`)**: `app.use(etag())` (weak FNV-1a 64-bit default) or `etag({ weak: false })` (strong SHA-256) with `304 Not Modified`.
 - **AWS Lambda (`barejs/aws-lambda`, `2.4 KB`)**: `export const handler = awsLambda(app)` (alias `handle`) — supports API Gateway v1, v2, ALB, `Set-Cookie`, and binary base64.
-- **Composable Macros (`app.macro`)**: `const plugin = new BareJS().macro('auth', { beforeHandle, resolve }); app.use(plugin).get('/me', { auth: 'admin' }, handler);`
+- **Composable Macros (`app.macro`)**: `const plugin = new BareJS().macro({ auth: { beforeHandle, resolve } }); app.use(plugin).get('/me', { auth: 'admin' }, handler);`
 - **Cookie & Per-Status Response Schemas**: `RouteSchemas` supports `cookies` validation and `response: { 200: OkSchema, 404: ErrSchema }` (reflected in OpenAPI 3.1 & `bareTreaty`).
 - **Observability (`tracing`, `serverTiming`)**: `app.use(tracing({ serverTiming: 'app', onSpan }))` — zero-dep W3C `traceparent` + `Server-Timing` header.
 
@@ -639,7 +639,7 @@ await toSSG(app, { dir: './static', routes: ['/'] });
 | `app.onRequest(fn)` / `app.onResponse(fn)` | Lifecycle hooks executed before/after route dispatch (zero overhead when unused). |
 | `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | Server startup, in-flight drain, and graceful shutdown hooks. |
 | `app.docs(path?, opts?)` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects `bareAuth`, `basicAuth`, per-status responses & cookie schemas). |
-| `app.macro(name, { beforeHandle?, resolve? })` | Registers declarative route macros inherited across composable `app.use(plugin)` modules. |
+| `app.macro({ [name]: { beforeHandle?, resolve? } })` | Registers declarative route macros inherited across composable `app.use(plugin)` modules. |
 | `app.ws(path, handlers)` | Native WebSocket route with fail-closed `body`/`query`/`headers` schemas, `subscribe`, `unsubscribe`, `publish`, and `drain` (Bun & `uWebSockets.js`). |
 | `file(path, { root?, download?, contentType? })` | Ergonomic 1-liner static/download file response with root-jail traversal protection. |
 | `staticFile(root, { spa, cacheMetadata, etag })` | Static file middleware with SPA fallback (`index.html`) and production LRU metadata cache. |

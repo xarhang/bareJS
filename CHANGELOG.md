@@ -2,6 +2,23 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.9] - 2026-12-01
+
+### Fixed
+- **P0 JIT `app.derive()` Multi-Route Cleanup Crash** (`src/core/bare.ts`): Fixed `delete ctx[...]` → `delete rawCtx[...]` in generated `_rel(rawCtx, _uaf)` helper so `app.derive()` works cleanly on apps with 20+ routes.
+- **P0 `app.macro()` Inside `app.group()`** (`src/core/bare.ts`, `src/core/router.ts`): Added `_createGroupRouter` override in `BareJS` so routes registered inside `app.group()` (and nested groups) inherit and enforce all registered macros (`beforeHandle` / `resolve`).
+- **Chainable `app.setNotFound()`** (`src/core/bare.ts`): `setNotFound()` now returns `this` for fluent chaining alongside `onError`, `rpc`, `cron`, and `docs`.
+
+### Added
+- **Meta Framework Integrations (`prefix`, `.basePath()`, safe `app.fetch`)** (`src/core/bare.ts`, `src/edge.ts`, `docs/integrations.md`, `tests/meta-frameworks.test.ts`):
+  - Added `{ prefix }` constructor option and fluent `.basePath()` on both `BareJS` and `BareEdge` (including `app.ws()`).
+  - Hardened `app.fetch(req, peerIp?)` to safely ignore non-string 2nd arguments (such as Next.js App Router route `context`), enabling direct `export const GET = app.fetch` in Next.js, Astro, SvelteKit, Nuxt 3, Remix, and TanStack Start.
+- **Official AI Agent Skill (`skills/barejs/SKILL.md`)**:
+  - Installable via `bunx skills add xarhang/bareJS` / `npx skills add xarhang/bareJS` (verified with blind E2E evaluations across Claude Code / Cursor / Codex / OpenCode).
+
+### Tests
+- Added `tests/meta-frameworks.test.ts` and regression tests for multi-route `app.derive()`, grouped `app.macro()`, and chainable `setNotFound()` (**511 tests / 6,918 assertions across 38 files**).
+
 ## [0.2.8] - 2026-11-30
 
 ### Added

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796082105504,
+  "lastUpdate": 1796083528957,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6550,6 +6550,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4954.763270645953,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "ecf6d5d661a233e37ae2d67ed22c290bf86c95a4",
+          "message": "feat: add optional/regex route params, barejs/jsx streaming SSR, barejs/ssg, cloudflare-pages & netlify adapters",
+          "timestamp": "2026-12-01T00:04:31Z",
+          "tree_id": "e7b8a5b6145873bf241ad87270f3ce7c7474d497",
+          "url": "https://github.com/xarhang/bareJS/commit/ecf6d5d661a233e37ae2d67ed22c290bf86c95a4"
+        },
+        "date": 1796083528551,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 525.5035250743011,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 846.5074283016256,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3216.8312777907795,
             "unit": "undefined"
           }
         ]

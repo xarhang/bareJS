@@ -23,11 +23,20 @@ export interface BareWsClient<In = any, Out = In> {
   readonly readyState: number;
 }
 
+type StripParamModifier<S extends string> =
+  S extends `${infer Name}{${string}}?`
+    ? Name
+    : S extends `${infer Name}{${string}}`
+      ? Name
+      : S extends `${infer Name}?`
+        ? Name
+        : S;
+
 type ExtractParams<Path extends string> =
   Path extends `${string}:${infer Param}/${infer Rest}`
-    ? { [K in Param | keyof ExtractParams<`/${Rest}`>]: string | number }
+    ? { [K in StripParamModifier<Param> | keyof ExtractParams<`/${Rest}`>]: string | number }
     : Path extends `${string}:${infer Param}`
-      ? { [K in Param]: string | number }
+      ? { [K in StripParamModifier<Param>]: string | number }
       : Record<string, never>;
 
 export interface RouteEndpoint {
@@ -166,9 +175,9 @@ type PathToTree<Path extends string, Leaf> =
   Path extends ''
     ? Leaf
     : Path extends `:${infer Param}/${infer Rest}`
-      ? { (params: Record<Param, string | number> | string | number): PathToTree<Rest, Leaf> }
+      ? { (params: Record<StripParamModifier<Param>, string | number> | string | number): PathToTree<Rest, Leaf> }
       : Path extends `:${infer Param}`
-        ? { (params: Record<Param, string | number> | string | number): Leaf }
+        ? { (params: Record<StripParamModifier<Param>, string | number> | string | number): Leaf }
         : Path extends `${infer Seg}/${infer Rest}`
           ? { [K in Seg]: PathToTree<Rest, Leaf> }
           : { [K in Path]: Leaf };

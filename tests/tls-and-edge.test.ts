@@ -199,8 +199,10 @@ describe('BareEdge (barejs/edge) zero-Node runtime', () => {
     expect(sf.size()).toBe(0);
   });
 
-  test('dist/edge.js contains zero node:* imports', () => {
+  test('dist/edge.js contains zero node:* and zero external zod/typebox imports', () => {
     const bundle = readFileSync(join(process.cwd(), 'dist/edge.js'), 'utf8');
     expect(bundle.includes('node:')).toBe(false);
+    expect(bundle.includes('from"zod"') || bundle.includes('from "zod"')).toBe(false);
+    expect(bundle.includes('@sinclair/typebox')).toBe(false);
   });
 });

@@ -20,8 +20,17 @@ export interface JSXNode {
   props: Record<string, any>;
 }
 
-export const Fragment = Symbol.for('barejs.jsx.Fragment');
-export const Suspense = Symbol.for('barejs.jsx.Suspense');
+export const Fragment = (props: { children?: JSXChild }): JSXNode => ({
+  $$bareJsx: true,
+  type: Fragment,
+  props: props ?? {}
+});
+
+export const Suspense = (props: { fallback?: JSXChild; children?: JSXChild }): JSXNode => ({
+  $$bareJsx: true,
+  type: Suspense,
+  props: props ?? {}
+});
 
 const VOID_ELEMENTS = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
@@ -207,7 +216,8 @@ export const streamResponse = (
 };
 
 export namespace JSX {
-  export type Element = JSXNode;
+  export type Element = JSXNode | Promise<JSXNode>;
+  export type ElementType = string | ((props: any) => JSXChild | Promise<JSXChild>);
   export interface ElementChildrenAttribute {
     children: {};
   }

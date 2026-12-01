@@ -182,6 +182,7 @@ const app = new BareJS()
 | `app.macro('auth', { beforeHandle })` (2 args) | `app.macro({ auth: { beforeHandle } })` (single object map) |
 | `basicAuth({ username, password })` | `basicAuth({ user, pass })` |
 | `app.get('/health', healthcheck())` | `app.use(healthcheck())` (`healthcheck()` is a `BarePlugin`) |
+| `app.setNotFound((ctx) => ctx.status(404)...)` | `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (takes **0 args**, no `ctx`!) |
 | `ctx.json(data, 201)` | `ctx.status(201).json(data)` (`ctx.json` takes 1 arg) |
 | `return ctx.status(201).json(obj)` on response-schema routes | `ctx.status(201); return obj;` (returning a `Response` bypasses secret stripping!) |
 | `app.use('/api', authMw)` (Express prefix mw) | `app.group('/api', authMw, (g) => { ... })` or `app.route('/api', subRouter)` |
@@ -190,7 +191,9 @@ const app = new BareJS()
 | `app.get('/a', h1); app.get('/b', h2);` (unchained) | Chain `const app = new BareJS().get('/a', h1).get('/b', h2)` for `bareTreaty` types |
 | `import { BareJS } from 'barejs'` on Node.js / Edge | Use `'barejs/node'` on Node.js `>= 20`, `'barejs/edge'` on Workers/Edge |
 | `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning (`ctx` is LIFO-pooled) |
-| `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()` from `'barejs'` |
+| `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()`, `timeout(ms)` from `'barejs'` |
+
+- **TSX with `barejs/jsx`:** Set `"jsx": "react-jsx", "jsxImportSource": "barejs"` in `tsconfig.json` for `.tsx` files (`<Suspense>` and `async` components are supported).
 
 - **ORMs & Databases (Prisma, Drizzle, Kysely, TypeORM, PostgreSQL, MySQL, Oracle `oracledb`, SQLite, MongoDB):** Inject via module scope or `app.derive()`, declare `response` schemas to strip secret columns, and always close pools in `app.onStop(async () => ...)` — see `docs/integrations.md`.
 - **In-memory testing:** Use `await app.request('/path', { method: 'POST', body: JSON.stringify(...) })` or `bareTreaty(app)` — no port binding needed.

@@ -1,6 +1,3 @@
-import { BareRouter } from './core/router';
-import { Type, Type as t } from '@sinclair/typebox';
-import { Z, Z as z, native, standard } from './security/validators';
 import { bareClient, bareTreaty } from './client/index';
 import { cors } from './security/cors';
 import { securityHeaders } from './security/headers';
@@ -340,8 +337,10 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
-  public use(mw: EdgeMiddleware<Env>): this {
-    this.middlewares.push(mw);
+  public use(...mws: Array<EdgeMiddleware<Env> | ((ctx: any, next?: any) => any)>): this {
+    for (let i = 0; i < mws.length; i++) {
+      this.middlewares.push(mws[i] as EdgeMiddleware<Env>);
+    }
     return this;
   }
 
@@ -499,13 +498,6 @@ export { etag, type EtagOptions } from './utils/etag';
 
 export {
   BareEdge as BareJS,
-  BareRouter,
-  Type,
-  t,
-  Z,
-  z,
-  native,
-  standard,
   bareClient,
   bareTreaty,
   cors,

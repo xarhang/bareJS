@@ -1,4 +1,27 @@
-import { isStatusResponseMap } from '../security/validators';
+const STATUS_CODE_RE = /^[1-5][0-9]{2}$/;
+const isStatusResponseMap = (schema: any): boolean => {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return false;
+  if (
+    '~standard' in schema ||
+    '_def' in schema ||
+    typeof schema.parse === 'function' ||
+    'type' in schema ||
+    'properties' in schema ||
+    'anyOf' in schema ||
+    'oneOf' in schema ||
+    'allOf' in schema ||
+    '$ref' in schema ||
+    Symbol.for('TypeBox.Kind') in schema
+  ) {
+    return false;
+  }
+  const keys = Object.keys(schema);
+  if (keys.length === 0) return false;
+  for (let i = 0; i < keys.length; i++) {
+    if (!STATUS_CODE_RE.test(keys[i]!)) return false;
+  }
+  return true;
+};
 
 export interface OpenAPIOptions {
   title?: string;

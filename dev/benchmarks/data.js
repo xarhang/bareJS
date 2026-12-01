@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796119954710,
+  "lastUpdate": 1796120116172,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6979,6 +6979,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4969.699523574832,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@github.com",
+            "name": "Antigravity",
+            "username": "web-flow"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "Antigravity",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1b5a547052ffbf408b4179f9a68732373e02c512",
+          "message": "docs: add meta framework integration & basePath to README, docs site, reference, and llms.txt",
+          "timestamp": "2026-12-01T10:14:20Z",
+          "tree_id": "689d2f4be162bf574b8144e2174780816212f1a6",
+          "url": "https://github.com/xarhang/bareJS/commit/1b5a547052ffbf408b4179f9a68732373e02c512"
+        },
+        "date": 1796120115354,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1159.7319062457661,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1807.8750035293785,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5568.631291293369,
             "unit": "undefined"
           }
         ]

@@ -150,10 +150,19 @@ const app = new BareJS()
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
   - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`
 
-## 9. Testing & Important Pitfalls to Avoid
+## 9. Testing, Common Mistakes (Do / Don't) & Production Rules
+
+| Don't (Express / Hono / Elysia habit) | Do (Correct BareJS) |
+| :--- | :--- |
+| `ctx.json(data, 201)` | `ctx.status(201).json(data)` (`ctx.json` takes 1 arg) |
+| `app.use('/api', authMw)` (Express prefix mw) | `app.group('/api', authMw, (g) => { ... })` or `app.route('/api', subRouter)` |
+| `await ctx.req.json()` when `body` schema is set | Read `ctx.body` directly (already validated, coerced & stripped) |
+| `app.get('/a', h1); app.get('/b', h2);` (unchained) | Chain `const app = new BareJS().get('/a', h1).get('/b', h2)` for `bareTreaty` types |
+| `import { BareJS } from 'barejs'` on Node.js / Edge | Use `'barejs/node'` on Node.js `>= 20`, `'barejs/edge'` on Workers/Edge |
+| `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning (`ctx` is LIFO-pooled) |
+| `new Response(JSON.stringify(obj))` on schema routes | Return plain object `{ ... }` or `ctx.status(code).json(obj)` for secret stripping |
+| `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()` from `'barejs'` |
 
 - **In-memory testing:** Use `await app.request('/path', { method: 'POST', body: JSON.stringify(...) })` or `bareTreaty(app)` — no port binding needed.
-- **Context pooling (LIFO):** Never retain a reference to `ctx` after the route handler finishes (e.g., inside an unawaited `setTimeout`); read values from `ctx` before returning. In dev mode, BareJS's Proxy Use-After-Free guard will catch this automatically.
-- **Production mode:** Always set `NODE_ENV=production` in production to enable static route fast-paths, disable dev UAF Proxy overhead, mask 500 stack traces, and enable `staticFile` metadata caching.
-- **Node.js entrypoint:** Import from `'barejs/node'` (not `'barejs'`) when running on Node.js `>= 20`.
+- **Production mode:** Always set `NODE_ENV=production` to enable static route fast-paths, disable dev UAF Proxy overhead, mask 500 stack traces, and enable `staticFile` metadata caching.
 - **Full reference:** See `https://xarhang.github.io/bareJS/llms.txt` or `https://xarhang.github.io/bareJS/llms-full.txt`.

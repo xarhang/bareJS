@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796083528957,
+  "lastUpdate": 1796083599740,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6589,6 +6589,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3216.8312777907795,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "287b7903cfeb0b11c14d136884261ead0a83c3d1",
+          "message": "chore: rename test file to tests/advanced-routing-ssr-adapters.test.ts",
+          "timestamp": "2026-12-01T00:05:50Z",
+          "tree_id": "09a5910a1bf7805106633c75e42e2e3729bb17c9",
+          "url": "https://github.com/xarhang/bareJS/commit/287b7903cfeb0b11c14d136884261ead0a83c3d1"
+        },
+        "date": 1796083599472,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 843.8023147717765,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1231.898798244141,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3904.740100931677,
             "unit": "undefined"
           }
         ]

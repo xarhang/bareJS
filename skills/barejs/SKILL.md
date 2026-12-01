@@ -132,7 +132,25 @@ const app = new BareJS()
 - **Cloudflare Pages:** `import { handle } from 'barejs/cloudflare-pages'; export const onRequest = handle(app);`
 - **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
 
-## 8. Testing & Important Pitfalls to Avoid
+## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle
+
+- **Signed Cookies:** `await ctx.setCookie('sid', 'val', { secret, httpOnly: true, sameSite: 'Lax', maxAge: 3600 })`, `await ctx.getSignedCookie('sid', secret)`, `ctx.deleteCookie('sid')`.
+- **File Uploads:**
+  - Buffered: `const { fields, files } = await ctx.upload({ maxFileSize: 10e6, maxFiles: 5, allowedTypes: ['image/png'] });` (use `file.safeName`).
+  - Streaming ($O(\text{chunk})$ memory): `for await (const part of ctx.uploadStream({ maxFileSize: 100e6 })) { if (part.type === 'file') { /* part.stream */ } }`
+- **Sub-Routers & Route Groups:**
+  - `const v1 = new BareRouter().get('/items', () => []); const typed = app.route('/api/v1', v1);`
+  - `app.group('/admin', bareAuth({ secret }), (g) => { g.get('/stats', () => ({ ok: true })); });`
+- **JSON-RPC 2.0:** `app.rpc('/rpc', { add: ({ a, b }, ctx) => a + b }, { maxBatchSize: 100 })`
+- **Overlap-Safe Cron:** `app.cron('cleanup', 60_000, async () => { /* ... */ })` (auto-cleared on `app.stop()`).
+- **Lifecycle, Error Handling, TLS & Cluster:**
+  - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)`
+  - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
+  - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))`
+  - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
+  - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`
+
+## 9. Testing & Important Pitfalls to Avoid
 
 - **In-memory testing:** Use `await app.request('/path', { method: 'POST', body: JSON.stringify(...) })` or `bareTreaty(app)` — no port binding needed.
 - **Context pooling (LIFO):** Never retain a reference to `ctx` after the route handler finishes (e.g., inside an unawaited `setTimeout`); read values from `ctx` before returning. In dev mode, BareJS's Proxy Use-After-Free guard will catch this automatically.

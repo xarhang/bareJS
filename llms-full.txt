@@ -549,15 +549,37 @@ const app = new BareJS()
   .get('/feed', () => ({ updatedAt: Date.now() }));
 ```
 
-### AWS Lambda Adapter (`barejs/aws-lambda` — `2.4 KB`)
+### AWS Lambda, Cloudflare Pages & Netlify Adapters
 ```typescript
 import { BareJS } from 'barejs/edge';
 import { awsLambda } from 'barejs/aws-lambda';
+import { handle as cfPages } from 'barejs/cloudflare-pages';
+import { handle as netlify } from 'barejs/netlify';
 
-const app = new BareJS().get('/hello/:name', (ctx) => ({ hello: ctx.params.name }));
+const app = new BareJS()
+  .get('/animals/:type?', (ctx) => ({ type: ctx.params.type ?? 'all' }))
+  .get('/users/:id{[0-9]+}', (ctx) => ({ id: Number(ctx.params.id) }));
 
-// Supports API Gateway v2 (HTTP API), REST API v1, ALB, Set-Cookie, and binary base64
-export const handler = awsLambda(app);
+export const handler = awsLambda(app);   // AWS Lambda (API Gateway v1/v2 & ALB)
+export const onRequest = cfPages(app);   // Cloudflare Pages Functions
+export default netlify(app);             // Netlify Functions v2
+```
+
+### JSX Streaming SSR (`barejs/jsx`) & Static Site Generation (`barejs/ssg`)
+```typescript
+import { BareJS } from 'barejs';
+import { jsx, Suspense, streamResponse } from 'barejs/jsx';
+import { toSSG } from 'barejs/ssg';
+
+const Slow = async () => jsx('p', { children: 'Loaded asynchronously!' });
+
+const app = new BareJS()
+  .get('/', () => streamResponse(
+    jsx(Suspense, { fallback: jsx('p', { children: 'Loading...' }), children: jsx(Slow, null) })
+  ));
+
+// Pre-render static GET routes to ./static at build time:
+await toSSG(app, { dir: './static', routes: ['/'] });
 ```
 
 

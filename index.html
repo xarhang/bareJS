@@ -370,11 +370,11 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
       <div class="grid">
         <div class="card">
           <h3>JIT Radix Router &amp; Context Pool</h3>
-          <p>Compiles static &amp; parameterized routes into specialized dispatchers with bounded Context pooling and Bun native static routes.</p>
+          <p>Compiles static, parameterized, optional (<code>:type?</code>), and regex (<code>:id{[0-9]+}</code>) routes with bounded Context pooling and Bun native static routes.</p>
         </div>
         <div class="card">
           <h3>uWebSockets.js, Edge &amp; Modular Subpaths</h3>
-          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus standalone subpaths: <code>barejs/edge</code> (53 KB), <code>barejs/html</code> (649 B), <code>barejs/etag</code> (1.8 KB), <code>barejs/cache</code> (1.6 KB) &amp; <code>barejs/aws-lambda</code> (2.4 KB).</p>
+          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus standalone subpaths: <code>barejs/edge</code>, <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code> (streaming <code>&lt;Suspense&gt;</code>), <code>barejs/ssg</code>, <code>barejs/aws-lambda</code>, <code>barejs/cloudflare-pages</code> &amp; <code>barejs/netlify</code>.</p>
         </div>
         <div class="card">
           <h3>Zero-Trust Security Suite</h3>

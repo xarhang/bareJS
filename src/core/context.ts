@@ -98,7 +98,7 @@ function ipv4ToInt(ip: string): number | null {
 
 export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean | string[]): boolean {
   if (trustProxy === true) return true;
-  if (!trustProxy || !Array.isArray(trustProxy) || trustProxy.length === 0 || !peerIp) return false;
+  if (!trustProxy || !Array.isArray(trustProxy) || trustProxy.length === 0 || typeof peerIp !== 'string' || !peerIp) return false;
   const normalized = peerIp.startsWith('::ffff:') ? peerIp.slice(7) : peerIp;
   const peerInt = ipv4ToInt(normalized);
   for (let i = 0; i < trustProxy.length; i++) {

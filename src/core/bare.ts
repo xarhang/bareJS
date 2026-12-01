@@ -155,6 +155,13 @@ type AddRoute<
   ): BareJS<Derived, Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res>; error: any }>, Macros>;
 };
 
+export interface BareJSOptions {
+  /** Context object pool size (default: 1024, max: 65536). */
+  poolSize?: number;
+  /** Base path prefix applied to all registered routes (e.g. '/api' for Next.js, Astro, SvelteKit). */
+  prefix?: string;
+}
+
 export class BareJS<
   Derived extends Record<string, any> = {},
   Routes extends RouteSchema = {},
@@ -320,11 +327,17 @@ export class BareJS<
   private static readonly DEFAULT_POOL_SIZE = 1024;
   private static readonly MAX_POOL_SIZE = 65_536;
 
-  constructor(poolSize: number = BareJS.DEFAULT_POOL_SIZE) {
-    super();
+  constructor(poolSizeOrOptions: number | BareJSOptions = BareJS.DEFAULT_POOL_SIZE) {
+    const opts = typeof poolSizeOrOptions === 'object' && poolSizeOrOptions !== null
+      ? poolSizeOrOptions
+      : { poolSize: poolSizeOrOptions };
+    const normalizedPrefix = opts.prefix
+      ? ('/' + opts.prefix).replace(/\/+/g, '/').replace(/\/$/, '')
+      : '';
+    super(normalizedPrefix);
     bootstrapConfig();
     this.maxPool = normalizePoolSize(
-      poolSize,
+      opts.poolSize ?? BareJS.DEFAULT_POOL_SIZE,
       BareJS.DEFAULT_POOL_SIZE,
       BareJS.MAX_POOL_SIZE
     );
@@ -340,6 +353,19 @@ export class BareJS<
     } catch {
       this.name = "App";
     }
+  }
+
+  /**
+   * Set or append a base path prefix for all subsequently registered routes
+   * (e.g. `new BareJS().basePath('/api')` for Next.js / Astro / SvelteKit).
+   */
+  public basePath(path: string): this {
+    const clean = ('/' + path).replace(/\/+/g, '/').replace(/\/$/, '');
+    if (clean) {
+      this.prefix = (this.prefix + clean).replace(/\/+/g, '/').replace(/\/$/, '');
+      this._onRouteMutate();
+    }
+    return this;
   }
 
   private notFoundHandler: () => NotFoundResponse = () => ({
@@ -388,7 +414,7 @@ export class BareJS<
     }>,
     Macros
   > {
-    const normalized = ('/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+    const normalized = (this.prefix + '/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
     const hasBody = Boolean(handler.body);
     const hasQuery = Boolean(handler.query);
     const hasHeaders = Boolean(handler.headers);
@@ -1506,10 +1532,11 @@ export class BareJS<
     const poolState = this._poolState;
     const trustProxyBox = this._trustProxyBox;
     const emitStructuredLog = isLog && (this._logFormat === 'json' || this._logSink !== undefined)
-      ? (method: string, rawUrl: string, status: number, durationMs: number, peerIp?: string) => {
+      ? (method: string, rawUrl: string, status: number, durationMs: number, peerIp?: unknown) => {
           const idx = rawUrl.indexOf('/', 8);
           const qIdx = idx === -1 ? -1 : rawUrl.indexOf('?', idx);
           const path = idx === -1 ? '/' : (qIdx === -1 ? rawUrl.slice(idx) : rawUrl.slice(idx, qIdx));
+          const ip = typeof peerIp === 'string' && peerIp ? peerIp : undefined;
           const entry: UseLogEntry = {
             level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
             timestamp: new Date().toISOString(),
@@ -1517,7 +1544,7 @@ export class BareJS<
             path,
             status,
             durationMs: Number(durationMs.toFixed(3)),
-            ...(peerIp ? { ip: peerIp } : {})
+            ...(ip ? { ip } : {})
           };
           if (this._logSink) this._logSink(entry);
           else console.log(JSON.stringify(entry));
@@ -1575,7 +1602,7 @@ export class BareJS<
 
     try {
       ${ctxVar}.req = req;
-      ${ctxVar}._peerIp = peerIp;
+      ${ctxVar}._peerIp = typeof peerIp === 'string' ? peerIp : undefined;
 
       ${staticFastPathCode}
 
@@ -1654,13 +1681,14 @@ export class BareJS<
       const innerFetch = this.hotFetch!;
       const reqHooks = this.requestHooks.slice();
       const resHooks = this.responseHooks.slice();
-      this.hotFetch = async (req: Request, peerIp?: string) => {
+      this.hotFetch = async (req: Request, peerIp?: any) => {
+        const ip = typeof peerIp === 'string' ? peerIp : undefined;
         const start = performance.now();
         for (let i = 0; i < reqHooks.length; i++) {
-          const maybeRes = await reqHooks[i]!(req, peerIp);
+          const maybeRes = await reqHooks[i]!(req, ip);
           if (maybeRes instanceof Response) return maybeRes;
         }
-        let res: Response = await innerFetch(req, peerIp);
+        let res: Response = await innerFetch(req, ip);
         const durationMs = performance.now() - start;
         for (let i = 0; i < resHooks.length; i++) {
           const updated = await resHooks[i]!(req, res, durationMs);
@@ -1673,7 +1701,7 @@ export class BareJS<
     this.fetch = this.hotFetch!;
   }
 
-  private readonly _lazyFetch = (req: Request, peerIp?: string): any => {
+  private readonly _lazyFetch = (req: Request, peerIp?: any): any => {
     if (!this.compiled) {
       this.compile();
       return this.hotFetch!(req, peerIp);
@@ -1681,7 +1709,7 @@ export class BareJS<
     return this.hotFetch!(req, peerIp);
   };
 
-  public fetch = this._lazyFetch;
+  public fetch: (req: Request, peerIp?: any) => any = this._lazyFetch;
 
   /**
    * Ergonomic in-memory request helper for testing or internal invocations.

@@ -304,17 +304,41 @@ class EdgeRadixNode<Env> {
   }
 }
 
+export interface BareEdgeOptions {
+  /** Base path prefix applied to all registered routes (e.g. '/api'). */
+  prefix?: string;
+}
+
 /**
  * Zero-Node Edge Web Framework (`barejs/edge`).
  * Drop-in `export default app` for Cloudflare Workers, Vercel Edge, Deno Deploy, and Bun.
  */
 export class BareEdge<Env = Record<string, any>> {
+  private prefix: string = '';
   private staticRoutes: Map<string, EdgeRouteEntry<Env>> = new Map();
   private dynamicTrees: Map<string, EdgeRadixNode<Env>> = new Map();
   private middlewares: EdgeMiddleware<Env>[] = [];
   private requestHooks: Array<(ctx: EdgeContext<Env>) => Promise<void> | void> = [];
   private responseHooks: Array<(ctx: EdgeContext<Env>, res: Response) => Promise<void> | void> = [];
   private errorHandler: ((err: any, ctx: EdgeContext<Env>) => Response | Promise<Response>) | null = null;
+
+  constructor(options?: BareEdgeOptions) {
+    if (options?.prefix) {
+      this.prefix = ('/' + options.prefix).replace(/\/+/g, '/').replace(/\/$/, '');
+    }
+  }
+
+  /**
+   * Set or append a base path prefix for all subsequently registered routes
+   * (e.g. `new BareEdge().basePath('/api')` for Next.js Edge / Astro / SvelteKit).
+   */
+  public basePath(path: string): this {
+    const clean = ('/' + path).replace(/\/+/g, '/').replace(/\/$/, '');
+    if (clean) {
+      this.prefix = (this.prefix + clean).replace(/\/+/g, '/').replace(/\/$/, '');
+    }
+    return this;
+  }
 
   public use(mw: EdgeMiddleware<Env>): this {
     this.middlewares.push(mw);
@@ -340,7 +364,8 @@ export class BareEdge<Env = Record<string, any>> {
     if (fns.length === 0) return this;
     const handler = fns[fns.length - 1] as EdgeHandler<Env>;
     const middlewares = fns.slice(0, -1);
-    const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    const joined = (this.prefix + '/' + path).replace(/\/+/g, '/');
+    const cleanPath = joined.length > 1 && joined.endsWith('/') ? joined.slice(0, -1) : (joined || '/');
     const entry: EdgeRouteEntry<Env> = { middlewares, handler };
 
     if (!cleanPath.includes(':') && !cleanPath.includes('*')) {

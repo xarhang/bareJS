@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796083599740,
+  "lastUpdate": 1796083778789,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -6628,6 +6628,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3904.740100931677,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "ae7b51807c0897de31dfebf6b821e5e3ed84071b",
+          "message": "fix(cache): support custom CacheLike store option for Deno 2 compatibility",
+          "timestamp": "2026-12-01T00:08:45Z",
+          "tree_id": "01f30822add30cdc6bf8c134bda5a158a504541a",
+          "url": "https://github.com/xarhang/bareJS/commit/ae7b51807c0897de31dfebf6b821e5e3ed84071b"
+        },
+        "date": 1796083778229,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 749.2842560455192,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1142.488543022843,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4462.9905109489055,
             "unit": "undefined"
           }
         ]

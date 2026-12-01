@@ -70,7 +70,8 @@ import { bareTreaty, bareClient } from 'barejs';
 // Zero-network in-memory (great for tests & SSR) OR remote URL:
 const api = bareTreaty(app); // or bareTreaty<typeof app>('https://api.example.com')
 const { data, error, status } = await api.orders({ id: 42 }).post({
-  body: { item: 'book', qty: 2 }
+  body: { item: 'book', qty: 2 },
+  headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': 'req-1' }
 });
 
 // Typed WebSocket client:
@@ -81,20 +82,29 @@ const client = bareClient(app);
 const res = await client.safe.get('/orders/:id', { params: { id: 42 } });
 ```
 
+> **Type Inference Note:** Use the 3-arg `.post(path, schemas, handler)` form to preserve full `bareTreaty` types; mount cross-cutting middleware (`idempotency()`, `bareAuth()`) via `.use()` or `app.group()` rather than extra per-route middleware args.
+
 ## 5. Modular Plugins, `app.derive()` & `app.macro()`
+
+`app.macro()` takes a **single object map** (`{ macroName: { beforeHandle?, resolve? } }`), NOT 2 arguments:
 
 ```ts
 const authPlugin = new BareJS()
-  .macro('auth', {
-    beforeHandle: (ctx, role: string) =>
-      ctx.user?.role === role ? undefined : ctx.status(403).json({ error: 'Forbidden' })
+  .macro({
+    auth: {
+      beforeHandle: (ctx: Context, role: string) =>
+        ctx.user?.role === role ? undefined : ctx.status(403).json({ error: 'Forbidden' })
+    }
   });
 
 const app = new BareJS()
-  .use(bareAuth({ secret: process.env.JWT_SECRET! }))
   .use(authPlugin)
   .derive((ctx) => ({ tenant: ctx.req.headers.get('x-tenant') ?? 'public' }))
-  .get('/admin', { auth: 'admin' }, (ctx) => ({ tenant: ctx.tenant, user: ctx.user }));
+  .get('/public', () => ({ ok: true }))
+  // Scope bareAuth() to protected groups/routes so /docs and public routes stay accessible:
+  .group('/admin', bareAuth({ secret: process.env.JWT_SECRET! }), (g) => {
+    g.get('/me', { auth: 'admin' }, (ctx) => ({ tenant: ctx.tenant, user: ctx.user }));
+  });
 ```
 
 ## 6. Security, Resilience & Observability
@@ -103,9 +113,15 @@ const app = new BareJS()
 import {
   BareJS, securityHeaders, cors, csrf, rateLimit, timeout,
   idempotency, createSingleflight, circuitBreaker, compress,
-  bareAuth, basicAuth, hasRole, Hash, tracing, healthcheck, redisStore
+  bareAuth, createToken, basicAuth, hasRole, Hash, tracing, healthcheck, redisStore
 } from 'barejs';
 import { etag } from 'barejs/etag';
+
+// Sign HS256 JWT (async):
+const token = await createToken(
+  { id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 },
+  process.env.JWT_SECRET!
+);
 
 const store = redisStore(Bun.redis, { prefix: 'app:' }); // optional shared Redis store
 const sf = createSingleflight();
@@ -115,6 +131,7 @@ const app = new BareJS()
   .use(tracing(), compress(), etag())
   .use(rateLimit({ windowMs: 60_000, max: 100, store }))
   .get('/health', healthcheck())
+  // idempotency() reads `Idempotency-Key` header by default (replays cached response + X-Idempotent-Replayed: true)
   .post('/pay', idempotency({ ttlMs: 86_400_000, store }), () => ({ paid: true }))
   .get('/report', () => sf('report', async () => ({ total: 100 })))
   .get('/metrics', basicAuth({ username: 'ops', password: process.env.OPS_PASS! }), () => 'ok');
@@ -154,13 +171,15 @@ const app = new BareJS()
 
 | Don't (Express / Hono / Elysia habit) | Do (Correct BareJS) |
 | :--- | :--- |
+| `app.macro('auth', { beforeHandle })` (2 args) | `app.macro({ auth: { beforeHandle } })` (single object map) |
 | `ctx.json(data, 201)` | `ctx.status(201).json(data)` (`ctx.json` takes 1 arg) |
+| `return ctx.status(201).json(obj)` on response-schema routes | `ctx.status(201); return obj;` (returning a `Response` bypasses secret stripping!) |
 | `app.use('/api', authMw)` (Express prefix mw) | `app.group('/api', authMw, (g) => { ... })` or `app.route('/api', subRouter)` |
+| `app.use(bareAuth(...))` globally when `/docs` is public | Mount `bareAuth(...)` on protected groups/routes so `/docs` & public routes stay open |
 | `await ctx.req.json()` when `body` schema is set | Read `ctx.body` directly (already validated, coerced & stripped) |
 | `app.get('/a', h1); app.get('/b', h2);` (unchained) | Chain `const app = new BareJS().get('/a', h1).get('/b', h2)` for `bareTreaty` types |
 | `import { BareJS } from 'barejs'` on Node.js / Edge | Use `'barejs/node'` on Node.js `>= 20`, `'barejs/edge'` on Workers/Edge |
 | `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning (`ctx` is LIFO-pooled) |
-| `new Response(JSON.stringify(obj))` on schema routes | Return plain object `{ ... }` or `ctx.status(code).json(obj)` for secret stripping |
 | `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()` from `'barejs'` |
 
 - **In-memory testing:** Use `await app.request('/path', { method: 'POST', body: JSON.stringify(...) })` or `bareTreaty(app)` — no port binding needed.

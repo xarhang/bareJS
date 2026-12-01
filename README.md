@@ -114,8 +114,10 @@ Everything below ships in `barejs` with full TypeScript types — no extra packa
 import { BareJS, bareTreaty, bareAuth } from 'barejs';
 
 const authPlugin = new BareJS()
-  .macro('auth', {
-    beforeHandle: (ctx, role: string) => (ctx.user?.role === role ? undefined : ctx.status(403).json({ error: 'Forbidden' }))
+  .macro({
+    auth: {
+      beforeHandle: (ctx, role: string) => (ctx.user?.role === role ? undefined : ctx.status(403).json({ error: 'Forbidden' }))
+    }
   });
 
 const app = new BareJS()

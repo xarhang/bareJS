@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796120116172,
+  "lastUpdate": 1796120341928,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7018,6 +7018,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5568.631291293369,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "cfac73bfcc894656098cb199eabd5a556f7a23a3",
+          "message": "fix: fix multi-route app.derive() JIT cleanup, app.macro() inside app.group(), chainable setNotFound(), and SKILL.md",
+          "timestamp": "2026-12-01T10:18:08Z",
+          "tree_id": "0c2cda426e114c01ef960321833efe09f1ec7575",
+          "url": "https://github.com/xarhang/bareJS/commit/cfac73bfcc894656098cb199eabd5a556f7a23a3"
+        },
+        "date": 1796120341452,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 749.2147723524528,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1174.7176583633357,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4325.6158879133445,
             "unit": "undefined"
           }
         ]

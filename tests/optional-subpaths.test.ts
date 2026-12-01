@@ -106,47 +106,39 @@ describe('Optional Zero-Bloat Subpaths (html, etag, aws-lambda)', () => {
   it('4. barejs/cache sets Cache-Control/Vary, skips POST, and short-circuits Web Cache API hits', async () => {
     let calls = 0;
     const store = new Map<string, Response>();
-    const prevCaches = (globalThis as any).caches;
-    (globalThis as any).caches = {
-      default: {
-        async match(req: Request | string) {
-          const k = typeof req === 'string' ? req : req.url;
-          const hit = store.get(k);
-          return hit ? hit.clone() : undefined;
-        },
-        async put(req: Request | string, res: Response) {
-          const k = typeof req === 'string' ? req : req.url;
-          store.set(k, res.clone());
-        }
+    const mockCache = {
+      async match(req: Request | string) {
+        const k = typeof req === 'string' ? req : req.url;
+        const hit = store.get(k);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(req: Request | string, res: Response) {
+        const k = typeof req === 'string' ? req : req.url;
+        store.set(k, res.clone());
       }
     };
 
-    try {
-      const app = new BareJS()
-        .use(cache({ cacheControl: 'public, max-age=60', vary: ['Accept-Encoding', 'Accept'], wait: true }))
-        .get('/feed', () => ({ count: ++calls }))
-        .post('/feed', () => ({ posted: ++calls }));
+    const app = new BareJS()
+      .use(cache({ cache: mockCache, cacheControl: 'public, max-age=60', vary: ['Accept-Encoding', 'Accept'], wait: true }))
+      .get('/feed', () => ({ count: ++calls }))
+      .post('/feed', () => ({ posted: ++calls }));
 
-      const r1 = await app.request('/feed');
-      expect(r1.status).toBe(200);
-      expect(r1.headers.get('cache-control')).toBe('public, max-age=60');
-      expect(r1.headers.get('vary')).toContain('Accept-Encoding');
-      expect(await r1.json()).toEqual({ count: 1 });
+    const r1 = await app.request('/feed');
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get('cache-control')).toBe('public, max-age=60');
+    expect(r1.headers.get('vary')).toContain('Accept-Encoding');
+    expect(await r1.json()).toEqual({ count: 1 });
 
-      // Second GET must short-circuit from Web Cache API without incrementing `calls`
-      const r2 = await app.request('/feed');
-      expect(r2.status).toBe(200);
-      expect(await r2.json()).toEqual({ count: 1 });
-      expect(calls).toBe(1);
+    // Second GET must short-circuit from Web Cache API without incrementing `calls`
+    const r2 = await app.request('/feed');
+    expect(r2.status).toBe(200);
+    expect(await r2.json()).toEqual({ count: 1 });
+    expect(calls).toBe(1);
 
-      // POST must bypass cache
-      const rPost = await app.request('/feed', { method: 'POST' });
-      expect(rPost.status).toBe(200);
-      expect(rPost.headers.get('cache-control')).toBeNull();
-      expect(await rPost.json()).toEqual({ posted: 2 });
-    } finally {
-      if (prevCaches === undefined) delete (globalThis as any).caches;
-      else (globalThis as any).caches = prevCaches;
-    }
+    // POST must bypass cache
+    const rPost = await app.request('/feed', { method: 'POST' });
+    expect(rPost.status).toBe(200);
+    expect(rPost.headers.get('cache-control')).toBeNull();
+    expect(await rPost.json()).toEqual({ posted: 2 });
   });
 });

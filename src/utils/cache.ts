@@ -1,8 +1,15 @@
 import type { Context, Middleware, Next } from '../core/context';
 
+export interface CacheLike {
+  match(request: Request | string): Promise<Response | undefined>;
+  put(request: Request | string, response: Response): Promise<void>;
+}
+
 export interface CacheOptions {
   /** Cache name for Web Cache API (`caches.open(cacheName)`). Falls back to `caches.default` on Cloudflare Workers. */
   cacheName?: string;
+  /** Optional custom `Cache`-compatible store (overrides `globalThis.caches`, useful for testing or custom stores). */
+  cache?: CacheLike;
   /** `Cache-Control` header value applied to cacheable 200 OK responses (e.g. `'public, max-age=60, stale-while-revalidate=30'`). */
   cacheControl?: string;
   /** Optional `Vary` header(s) appended to responses (e.g. `'Accept-Encoding'` or `['Accept', 'Accept-Language']`). */
@@ -13,11 +20,6 @@ export interface CacheOptions {
   wait?: boolean;
   /** HTTP status codes eligible for caching (default: `[200]`). */
   cacheableStatuses?: number[];
-}
-
-interface CacheLike {
-  match(request: Request | string): Promise<Response | undefined>;
-  put(request: Request | string, response: Response): Promise<void>;
 }
 
 const resolveWebCache = async (cacheName?: string): Promise<CacheLike | null> => {
@@ -61,6 +63,7 @@ const mergeVary = (headers: Headers, vary: string | string[]) => {
  */
 export const cache = (options: CacheOptions = {}): Middleware => {
   const cacheName = options.cacheName;
+  const customCache = options.cache;
   const cacheControl = options.cacheControl;
   const vary = options.vary;
   const keyGenerator = options.keyGenerator;
@@ -73,7 +76,7 @@ export const cache = (options: CacheOptions = {}): Middleware => {
       return next();
     }
 
-    const webCache = await resolveWebCache(cacheName);
+    const webCache = customCache ?? (await resolveWebCache(cacheName));
     const cacheKey = keyGenerator ? keyGenerator(ctx) : ctx.req.url;
     const cacheReq = new Request(cacheKey, { method: 'GET' });
 

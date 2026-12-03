@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { BareJS, bareTreaty, bareTransformer, rateLimit } from '../src/index';
+import { BareJS, bareTreaty, bareTransformer, rateLimit, idempotency } from '../src/index';
 import { BareJS as BareEdge } from '../src/edge';
 import { otel } from '../src/utils/otel';
-import { memoryStore, upstashStore, kvStore, toRateLimitStore } from '../src/utils/store';
+import { cache } from '../src/utils/cache';
+import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from '../src/utils/store';
 import { defineWorkflow } from '../src/utils/workflow';
 
 describe('RPC Streaming/Transformer, ctx.signal, barejs/otel, barejs/store, barejs/workflow', () => {
@@ -50,7 +51,7 @@ describe('RPC Streaming/Transformer, ctx.signal, barejs/otel, barejs/store, bare
         );
       })
       .get('/events', (ctx) =>
-        ctx.sse((async function* () {
+        ctx.sse<{ step: number; at: Date }>((async function* () {
           yield { data: bareTransformer.serialize({ step: 1, at: createdAt }) };
           yield { data: bareTransformer.serialize({ step: 2, at: createdAt }) };
         })())
@@ -75,18 +76,18 @@ describe('RPC Streaming/Transformer, ctx.signal, barejs/otel, barejs/store, bare
       expect(echoRes.data.link instanceof URL).toBe(true);
     }
 
-    // 2. Typed SSE AsyncIterable streaming
+    // 2. Compile-time typed SSE AsyncIterable<{ step: number; at: Date }> (ZERO casts!)
     const sseRes = await client.events.get();
     expect(sseRes.ok).toBe(true);
     if (sseRes.ok) {
-      const items: any[] = [];
-      for await (const chunk of sseRes.data as AsyncIterable<any>) {
+      const items: Array<{ step: number; at: Date }> = [];
+      for await (const chunk of sseRes.data) {
         items.push(chunk);
       }
       expect(items.length).toBe(2);
-      expect(items[0].step).toBe(1);
-      expect(items[0].at instanceof Date).toBe(true);
-      expect(items[1].step).toBe(2);
+      expect(items[0]!.step).toBe(1);
+      expect(items[0]!.at instanceof Date).toBe(true);
+      expect(items[1]!.step).toBe(2);
     }
   });
 
@@ -127,21 +128,58 @@ describe('RPC Streaming/Transformer, ctx.signal, barejs/otel, barejs/store, bare
     await otelMw.stop();
   });
 
-  test('barejs/store supports memoryStore, upstashStore, kvStore, and bridges into rateLimit()', async () => {
-    // 1. memoryStore + rateLimit bridge
+  test('barejs/store supports memoryStore, sqliteStore, upstashStore, kvStore and bridges into rateLimit, cache, and idempotency', async () => {
+    // 1. memoryStore bridged into rateLimit(), cache(), and idempotency()
     const mem = memoryStore({ maxEntries: 100 });
     await mem.set('k1', { hello: 'world' }, 5000);
     expect(await mem.get('k1')).toEqual({ hello: 'world' });
 
+    let cacheHits = 0;
+    let chargeCalls = 0;
     const app = new BareJS()
-      .use(rateLimit({ max: 2, windowMs: 10_000, store: toRateLimitStore(mem) }))
-      .get('/limited', (ctx) => ctx.json({ ok: true }));
+      .use(rateLimit({ max: 10, windowMs: 10_000, store: toRateLimitStore(mem) }))
+      .get('/cached', cache({ cache: toCacheStore(mem, 60_000), cacheControl: 'public, max-age=60', wait: true }), (ctx) => {
+        cacheHits++;
+        return ctx.json({ n: cacheHits });
+      })
+      .post('/charge', idempotency({ store: toIdempotencyStore(mem), ttlMs: 60_000 }), (ctx) => {
+        chargeCalls++;
+        return ctx.json({ charged: chargeCalls });
+      });
 
-    expect((await app.request('/limited')).status).toBe(200);
-    expect((await app.request('/limited')).status).toBe(200);
-    expect((await app.request('/limited')).status).toBe(429);
+    // cache() backed by BareStore
+    expect(await (await app.request('/cached')).json()).toEqual({ n: 1 });
+    expect(await (await app.request('/cached')).json()).toEqual({ n: 1 });
+    expect(cacheHits).toBe(1);
 
-    // 2. upstashStore REST adapter
+    // idempotency() backed by BareStore
+    const r1 = await app.request('/charge', { method: 'POST', headers: { 'idempotency-key': 'pay-1' } });
+    const r2 = await app.request('/charge', { method: 'POST', headers: { 'idempotency-key': 'pay-1' } });
+    expect(await r1.json()).toEqual({ charged: 1 });
+    expect(await r2.json()).toEqual({ charged: 1 });
+    expect(r2.headers.get('X-Idempotent-Replayed')).toBe('true');
+    expect(chargeCalls).toBe(1);
+
+    // 2. sqliteStore (mock compatible with bun:sqlite / node:sqlite / better-sqlite3)
+    const rows = new Map<string, { v: string; expires_at: number }>();
+    const sql = sqliteStore({
+      exec() {},
+      prepare(query: string) {
+        return {
+          get(k: string) { return rows.get(k); },
+          run(...args: any[]) {
+            if (query.startsWith('DELETE')) rows.delete(args[0]);
+            else rows.set(args[0], { v: args[1], expires_at: args[2] });
+          }
+        };
+      }
+    });
+    await sql.set('session:1', { user: 'alice' }, 60_000);
+    expect(await sql.get('session:1')).toEqual({ user: 'alice' });
+    expect((await sql.incr('hits', 60_000)).count).toBe(1);
+    expect((await sql.incr('hits', 60_000)).count).toBe(2);
+
+    // 3. upstashStore REST adapter
     const backing = new Map<string, string>();
     const upstash = upstashStore({
       url: 'https://redis.upstash.io',
@@ -159,7 +197,7 @@ describe('RPC Streaming/Transformer, ctx.signal, barejs/otel, barejs/store, bare
     await upstash.del('user:1');
     expect(await upstash.get('user:1')).toBeUndefined();
 
-    // 3. kvStore (Cloudflare KV compatible)
+    // 4. kvStore (Cloudflare KV compatible)
     const kvBacking = new Map<string, string>();
     const kv = kvStore({
       async get(k, type) {

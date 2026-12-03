@@ -166,7 +166,7 @@ const app = new BareJS()
 - **AI / LLM Streaming:** `import { aiStream, parseOpenAISSE } from 'barejs/ai';` — typed SSE streaming (`text`, `tool_call`, `usage`, `done`) with automatic `AbortSignal` on disconnect.
 - **Client Disconnect & Typed SSE/Transformer RPC:** `ctx.signal` / `ctx.onAbort(cb)`; `bareTreaty(app, { transformer: bareTransformer })` preserves `Date`/`Map`/`Set`/`BigInt` and decodes SSE as `AsyncIterable<T>`.
 - **OpenTelemetry OTLP:** `import { otel, createOtlpExporter } from 'barejs/otel';` — zero-dep OTLP/HTTP JSON trace exporter for Grafana/Datadog/Honeycomb.
-- **Distributed Store:** `import { memoryStore, upstashStore, kvStore, toRateLimitStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()` and durable workflows.
+- **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()`, `cache()`, `idempotency()`, and durable workflows.
 - **Durable Workflows:** `import { defineWorkflow } from 'barejs/workflow';` — crash-resumable `step.run()`, `step.sleep()`, and `step.waitForEvent()` backed by `BareStore`.
 
 ## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle

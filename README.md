@@ -89,7 +89,7 @@ Import only what you need — optional modules ship as standalone tree-shakeable
 | `barejs/queue` | `2.8 KB` | Background **Job Queue** (`createQueue`): concurrency limit, delayed jobs, exponential backoff retries, Dead-Letter Queue |
 | `barejs/ai` | `2.5 KB` | Typed **AI/LLM SSE streaming** (`aiStream`) with client-disconnect `AbortSignal` + `parseOpenAISSE()` |
 | `barejs/otel` | `3.5 KB` | Zero-dependency **OpenTelemetry OTLP/HTTP** trace exporter (`otel()`, `createOtlpExporter()`) for Grafana/Datadog/Honeycomb |
-| `barejs/store` | `3.1 KB` | Unified **`BareStore`** (`memoryStore`, `upstashStore`, `kvStore`, `toRateLimitStore`) for distributed rate-limiting, caching & workflows |
+| `barejs/store` | `5.4 KB` | Unified **`BareStore`** (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`) |
 | `barejs/workflow` | `5.0 KB` | **Durable multi-step workflows** (`defineWorkflow`, `step.run`, `step.sleep`, `step.waitForEvent`) with crash-resumable replay |
 | `barejs/html` | `649 B` | XSS-safe `html` tagged template literal + `raw()` + `escapeHtml()` + `.toResponse()` |
 | `barejs/etag` | `1.8 KB` | Edge-safe dynamic `etag()` middleware (`304 Not Modified`, weak `Bun.hash`/FNV-1a default / strong SHA-256) |

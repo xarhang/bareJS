@@ -32,6 +32,7 @@ export type Middleware = (ctx: Context, next: Next) => Promise<any> | any;
 export type Handler = (ctx: Context) => Promise<any> | any;
 export type GroupCallback = (router: any) => void;
 export type AuthUser = Record<string, any>;
+export type SseResponse<T = any> = Response & { readonly __bareSse?: T };
 
 export interface ProblemDetails {
   /** URI reference identifying the problem type (default: `'about:blank'`) */
@@ -696,11 +697,11 @@ export class Context {
     }
   }
 
-  public sse(
+  public sse<T = any>(
     source:
-      | AsyncIterable<string | { event?: string; data: any; id?: string; retry?: number }>
-      | ((send: (data: any, event?: string, id?: string) => void, close: () => void) => Promise<void> | void)
-  ): Response {
+      | AsyncIterable<T | { event?: string; data: T; id?: string; retry?: number }>
+      | ((send: (data: T, event?: string, id?: string) => void, close: () => void) => Promise<void> | void)
+  ): SseResponse<T> {
     const encoder = _sharedTextEncoder;
     const formatDataLines = (raw: string): string =>
       raw.split(/\r\n|\r|\n/).map((line) => `data: ${line}`).join('\n') + '\n\n';

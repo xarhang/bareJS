@@ -1,4 +1,5 @@
-import type { RateLimitStore } from '../security/store';
+import type { CachedIdempotentEntry, IdempotencyStore, RateLimitStore } from '../security/store';
+import type { CacheLike } from './cache';
 
 /**
  * Unified async key-value store interface shared across `rateLimit`, `cache`, `idempotency`,
@@ -201,11 +202,153 @@ export const kvStore = (kv: KvNamespaceLike, options: { prefix?: string } = {}):
 };
 
 /**
- * Bridges any `BareStore` (Memory, Upstash REST, Cloudflare KV, or custom SQLite/Redis)
+ * Bridges any `BareStore` (Memory, SQLite, Upstash REST, Cloudflare KV)
  * directly into BareJS `rateLimit({ store: toRateLimitStore(myStore) })`.
  */
 export const toRateLimitStore = (store: BareStore): RateLimitStore => ({
   async increment(key: string, windowMs: number) {
     return store.incr(`rl:${key}`, windowMs);
+  }
+});
+
+export interface SqliteDatabaseLike {
+  exec(sql: string): any;
+  prepare(sql: string): {
+    get(...params: any[]): any;
+    run(...params: any[]): any;
+    all?(...params: any[]): any[];
+  };
+  close?(): void;
+}
+
+/**
+ * Zero-dependency SQLite `BareStore` adapter.
+ * Works with `bun:sqlite` (`new Database(...)`), Node.js `node:sqlite` (`new DatabaseSync(...)`),
+ * or `better-sqlite3`.
+ */
+export const sqliteStore = (
+  db: SqliteDatabaseLike,
+  options: { tableName?: string } = {}
+): BareStore => {
+  const table = (options.tableName ?? 'bare_kv').replace(/[^a-zA-Z0-9_]/g, '');
+  if (!table) throw new Error('[BareJS Store] Invalid SQLite tableName');
+
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS ${table} (k TEXT PRIMARY KEY, v TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0)`
+  );
+
+  const stmtGet = db.prepare(`SELECT v, expires_at FROM ${table} WHERE k = ?`);
+  const stmtSet = db.prepare(
+    `INSERT INTO ${table} (k, v, expires_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = excluded.expires_at`
+  );
+  const stmtDel = db.prepare(`DELETE FROM ${table} WHERE k = ?`);
+  const stmtKeys = db.prepare(`SELECT k, expires_at FROM ${table} WHERE k LIKE ?`);
+
+  return {
+    async get<T = any>(key: string): Promise<T | undefined> {
+      const row = stmtGet.get(key);
+      if (!row) return undefined;
+      if (row.expires_at > 0 && Date.now() >= row.expires_at) {
+        stmtDel.run(key);
+        return undefined;
+      }
+      try { return JSON.parse(row.v) as T; } catch { return row.v as unknown as T; }
+    },
+    async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
+      const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0;
+      stmtSet.run(key, JSON.stringify(value), expiresAt);
+    },
+    async del(key: string): Promise<void> {
+      stmtDel.run(key);
+    },
+    async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
+      const now = Date.now();
+      const row = stmtGet.get(key);
+      if (!row || (row.expires_at > 0 && now >= row.expires_at)) {
+        const resetAt = now + ttlMs;
+        stmtSet.run(key, '1', resetAt);
+        return { count: 1, resetAt };
+      }
+      const next = (Number(row.v) || 0) + 1;
+      const resetAt = row.expires_at > 0 ? row.expires_at : now + ttlMs;
+      stmtSet.run(key, String(next), resetAt);
+      return { count: next, resetAt };
+    },
+    async keys(prefix = ''): Promise<string[]> {
+      if (!stmtKeys.all) return [];
+      const now = Date.now();
+      const rows = stmtKeys.all(`${prefix}%`);
+      const out: string[] = [];
+      for (const r of rows) {
+        if (r.expires_at > 0 && now >= r.expires_at) {
+          stmtDel.run(r.k);
+          continue;
+        }
+        out.push(r.k);
+      }
+      return out;
+    },
+    close() {
+      db.close?.();
+    }
+  };
+};
+
+/**
+ * Bridges any `BareStore` directly into `barejs/cache` (`cache({ cache: toCacheStore(store, 60_000) })`).
+ */
+export const toCacheStore = (store: BareStore, defaultTtlMs = 60_000): CacheLike => ({
+  async match(request: Request | string): Promise<Response | undefined> {
+    const key = typeof request === 'string' ? request : request.url;
+    const entry = await store.get<{ status: number; headers: Array<[string, string]>; body: string }>(`cache:${key}`);
+    if (!entry) return undefined;
+    return new Response(entry.body, { status: entry.status, headers: entry.headers });
+  },
+  async put(request: Request | string, response: Response): Promise<void> {
+    const key = typeof request === 'string' ? request : request.url;
+    const body = await response.clone().text();
+    const headers: Array<[string, string]> = [];
+    response.headers.forEach((v, k) => headers.push([k, v]));
+    let ttlMs = defaultTtlMs;
+    const cc = response.headers.get('cache-control');
+    const m = cc?.match(/max-age=(\d+)/i);
+    if (m) ttlMs = Math.max(1000, Number(m[1]) * 1000);
+    await store.set(`cache:${key}`, { status: response.status, headers, body }, ttlMs);
+  }
+});
+
+/**
+ * Bridges any `BareStore` directly into BareJS `idempotency({ store: toIdempotencyStore(store) })`.
+ */
+export const toIdempotencyStore = (store: BareStore): IdempotencyStore => ({
+  async get(key: string) {
+    const raw = await store.get<any>(`idem:${key}`);
+    if (!raw) return undefined;
+    if (typeof raw.rawBodyB64 === 'string') {
+      const bin = atob(raw.rawBodyB64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return { ...raw, rawBody: bytes.buffer };
+    }
+    return raw;
+  },
+  async set(key: string, entry: CachedIdempotentEntry, ttlMs: number) {
+    let serialized: any = { ...entry };
+    if (entry.rawBody instanceof ArrayBuffer) {
+      const bytes = new Uint8Array(entry.rawBody);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+      serialized.rawBodyB64 = btoa(bin);
+      delete serialized.rawBody;
+    }
+    await store.set(`idem:${key}`, serialized, ttlMs);
+  },
+  async acquire(key: string, ttlMs = 30_000) {
+    const lockKey = `idem:lock:${key}`;
+    const { count } = await store.incr(lockKey, ttlMs);
+    return count === 1;
+  },
+  async release(key: string) {
+    await store.del(`idem:lock:${key}`);
   }
 });

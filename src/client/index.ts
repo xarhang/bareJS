@@ -220,17 +220,22 @@ export type BareTreatyNode = {
 type UnionToIntersection<U> = (U extends any ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
 type TrimLeadingSlash<P extends string> = P extends `/${infer Rest}` ? TrimLeadingSlash<Rest> : P;
 
+type UnwrapClientResponse<T> =
+  T extends { readonly __bareSse?: infer S } ? AsyncIterable<S>
+  : T extends AsyncIterable<infer S> ? AsyncIterable<S>
+  : T;
+
 type TreatyLeaf<R extends RouteEndpoint> =
   R['method'] extends 'GET'
-    ? { get(options?: TreatyMethodOptions<R, false>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+    ? { get(options?: TreatyMethodOptions<R, false>): Promise<BareClientResult<UnwrapClientResponse<R['response']>, EndpointError<R>>> }
   : R['method'] extends 'POST'
-    ? { post(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+    ? { post(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<UnwrapClientResponse<R['response']>, EndpointError<R>>> }
   : R['method'] extends 'PUT'
-    ? { put(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+    ? { put(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<UnwrapClientResponse<R['response']>, EndpointError<R>>> }
   : R['method'] extends 'PATCH'
-    ? { patch(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+    ? { patch(options?: TreatyMethodOptions<R, true>): Promise<BareClientResult<UnwrapClientResponse<R['response']>, EndpointError<R>>> }
   : R['method'] extends 'DELETE'
-    ? { delete(options?: TreatyMethodOptions<R, false>): Promise<BareClientResult<R['response'], EndpointError<R>>> }
+    ? { delete(options?: TreatyMethodOptions<R, false>): Promise<BareClientResult<UnwrapClientResponse<R['response']>, EndpointError<R>>> }
   : R['method'] extends 'WS'
     ? {
         subscribe(options?: {

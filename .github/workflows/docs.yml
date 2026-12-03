@@ -38,6 +38,10 @@ jobs:
             printf "\n\n---\n\n"
             cat docs/reference.md
             printf "\n\n---\n\n"
+            cat docs/cookbook.md
+            printf "\n\n---\n\n"
+            cat docs/migration.md
+            printf "\n\n---\n\n"
             cat docs/integrations.md
           } > /tmp/site/llms-full.txt
 

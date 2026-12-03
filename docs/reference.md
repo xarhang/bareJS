@@ -1,87 +1,164 @@
 # BareJS API & Configuration Reference
 
-## `Context` (`ctx`) Reference
+## 1. `Context` (`ctx`) Reference
 
-| Method / Property | Description |
-| :--- | :--- |
-| `ctx.req` | Raw incoming Web Standard `Request` object. |
-| `ctx.params` | Route parameters (`:id` or `ctx.params['*']` for wildcard routes). |
-| `ctx.query` / `ctx.getQuery(k)` / `ctx.queryAll(k)` | Lazy, prototype-pollution-safe parsed query parameters. |
-| `await ctx.jsonBody(maxBytes?)` | Parses & caches JSON body (enforces `413` limit, default 1MB). |
-| `await ctx.upload(options?)` | Safe `multipart/form-data` upload parser (`maxFileSize`, `maxFiles`, `allowedTypes`). |
-| `ctx.uploadStream(options?)` | Streaming `multipart/form-data` async generator (`ReadableStream` per file part, $O(\text{chunk})$ memory). |
-| `ctx.cookies` | Lazy parsed request cookies (`Record<string, string>`). |
-| `await ctx.setCookie(k, v, opts?)` | Sets a cookie (`HttpOnly; SameSite=Lax` default, optional HMAC `secret`). |
-| `await ctx.getSignedCookie(k, s)` | Verifies HMAC-SHA256 signed cookie in constant time. |
-| `ctx.deleteCookie(k, opts?)` | Expires a cookie immediately. |
-| `ctx.user` | Authenticated user payload from `bareAuth` or `basicAuth`. |
-| `ctx.requestId` | Incoming `x-request-id` header or generated UUIDv4. |
-| `ctx.ip` | Client IP from `x-forwarded-for`, `x-real-ip`, or `cf-connecting-ip` (when `trustProxy` is enabled), else peer IP. |
-| `ctx.status(code)` | Sets HTTP response status code (chainable). |
-| `ctx.setHeader(name, value)` | Sets response header (chainable, copy-on-write safe). |
-| `ctx.json(data)` | Returns `application/json` response. |
-| `ctx.send(msg, extra?)` | Returns standardized `{ status, msg, ...extra }` JSON response. |
-| `ctx.html(html, status?)` | Returns `text/html; charset=utf-8` response. |
-| `ctx.text(text, status?)` | Returns `text/plain; charset=utf-8` response. |
-| `ctx.redirect(url, status?)` | Returns HTTP redirect response (default `302`). |
-| `ctx.sse(source)` | Streams Server-Sent Events (`text/event-stream`). |
-| `ctx.set(k, v)` / `ctx.get(k)` | Per-request key-value storage (cleared on pool release). |
+Every route handler and middleware receives a pooled `Context` (or `EdgeContext` in `barejs/edge`).
 
----
-
-## `BareJS` Application Methods
-
-| Method | Description |
-| :--- | :--- |
-| `new BareJS({ prefix?, poolSize? })` / `app.basePath(path)` | Sets a base path prefix (e.g. `'/api'` for Next.js / Astro / SvelteKit) and optional Context pool size (`0..65536`, default `1024`). Also available on `BareEdge`. |
-| `app.listen(port?, host?, reusePort?, opts?)` | Starts the HTTP/WebSocket server (`maxRequestBodySize`, `trustProxy`, `engine: 'auto' \| 'uws' \| 'http'`, `tls: { key, cert, keyFileName, certFileName, passphrase, ca }`). |
-| `app.listenCluster(port?, workers?, host?, opts?)` | Spawns multi-core workers automatically (Bun `reusePort` or Node.js `cluster`) with full `listen()` options including `tls`. |
-| `barejs/edge` (`BareEdge` / `BareJS`) | Zero-Node Edge runtime entrypoint (`dist/edge.js`) for Cloudflare Workers, Vercel Edge, and Deno Deploy (`export default app`). |
-| `app.trustProxy(boolean \| string[])` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
-| `app.useLog(boolean \| { format, onLog })` | Built-in request logger (`'pretty'` or structured `'json'`). |
-| `app.onRequest(fn)` / `app.onResponse(fn)` | Lifecycle hooks executed before/after route dispatch (zero overhead when unused). |
-| `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | Server startup, in-flight drain, and graceful shutdown hooks. |
-| `app.docs(path?, opts?)` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects `bareAuth`, `basicAuth`, per-status responses & cookie schemas). |
-| `app.macro({ [name]: { beforeHandle?, resolve? } })` | Registers declarative route macros inherited across composable `app.use(plugin)` modules. |
-| `app.ws(path, handlers)` | Native WebSocket route with fail-closed `body`/`query`/`headers` schemas, `subscribe`, `unsubscribe`, `publish`, and `drain` (Bun & `uWebSockets.js`). |
-| `file(path, { root?, download?, contentType? })` | Ergonomic 1-liner static/download file response with root-jail traversal protection. |
-| `staticFile(root, { spa, cacheMetadata, etag })` | Static file middleware with SPA fallback (`index.html`) and production LRU metadata cache. |
-| `tracing(opts?)` / `serverTiming(name?)` | Zero-dependency W3C `traceparent` + `Server-Timing` observability middleware. |
-| `ctx.defer(fn)` / `Symbol.asyncDispose` | Request-scoped LIFO cleanup callbacks (runs after handler completes, even on error; auto-disposes derived/macro values; 0 overhead when unused). |
-| `ctx.problem(status, detailOrOpts?)` | RFC 9457 Problem Details JSON response (`application/problem+json`) with auto `title`, `instance`, extension members, and CORS/cookie preservation. |
+| Method / Property | Signature / Default | Description |
+| :--- | :--- | :--- |
+| `ctx.req` | `Request` | Raw incoming Web Standard `Request`. |
+| `ctx.params` | `Record<string, string>` | Route parameters (`:id`, `:id{[0-9]+}`, `:type?`, or `ctx.params['*']`). Inferred automatically at compile time from the route path literal. |
+| `ctx.query` | `Record<string, string>` | Lazy, prototype-pollution-safe parsed query parameters. |
+| `ctx.getQuery(k)` / `ctx.queryAll(k)` | `string \| undefined` / `string[]` | Safe single-key lookup or all repeated query values in order. |
+| `ctx.body` | `any` (typed when schema present) | Validated & parsed request body (when route schema is attached). |
+| `await ctx.jsonBody(maxBytes?)` | `default: 1_048_576` (1 MB) | Parses & caches JSON body; enforces `413 Payload Too Large` on oversized payloads. |
+| `await ctx.upload(opts?)` | `{ maxFileSize?, maxFiles?, allowedTypes? }` | Safe `multipart/form-data` upload parser (default 5 MB/file, 10 files). |
+| `ctx.uploadStream(opts?)` | `AsyncGenerator<UploadStreamPart>` | Streaming `multipart/form-data` parser (`ReadableStream` per file part, $O(\text{chunk})$ memory). |
+| `ctx.cookies` | `Record<string, string>` | Lazy parsed request cookies (null-prototype object). |
+| `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }`. |
+| `await ctx.getSignedCookie(k, secret)` | `Promise<string \| null>` | Constant-time HMAC-SHA256 signed cookie verification. |
+| `ctx.deleteCookie(k, opts?)` | `this` | Expires a cookie immediately (`Max-Age=0`). |
+| `ctx.user` | `AuthUser \| undefined` | Authenticated user payload attached by `bareAuth` or `basicAuth`. |
+| `ctx.requestId` | `string` | Incoming `x-request-id` header or generated UUIDv4. |
+| `ctx.ip` | `string` | Client IP from forwarded headers (when `trustProxy` is enabled) or socket peer IP. |
+| `ctx.signal` | `AbortSignal` | Lazy `AbortSignal` that fires when the client disconnects or aborts (0 ns overhead when unused). |
+| `ctx.onAbort(cb)` | `() => void` | Registers a client-disconnect listener; returns an unsubscribe function. |
+| `ctx.defer(fn)` | `this` | Registers a request-scoped LIFO cleanup callback executed after the handler completes (even on thrown errors). |
+| `ctx.status(code)` | `this` | Sets HTTP response status code (chainable). |
+| `ctx.setHeader(name, value)` | `this` | Sets response header (chainable, CRLF-guarded, copy-on-write safe). |
+| `ctx.json(data)` | `Response` | Returns `application/json` response. |
+| `ctx.problem(status, detailOrOpts?)` | `Response` | RFC 9457 `application/problem+json` response with auto `title`, `instance`, extension members, and CORS/cookie preservation. |
+| `ctx.send(msg, extra?)` | `Response` | Returns standardized `{ status, msg, ...extra }` JSON response. |
+| `ctx.html(html, status?)` | `Response` | Returns `text/html; charset=utf-8` response. |
+| `ctx.text(text, status?)` | `Response` | Returns `text/plain; charset=utf-8` response. |
+| `ctx.redirect(url, status?)` | `Response` | Returns HTTP redirect response (default `302`). |
+| `ctx.sse<T>(source)` | `SseResponse<T>` | Streams Server-Sent Events (`text/event-stream`); typed as `AsyncIterable<T>` in `bareTreaty`. |
+| `ctx.set(k, v)` / `ctx.get(k)` | `void` / `any` | Per-request key-value storage (cleared automatically on pool release). |
 
 ---
 
-## Optional Modular Subpaths
+## 2. `BareJS` Application & Routing Methods
 
-| Subpath | Bundle Size | Exports |
+| Method | Options / Signature | Description |
+| :--- | :--- | :--- |
+| `new BareJS(opts?)` | `{ prefix?: string, poolSize?: number }` | Creates an app with optional base path prefix (e.g. `'/api'`) and Context pool size (`0..65536`, default `1024`). |
+| `app.basePath(prefix)` | `this` | Fluent alias for setting a route prefix (also supported on `BareEdge`). |
+| `app.get / post / put / patch / delete / options / head / all` | `(path, [schemas \| ...mws], handler)` | Registers typed HTTP routes; supports static, `:param`, `:param?`, `:id{[0-9]+}`, and `*` wildcards. |
+| `app.group(prefix, ...mws, cb)` | `this` | Groups routes under a shared prefix and middleware stack (inherits macros & merges `.ws()` routes). |
+| `app.route(prefix, router)` / `app.use(plugin)` | `this` | Mounts sub-routers or plugins with automatic `name` + `seed` deduplication. |
+| `app.derive(fn)` | `BareJS<Derived & Out>` | Injects per-request derived properties into `ctx`; auto-disposes `Symbol.asyncDispose` / `Symbol.dispose` values after response. |
+| `app.macro({ [name]: { beforeHandle?, resolve? } })` | `BareJS<..., Macros>` | Registers declarative per-route macros inherited across plugins and groups. |
+| `app.ws(path, handlers)` | `{ body?, query?, headers?, open?, message?, close?, drain? }` | Native WebSocket route with fail-closed validation and pub/sub (`subscribe`, `unsubscribe`, `publish`). |
+| `app.docs(path?, opts?)` | `{ title?, version?, description?, jsonPath? }` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects auth schemes & per-status responses). |
+| `app.rpc(path, procedures)` | `this` | Mounts a JSON-RPC 2.0 endpoint supporting single and batch calls. |
+| `app.cron(name, schedule, fn)` | `this` | Registers an overlap-locked scheduled task (auto-stopped on `app.stop()`). |
+| `app.onRequest(fn)` / `app.onResponse(fn)` | `this` | Global request/response lifecycle hooks (0 ns overhead when unused). |
+| `app.onError(fn)` / `app.setNotFound(fn)` | `this` | Custom error handler and 404 handler (both chainable). |
+| `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. |
+| `app.trustProxy(val)` | `boolean \| string[]` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
+| `app.useLog(opts)` | `boolean \| { format?: 'pretty' \| 'json', onLog? }` | Built-in request logger. |
+| `app.listen(port?, host?, reusePort?, opts?)` | `{ engine?: 'auto' \| 'uws' \| 'http', tls?, maxRequestBodySize?, trustProxy? }` | Starts the HTTP/WebSocket server on Bun, Node.js (`uWebSockets.js` / `node:http`), or Deno. |
+| `app.listenCluster(port?, workers?, host?, opts?)` | Same as `listen()` | Spawns multi-core workers (`reusePort` on Bun or `node:cluster` on Node.js) with TLS support. |
+| `app.fetch(req, peerIp?)` / `app.request(path, init?)` | `Promise<Response>` | Web Standard Fetch handler (for Next.js/Astro/Workers/Lambda) and in-memory test helper. |
+
+---
+
+## 3. Built-In Security & Resilience Middleware Options
+
+### `bareAuth(options)`
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `secret` | `string \| Uint8Array` | — | HMAC secret for `HS256` tokens (min 32 chars recommended). |
+| `publicKey` / `jwksUri` | `string \| CryptoKey` | — | Public key or remote JWKS endpoint for `RS256` / `ES256` verification. |
+| `issuer` / `audience` | `string \| string[]` | — | Optional `iss` and `aud` claim validation. |
+| `cookieName` | `string` | — | Also read JWT from an `HttpOnly` cookie if `Authorization` header is absent. |
+| `revocationStore` | `RevocationStore` | — | Optional store (`isRevoked(jti)`) for immediate token revocation. |
+
+### `cors(options)`
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `origin` | `string \| string[] \| RegExp \| (origin: string) => boolean` | `'*'` | Allowed origin(s); automatically appends `Vary: Origin` for non-wildcard origins. |
+| `methods` | `string[]` | `['GET','POST','PUT','PATCH','DELETE','OPTIONS']` | Allowed HTTP methods. |
+| `credentials` | `boolean` | `false` | Sets `Access-Control-Allow-Credentials: true` (blocked when `origin: '*'`). |
+| `maxAge` | `number` | `86400` | Preflight cache duration in seconds. |
+
+### `rateLimit(options)`
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `max` | `number` | `100` | Maximum requests per window. |
+| `windowMs` | `number` | `60_000` | Window size in milliseconds. |
+| `keyGenerator` | `(ctx: Context) => string` | `(ctx) => ctx.ip` | Custom bucket key (e.g. API key, user ID, route). |
+| `maxEntries` | `number` | `10_000` | Bounded in-memory LRU cap. |
+| `store` | `RateLimitStore` | in-memory | Distributed store (use `toRateLimitStore(store)` from `barejs/store` or `redisStore()`). |
+
+### `idempotency(options)`
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `headerName` | `string` | `'idempotency-key'` | Header carrying the caller's idempotency key. |
+| `ttlMs` | `number` | `300_000` | Replay cache TTL in ms (5 minutes). |
+| `maxKeys` | `number` | `10_000` | Bounded in-memory LRU cap. |
+| `store` | `IdempotencyStore` | in-memory | Distributed store (use `toIdempotencyStore(store)` from `barejs/store` or `redisStore()`). |
+| `keyScope` | `(ctx: Context) => string \| undefined` | SHA-256 of Auth/Cookie | Isolates keys per caller to prevent cross-user replay. |
+
+### `csrf(options)` & `circuitBreaker(options)` & `compress(options)`
+- **`csrf({ origin?, cookieName?, headerName? })`**: Origin/Fetch-Metadata CSRF guard for state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`).
+- **`circuitBreaker({ failureThreshold?: 5, resetTimeoutMs?: 30_000 })`**: `CLOSED → OPEN → HALF_OPEN` resilience guard returning `503` when open.
+- **`compress({ threshold?: 1024 })`**: Compresses text/JSON responses with `zstd`, `br`, or `gzip`; skips binary MIME types (`image/*`, `video/*`, `audio/*`, `font/*`, `application/zip`, `application/pdf`) and SSE streams.
+
+---
+
+## 4. `bareTreaty` & `bareClient` RPC Reference
+
+```typescript
+import { bareTreaty, bareClient, bareTransformer } from 'barejs';
+
+const api = bareTreaty<typeof app>('https://api.example.com', {
+  headers: { authorization: 'Bearer ...' },
+  transformer: bareTransformer, // preserves Date, Map, Set, BigInt, RegExp, URL (or pass superjson)
+  fetch: customFetch
+});
+```
+
+| Feature | Usage |
+| :--- | :--- |
+| **Discriminated Result** | `const res = await api.users({ id: 42 }).get(); if (res.ok) res.data; else res.error;` |
+| **Abort / Timeout** | `await api.reports.get({ signal: AbortSignal.timeout(5000) })` |
+| **Typed SSE Streaming** | Routes returning `ctx.sse<T>(...)` unwrap to `AsyncIterable<T>` (`for await (const chunk of res.data)`). |
+| **Typed WebSockets** | `const ws = api.chat.subscribe({ query: { room: 'general' } }); ws.onMessage((m) => ...);` |
+| **In-Memory Testing** | `bareTreaty<typeof app>(app)` executes requests in-memory via `app.fetch()` with zero network sockets. |
+
+---
+
+## 5. Optional Modular Subpaths (0 Bytes in Core When Unused)
+
+| Subpath | Bundle Size | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | `36 KB` | Zero-`node:*`, zero-external-dep Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
-| `barejs/mcp` | `11 KB` | `mcp(opts?)` — 1-line MCP (Model Context Protocol 2025-03-26) Streamable HTTP server auto-generated from BareJS routes & schemas |
-| `barejs/devtools` | `8.4 KB` | `devtools(opts?)` — Live visual DevTools UI (`/__bare`), SSE request waterfall, p50/p95/p99 latency profiler, redacted headers, SSRF-safe replay (auto-disabled in prod) |
-| `barejs/queue` | `3.5 KB` | `createQueue(opts?)` — Background job queue with concurrency limit, delayed jobs, exponential backoff retries, Dead-Letter Queue, and graceful drain |
-| `barejs/webhooks` | `3.2 KB` | `verifyWebhook(opts)`, `signWebhookPayload()`, `sendWebhook()` — Web Crypto HMAC-SHA256 verification, replay window, secret rotation, retrying dispatcher |
-| `barejs/metrics` | `3.1 KB` | `metrics(opts?)` — Prometheus `/metrics` exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, custom counters/gauges) |
-| `barejs/ai` | `2.5 KB` | `aiStream(producer)`, `parseOpenAISSE(stream)` — Typed LLM SSE streaming with client-disconnect `AbortSignal` propagation |
-| `barejs/otel` | `3.5 KB` | `otel(opts)`, `createOtlpExporter(opts)` — Zero-dependency OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb |
-| `barejs/store` | `5.4 KB` | `memoryStore()`, `sqliteStore()`, `upstashStore()`, `kvStore()`, `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()` — Unified `BareStore` |
-| `barejs/workflow` | `5.0 KB` | `defineWorkflow(name, fn, { store })` — Crash-resumable durable workflows (`step.run`, `step.sleep`, `step.waitForEvent`, `sendEvent`) |
-| `barejs/html` | `649 B` | `html`, `raw`, `escapeHtml`, `type HtmlString` (XSS-safe tagged template + `.toResponse()`) |
-| `barejs/etag` | `1.8 KB` | `etag(opts?)`, `type EtagOptions` (weak `Bun.hash`/FNV-1a / strong SHA-256 + `304 Not Modified`) |
-| `barejs/cache` | `2.2 KB` | `cache(opts?)`, `type CacheOptions` (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
-| `barejs/jsx` / `barejs/jsx-runtime` | `4.5 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` |
-| `barejs/ssg` | `2.1 KB` | `toSSG(app, opts?)` (build-time Static Site Generator) |
-| `barejs/aws-lambda` | `3.0 KB` | `awsLambda(app)`, `handle(app)` (API Gateway v1/v2 & ALB, cookies, binary base64) |
-| `barejs/cloudflare-pages` | `768 B` | `handle(app)` / `cloudflarePages(app)` (`onRequest` Pages Functions adapter) |
-| `barejs/netlify` | `752 B` | `handle(app)` / `netlify(app)` (Netlify Functions v2 adapter) |
+| `barejs/edge` | `39 KB` | `BareEdge` (`BareJS`), `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `securityHeaders`, `rateLimit`, `timeout`, `circuitBreaker`, `healthcheck`, `logger`, `etag`, `cache`. Zero `node:*` imports. |
+| `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, authHeaderPassthrough?: true })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
+| `barejs/devtools` | `8.4 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
+| `barejs/queue` | `2.8 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, onDeadLetter? })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, `drain()`, `stop()`. |
+| `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], headerName?: 'x-bare-signature', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)`, `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
+| `barejs/metrics` | `3.5 KB` | `metrics({ path?: '/metrics', prefix?: '', includeDefaultLabels? })` — Prometheus text exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`) + `incCounter()`, `setGauge()`. |
+| `barejs/ai` | `2.5 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |
+| `barejs/otel` | `3.5 KB` | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |
+| `barejs/store` | `5.4 KB` | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })`, `upstashStore({ url, token, prefix? })`, `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
+| `barejs/workflow` | `5.0 KB` | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `sendEvent()`, `status()`. |
+| `barejs/html` | `649 B` | `html\`...\``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
+| `barejs/etag` | `1.8 KB` | `etag({ weak?: true })` — Weak (`Bun.hash`/FNV-1a) or strong (SHA-256) ETag + `304 Not Modified`. |
+| `barejs/cache` | `2.2 KB` | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
+| `barejs/jsx` | `4.5 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse`. |
+| `barejs/ssg` | `2.1 KB` | `toSSG(app, { dir?, routes?, concurrency? })` — Build-time Static Site Generator with path-traversal guard. |
+| `barejs/aws-lambda` | `3.0 KB` | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
+| `barejs/cloudflare-pages` | `768 B` | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
+| `barejs/netlify` | `752 B` | `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter. |
 
 ---
 
-## Performance & Environment Configuration
+## 6. Performance & Environment Configuration
 
 | Variable / File | Default | Description |
 | :--- | :--- | :--- |
-| `bare.config.ts` | Optional | Centralized config for `port` and Argon2/bcrypt `hash` parameters. |
-| `poolSize` | `1024` | `new BareJS(poolSize)` — maximum number of released `Context` instances retained in the lazy bounded LIFO stack (`0..65536`; `0` disables retention). |
-| `NODE_ENV` | `development` | Set to `production` to mask 500 stack traces, disable the startup banner, enable `staticFile` metadata caching by default, and disable the dev-mode Context Use-After-Free Proxy guard. |
-
+| `bare.config.ts` | Optional | Centralized config for `port` and Argon2id/scrypt `hash` parameters. |
+| `poolSize` | `1024` | `new BareJS({ poolSize })` — maximum released `Context` instances retained in the bounded LIFO pool (`0..65536`; `0` disables pooling). |
+| `NODE_ENV` | `development` | Set to `production` to mask 500 stack traces, disable the startup banner, enable `staticFile` metadata caching, auto-disable `barejs/devtools`, and disable the dev-mode UAF Proxy guard. |
+| `BARE_DEBUG_UAF` | `0` | Set to `1` to explicitly enable the Context Use-After-Free Proxy detector outside `NODE_ENV=development`. |

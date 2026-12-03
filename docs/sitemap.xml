@@ -25,6 +25,14 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://xarhang.github.io/bareJS/docs/cookbook.md</loc>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://xarhang.github.io/bareJS/docs/migration.md</loc>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://xarhang.github.io/bareJS/docs/integrations.md</loc>
     <priority>0.7</priority>
   </url>

@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.2.12] - 2026-12-03
 
 ### Added
 - **Compile-Time Route Params & Return Inference on Schema-Less Routes**: Added `ExtractRouteParams<P>` and typed `(path, handler)` overloads on `BareJS` and `BareRouter` so `.get('/users/:id', (ctx) => ...)` infers `ctx.params.id` and `bareTreaty` return types without `TS7006` implicit `any`.
@@ -12,9 +12,13 @@ All notable changes to **BareJS** are documented in this file.
 - **`barejs/store` (`5.4 KB`)**: Unified `BareStore` adapters (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`) and middleware bridges (`toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`) for distributed `rateLimit()`, `cache()`, `idempotency()`, and workflows.
 - **`barejs/workflow` (`5.0 KB`)**: Zero-dependency durable, crash-resumable multi-step workflows (`defineWorkflow`, `step.run`, `step.sleep`, `step.waitForEvent`, `sendEvent`, `resume`) backed by `BareStore`.
 
-### Fixed
+### Performance
+- **Single-Handler Async Fast-Path (`Bun.peek`)**: Eliminated redundant `async` wrapper Promises on single-handler routes in `compileHandler()`, speeding up Async Handler + Query Parsing by ~25% and reducing allocations by ~31% (BareJS now leads all 4 core benchmark scenarios by >10%).
+
+### Fixed & Docs
 - **Deno 2.x `barejs/queue` `drain()`**: Kept `drain()` timeout timer ref'd until drained so Deno's event loop stays alive while awaiting `queue.drain()`.
 - **Multi-Runtime Release Gate**: Updated `.github/workflows/publish.yml` so npm publish requires `verify-bun`, `verify-node` (22 & 24), and `verify-deno` (2.x) to all pass before publishing.
+- **Expanded Docs & Examples**: Doubled `docs/reference.md`, added `docs/migration.md` (Express/Hono/Elysia → BareJS), `docs/cookbook.md`, 4 new runnable examples, and expanded `llms-full.txt` to `104 KB` (**537 tests / 7,097 assertions across 43 files**).
 
 ## [0.2.11] - 2026-12-02
 

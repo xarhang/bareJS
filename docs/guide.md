@@ -482,5 +482,58 @@ const app = new BareJS()
   .onStop(() => jobs.stop());
 ```
 
+### Client Disconnect (`ctx.signal`), Typed SSE RPC & Rich Type Transformer (`bareTransformer`)
+```typescript
+import { BareJS, bareTreaty, bareTransformer } from 'barejs';
+
+const app = new BareJS()
+  .get('/stream', (ctx) => {
+    ctx.onAbort(() => console.log('Client disconnected'));
+    return ctx.sse<{ step: number; at: Date }>((async function* () {
+      yield { data: bareTransformer.serialize({ step: 1, at: new Date() }) };
+      yield { data: bareTransformer.serialize({ step: 2, at: new Date() }) };
+    })());
+  });
+
+const client = bareTreaty<typeof app>(app, { transformer: bareTransformer });
+const res = await client.stream.get();
+if (res.ok) {
+  for await (const chunk of res.data) {
+    // chunk is compile-time typed as { step: number; at: Date }!
+    console.log(chunk.step, chunk.at.toISOString());
+  }
+}
+```
+
+### OpenTelemetry OTLP (`barejs/otel`), Unified Store (`barejs/store`) & Durable Workflows (`barejs/workflow`)
+```typescript
+import { BareJS, rateLimit, idempotency } from 'barejs';
+import { otel } from 'barejs/otel';
+import { cache } from 'barejs/cache';
+import { upstashStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';
+import { defineWorkflow } from 'barejs/workflow';
+
+const store = upstashStore({
+  url: process.env.UPSTASH_REDIS_REST_URL!,
+  token: process.env.UPSTASH_REDIS_REST_TOKEN!
+});
+
+const orderFlow = defineWorkflow('order-flow', async (input: { id: string }, step) => {
+  const charge = await step.run('charge', () => ({ ok: true, id: input.id }));
+  await step.sleep('wait', 5000);
+  const approval = await step.waitForEvent<{ approvedBy: string }>('approval', 'order.approved');
+  return { charge, approval };
+}, { store });
+
+const app = new BareJS()
+  .use(otel({ url: 'https://otlp.example.com/v1/traces', serviceName: 'orders-api' }))
+  .use(rateLimit({ max: 100, windowMs: 60_000, store: toRateLimitStore(store) }))
+  .get('/catalog', cache({ cache: toCacheStore(store, 60_000), cacheControl: 'public, max-age=60' }), () => ({ items: [] }))
+  .post('/orders', idempotency({ store: toIdempotencyStore(store) }), async (ctx) => {
+    return orderFlow.start({ id: ctx.body.id });
+  });
+```
+
+
 
 

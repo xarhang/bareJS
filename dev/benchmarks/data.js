@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796283037100,
+  "lastUpdate": 1796285316154,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7954,6 +7954,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4000.9291440831075,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "f1f633aa3b31d598c34a9074b6d8aa9da9f1e9b5",
+          "message": "feat: add typed handler params, ctx.signal, SSE/transformer RPC, barejs/otel, barejs/store, and barejs/workflow",
+          "timestamp": "2026-12-03T08:07:42Z",
+          "tree_id": "a3c086fc6248fd9d42dba058648c40729083f696",
+          "url": "https://github.com/xarhang/bareJS/commit/f1f633aa3b31d598c34a9074b6d8aa9da9f1e9b5"
+        },
+        "date": 1796285315808,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1272.1417491231573,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1651.1204667913678,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5072.61853441107,
             "unit": "undefined"
           }
         ]

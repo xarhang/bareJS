@@ -77,7 +77,7 @@ import { Database } from 'bun:sqlite';
 import {
   BareJS, BareRouter, Type, bareTreaty, bareAuth, createToken, basicAuth, Hash,
   cors, securityHeaders, tracing, compress, rateLimit, timeout, idempotency,
-  createSingleflight, circuitBreaker, healthcheck, type Context
+  createSingleflight, circuitBreaker, healthcheck, file, type Context
 } from 'barejs';
 import { BareEdge } from 'barejs/edge';
 import { html, raw } from 'barejs/html';
@@ -139,8 +139,29 @@ const baseApp = new BareJS()
   .get('/ssr', () => streamResponse(<Page />))
   .get('/html', (ctx: Context) => html\`<b>\${ctx.query.x ?? 'hi'}</b>\${raw('<i>ok</i>')}\`.toResponse())
   .get('/stream', async function* () { yield { a: 1 }; yield { a: 2 }; })
+  .get('/events', (ctx: Context) => ctx.sse(async (send, close) => { send({ ok: true }, 'ping', '1'); close(); }))
   .get('/sf', async () => (await sf('k', async () => ({ v: 1 }))).data)
   .get('/metrics', basicAuth({ user: 'ops', pass: 'secret' }), () => 'ok')
+  .post('/login', async (ctx: Context) => {
+    const hash = await Hash.make('p@ss123');
+    const ok = await Hash.verify('p@ss123', hash);
+    await ctx.setCookie('sid', 'sess-42', { secret: SECRET, httpOnly: true });
+    return { ok };
+  })
+  .get('/session', async (ctx: Context) => ({ sid: await ctx.getSignedCookie('sid', SECRET) }))
+  .post('/pay', idempotency({ ttlMs: 60_000 }), () => ({ paid: true, tx: Math.random() }))
+  .post('/upload', async (ctx: Context) => {
+    const { files } = await ctx.upload({ maxFileSize: 1024 * 1024, maxFiles: 1 });
+    const f = files[0]!;
+    await Bun.write(\`./uploads/\${f.safeName}\`, f.file);
+    return { saved: f.safeName };
+  })
+  .get('/download/:name', (ctx: Context) => file(ctx.params.name, { root: './uploads', download: true }))
+  .ws('/ws/:room', {
+    body: Type.Object({ text: Type.String({ minLength: 1 }) }),
+    open(ws) { ws.subscribe(\`room:\${ws.data.params.room}\`); },
+    message(ws, data) { ws.send(JSON.stringify({ room: ws.data.params.room, echo: data.text })); }
+  })
   .group('/admin', bareAuth({ secret: SECRET }), (g: any) => {
     g.post('/items', {
       requireRole: 'admin',
@@ -157,6 +178,9 @@ const baseApp = new BareJS()
   .docs('/docs', { title: 'Consumer API', version: '1.0.0' })
   .setNotFound(() => ({ status: 404, message: 'Custom 404' }))
   .onStop(() => db.close());
+
+let cronTicks = 0;
+baseApp.cron('heartbeat', 40, () => { cronTicks++; });
 
 // Add 16 filler routes to ensure >= 20-route JIT _rel path is exercised
 let multiApp: any = baseApp;
@@ -186,6 +210,55 @@ try {
   assert.deepEqual(await (await fetch(\`\${baseUrl}/items/list\`, { headers: { 'x-tenant': 'lao' } })).json(), { cat: 'all', tenant: 'lao' });
   assert.deepEqual(await (await fetch(\`\${baseUrl}/filler/12\`, { headers: { 'x-tenant': 'vte' } })).json(), { i: 12, tenant: 'vte' });
 
+  // Hash + Signed Cookie + Idempotency replay + ETag 304
+  const loginRes = await fetch(\`\${baseUrl}/login\`, { method: 'POST' });
+  assert.deepEqual(await loginRes.json(), { ok: true });
+  const cookieHeader = loginRes.headers.get('set-cookie')!.split(';')[0]!;
+  assert.deepEqual(await (await fetch(\`\${baseUrl}/session\`, { headers: { Cookie: cookieHeader } })).json(), { sid: 'sess-42' });
+
+  const pay1 = await fetch(\`\${baseUrl}/pay\`, { method: 'POST', headers: { 'Idempotency-Key': 'k-1' } });
+  const pay1Json = await pay1.json() as any;
+  const pay2 = await fetch(\`\${baseUrl}/pay\`, { method: 'POST', headers: { 'Idempotency-Key': 'k-1' } });
+  assert.equal(pay2.headers.get('x-idempotent-replayed'), 'true');
+  assert.deepEqual(await pay2.json(), pay1Json);
+
+  const etag1 = await fetch(\`\${baseUrl}/items/featured\`);
+  const tag = etag1.headers.get('etag');
+  assert.ok(tag);
+  assert.equal((await fetch(\`\${baseUrl}/items/featured\`, { headers: { 'If-None-Match': tag! } })).status, 304);
+
+  // Multipart Upload -> Disk -> Download -> Traversal 403
+  const fd = new FormData();
+  fd.append('doc', new File(['hello-disk'], 'hello.txt', { type: 'text/plain' }));
+  const upRes = await fetch(\`\${baseUrl}/upload\`, { method: 'POST', body: fd });
+  assert.deepEqual(await upRes.json(), { saved: 'hello.txt' });
+  assert.equal(await (await fetch(\`\${baseUrl}/download/hello.txt\`)).text(), 'hello-disk');
+  assert.equal((await fetch(\`\${baseUrl}/download/..%2Fpackage.json\`)).status, 403);
+
+  // Live WebSocket + SSE + Generator Stream + JSON-RPC 2.0 Batch + Cron
+  const wsEcho = await new Promise<string>((resolveWs, rejectWs) => {
+    const ws = new WebSocket(\`ws://127.0.0.1:\${server.port}/ws/orders\`);
+    ws.onopen = () => ws.send(JSON.stringify({ text: 'ping-ws' }));
+    ws.onmessage = (ev) => { ws.close(); resolveWs(String(ev.data)); };
+    ws.onerror = rejectWs;
+  });
+  assert.deepEqual(JSON.parse(wsEcho), { room: 'orders', echo: 'ping-ws' });
+
+  const sseBody = await (await fetch(\`\${baseUrl}/events\`)).text();
+  assert.ok(sseBody.includes('event: ping') && sseBody.includes('"ok":true'));
+  const ndjson = await (await fetch(\`\${baseUrl}/stream\`)).text();
+  assert.ok(ndjson.includes('"a":1') && ndjson.includes('"a":2'));
+
+  const rpcRes = await fetch(\`\${baseUrl}/rpc\`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify([{ jsonrpc: '2.0', method: 'add', params: { a: 2, b: 3 }, id: 1 }])
+  });
+  assert.deepEqual(await rpcRes.json(), [{ jsonrpc: '2.0', result: 5, id: 1 }]);
+
+  await new Promise((r) => setTimeout(r, 90));
+  assert.ok(cronTicks >= 1, 'cron must tick while running');
+
   // Macro inside app.group() enforces 403 for non-admin, 201 + secret stripping for admin
   const userTok = await createToken({ id: 2, role: 'user', exp: Math.floor(Date.now() / 1000) + 300 }, SECRET);
   const adminTok = await createToken({ id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 300 }, SECRET);
@@ -206,7 +279,7 @@ try {
   assert.equal(createdJson.name, 'Gadget');
   assert.equal(createdJson.internal_cost, undefined);
 
-  // Streaming JSX <Suspense>, XSS-safe HTML, ETag 304, custom 404, healthcheck
+  // Streaming JSX <Suspense>, XSS-safe HTML, custom 404, healthcheck
   const ssrHtml = await (await fetch(\`\${baseUrl}/ssr\`)).text();
   assert.ok(ssrHtml.includes('Loading...') && ssrHtml.includes('&lt;ok&gt;'));
   const xssHtml = await (await fetch(\`\${baseUrl}/html?x=<script>\`)).text();
@@ -229,7 +302,7 @@ try {
   const ssg = await toSSG(baseApp, { dir: './ssg-out', routes: ['/html'] });
   assert.equal(ssg.success, true);
 
-  console.log('✅ Clean Consumer E2E (Runtime + All 12 Subpaths + Live Server + SQLite + JSX + Adapters) PASSED!');
+  console.log('✅ Clean Consumer Full-System E2E (All 12 Subpaths + Live HTTP/WS/SSE/Upload/SQLite/Auth/Idempotency/RPC/Cron/JSX/Adapters) PASSED!');
 } finally {
   await multiApp.stop();
 }

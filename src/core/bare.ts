@@ -1193,11 +1193,24 @@ export class BareJS<
 
     if (len === 1) {
       const fn0 = pipeline[0]!;
+      const bunPeek = (globalThis as any).Bun?.peek;
+      const bunPeekStatus = bunPeek?.status;
       if (fn0.constructor.name === 'AsyncFunction') {
+        if (bunPeek && bunPeekStatus) {
+          return wrapIdem(
+            new Function('fn0', 'json200', 'text200', '_peek', '_peekStatus', ...extraNames, `let lastHdrs = null, lastInit200 = null; return function(${argSig}) {
+              const p = fn0(ctx, noop);
+              if (p && _peekStatus(p) === 'fulfilled') {
+                const res = _peek(p);
+                ${finalizeCode}
+              }
+              return p.then((res) => { ${finalizeCode} });
+            }`)(fn0, json200, text200, bunPeek, bunPeekStatus, ...extraVals)
+          );
+        }
         return wrapIdem(
-          new Function('fn0', 'json200', 'text200', ...extraNames, `let lastHdrs = null, lastInit200 = null; return async function(${argSig}) {
-            const res = await fn0(ctx, noop);
-            ${finalizeCode}
+          new Function('fn0', 'json200', 'text200', ...extraNames, `let lastHdrs = null, lastInit200 = null; return function(${argSig}) {
+            return fn0(ctx, noop).then((res) => { ${finalizeCode} });
           }`)(fn0, json200, text200, ...extraVals)
         );
       }

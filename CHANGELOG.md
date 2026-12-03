@@ -2,6 +2,24 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.11] - 2026-12-02
+
+### Added
+- **Scoped Request Cleanup (`ctx.defer()` & `Symbol.asyncDispose` / `Symbol.dispose`)**: Register LIFO cleanup callbacks directly on `Context` / `EdgeContext` (0 ns overhead when unused, error-isolated, works across Bun JIT, compact 20+ routes, native routes, and `BareEdge`), plus automatic disposal of `Symbol.asyncDispose` / `Symbol.dispose` values returned by `app.derive()` and `app.macro().resolve()`.
+- **RFC 9457 Problem Details (`ctx.problem()`)**: First-class `ctx.problem(status, detailOrOpts)` returning `application/problem+json` with automatic `title`/`instance`, custom extension members, and full CORS/cookie preservation on both `BareJS` and `BareEdge`.
+- **Plugin & Sub-App Deduplication**: `name` + `seed` deduplication across `BareRouter.use()`, `BareRouter.route()`, and `BareEdge.use()` prevents duplicate middleware execution in diamond plugin graphs.
+- **6 Zero-Dependency Optional Subpaths (0 bytes in core/edge when unused)**:
+  - `barejs/mcp` (`11 KB`): 1-line MCP `2025-03-26` Streamable HTTP server auto-generated from BareJS routes & schemas with in-memory `app.fetch()` execution and auth header forwarding.
+  - `barejs/devtools` (`8.4 KB`): Live dark-mode Request Inspector (`/__bare`) with SSE waterfall, p50/p95/p99 latency profiler, redacted headers, SSRF-safe replay, and automatic production disable (`NODE_ENV=production`).
+  - `barejs/queue` (`2.8 KB`): Bounded concurrency, delayed jobs, exponential backoff retries, Dead-Letter Queue, graceful `drain()`/`stop()`, and compile-time typed job name & payload inference via chained `.process()` or `createQueue<JobMap>()`.
+  - `barejs/webhooks` (`3.7 KB`): Web Crypto HMAC-SHA256 `verifyWebhook()` with replay-window protection, key rotation, and retrying `sendWebhook()`.
+  - `barejs/metrics` (`3.5 KB`): Prometheus `/metrics` exporter with automatic ID/UUID path normalization and custom counters/gauges.
+  - `barejs/ai` (`2.5 KB`): Typed LLM SSE streaming (`aiStream`) with client-disconnect `AbortSignal` propagation and `parseOpenAISSE()`.
+
+### Docs & Verification
+- Updated `README.md`, `docs/guide.md`, `docs/reference.md`, `docs/index.html`, `llms.txt`, and `skills/barejs/SKILL.md` (verified via `bun run test:docs`).
+- **532 tests / 7,044 assertions across 42 files** passing with strict `tsc --noEmit` and clean-tarball consumer E2E verification.
+
 ## [0.2.10] - 2026-12-02
 
 ### Security & Bug Fixes

@@ -1,0 +1,256 @@
+export interface QueueOptions {
+  /** Max concurrent jobs processed simultaneously (default: `4`). */
+  concurrency?: number;
+  /** Default retry attempts on failure (default: `3`). */
+  retries?: number;
+  /** Initial exponential backoff delay in ms (default: `100`). */
+  backoffMs?: number;
+  /** Maximum backoff delay cap in ms (default: `30_000`). */
+  maxBackoffMs?: number;
+  /** Maximum pending + delayed jobs allowed before rejecting (default: `10_000`). */
+  maxQueueSize?: number;
+  /** Optional hook called when a job exhausts all retries and moves to the dead-letter queue. */
+  onDeadLetter?: (job: DeadLetterJob) => void;
+}
+
+export interface EnqueueOptions {
+  /** Delay execution by `delayMs` milliseconds. */
+  delayMs?: number;
+  /** Override max retries for this job. */
+  retries?: number;
+  /** Custom job ID (defaults to auto-generated ID). */
+  id?: string;
+}
+
+export interface QueueJob<T = any> {
+  id: string;
+  name: string;
+  payload: T;
+  attempts: number;
+  maxRetries: number;
+  createdAt: number;
+}
+
+export interface DeadLetterJob<T = any> extends QueueJob<T> {
+  error: string;
+  failedAt: number;
+}
+
+export interface QueueStats {
+  pending: number;
+  delayed: number;
+  active: number;
+  completed: number;
+  failed: number;
+  deadLetter: number;
+}
+
+export interface BareQueue {
+  process<T = any>(name: string, handler: (payload: T, job: QueueJob<T>) => Promise<void> | void): BareQueue;
+  enqueue<T = any>(name: string, payload: T, options?: EnqueueOptions): string;
+  stats(): QueueStats;
+  deadLetter(): DeadLetterJob[];
+  retryDeadLetter(id?: string): number;
+  drain(timeoutMs?: number): Promise<boolean>;
+  stop(): Promise<void>;
+}
+
+/**
+ * Zero-dependency in-process background job queue with bounded concurrency,
+ * delayed jobs, exponential backoff retries, dead-letter queue, and graceful drain.
+ * Edge-safe & 0 bytes in core when not imported.
+ */
+export const createQueue = (options: QueueOptions = {}): BareQueue => {
+  const concurrency = Math.max(1, options.concurrency ?? 4);
+  const defaultRetries = Math.max(0, options.retries ?? 3);
+  const backoffMs = Math.max(1, options.backoffMs ?? 100);
+  const maxBackoffMs = Math.max(backoffMs, options.maxBackoffMs ?? 30_000);
+  const maxQueueSize = Math.max(1, options.maxQueueSize ?? 10_000);
+  const onDeadLetter = options.onDeadLetter;
+
+  const handlers = new Map<string, (payload: any, job: QueueJob<any>) => Promise<void> | void>();
+  const pending: QueueJob[] = [];
+  const deadLetters: DeadLetterJob[] = [];
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const drainWaiters: Array<() => void> = [];
+
+  let active = 0;
+  let completed = 0;
+  let failed = 0;
+  let seq = 0;
+  let stopped = false;
+
+  const checkDrained = () => {
+    if (active === 0 && pending.length === 0 && timers.size === 0) {
+      while (drainWaiters.length > 0) {
+        drainWaiters.shift()!();
+      }
+    }
+  };
+
+  const schedule = (fn: () => void, ms: number) => {
+    const t = setTimeout(() => {
+      timers.delete(t);
+      if (!stopped) fn();
+      checkDrained();
+    }, ms);
+    if (typeof (t as any).unref === 'function') (t as any).unref();
+    timers.add(t);
+  };
+
+  const pump = () => {
+    if (stopped) return;
+    while (active < concurrency && pending.length > 0) {
+      const job = pending.shift()!;
+      const handler = handlers.get(job.name);
+      if (!handler) {
+        failed++;
+        const dl: DeadLetterJob = {
+          ...job,
+          error: `No handler registered for job "${job.name}"`,
+          failedAt: Date.now()
+        };
+        deadLetters.push(dl);
+        if (deadLetters.length > maxQueueSize) deadLetters.shift();
+        try { onDeadLetter?.(dl); } catch {}
+        continue;
+      }
+
+      active++;
+      job.attempts++;
+      Promise.resolve()
+        .then(() => handler(job.payload, job))
+        .then(() => {
+          completed++;
+        })
+        .catch((err: any) => {
+          failed++;
+          if (job.attempts <= job.maxRetries && !stopped) {
+            const delay = Math.min(maxBackoffMs, backoffMs * Math.pow(2, job.attempts - 1));
+            schedule(() => {
+              pending.push(job);
+              pump();
+            }, delay);
+          } else {
+            const dl: DeadLetterJob = {
+              ...job,
+              error: err?.message ? String(err.message) : String(err),
+              failedAt: Date.now()
+            };
+            deadLetters.push(dl);
+            if (deadLetters.length > maxQueueSize) deadLetters.shift();
+            try { onDeadLetter?.(dl); } catch {}
+          }
+        })
+        .finally(() => {
+          active--;
+          pump();
+          checkDrained();
+        });
+    }
+    checkDrained();
+  };
+
+  const api: BareQueue = {
+    process(name, handler) {
+      handlers.set(name, handler);
+      pump();
+      return api;
+    },
+
+    enqueue(name, payload, opts = {}) {
+      if (stopped) throw new Error('[BareJS Queue] Cannot enqueue on a stopped queue');
+      if (pending.length + timers.size >= maxQueueSize) {
+        throw new Error(`[BareJS Queue] Queue capacity exceeded (${maxQueueSize})`);
+      }
+      const id = opts.id ?? `job_${Date.now().toString(36)}_${++seq}`;
+      const job: QueueJob = {
+        id,
+        name,
+        payload,
+        attempts: 0,
+        maxRetries: Math.max(0, opts.retries ?? defaultRetries),
+        createdAt: Date.now()
+      };
+      const delayMs = opts.delayMs ?? 0;
+      if (delayMs > 0) {
+        schedule(() => {
+          pending.push(job);
+          pump();
+        }, delayMs);
+      } else {
+        pending.push(job);
+        pump();
+      }
+      return id;
+    },
+
+    stats() {
+      return {
+        pending: pending.length,
+        delayed: timers.size,
+        active,
+        completed,
+        failed,
+        deadLetter: deadLetters.length
+      };
+    },
+
+    deadLetter() {
+      return deadLetters.slice();
+    },
+
+    retryDeadLetter(id?: string) {
+      let count = 0;
+      for (let i = deadLetters.length - 1; i >= 0; i--) {
+        const dl = deadLetters[i]!;
+        if (id && dl.id !== id) continue;
+        deadLetters.splice(i, 1);
+        pending.push({
+          id: dl.id,
+          name: dl.name,
+          payload: dl.payload,
+          attempts: 0,
+          maxRetries: dl.maxRetries,
+          createdAt: Date.now()
+        });
+        count++;
+      }
+      if (count > 0) pump();
+      return count;
+    },
+
+    drain(timeoutMs = 10_000) {
+      if (active === 0 && pending.length === 0 && timers.size === 0) {
+        return Promise.resolve(true);
+      }
+      return new Promise<boolean>((resolve) => {
+        let done = false;
+        const finish = (ok: boolean) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(ok);
+        };
+        const waiter = () => finish(true);
+        drainWaiters.push(waiter);
+        const timer = setTimeout(() => {
+          const idx = drainWaiters.indexOf(waiter);
+          if (idx !== -1) drainWaiters.splice(idx, 1);
+          finish(false);
+        }, timeoutMs);
+        if (typeof (timer as any).unref === 'function') (timer as any).unref();
+      });
+    },
+
+    async stop() {
+      stopped = true;
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+      pending.length = 0;
+      await api.drain(5000);
+    }
+  };
+
+  return api;
+};

@@ -58,6 +58,10 @@ const optionalBuild = await Bun.build({
     './src/utils/ssg.ts',
     './src/utils/mcp.ts',
     './src/utils/devtools.ts',
+    './src/utils/queue.ts',
+    './src/utils/webhooks.ts',
+    './src/utils/metrics.ts',
+    './src/utils/ai.ts',
     './src/adapters/aws-lambda.ts',
     './src/adapters/cloudflare-pages.ts',
     './src/adapters/netlify.ts'
@@ -73,7 +77,7 @@ if (!optionalBuild.success) {
   console.error("❌ Optional subpath build failed", optionalBuild.logs);
   process.exit(1);
 }
-console.log("✅ Build optional subpaths (html, etag, cache, jsx, ssg, mcp, devtools, aws-lambda, cloudflare-pages, netlify) success!");
+console.log("✅ Build optional subpaths (html, etag, cache, jsx, ssg, mcp, devtools, queue, webhooks, metrics, ai, aws-lambda, cloudflare-pages, netlify) success!");
 
 await $`bun x tsc`;
 console.log("🚀 BareJS is ready to fly!");

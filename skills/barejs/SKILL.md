@@ -158,6 +158,12 @@ const app = new BareJS()
 - **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);`
 - **Cloudflare Pages:** `import { handle } from 'barejs/cloudflare-pages'; export const onRequest = handle(app);`
 - **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
+- **MCP Server (AI Agents):** `import { mcp } from 'barejs/mcp'; app.use(mcp({ path: '/mcp', name: 'my-mcp' }));` — auto-exposes routes & schemas as MCP tools.
+- **Live Visual DevTools:** `import { devtools } from 'barejs/devtools'; app.use(devtools());` — live UI at `/__bare` (auto-disabled in `NODE_ENV=production`).
+- **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3 });` (drain in `app.onStop(() => q.stop())`).
+- **Signed Webhooks:** `import { verifyWebhook, sendWebhook } from 'barejs/webhooks';` — HMAC-SHA256 verification, replay window, secret rotation, and retrying dispatcher.
+- **Prometheus Metrics:** `import { metrics } from 'barejs/metrics'; app.use(metrics('/metrics'));` — exports Prometheus counters & histograms with ID/UUID path normalization.
+- **AI / LLM Streaming:** `import { aiStream, parseOpenAISSE } from 'barejs/ai';` — typed SSE streaming (`text`, `tool_call`, `usage`, `done`) with automatic `AbortSignal` on disconnect.
 
 ## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle
 

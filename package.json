@@ -58,6 +58,22 @@
       "types": "./dist/types/utils/devtools.d.ts",
       "import": "./dist/devtools.js"
     },
+    "./queue": {
+      "types": "./dist/types/utils/queue.d.ts",
+      "import": "./dist/queue.js"
+    },
+    "./webhooks": {
+      "types": "./dist/types/utils/webhooks.d.ts",
+      "import": "./dist/webhooks.js"
+    },
+    "./metrics": {
+      "types": "./dist/types/utils/metrics.d.ts",
+      "import": "./dist/metrics.js"
+    },
+    "./ai": {
+      "types": "./dist/types/utils/ai.d.ts",
+      "import": "./dist/ai.js"
+    },
     "./aws-lambda": {
       "types": "./dist/types/adapters/aws-lambda.d.ts",
       "import": "./dist/aws-lambda.js"

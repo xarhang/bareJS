@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796273393599,
+  "lastUpdate": 1796274525638,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7486,6 +7486,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3237.4642209825106,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "4e7b3e6a2d2ed280b9f611cf4092218af67f9b6a",
+          "message": "security: tighten peerDependencies CVE ranges and add pre-release security audit gate",
+          "timestamp": "2026-12-03T05:07:56Z",
+          "tree_id": "31969e32722ab7af36cb974978ab6a8f41262039",
+          "url": "https://github.com/xarhang/bareJS/commit/4e7b3e6a2d2ed280b9f611cf4092218af67f9b6a"
+        },
+        "date": 1796274525400,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 826.7866073519082,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1237.7843599019156,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4020.2793014633044,
             "unit": "undefined"
           }
         ]

@@ -4,6 +4,7 @@ export { escapeHtml, raw, type HtmlString };
 
 export type JSXChild =
   | JSXNode
+  | Promise<JSXNode>
   | HtmlString
   | string
   | number

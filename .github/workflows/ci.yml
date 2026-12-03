@@ -19,6 +19,7 @@ jobs:
       - run: bunx playwright-core install chromium
       - run: bun run build
       - run: bun test
+      - run: bun run test:consumer
 
   test-node:
     name: Node.js (${{ matrix.node }})

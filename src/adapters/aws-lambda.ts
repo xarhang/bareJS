@@ -30,7 +30,7 @@ export interface LambdaResult {
 }
 
 export interface FetchableApp {
-  fetch(req: Request, peerIp?: string): Response | Promise<Response>;
+  fetch(req: Request, ...args: any[]): Response | Promise<Response>;
 }
 
 const TEXT_MIME_RE = /^(text\/|application\/(json|xml|javascript|xhtml\+xml|x-www-form-urlencoded)|.*\+(json|xml))/i;

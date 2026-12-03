@@ -94,16 +94,18 @@ const typedApp = app.route('/api/v1', api); // or app.use('/api/v1', api)
   - `ctx.html(html, status?)` -> `text/html; charset=utf-8`
   - `ctx.text(text, status?)` -> `text/plain; charset=utf-8`
   - `ctx.redirect(url, status = 302)` -> `Location: url`
+  - `ctx.problem(status, detailOrOpts?)` -> RFC 9457 `application/problem+json` (auto `title` & `instance`, supports extension fields)
+  - `ctx.defer(fn)` -> Registers LIFO request-scoped cleanup callback (runs after handler finishes, even on error; 0 overhead when unused)
   - `ctx.sse(async (send, close) => { send(data, event?, id?); })` or `ctx.sse(asyncIterable)` -> `text/event-stream`
 
-## 4. Context Enrichment (`app.derive`)
+## 4. Context Enrichment (`app.derive`) & Plugin Deduplication
 ```ts
 const derivedApp = app.derive((ctx) => ({
   requestTime: Date.now(),
   tenant: ctx.req.headers.get('x-tenant') || 'public'
 }));
 ```
-Derived properties are attached directly onto `ctx` with TypeScript inference (`Bare<Derived>`) and automatically cleaned up when `Context` returns to the pool.
+Derived properties are attached directly onto `ctx` with TypeScript inference (`Bare<Derived>`), automatically dispose values implementing `Symbol.asyncDispose` / `Symbol.dispose` after the handler finishes, and clean up when `Context` returns to the pool. Named plugins (`{ name, seed?, install }`) and sub-apps (`new BareJS({ name, seed })`) are automatically deduplicated when mounted via `.use()` or `.route()`.
 
 ## 5. Built-in Security Middlewares, Pluggable Redis Store, Compression & Static Cache
 ```ts

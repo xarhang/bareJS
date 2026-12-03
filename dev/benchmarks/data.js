@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796275623699,
+  "lastUpdate": 1796278346440,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7642,6 +7642,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4995.82924798508,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "15797732edc4062c650d0b4efcce06665203b466",
+          "message": "polish(core,docs): run ctx._runDefers in Bun native routes, deduplicate route(), update SKILL.md & llms.txt",
+          "timestamp": "2026-12-03T06:11:31Z",
+          "tree_id": "f8168366820fb84abc3dacd48eaa26a629fbbad2",
+          "url": "https://github.com/xarhang/bareJS/commit/15797732edc4062c650d0b4efcce06665203b466"
+        },
+        "date": 1796278345873,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 885.0972956462489,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1087.7513793838357,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3742.8862809366406,
             "unit": "undefined"
           }
         ]

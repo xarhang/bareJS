@@ -173,7 +173,7 @@ await app.stop(); // Graceful shutdown & removes SIGINT/SIGTERM listeners
 - **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` + `parseOpenAISSE(stream)` — structured SSE events with automatic `AbortSignal` cancellation on client disconnect.
 - **Client Disconnect & Streaming RPC**: `ctx.signal` / `ctx.onAbort(cb)` on `Context` & `EdgeContext`; `bareTreaty(app, { transformer: bareTransformer })` preserves `Date`/`Map`/`Set`/`BigInt`/`RegExp`/`URL` and decodes `text/event-stream` responses as `AsyncIterable<T>` with `options.signal`.
 - **OpenTelemetry OTLP (`barejs/otel`)**: `app.use(otel({ url, serviceName, headers }))` — zero-dep OTLP/HTTP JSON (`v1/traces`) batch exporter.
-- **Unified Store (`barejs/store`)**: `memoryStore()`, `upstashStore({ url, token })`, `kvStore(env.KV)`, `toRateLimitStore(store)` for distributed `rateLimit()` & workflows.
+- **Unified Store (`barejs/store`)**: `memoryStore()`, `sqliteStore(db)`, `upstashStore({ url, token })`, `kvStore(env.KV)` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()` for distributed `rateLimit()`, `cache()`, `idempotency()`, and workflows.
 - **Durable Workflows (`barejs/workflow`)**: `defineWorkflow(name, async (input, step) => { await step.run(...); await step.sleep(...); await step.waitForEvent(...); }, { store })` — crash-resumable idempotent step replay.
 - **HTML Templates (`barejs/html`, `649 B`)**: `html\`<h1>Hello ${name}</h1>${raw('<span>✓</span>')}\`.toResponse()` — auto-escapes XSS, supports nested `html`, arrays, and falsy values.
 - **Dynamic ETag (`barejs/etag`, `1.8 KB`)**: `app.use(etag())` (weak `Bun.hash`/FNV-1a default) or `etag({ weak: false })` (strong SHA-256) with `304 Not Modified`.
@@ -741,7 +741,7 @@ const app = new BareJS()
 | `barejs/metrics` | `3.1 KB` | `metrics(opts?)` — Prometheus `/metrics` exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, custom counters/gauges) |
 | `barejs/ai` | `2.5 KB` | `aiStream(producer)`, `parseOpenAISSE(stream)` — Typed LLM SSE streaming with client-disconnect `AbortSignal` propagation |
 | `barejs/otel` | `3.5 KB` | `otel(opts)`, `createOtlpExporter(opts)` — Zero-dependency OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb |
-| `barejs/store` | `3.1 KB` | `memoryStore()`, `upstashStore()`, `kvStore()`, `toRateLimitStore()` — Unified async `BareStore` for distributed rateLimit/workflows |
+| `barejs/store` | `5.4 KB` | `memoryStore()`, `sqliteStore()`, `upstashStore()`, `kvStore()`, `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()` — Unified `BareStore` |
 | `barejs/workflow` | `5.0 KB` | `defineWorkflow(name, fn, { store })` — Crash-resumable durable workflows (`step.run`, `step.sleep`, `step.waitForEvent`, `sendEvent`) |
 | `barejs/html` | `649 B` | `html`, `raw`, `escapeHtml`, `type HtmlString` (XSS-safe tagged template + `.toResponse()`) |
 | `barejs/etag` | `1.8 KB` | `etag(opts?)`, `type EtagOptions` (weak `Bun.hash`/FNV-1a / strong SHA-256 + `304 Not Modified`) |

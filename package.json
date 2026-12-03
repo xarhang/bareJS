@@ -50,6 +50,14 @@
       "types": "./dist/types/utils/ssg.d.ts",
       "import": "./dist/ssg.js"
     },
+    "./mcp": {
+      "types": "./dist/types/utils/mcp.d.ts",
+      "import": "./dist/mcp.js"
+    },
+    "./devtools": {
+      "types": "./dist/types/utils/devtools.d.ts",
+      "import": "./dist/devtools.js"
+    },
     "./aws-lambda": {
       "types": "./dist/types/adapters/aws-lambda.d.ts",
       "import": "./dist/aws-lambda.js"

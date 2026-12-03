@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796271771189,
+  "lastUpdate": 1796272513274,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7408,6 +7408,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5315.110806457141,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "b25dc479848154e0baf6bac64bbde668d0a72b35",
+          "message": "ci(publish): fix build-before-test order, install chromium, upgrade Node 24 for OIDC",
+          "timestamp": "2026-12-03T04:34:23Z",
+          "tree_id": "aedb733411a3956ac5ef6359b297cab50c2916a5",
+          "url": "https://github.com/xarhang/bareJS/commit/b25dc479848154e0baf6bac64bbde668d0a72b35"
+        },
+        "date": 1796272513030,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 852.1616067258291,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1155.4826377295492,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3893.080096003572,
             "unit": "undefined"
           }
         ]

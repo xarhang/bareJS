@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796290923714,
+  "lastUpdate": 1796291222619,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8227,6 +8227,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4870.432469304229,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "208192965b9b843f63c404ea3ac9e1ed2fc24f01",
+          "message": "docs: fix version badge (v0.2.12), test count (537), metadata, and csrf option in landing page & reference",
+          "timestamp": "2026-12-03T09:46:10Z",
+          "tree_id": "5d164629ed5f9e2947b9a40748b986fb74d2914f",
+          "url": "https://github.com/xarhang/bareJS/commit/208192965b9b843f63c404ea3ac9e1ed2fc24f01"
+        },
+        "date": 1796291222305,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1005.308827681803,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1334.5426214245074,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4220.88367125925,
             "unit": "undefined"
           }
         ]

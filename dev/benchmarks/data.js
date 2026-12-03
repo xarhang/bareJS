@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796274525638,
+  "lastUpdate": 1796275390203,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7525,6 +7525,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4020.2793014633044,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "cab1f8f2b446c8a3812f2c83c38de47696bf7671",
+          "message": "chore(security): add Dependabot for automatic npm & GitHub Actions security updates",
+          "timestamp": "2026-12-03T05:11:01Z",
+          "tree_id": "0b13b978897508a582e5ac47d89d6cbf72899623",
+          "url": "https://github.com/xarhang/bareJS/commit/cab1f8f2b446c8a3812f2c83c38de47696bf7671"
+        },
+        "date": 1796275389730,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 762.0859517488168,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1195.2085927694989,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4540.183686887912,
             "unit": "undefined"
           }
         ]

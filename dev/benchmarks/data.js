@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796286081774,
+  "lastUpdate": 1796286240927,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8032,6 +8032,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3789.382079761872,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "1fd6bb1a3cb2e844d3e98318ca9e5504d4d915b7",
+          "message": "docs: update guide, landing page, and CHANGELOG for otel, store, workflow, and typed SSE RPC",
+          "timestamp": "2026-12-03T08:23:06Z",
+          "tree_id": "9899ca2c210bd8742d4de270bc817e48de4866e0",
+          "url": "https://github.com/xarhang/bareJS/commit/1fd6bb1a3cb2e844d3e98318ca9e5504d4d915b7"
+        },
+        "date": 1796286240347,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 858.5648115657239,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1111.445826311917,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3754.5899054505007,
             "unit": "undefined"
           }
         ]

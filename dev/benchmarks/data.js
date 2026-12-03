@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796268220034,
+  "lastUpdate": 1796268638575,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7291,6 +7291,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3792.7623865595638,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "028963539b698227eeb488f534498f8ab6084585",
+          "message": "ci: add typecheck, docs verifier, and upgrade workflows to Node 22/24 & actions v7",
+          "timestamp": "2026-12-03T03:28:43Z",
+          "tree_id": "579a1d18406e4a9798dec88e0e1ee2a21606a48c",
+          "url": "https://github.com/xarhang/bareJS/commit/028963539b698227eeb488f534498f8ab6084585"
+        },
+        "date": 1796268638089,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 777.3003429577791,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1217.7685879818762,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4451.099374459645,
             "unit": "undefined"
           }
         ]

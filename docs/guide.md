@@ -416,4 +416,71 @@ const app = new BareJS()
 await toSSG(app, { dir: './static', routes: ['/'] });
 ```
 
+---
+
+## 9. Production Kit Subpaths (`mcp`, `devtools`, `queue`, `webhooks`, `metrics`, `ai`) & Request Cleanup
+
+All modules below are standalone zero-dependency subpaths (0 bytes in core/edge when unused):
+
+### Request Cleanup (`ctx.defer`, `Symbol.asyncDispose`) & RFC 9457 (`ctx.problem`)
+```typescript
+import { BareJS } from 'barejs';
+
+const app = new BareJS()
+  .derive(() => ({
+    tx: {
+      query: (sql: string) => sql,
+      async [Symbol.asyncDispose]() { /* auto-closed after handler completes */ }
+    }
+  }))
+  .get('/users/:id', (ctx) => {
+    ctx.defer(() => { /* LIFO cleanup, runs even if handler throws */ });
+    if (ctx.params.id === '0') {
+      return ctx.problem(404, { code: 'USER_NOT_FOUND', detail: 'User does not exist' });
+    }
+    return { id: ctx.params.id };
+  });
+```
+
+### 1-Line MCP Server (`barejs/mcp`) & Live DevTools (`barejs/devtools`)
+```typescript
+import { BareJS, Type } from 'barejs';
+import { mcp } from 'barejs/mcp';
+import { devtools } from 'barejs/devtools';
+
+const app = new BareJS()
+  .use(devtools({ path: '/__bare' })) // Auto-disabled in NODE_ENV=production
+  .post('/orders', {
+    body: Type.Object({ item: Type.String(), qty: Type.Integer() }),
+    detail: { summary: 'Create a new order' }
+  }, (ctx) => ({ created: ctx.body }))
+  .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // Exposes POST /orders as an MCP Tool!
+```
+
+### Background Queue (`barejs/queue`), Signed Webhooks (`barejs/webhooks`), Prometheus (`barejs/metrics`) & AI Streaming (`barejs/ai`)
+```typescript
+import { BareJS } from 'barejs';
+import { createQueue } from 'barejs/queue';
+import { verifyWebhook, sendWebhook } from 'barejs/webhooks';
+import { metrics } from 'barejs/metrics';
+import { aiStream } from 'barejs/ai';
+
+const jobs = createQueue({ concurrency: 4, retries: 3 });
+jobs.process<{ email: string }>('welcome', async (p) => { /* send email */ });
+
+const prom = metrics({ path: '/metrics', prefix: 'myapp_' });
+const app = new BareJS()
+  .use(prom)
+  .post('/webhooks/stripe', verifyWebhook({ secret: process.env.WEBHOOK_SECRET!, toleranceSec: 300 }), (ctx) => {
+    jobs.enqueue('welcome', { email: ctx.body.email });
+    return { received: true };
+  })
+  .get('/ai/chat', () => aiStream(async (emit) => {
+    emit.text('Hello from BareJS AI!');
+    emit.done();
+  }))
+  .onStop(() => jobs.stop());
+```
+
+
 

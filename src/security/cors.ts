@@ -30,6 +30,7 @@ export const cors = (options: CorsOptions = {}) => {
 
   const ensureCtxVaryOrigin = (ctx: any) => {
     const existing = ctx._headers?.['vary'];
+    if (existing === 'Origin') return;
     if (!existing) {
       ctx.setHeader('Vary', 'Origin');
     } else if (!existing.toLowerCase().split(',').map((s: string) => s.trim()).includes('origin')) {

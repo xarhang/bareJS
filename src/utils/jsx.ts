@@ -60,8 +60,10 @@ export const jsxDEV = jsx;
 const isJsxNode = (v: unknown): v is JSXNode =>
   typeof v === 'object' && v !== null && (v as any).$$bareJsx === true;
 
+const RAW_BRAND = Symbol.for('BareRawHtml');
+
 const isHtmlString = (v: unknown): v is HtmlString =>
-  typeof v === 'object' && v !== null && (v as any).__bareHtml === true;
+  typeof v === 'object' && v !== null && (v as any)[RAW_BRAND] === true;
 
 const styleToString = (style: Record<string, any>): string => {
   let out = '';
@@ -98,9 +100,14 @@ interface PendingSuspense {
   promise: Promise<string>;
 }
 
+interface SuspenseState {
+  pending: PendingSuspense[];
+  nextId: number;
+}
+
 const renderNodeInternal = async (
   node: JSXChild | Promise<JSXChild>,
-  pending?: PendingSuspense[]
+  state?: SuspenseState
 ): Promise<string> => {
   const resolved = node instanceof Promise ? await node : node;
   if (resolved === null || resolved === undefined || typeof resolved === 'boolean') return '';
@@ -110,7 +117,7 @@ const renderNodeInternal = async (
   if (Array.isArray(resolved)) {
     let out = '';
     for (let i = 0; i < resolved.length; i++) {
-      out += await renderNodeInternal(resolved[i], pending);
+      out += await renderNodeInternal(resolved[i], state);
     }
     return out;
   }
@@ -119,15 +126,15 @@ const renderNodeInternal = async (
   const { type, props } = resolved;
 
   if (type === Fragment) {
-    return renderNodeInternal(props.children, pending);
+    return renderNodeInternal(props.children, state);
   }
 
   if (type === Suspense) {
-    if (pending) {
-      const id = pending.length;
+    if (state) {
+      const id = state.nextId++;
       const fallbackHtml = await renderNodeInternal(props.fallback ?? '', undefined);
-      const childPromise = renderNodeInternal(props.children, pending);
-      pending.push({ id, promise: childPromise });
+      const childPromise = renderNodeInternal(props.children, state);
+      state.pending.push({ id, promise: childPromise });
       return `<template id="B:${id}"></template>${fallbackHtml}<!--/B:${id}-->`;
     }
     return renderNodeInternal(props.children, undefined);
@@ -135,7 +142,7 @@ const renderNodeInternal = async (
 
   if (typeof type === 'function') {
     const out = type(props);
-    return renderNodeInternal(out, pending);
+    return renderNodeInternal(out, state);
   }
 
   const tag = String(type);
@@ -146,7 +153,7 @@ const renderNodeInternal = async (
   if (props.dangerouslySetInnerHTML && typeof props.dangerouslySetInnerHTML.__html === 'string') {
     return `<${tag}${attrs}>${props.dangerouslySetInnerHTML.__html}</${tag}>`;
   }
-  const inner = await renderNodeInternal(props.children, pending);
+  const inner = await renderNodeInternal(props.children, state);
   return `<${tag}${attrs}>${inner}</${tag}>`;
 };
 
@@ -167,15 +174,15 @@ export const renderToReadableStream = (node: JSXChild): ReadableStream<Uint8Arra
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        const pending: PendingSuspense[] = [];
-        const shell = await renderNodeInternal(node, pending);
+        const state: SuspenseState = { pending: [], nextId: 0 };
+        const shell = await renderNodeInternal(node, state);
         controller.enqueue(encoder.encode(shell));
 
-        if (pending.length > 0) {
+        if (state.pending.length > 0) {
           controller.enqueue(encoder.encode(SWAP_SCRIPT_FN));
           const settled = new Set<number>();
-          while (settled.size < pending.length) {
-            const batch = pending.filter((p) => !settled.has(p.id));
+          while (settled.size < state.pending.length) {
+            const batch = state.pending.filter((p) => !settled.has(p.id));
             await Promise.all(
               batch.map(async (item) => {
                 settled.add(item.id);

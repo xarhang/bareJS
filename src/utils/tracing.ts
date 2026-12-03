@@ -40,7 +40,7 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
   const exposeTp = options.exposeTraceparent ?? true;
   const onSpan = options.onSpan;
 
-  return async (ctx: Context, next: Next) => {
+  const wrapTracing = async (ctx: Context, next: Next) => {
     const t0 = performance.now();
     const incoming = ctx.req.headers.get('traceparent')?.trim().toLowerCase();
     const m = incoming ? TRACEPARENT_RE.exec(incoming) : null;
@@ -80,6 +80,8 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
 
     return res;
   };
+  (wrapTracing as any).__wrapHandler = wrapTracing;
+  return wrapTracing;
 };
 
 export const serverTiming = (metricName = 'app'): Middleware =>

@@ -20,6 +20,10 @@ if (typeof globalThis.ReadableStream === 'function' && !(globalThis.ReadableStre
   globalThis.ReadableStream = ProxiedRS;
 }
 const _sharedTextDecoder = new TextDecoder();
+const _sharedTextEncoder = new TextEncoder();
+const EMPTY_PARAMS: Params = Object.freeze({});
+const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } };
+const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
 
 
 export type Params = Record<string, string>;
@@ -425,7 +429,7 @@ export class Context {
     this._status = 200;
     this._headers = undefined;
     if (this.store.size > 0) this.store.clear();
-    this.params = {};
+    this.params = EMPTY_PARAMS;
     this._query = undefined;
     this._cookies = undefined;
     this._setCookies = undefined;
@@ -519,29 +523,34 @@ export class Context {
   }
 
   public html(content: string, status?: number): Response {
-    const headers: Record<string, string> = {
-      ...(this._headers || {}),
-      'content-type': 'text/html; charset=utf-8'
-    };
-    return this._applyCookies(new Response(content, { status: status ?? this._status, headers }));
+    const code = status ?? this._status;
+    if (!this._headers && !this._setCookies && code === 200) {
+      return new Response(content, HTML_200_INIT);
+    }
+    const headers: Record<string, string> = this._headers
+      ? { ...this._headers, 'content-type': 'text/html; charset=utf-8' }
+      : { 'content-type': 'text/html; charset=utf-8' };
+    return this._applyCookies(new Response(content, { status: code, headers }));
   }
 
   public text(content: string, status?: number): Response {
-    const headers: Record<string, string> = {
-      ...(this._headers || {}),
-      'content-type': 'text/plain; charset=utf-8'
-    };
-    return this._applyCookies(new Response(content, { status: status ?? this._status, headers }));
+    const code = status ?? this._status;
+    if (!this._headers && !this._setCookies && code === 200) {
+      return new Response(content, TEXT_200_INIT);
+    }
+    const headers: Record<string, string> = this._headers
+      ? { ...this._headers, 'content-type': 'text/plain; charset=utf-8' }
+      : { 'content-type': 'text/plain; charset=utf-8' };
+    return this._applyCookies(new Response(content, { status: code, headers }));
   }
 
   public redirect(url: string, status: number = 302): Response {
     if (/[\r\n]/.test(url)) {
       throw new Error('Invalid redirect URL');
     }
-    const headers: Record<string, string> = {
-      ...(this._headers || {}),
-      'location': url
-    };
+    const headers: Record<string, string> = this._headers
+      ? { ...this._headers, 'location': url }
+      : { 'location': url };
     return this._applyCookies(new Response(null, { status, headers }));
   }
 
@@ -550,7 +559,7 @@ export class Context {
       | AsyncIterable<string | { event?: string; data: any; id?: string; retry?: number }>
       | ((send: (data: any, event?: string, id?: string) => void, close: () => void) => Promise<void> | void)
   ): Response {
-    const encoder = new TextEncoder();
+    const encoder = _sharedTextEncoder;
     const formatDataLines = (raw: string): string =>
       raw.split(/\r\n|\r|\n/).map((line) => `data: ${line}`).join('\n') + '\n\n';
     const formatChunk = (chunk: string | { event?: string; data: any; id?: string; retry?: number }): Uint8Array => {
@@ -569,6 +578,7 @@ export class Context {
     };
 
     let closed = false;
+    let activeIter: AsyncIterator<any> | null = null;
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const safeClose = () => {
@@ -590,9 +600,11 @@ export class Context {
               safeClose();
             }
           } else {
-            for await (const item of source) {
-              if (closed) break;
-              try { controller.enqueue(formatChunk(item)); } catch { closed = true; break; }
+            activeIter = source[Symbol.asyncIterator]();
+            while (!closed) {
+              const step = await activeIter.next();
+              if (step.done || closed) break;
+              try { controller.enqueue(formatChunk(step.value)); } catch { closed = true; break; }
             }
             safeClose();
           }
@@ -601,10 +613,21 @@ export class Context {
             closed = true;
             try { controller.error(err); } catch { /* already closed */ }
           }
+        } finally {
+          if (activeIter) {
+            const it = activeIter;
+            activeIter = null;
+            try { await it.return?.(); } catch {}
+          }
         }
       },
       cancel() {
         closed = true;
+        if (activeIter) {
+          const it = activeIter;
+          activeIter = null;
+          try { Promise.resolve(it.return?.()).catch(() => {}); } catch {}
+        }
       }
     });
 

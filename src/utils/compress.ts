@@ -4,9 +4,13 @@ import { runtime } from '../runtime';
 
 export type CompressionEncoding = 'zstd' | 'br' | 'gzip';
 
+const COMPRESSIBLE_RE = /^(?:text\/|application\/(?:json|javascript|ecmascript|xml|xhtml\+xml|x-javascript|wasm)|image\/svg\+xml)|\+(?:json|xml)(?:;|$)/i;
+
 export interface CompressOptions {
   /** Minimum response size in bytes before compression is applied (default: 1024) */
   minSize?: number;
+  /** Maximum response size in bytes for buffered compression (default: 10MB). Larger responses pass through uncompressed. */
+  maxSize?: number;
   /** Gzip compression level 0-9 (default: 6) */
   level?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   /** Preferred compression encodings in priority order (default: ['zstd', 'br', 'gzip']) */
@@ -15,15 +19,20 @@ export interface CompressOptions {
 
 /**
  * Zero-dependency response compression middleware supporting zstd, brotli (br), and gzip.
- * Negotiates encoding from Accept-Encoding, and skips streaming SSE, 204/304, already-encoded, and small payloads.
+ * Negotiates encoding from Accept-Encoding, and skips streaming SSE, binary/already-compressed MIME types, 204/304, already-encoded, and small payloads.
  */
 export const compress = (options: CompressOptions = {}): Middleware => {
   const minSize = options.minSize ?? 1024;
+  const maxSize = options.maxSize ?? 10 * 1024 * 1024;
   const level = options.level ?? 6;
   const encodings: CompressionEncoding[] = options.encodings ?? ['zstd', 'br', 'gzip'];
   const hasZstd = typeof runtime.zstd === 'function';
+  const negotiateCache = new Map<string, CompressionEncoding | null>();
 
   const negotiate = (accept: string): CompressionEncoding | null => {
+    const cached = negotiateCache.get(accept);
+    if (cached !== undefined) return cached;
+
     const lower = accept.toLowerCase();
     const parts = lower.split(',');
     const qMap = new Map<string, number>();
@@ -55,10 +64,11 @@ export const compress = (options: CompressOptions = {}): Middleware => {
         bestEnc = enc;
       }
     }
+    if (negotiateCache.size < 64) negotiateCache.set(accept, bestEnc);
     return bestEnc;
   };
 
-  const applyCompress = async (ctx: Context, res: any) => {
+  const applyCompress = (ctx: Context, res: any): any => {
     if (ctx.req.method === 'HEAD') return res;
     const accept = ctx.req.headers.get('accept-encoding');
     if (!accept) return res;
@@ -68,41 +78,57 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     if (res.status === 204 || res.status === 206 || res.status === 304) return res;
     if (res.headers.has('content-encoding')) return res;
 
-    const ct = (res.headers.get('content-type') || '').toLowerCase();
-    if (ct.includes('text/event-stream')) return res;
+    const cc = res.headers.get('cache-control');
+    if (cc && cc.toLowerCase().includes('no-transform')) return res;
 
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength < minSize) {
-      return new Response(buf, { status: res.status, headers: res.headers });
+    const ct = res.headers.get('content-type') || '';
+    const ctLower = ct.toLowerCase();
+    if (ctLower.includes('text/event-stream')) return res;
+    if (ct && !COMPRESSIBLE_RE.test(ctLower)) return res;
+
+    const clHeader = res.headers.get('content-length');
+    if (clHeader !== null) {
+      const cl = Number(clHeader);
+      if (Number.isFinite(cl) && (cl < minSize || cl > maxSize)) return res;
     }
 
-    const raw = new Uint8Array(buf);
-    let compressed: Uint8Array;
-    if (chosen === 'zstd') {
-      compressed = runtime.zstd!(raw);
-    } else if (chosen === 'br') {
-      compressed = brotliCompressSync(raw, {
-        params: { [zlibConstants.BROTLI_PARAM_QUALITY]: Math.min(11, Math.max(1, level)) }
-      });
-    } else {
-      compressed = runtime.gzip(raw, level);
-    }
+    return (async () => {
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength < minSize || buf.byteLength > maxSize) {
+        return new Response(buf, { status: res.status, headers: res.headers });
+      }
 
-    const headers = new Headers(res.headers);
-    headers.set('Content-Encoding', chosen);
-    const existingVary = headers.get('Vary');
-    if (!existingVary) {
-      headers.set('Vary', 'Accept-Encoding');
-    } else if (!existingVary.toLowerCase().split(',').some((v) => v.trim() === 'accept-encoding')) {
-      headers.set('Vary', `${existingVary}, Accept-Encoding`);
-    }
-    headers.delete('Content-Length');
+      const raw = new Uint8Array(buf);
+      let compressed: Uint8Array;
+      if (chosen === 'zstd') {
+        compressed = runtime.zstd!(raw);
+      } else if (chosen === 'br') {
+        compressed = brotliCompressSync(raw, {
+          params: { [zlibConstants.BROTLI_PARAM_QUALITY]: Math.min(11, Math.max(1, level)) }
+        });
+      } else {
+        compressed = runtime.gzip(raw, level);
+      }
 
-    return new Response(compressed, { status: res.status, headers });
+      const headers = new Headers(res.headers);
+      headers.set('Content-Encoding', chosen);
+      const existingVary = headers.get('Vary');
+      if (!existingVary) {
+        headers.set('Vary', 'Accept-Encoding');
+      } else if (!existingVary.toLowerCase().split(',').some((v) => v.trim() === 'accept-encoding')) {
+        headers.set('Vary', `${existingVary}, Accept-Encoding`);
+      }
+      headers.delete('Content-Length');
+
+      return new Response(compressed, { status: res.status, headers });
+    })();
   };
 
-  const mw: Middleware = async (ctx: Context, next?: Next) => {
-    const res = await (next ? next() : undefined);
+  const mw: Middleware = (ctx: Context, next?: Next) => {
+    const res = next ? next() : undefined;
+    if (res && typeof res.then === 'function') {
+      return res.then((r: any) => applyCompress(ctx, r));
+    }
     return applyCompress(ctx, res);
   };
   (mw as any).__compress = applyCompress;

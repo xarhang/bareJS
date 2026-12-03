@@ -1,4 +1,4 @@
-const RAW_BRAND = Symbol('BareRawHtml');
+export const RAW_BRAND = Symbol.for('BareRawHtml');
 
 export interface HtmlString {
   readonly [RAW_BRAND]: true;

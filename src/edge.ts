@@ -14,6 +14,12 @@ export type EdgeMiddleware<Env = Record<string, any>> = (ctx: EdgeContext<Env>, 
 export type EdgeHandler<Env = Record<string, any>> = (ctx: EdgeContext<Env>) => Promise<any> | any;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const EMPTY_PARAMS: Record<string, string> = Object.freeze(Object.create(null));
+const _edgeEncoder = new TextEncoder();
+const JSON_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } };
+const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } };
+const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
+const safeJsonReviver = (key: string, value: any) => (FORBIDDEN_KEYS.has(key) ? undefined : value);
 
 /**
  * Pure Web-Standard request/response Context for Edge runtimes
@@ -25,7 +31,7 @@ export class EdgeContext<Env = Record<string, any>> {
   public params: Record<string, string>;
   public env: Env;
   public executionCtx: any;
-  public store: Map<string, any> = new Map();
+  private _store: Map<string, any> | null = null;
   public body: any = undefined;
   public user: any = undefined;
 
@@ -38,16 +44,23 @@ export class EdgeContext<Env = Record<string, any>> {
   private _jsonParsed: boolean = false;
   private _requestId: string | null = null;
 
-  constructor(req: Request, params: Record<string, string> = {}, env: Env = {} as Env, executionCtx?: any) {
+  constructor(req: Request, params: Record<string, string> = EMPTY_PARAMS, env: Env = {} as Env, executionCtx?: any) {
     this.req = req;
     this.params = params;
     this.env = env;
     this.executionCtx = executionCtx;
   }
 
+  public get store(): Map<string, any> {
+    if (!this._store) this._store = new Map();
+    return this._store;
+  }
+
   public get requestId(): string {
     if (!this._requestId) {
-      this._requestId = this.req.headers.get('x-request-id') || crypto.randomUUID();
+      const incoming = this.req.headers.get('x-request-id');
+      const cleaned = incoming ? incoming.replace(/[\r\n\x00-\x1f\x7f]+/g, '').slice(0, 128) : '';
+      this._requestId = cleaned || crypto.randomUUID();
     }
     return this._requestId;
   }
@@ -85,10 +98,15 @@ export class EdgeContext<Env = Record<string, any>> {
         if (eq === -1) continue;
         const k = pair.slice(0, eq).trim();
         if (!k || FORBIDDEN_KEYS.has(k)) continue;
-        try {
-          out[k] = decodeURIComponent(pair.slice(eq + 1).trim());
-        } catch {
-          out[k] = pair.slice(eq + 1).trim();
+        const rawV = pair.slice(eq + 1).trim();
+        if (rawV.indexOf('%') !== -1) {
+          try {
+            out[k] = decodeURIComponent(rawV);
+          } catch {
+            out[k] = rawV;
+          }
+        } else {
+          out[k] = rawV;
         }
       }
     }
@@ -97,7 +115,7 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public get(key: string): any {
-    return this.store.get(key);
+    return this._store ? this._store.get(key) : undefined;
   }
 
   public set(key: string, value: any): this {
@@ -152,14 +170,23 @@ export class EdgeContext<Env = Record<string, any>> {
 
   public async jsonBody(maxBytes: number = 1024 * 1024): Promise<any> {
     if (this._jsonParsed) return this._jsonCache;
+    const clHeader = this.req.headers.get('content-length');
+    if (clHeader !== null) {
+      const cl = Number(clHeader);
+      if (Number.isFinite(cl) && cl > maxBytes) {
+        const err: any = new Error('Payload Too Large');
+        err.status = 413;
+        throw err;
+      }
+    }
     const raw = await this.req.text();
-    if (new TextEncoder().encode(raw).byteLength > maxBytes) {
+    if (raw.length > maxBytes || (raw.length * 3 > maxBytes && _edgeEncoder.encode(raw).byteLength > maxBytes)) {
       const err: any = new Error('Payload Too Large');
       err.status = 413;
       throw err;
     }
     try {
-      this._jsonCache = raw ? JSON.parse(raw) : null;
+      this._jsonCache = raw ? JSON.parse(raw, safeJsonReviver) : null;
     } catch {
       const err: any = new Error('Malformed JSON payload');
       err.status = 400;
@@ -190,22 +217,34 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public json(data: any, status?: number): Response {
+    const code = status ?? this._status;
+    if (!this._headers && !this._setCookies && code === 200) {
+      return new Response(JSON.stringify(data), JSON_200_INIT);
+    }
     return new Response(JSON.stringify(data), {
-      status: status ?? this._status,
+      status: code,
       headers: this.buildHeaders('application/json; charset=utf-8')
     });
   }
 
   public text(data: string, status?: number): Response {
+    const code = status ?? this._status;
+    if (!this._headers && !this._setCookies && code === 200) {
+      return new Response(data, TEXT_200_INIT);
+    }
     return new Response(data, {
-      status: status ?? this._status,
+      status: code,
       headers: this.buildHeaders('text/plain; charset=utf-8')
     });
   }
 
   public html(data: string, status?: number): Response {
+    const code = status ?? this._status;
+    if (!this._headers && !this._setCookies && code === 200) {
+      return new Response(data, HTML_200_INIT);
+    }
     return new Response(data, {
-      status: status ?? this._status,
+      status: code,
       headers: this.buildHeaders('text/html; charset=utf-8')
     });
   }
@@ -218,6 +257,11 @@ export class EdgeContext<Env = Record<string, any>> {
     const h = new Headers();
     if (this._headers) {
       for (const k in this._headers) h.set(k, this._headers[k]!);
+    }
+    if (this._setCookies) {
+      for (let i = 0; i < this._setCookies.length; i++) {
+        h.append('set-cookie', this._setCookies[i]!);
+      }
     }
     h.set('location', url.replace(/[\r\n]+/g, ''));
     return new Response(null, { status, headers: h });
@@ -337,9 +381,16 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
-  public use(...mws: Array<EdgeMiddleware<Env> | ((ctx: any, next?: any) => any)>): this {
+  public use(...mws: Array<EdgeMiddleware<Env> | ((ctx: any, next?: any) => any) | { install: (app: any) => any }>): this {
     for (let i = 0; i < mws.length; i++) {
-      this.middlewares.push(mws[i] as EdgeMiddleware<Env>);
+      const mw = mws[i];
+      if (mw && typeof (mw as any).install === 'function') {
+        (mw as any).install(this);
+        continue;
+      }
+      if (typeof mw === 'function') {
+        this.middlewares.push(mw as EdgeMiddleware<Env>);
+      }
     }
     return this;
   }
@@ -394,10 +445,42 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
+  private applyCtxHeaders(res: Response, ctx: EdgeContext<Env>): Response {
+    if (!ctx._headers && !ctx._setCookies) return res;
+    try {
+      if (ctx._headers) {
+        for (const k in ctx._headers) {
+          if (!res.headers.has(k)) res.headers.set(k, ctx._headers[k]!);
+        }
+      }
+      if (ctx._setCookies) {
+        for (let i = 0; i < ctx._setCookies.length; i++) {
+          res.headers.append('set-cookie', ctx._setCookies[i]!);
+        }
+      }
+      return res;
+    } catch {
+      const h = new Headers(res.headers);
+      if (ctx._headers) {
+        for (const k in ctx._headers) {
+          if (!h.has(k)) h.set(k, ctx._headers[k]!);
+        }
+      }
+      if (ctx._setCookies) {
+        for (let i = 0; i < ctx._setCookies.length; i++) {
+          h.append('set-cookie', ctx._setCookies[i]!);
+        }
+      }
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+    }
+  }
+
   private normalizeResponse(ctx: EdgeContext<Env>, out: any): Response {
-    if (out instanceof Response) return out;
+    if (out instanceof Response) return this.applyCtxHeaders(out, ctx);
     if (typeof out === 'string') return ctx.text(out);
-    if (out === null || out === undefined) return new Response(null, { status: 204 });
+    if (out === null || out === undefined) {
+      return this.applyCtxHeaders(new Response(null, { status: 204 }), ctx);
+    }
     return ctx.json(out);
   }
 
@@ -405,11 +488,12 @@ export class BareEdge<Env = Record<string, any>> {
     const url = req.url;
     const pathStart = url.indexOf('/', 8);
     const qStart = pathStart === -1 ? -1 : url.indexOf('?', pathStart);
-    const pathname = pathStart === -1 ? '/' : (qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart));
+    const rawPathname = pathStart === -1 ? '/' : (qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart));
+    const pathname = rawPathname.length > 1 && rawPathname.endsWith('/') ? rawPathname.slice(0, -1) : rawPathname;
     const method = req.method;
 
     let entry: EdgeRouteEntry<Env> | undefined = this.staticRoutes.get(`${method}:${pathname}`);
-    let params: Record<string, string> = {};
+    let params: Record<string, string> = EMPTY_PARAMS;
 
     if (!entry) {
       const tree = this.dynamicTrees.get(method);
@@ -429,23 +513,37 @@ export class BareEdge<Env = Record<string, any>> {
         await this.requestHooks[i]!(ctx);
       }
 
-      const chain: EdgeMiddleware<Env>[] = entry
-        ? [...this.middlewares, ...entry.middlewares, entry.handler]
-        : [...this.middlewares, () => new Response(JSON.stringify({ status: 404, message: 'Not Found' }), {
-            status: 404,
-            headers: { 'content-type': 'application/json; charset=utf-8' }
-          })];
+      let raw: any;
+      if (entry && this.middlewares.length === 0 && entry.middlewares.length === 0) {
+        raw = await entry.handler(ctx);
+      } else {
+        const chain: EdgeMiddleware<Env>[] = entry
+          ? [
+              ...this.middlewares,
+              ...entry.middlewares,
+              (c) => {
+                const out = entry!.handler(c);
+                return out && typeof out.then === 'function'
+                  ? out.then((v: any) => this.normalizeResponse(c, v))
+                  : this.normalizeResponse(c, out);
+              }
+            ]
+          : [...this.middlewares, () => new Response(JSON.stringify({ status: 404, message: 'Not Found' }), {
+              status: 404,
+              headers: { 'content-type': 'application/json; charset=utf-8' }
+            })];
 
-      let idx = -1;
-      const dispatch = async (i: number): Promise<any> => {
-        if (i <= idx) throw new Error('next() called multiple times');
-        idx = i;
-        const fn = chain[i];
-        if (!fn) return undefined;
-        return fn(ctx, () => dispatch(i + 1));
-      };
+        let idx = -1;
+        const dispatch = async (i: number): Promise<any> => {
+          if (i <= idx) throw new Error('next() called multiple times');
+          idx = i;
+          const fn = chain[i];
+          if (!fn) return undefined;
+          return fn(ctx, () => dispatch(i + 1));
+        };
 
-      const raw = await dispatch(0);
+        raw = await dispatch(0);
+      }
       const res = this.normalizeResponse(ctx, raw);
 
       for (let i = 0; i < this.responseHooks.length; i++) {
@@ -454,13 +552,17 @@ export class BareEdge<Env = Record<string, any>> {
       return res;
     } catch (err: any) {
       if (this.errorHandler) {
-        return this.errorHandler(err, ctx);
+        try {
+          const errRes = await this.errorHandler(err, ctx);
+          return this.applyCtxHeaders(errRes, ctx);
+        } catch {}
       }
       const status = err?.status >= 400 && err?.status < 600 ? err.status : 500;
-      return new Response(
+      const fallback = new Response(
         JSON.stringify({ status, message: status < 500 ? (err?.message || 'Bad Request') : 'Internal Server Error' }),
         { status, headers: { 'content-type': 'application/json; charset=utf-8' } }
       );
+      return this.applyCtxHeaders(fallback, ctx);
     }
   };
 

@@ -23,11 +23,12 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
   const maxEntries = Math.max(1, options.maxEntries ?? 10_000);
   const keyGenerator = options.keyGenerator ?? ((ctx: Context) => ctx.ip);
   const store = options.store;
+  const maxStr = String(max);
 
   const finalizeBucket = (ctx: Context, count: number, resetAt: number, now: number, next: any) => {
     const remaining = Math.max(0, max - count);
     const resetSec = String(Math.ceil(resetAt / 1000));
-    ctx.setHeader('X-RateLimit-Limit', String(max));
+    ctx.setHeader('X-RateLimit-Limit', maxStr);
     ctx.setHeader('X-RateLimit-Remaining', String(remaining));
     ctx.setHeader('X-RateLimit-Reset', resetSec);
 
@@ -39,7 +40,7 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
           status: 429,
           headers: {
             'Retry-After': String(retryAfter),
-            'X-RateLimit-Limit': String(max),
+            'X-RateLimit-Limit': maxStr,
             'X-RateLimit-Remaining': '0',
             'X-RateLimit-Reset': resetSec
           }
@@ -60,6 +61,8 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
   }
 
   const buckets = new Map<string, RateBucket>();
+  let lastSweepAt = 0;
+  const sweepCooldownMs = Math.min(1000, Math.max(50, windowMs >> 2));
 
   return (ctx, next) => {
     const now = Date.now();
@@ -67,8 +70,9 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
     let bucket = buckets.get(key);
 
     if (!bucket || now >= bucket.resetAt) {
-      // Prevent unbounded memory growth under key-flooding DoS
-      if (buckets.size >= maxEntries) {
+      // Prevent unbounded memory growth under key-flooding DoS (throttled sweep)
+      if (buckets.size >= maxEntries && now - lastSweepAt >= sweepCooldownMs) {
+        lastSweepAt = now;
         for (const [k, v] of buckets) {
           if (now >= v.resetAt) buckets.delete(k);
           if (buckets.size < maxEntries) break;
@@ -86,12 +90,9 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
         }
       }
       bucket = { count: 1, resetAt: now + windowMs };
-      buckets.delete(storeKey);
       buckets.set(storeKey, bucket);
     } else {
       bucket.count++;
-      buckets.delete(key);
-      buckets.set(key, bucket);
     }
 
     return finalizeBucket(ctx, bucket.count, bucket.resetAt, now, next);

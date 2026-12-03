@@ -107,28 +107,41 @@ function toWebRequest(req: IncomingMessage, maxBodySize: number): { request?: Re
   let body: ReadableStream<Uint8Array> | undefined;
   if (hasBody) {
     let total = 0;
+    let closed = false;
     const nodeStream = req;
     body = new ReadableStream<Uint8Array>({
       start(controller) {
         nodeStream.on('data', (chunk: Buffer) => {
+          if (closed) return;
           total += chunk.byteLength;
           if (total > maxBodySize) {
+            closed = true;
             const err: any = new Error('Payload Too Large');
             err.status = 413;
-            controller.error(err);
+            try { controller.error(err); } catch {}
             nodeStream.destroy();
             return;
           }
-          controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+          try {
+            controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+          } catch {
+            closed = true;
+            nodeStream.destroy();
+          }
         });
         nodeStream.on('end', () => {
+          if (closed) return;
+          closed = true;
           try { controller.close(); } catch {}
         });
         nodeStream.on('error', (err) => {
+          if (closed) return;
+          closed = true;
           try { controller.error(err); } catch {}
         });
       },
       cancel() {
+        closed = true;
         nodeStream.destroy();
       }
     });
@@ -139,7 +152,11 @@ function toWebRequest(req: IncomingMessage, maxBodySize: number): { request?: Re
     init.body = body;
     init.duplex = 'half';
   }
-  return { request: new Request(url, init) };
+  try {
+    return { request: new Request(url, init) };
+  } catch {
+    return { errorStatus: 400 };
+  }
 }
 
 async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<void> {
@@ -209,9 +226,11 @@ export const nodeDriver: RuntimeDriver = {
     }
     const reqHandler = async (req: IncomingMessage, res: ServerResponse) => {
       const parsed = toWebRequest(req, opts.maxRequestBodySize);
-      if (parsed.errorStatus === 413 || !parsed.request) {
-        res.writeHead(413, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ status: 'error', message: 'Payload Too Large' }));
+      if (parsed.errorStatus || !parsed.request) {
+        const status = parsed.errorStatus === 400 ? 400 : 413;
+        const msg = status === 400 ? 'Bad Request' : 'Payload Too Large';
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ status: 'error', message: msg }));
         req.resume();
         return;
       }

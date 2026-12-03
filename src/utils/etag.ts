@@ -7,10 +7,25 @@ export interface EtagOptions {
   retainedHeaders?: string[];
 }
 
-const DEFAULT_RETAINED = ['cache-control', 'content-location', 'date', 'etag', 'expires', 'vary'];
+const DEFAULT_RETAINED = [
+  'cache-control',
+  'content-location',
+  'date',
+  'etag',
+  'expires',
+  'vary',
+  'access-control-allow-origin',
+  'access-control-allow-credentials',
+  'access-control-expose-headers'
+];
 
-/** Fast 64-bit FNV-1a pair (zero-async, works on Bun, Node, Deno, and Edge) */
+const _bunHash: ((data: Uint8Array) => number | bigint) | undefined = (globalThis as any).Bun?.hash;
+
+/** Fast 64-bit hash (uses native Bun.hash when available, zero-async FNV-1a pair elsewhere) */
 const fastHashHex = (bytes: Uint8Array): string => {
+  if (_bunHash) {
+    return `${bytes.length.toString(16)}-${_bunHash(bytes).toString(16)}`;
+  }
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < bytes.length; i++) {
@@ -52,7 +67,7 @@ export const etag = (options: EtagOptions = {}): Middleware => {
   const weak = options.weak ?? true;
   const retained = options.retainedHeaders ?? DEFAULT_RETAINED;
 
-  const applyEtag = async (ctx: Context, res: any): Promise<any> => {
+  const applyEtag = (ctx: Context, res: any): any => {
     const method = ctx.req.method;
     if (method !== 'GET' && method !== 'HEAD') return res;
 
@@ -78,36 +93,41 @@ export const etag = (options: EtagOptions = {}): Middleware => {
     const ct = (response.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('text/event-stream')) return response;
 
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength === 0) {
-      return new Response(bytes, { status: response.status, headers: response.headers });
-    }
-
-    const digest = weak ? fastHashHex(bytes) : await strongSha256Hex(bytes);
-    const tag = weak ? `W/"${digest}"` : `"${digest}"`;
-
-    const inm = ctx.req.headers.get('if-none-match');
-    if (inm && matchesIfNoneMatch(inm, tag)) {
-      const h = new Headers();
-      for (let i = 0; i < retained.length; i++) {
-        const k = retained[i]!;
-        const v = response.headers.get(k);
-        if (v !== null) h.set(k, v);
+    return (async () => {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength === 0) {
+        return new Response(bytes, { status: response.status, headers: response.headers });
       }
-      h.set('etag', tag);
-      return new Response(null, { status: 304, headers: h });
-    }
 
-    const outHeaders = new Headers(response.headers);
-    outHeaders.set('etag', tag);
-    return new Response(method === 'HEAD' ? null : bytes, {
-      status: response.status,
-      headers: outHeaders
-    });
+      const digest = weak ? fastHashHex(bytes) : await strongSha256Hex(bytes);
+      const tag = weak ? `W/"${digest}"` : `"${digest}"`;
+
+      const inm = ctx.req.headers.get('if-none-match');
+      if (inm && matchesIfNoneMatch(inm, tag)) {
+        const h = new Headers();
+        for (let i = 0; i < retained.length; i++) {
+          const k = retained[i]!;
+          const v = response.headers.get(k);
+          if (v !== null) h.set(k, v);
+        }
+        h.set('etag', tag);
+        return new Response(null, { status: 304, headers: h });
+      }
+
+      const outHeaders = new Headers(response.headers);
+      outHeaders.set('etag', tag);
+      return new Response(method === 'HEAD' ? null : bytes, {
+        status: response.status,
+        headers: outHeaders
+      });
+    })();
   };
 
-  const mw: Middleware = async (ctx: Context, next?: Next) => {
-    const res = await (next ? next() : undefined);
+  const mw: Middleware = (ctx: Context, next?: Next) => {
+    const res = next ? next() : undefined;
+    if (res && typeof res.then === 'function') {
+      return res.then((r: any) => applyEtag(ctx, r));
+    }
     return applyEtag(ctx, res);
   };
   (mw as any).__postResponse = applyEtag;

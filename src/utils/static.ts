@@ -43,7 +43,17 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
   const cacheTtl = typeof cacheOpt === 'object' ? (cacheOpt.ttlMs ?? 30_000) : 30_000;
   const metaCache = useCache ? new Map<string, StaticMetaEntry>() : null;
 
-  const serveSpaFallback = async (next: any): Promise<Response | undefined> => {
+  const getRealRoot = (): Promise<string> => {
+    if (!realRootPromise) {
+      realRootPromise = realpath(rootDir).catch((err) => {
+        realRootPromise = null;
+        throw err;
+      });
+    }
+    return realRootPromise;
+  };
+
+  const serveSpaFallback = async (next: any, method: string): Promise<Response | undefined> => {
     const downstream = await next?.();
     if (downstream instanceof Response && downstream.status !== 404) return downstream;
     if (!options.spa) return downstream;
@@ -52,7 +62,7 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
     if (fallbackPath !== rootDir && !fallbackPath.startsWith(rootPrefix)) return downstream;
     try {
       const [realRoot, resolvedFallback] = await Promise.all([
-        (realRootPromise ??= realpath(rootDir)),
+        getRealRoot(),
         realpath(fallbackPath)
       ]);
       const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
@@ -60,7 +70,7 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
       const st = await stat(resolvedFallback);
       if (st.isDirectory()) return downstream;
       const file = runtime.openFile(resolvedFallback);
-      return new Response(file.full(), {
+      return new Response(method === 'HEAD' ? null : file.full(), {
         headers: {
           'Content-Type': file.type || 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache'
@@ -83,10 +93,14 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
       : (queryStart === -1 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, queryStart));
 
     let decodedPath: string;
-    try {
-      decodedPath = decodeURIComponent(rawPath);
-    } catch {
-      return ctx.status(400).send('Bad Request');
+    if (rawPath.indexOf('%') !== -1) {
+      try {
+        decodedPath = decodeURIComponent(rawPath);
+      } catch {
+        return ctx.status(400).send('Bad Request');
+      }
+    } else {
+      decodedPath = rawPath;
     }
 
     if (decodedPath.includes('\0')) {
@@ -117,7 +131,7 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
     } else {
       try {
         const [realRoot, resolvedFile] = await Promise.all([
-          (realRootPromise ??= realpath(rootDir)),
+          getRealRoot(),
           realpath(filePath)
         ]);
         const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
@@ -125,7 +139,7 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
           return ctx.status(403).send('Forbidden');
         }
         const st = await stat(resolvedFile);
-        if (st.isDirectory()) return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next) : next?.();
+        if (st.isDirectory()) return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
         realFile = resolvedFile;
         fileSize = st.size;
         mtimeMs = Math.floor(st.mtimeMs);
@@ -145,8 +159,7 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
           });
         }
       } catch {
-        realRootPromise = null;
-        return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next) : next?.();
+        return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
       }
     }
 

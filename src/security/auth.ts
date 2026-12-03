@@ -237,7 +237,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
     return;
   };
 
-  const checkClaimsAndRevocation = (ctx: any, decoded: any, token: string, next: any) => {
+  const checkClaimsAndRevocation = (ctx: any, decoded: any, token: string, next: any, isEs256: boolean = false) => {
     if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
       return ctx.status(401).send("Invalid token payload");
     }
@@ -259,7 +259,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
       }
     }
 
-    const twin = getEs256TwinToken(token);
+    const twin = isEs256 ? getEs256TwinToken(token) : null;
     if (isTokenRevoked(token) || (twin && isTokenRevoked(twin)) || (decoded?.jti && isTokenRevoked(String(decoded.jti)))) {
       return ctx.status(401).send("Token revoked");
     }
@@ -449,12 +449,14 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
     const data = token.slice(0, secondDot);
 
     let decoded: any;
+    let isEs256 = false;
     try {
       const headerObj = JSON.parse(fromBase64Url(headerB64));
       const alg = headerObj?.alg as JwtAlgorithm | undefined;
       if (!alg || !allowedAlgs.includes(alg)) {
         return ctx.status(401).send("Unsupported token algorithm");
       }
+      isEs256 = alg === 'ES256';
 
       if (alg === 'HS256') {
         if (!secret) return ctx.status(401).send("Unsupported token algorithm");
@@ -497,7 +499,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
     } catch {
       return ctx.status(401).send("Token verification failed");
     }
-    return checkClaimsAndRevocation(ctx, decoded, token, next);
+    return checkClaimsAndRevocation(ctx, decoded, token, next, isEs256);
   };
   (mw as any).__isBareAuth = true;
   return mw;

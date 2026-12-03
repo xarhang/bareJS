@@ -1,4 +1,4 @@
-import type { Context, Middleware, Next } from '../core/context';
+import { isTrustedProxyIp, type Context, type Middleware, type Next } from '../core/context';
 import { timingSafeEqual } from 'node:crypto';
 
 export interface CsrfOptions {
@@ -20,7 +20,7 @@ const resolveRequestOrigin = (ctx: Context): string => {
   try {
     const parsed = new URL(ctx.req.url);
     const host = ctx.req.headers.get('host')?.trim();
-    if (ctx._trustProxy) {
+    if (isTrustedProxyIp(ctx._peerIp, ctx._trustProxy)) {
       const fwdHost = ctx.req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
       const fwdProto = ctx.req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
       const effectiveHost = fwdHost || host;

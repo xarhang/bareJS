@@ -563,12 +563,14 @@ export class BareJS<
     const opts = typeof pathOrOptions === 'string' ? options : pathOrOptions;
     const basePath = ('/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/docs';
     const jsonPath = `${basePath}/json`;
+    const fullBase = (this.prefix ? `${this.prefix}${basePath}` : basePath).replace(/\/+/g, '/').replace(/\/$/, '') || '/docs';
+    const fullJson = `${fullBase}/json`;
     let cachedSpec: string | null = null;
-    const html = renderDocsHTML(jsonPath, opts.title || `${this.name} API Docs`);
+    const html = renderDocsHTML(fullJson, opts.title || `${this.name} API Docs`);
 
     this.get(jsonPath, () => {
       if (!cachedSpec) {
-        cachedSpec = JSON.stringify(generateOpenAPISpec(this.routes, { title: this.name, excludePaths: [basePath, jsonPath], ...opts }));
+        cachedSpec = JSON.stringify(generateOpenAPISpec(this.routes, { title: this.name, excludePaths: [fullBase, fullJson], ...opts }));
       }
       return new Response(cachedSpec, {
         status: 200,
@@ -697,6 +699,15 @@ export class BareJS<
     sub.groupMiddleware = middleware;
     sub.macros = { ...this.macros };
     return sub;
+  }
+
+  protected override _onMergeRouter(prefix: string, router: BareRouter<any>): void {
+    const childWs: Map<string, WebSocketRouteHandler> | undefined = (router as any).wsRoutes;
+    if (!childWs || childWs.size === 0) return;
+    for (const [wsPath, handler] of childWs) {
+      const full = (prefix ? `${prefix}/${wsPath}` : wsPath).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+      this.wsRoutes.set(full, handler);
+    }
   }
 
   protected override _add(method: string, path: string, handlers: any[]) {
@@ -835,8 +846,11 @@ export class BareJS<
       const applyCompress = compMw.__compress;
       const innerPipeline = pipeline.filter((fn) => !fn?.__compress);
       const innerCompiled = this.compileHandler(innerPipeline, isLog);
-      return async (ctx: Context, doLog?: any) => {
-        const res = await innerCompiled(ctx, doLog);
+      return (ctx: Context, doLog?: any) => {
+        const res = innerCompiled(ctx, doLog);
+        if (res && typeof res.then === 'function') {
+          return res.then((r: any) => applyCompress(ctx, r));
+        }
         return applyCompress(ctx, res);
       };
     }
@@ -846,8 +860,11 @@ export class BareJS<
       const applyPost = pipeline[postIdx]!.__postResponse;
       const innerPipeline = pipeline.filter((_, i) => i !== postIdx);
       const innerCompiled = this.compileHandler(innerPipeline, isLog);
-      return async (ctx: Context, doLog?: any) => {
-        const res = await innerCompiled(ctx, doLog);
+      return (ctx: Context, doLog?: any) => {
+        const res = innerCompiled(ctx, doLog);
+        if (res && typeof res.then === 'function') {
+          return res.then((r: any) => applyPost(ctx, r));
+        }
         return applyPost(ctx, res);
       };
     }
@@ -855,10 +872,45 @@ export class BareJS<
     const wrapIdx = pipeline.findIndex((fn) => fn?.__wrapHandler);
     if (wrapIdx !== -1) {
       const applyWrap = pipeline[wrapIdx]!.__wrapHandler;
-      const innerPipeline = pipeline.filter((_, i) => i !== wrapIdx);
-      const innerCompiled = this.compileHandler(innerPipeline, isLog);
+      const rawPre = pipeline.slice(0, wrapIdx);
+      const prePipeline: any[] = [];
+      const hoistedToPost: any[] = [];
+      for (let i = 0; i < rawPre.length; i++) {
+        const fn = rawPre[i];
+        if (fn?.__timeout || fn?.__idempotencyCommit || fn?.__responseFilter) {
+          hoistedToPost.push(fn);
+        } else {
+          prePipeline.push(fn);
+        }
+      }
+      const postPipeline = [...hoistedToPost, ...pipeline.slice(wrapIdx + 1)];
+      const postCompiled = this.compileHandler(postPipeline, isLog);
+      if (prePipeline.length === 0) {
+        return (ctx: Context, doLog?: any) => {
+          return applyWrap(ctx, () => postCompiled(ctx, doLog));
+        };
+      }
+      const noopPre = () => {};
       return async (ctx: Context, doLog?: any) => {
-        return applyWrap(ctx, () => innerCompiled(ctx, doLog));
+        for (let i = 0; i < prePipeline.length; i++) {
+          let preRes = prePipeline[i](ctx, noopPre);
+          if (preRes && typeof preRes.then === 'function') preRes = await preRes;
+          if (preRes instanceof Response) {
+            applyCtxHeadersToRes(preRes, ctx);
+            if (isLog && doLog && !ctx._detached) doLog(preRes.status);
+            return preRes;
+          }
+        }
+        let innerRan = false;
+        const out = await applyWrap(ctx, () => {
+          innerRan = true;
+          return postCompiled(ctx, doLog);
+        });
+        if (!innerRan && out instanceof Response) {
+          applyCtxHeadersToRes(out, ctx);
+          if (isLog && doLog && !ctx._detached) doLog(out.status);
+        }
+        return out;
       };
     }
 
@@ -1318,7 +1370,7 @@ export class BareJS<
     const hasIdem = this.routes.some((r: any) => r.handlers.some((h: any) => h?.__idempotencyCommit)) ||
       this.groupMiddleware.some((m: any) => m?.__idempotencyCommit);
     const hasDerive = this._hasDerive || this.routes.some((r: any) => r.handlers.some((h: any) => h?.__isDerive));
-    const isDevUaf = process.env.NODE_ENV === 'development' || !process.env.NODE_ENV;
+    const isDevUaf = process.env.NODE_ENV === 'development' || process.env.BARE_DEBUG_UAF === '1';
     const ctxVar = isDevUaf ? 'rawCtx' : 'ctx';
     const deriveCleanup = hasDerive
       ? `if (${ctxVar}._derivedKeys) { for (let i = 0; i < ${ctxVar}._derivedKeys.length; i++) delete ${ctxVar}[${ctxVar}._derivedKeys[i]]; ${ctxVar}._derivedKeys = undefined; }`
@@ -1767,6 +1819,23 @@ export class BareJS<
       return c.length > 1 && c.endsWith('/') ? c.slice(0, -1) : (c || '/');
     };
 
+    const skippedMethods = new Set<string>();
+    for (const route of this.routes) {
+      const rawH = route.handlers[0] as any;
+      const eligible =
+        route.method !== 'ALL' &&
+        !route.path.includes('*') &&
+        !route.path.includes('?') &&
+        !route.path.includes('(') &&
+        !route.path.includes('{') &&
+        route.handlers.length === 1 &&
+        !rawH?.__idempotencyCommit &&
+        !rawH?.__isDerive &&
+        !rawH?.__isCors &&
+        !this.wsRoutes.has(normStatic(route.path));
+      if (!eligible) skippedMethods.add(route.method);
+    }
+
     let count = 0;
     for (const route of this.routes) {
       if (route.method === 'ALL') continue;
@@ -1778,6 +1847,8 @@ export class BareJS<
 
       const normPath = normStatic(route.path);
       if (this.wsRoutes.has(normPath)) continue;
+      if (skippedMethods.has('ALL')) continue;
+      if (normPath.includes(':') && skippedMethods.has(route.method)) continue;
 
       let methodMap = routes[normPath];
       if (!methodMap) {
@@ -1901,6 +1972,22 @@ export class BareJS<
       return c.length > 1 && c.endsWith('/') ? c.slice(0, -1) : (c || '/');
     };
 
+    const skippedMethods = new Set<string>();
+    for (const route of this.routes) {
+      const rawH = route.handlers[0] as any;
+      const eligible =
+        (route.method === 'GET' || route.method === 'HEAD' || route.method === 'DELETE' || route.method === 'OPTIONS') &&
+        !route.path.includes('*') &&
+        !route.path.includes('?') &&
+        !route.path.includes('(') &&
+        !route.path.includes('{') &&
+        route.handlers.length === 1 &&
+        !rawH?.__idempotencyCommit &&
+        !rawH?.__isDerive &&
+        !rawH?.__isCors;
+      if (!eligible) skippedMethods.add(route.method);
+    }
+
     for (const route of this.routes) {
       if (route.method !== 'GET' && route.method !== 'HEAD' && route.method !== 'DELETE' && route.method !== 'OPTIONS') continue;
       if (route.path.includes('*') || route.path.includes('?') || route.path.includes('(') || route.path.includes('{')) continue;
@@ -1910,6 +1997,8 @@ export class BareJS<
       if (rawHandler?.__idempotencyCommit || rawHandler?.__isDerive || rawHandler?.__isCors) continue;
 
       const normPath = normStatic(route.path);
+      if (skippedMethods.has('ALL')) continue;
+      if (normPath.includes(':') && skippedMethods.has(route.method)) continue;
       const paramNames: string[] = [];
       if (normPath.includes(':')) {
         const segs = normPath.split('/');

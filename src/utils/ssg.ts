@@ -29,7 +29,12 @@ interface FetchableApp {
 
 const routeToFilePath = (dir: string, routePath: string, contentType: string, dirIndex: boolean): string => {
   const cleanDir = dir.replace(/\/+$/, '');
-  const norm = routePath.startsWith('/') ? routePath : '/' + routePath;
+  const noQuery = routePath.split('?')[0]!.split('#')[0]!;
+  let norm = (noQuery.startsWith('/') ? noQuery : '/' + noQuery).replace(/\/+/g, '/');
+  if (norm.length > 1 && norm.endsWith('/')) norm = norm.slice(0, -1);
+  if (norm.split('/').some((seg) => seg === '..')) {
+    throw new Error(`[BareJS SSG] Invalid route path (path traversal): ${routePath}`);
+  }
   if (norm === '/' || norm === '') return `${cleanDir}/index.html`;
 
   const lastSeg = norm.slice(norm.lastIndexOf('/') + 1);

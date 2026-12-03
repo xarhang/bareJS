@@ -106,10 +106,11 @@ class UwsContext {
 
   get query(): Record<string, any> {
     if (!this._query) {
-      const q: Record<string, any> = {};
+      const q: Record<string, any> = Object.create(null);
       if (this._queryStr) {
         const sp = new URLSearchParams(this._queryStr);
         for (const [k, v] of sp) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
           if (k in q) {
             if (Array.isArray(q[k])) q[k].push(v);
             else q[k] = [q[k], v];
@@ -124,12 +125,7 @@ class UwsContext {
   }
 
   get ip(): string {
-    const xff = this._reqHeaders?.['x-forwarded-for'];
-    if (xff) {
-      const comma = xff.indexOf(',');
-      return (comma === -1 ? xff : xff.slice(0, comma)).trim();
-    }
-    return this._reqHeaders?.['x-real-ip'] || this._reqHeaders?.['cf-connecting-ip'] || this._peerIp || '127.0.0.1';
+    return this._peerIp || '127.0.0.1';
   }
 
   public status(code: number): this {
@@ -229,13 +225,14 @@ class UwsContext {
 function writeUwsHeaders(res: any, webRes: Response): void {
   const status = webRes.status;
   if (status !== 200) res.writeStatus(statusLine(status));
+  const anyHeaders = webRes.headers as any;
+  const hasGetSetCookie = typeof anyHeaders.getSetCookie === 'function';
   webRes.headers.forEach((value, key) => {
-    if (key !== 'content-length' && key !== 'transfer-encoding') {
+    if (key !== 'content-length' && key !== 'transfer-encoding' && !(hasGetSetCookie && key === 'set-cookie')) {
       res.writeHeader(key, value);
     }
   });
-  const anyHeaders = webRes.headers as any;
-  if (typeof anyHeaders.getSetCookie === 'function') {
+  if (hasGetSetCookie) {
     const cookies: string[] = anyHeaders.getSetCookie();
     for (let i = 0; i < cookies.length; i++) {
       res.writeHeader('set-cookie', cookies[i]!);
@@ -304,10 +301,15 @@ function writeWebResponseToUws(res: any, webRes: Response, isAborted?: () => boo
   pump();
 }
 
-function writeOutToUws(res: any, ctx: UwsContext | null, out: any): void {
+function writeOutToUws(res: any, ctx: UwsContext | null, out: any, isAborted?: () => boolean): void {
   if (ctx?._responded) return;
   if (out instanceof Response) {
-    writeWebResponseToUws(res, out);
+    if (!isAborted) {
+      let aborted = false;
+      res.onAborted(() => { aborted = true; });
+      isAborted = () => aborted;
+    }
+    writeWebResponseToUws(res, out, isAborted);
     return;
   }
   if (typeof out === 'string') {
@@ -386,7 +388,7 @@ export function serveUws(
               res.onAborted(() => { aborted = true; });
               out.then(
                 (v: any) => {
-                  if (!aborted) res.cork(() => writeOutToUws(res, null, v));
+                  if (!aborted) res.cork(() => writeOutToUws(res, null, v, () => aborted));
                 },
                 (e: any) => {
                   if (!aborted) res.cork(() => writeUwsError(res, e));
@@ -439,19 +441,26 @@ export function serveUws(
           const out = fn(ctx);
           ctx._inSync = false;
           if (out && typeof out.then === 'function') {
-            res.onAborted(() => { ctx._aborted = true; });
+            let aborted = false;
+            let released = false;
+            res.onAborted(() => {
+              aborted = true;
+              if (!released) ctx._aborted = true;
+            });
             out.then(
               (v: any) => {
-                if (!ctx._aborted && !ctx._responded) {
-                  res.cork(() => writeOutToUws(res, ctx, v));
+                if (!aborted && !ctx._responded) {
+                  res.cork(() => writeOutToUws(res, ctx, v, () => aborted));
                 }
+                released = true;
                 ctx.reset();
                 if (pool.length < maxPool) pool.push(ctx);
               },
               (e: any) => {
-                if (!ctx._aborted && !ctx._responded) {
+                if (!aborted && !ctx._responded) {
                   res.cork(() => writeUwsError(res, e));
                 }
+                released = true;
                 ctx.reset();
                 if (pool.length < maxPool) pool.push(ctx);
               }
@@ -493,12 +502,24 @@ export function serveUws(
 
     const dispatchFetch = (bodyBuf?: Buffer) => {
       if (aborted) return;
+      let webReq: Request;
+      try {
+        webReq = new Request(fullUrl, {
+          method,
+          headers,
+          body: bodyBuf && bodyBuf.length > 0 ? (bodyBuf as any) : undefined
+        });
+      } catch {
+        if (!aborted) {
+          res.cork(() => {
+            res.writeStatus('400 Bad Request');
+            res.writeHeader('content-type', 'application/json');
+            res.end('{"status":"error","message":"Bad Request"}');
+          });
+        }
+        return;
+      }
       inFlight++;
-      const webReq = new Request(fullUrl, {
-        method,
-        headers,
-        body: bodyBuf && bodyBuf.length > 0 ? (bodyBuf as any) : undefined
-      });
       Promise.resolve(opts.fetch(webReq, peerIp)).then(
         (webRes) => {
           inFlight = Math.max(0, inFlight - 1);

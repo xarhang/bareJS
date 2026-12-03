@@ -660,6 +660,16 @@ const collectAllOfObjectProps = (schema: any, outProps: Record<string, any>): bo
   return hasProps;
 };
 
+const _branchValidatorCache = new WeakMap<object, (val: any) => CheckResult>();
+const getCachedBranchValidator = (branch: object): ((val: any) => CheckResult) => {
+  let fn = _branchValidatorCache.get(branch);
+  if (!fn) {
+    fn = compileSingleSchema(branch) as (val: any) => CheckResult;
+    _branchValidatorCache.set(branch, fn);
+  }
+  return fn;
+};
+
 const projectWithSchema = (val: any, schema: any): any => {
   if (!schema || typeof schema !== 'object' || val === null || typeof val !== 'object') return val;
 
@@ -677,7 +687,7 @@ const projectWithSchema = (val: any, schema: any): any => {
   if (Array.isArray(branches) && branches.length > 0) {
     let matchedBranch: any = null;
     for (const b of branches) {
-      if (b && typeof b === 'object' && (compileSingleSchema(b)(val) as CheckResult).ok) {
+      if (b && typeof b === 'object' && getCachedBranchValidator(b)(val).ok) {
         matchedBranch = b;
         break;
       }

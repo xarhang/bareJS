@@ -100,8 +100,9 @@ export const awsLambda = (app: FetchableApp) => {
       headers.set('cookie', event.cookies.join('; '));
     }
 
-    const host = headers.get('host') || event.requestContext?.domainName || 'localhost';
-    const proto = headers.get('x-forwarded-proto') || 'https';
+    const host = (headers.get('host') || event.requestContext?.domainName || 'localhost').split(',')[0]!.trim();
+    const rawProto = (headers.get('x-forwarded-proto') || 'https').split(',')[0]!.trim().toLowerCase();
+    const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
     const url = `${proto}://${host}${path.startsWith('/') ? path : '/' + path}${queryString ? '?' + queryString : ''}`;
 
     const init: RequestInit = { method, headers };
@@ -114,7 +115,19 @@ export const awsLambda = (app: FetchableApp) => {
       event.requestContext?.identity?.sourceIp ||
       undefined;
 
-    const res = await app.fetch(new Request(url, init), sourceIp);
+    let webReq: Request;
+    try {
+      webReq = new Request(url, init);
+    } catch {
+      return {
+        statusCode: 400,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status: 'error', message: 'Bad Request' }),
+        isBase64Encoded: false
+      };
+    }
+
+    const res = await app.fetch(webReq, sourceIp);
 
     const outHeaders: Record<string, string> = {};
     const cookies: string[] = [];
@@ -131,7 +144,6 @@ export const awsLambda = (app: FetchableApp) => {
         return;
       }
       outHeaders[lower] = v;
-      if (!isV2) multiValueHeaders[lower] = [v];
     });
     if (rawSetCookies.length > 0) cookies.push(...rawSetCookies);
 
@@ -156,7 +168,7 @@ export const awsLambda = (app: FetchableApp) => {
     return {
       statusCode: res.status,
       headers: outHeaders,
-      multiValueHeaders,
+      ...(cookies.length > 0 ? { multiValueHeaders } : {}),
       body,
       isBase64Encoded: binary
     };

@@ -70,58 +70,81 @@ export const cache = (options: CacheOptions = {}): Middleware => {
   const wait = options.wait ?? false;
   const allowedStatuses = new Set<number>(options.cacheableStatuses ?? [200]);
 
-  const wrapCache = async (ctx: Context, next: () => Promise<any>): Promise<any> => {
+  let cachedStorageRef: any = undefined;
+  let cachedWebCache: CacheLike | null = null;
+  const getWebCache = async (): Promise<CacheLike | null> => {
+    if (customCache) return customCache;
+    const storage = (globalThis as any).caches;
+    if (!storage) return null;
+    if (storage === cachedStorageRef) return cachedWebCache;
+    cachedStorageRef = storage;
+    cachedWebCache = await resolveWebCache(cacheName);
+    return cachedWebCache;
+  };
+
+  const wrapCache = (ctx: Context, next: () => any): any => {
     const method = ctx.req.method;
     if (method !== 'GET' && method !== 'HEAD') {
       return next();
     }
 
-    const webCache = customCache ?? (await resolveWebCache(cacheName));
-    const cacheKey = keyGenerator ? keyGenerator(ctx) : ctx.req.url;
-    const cacheReq = new Request(cacheKey, { method: 'GET' });
+    return (async () => {
+      const hasAuthOrCookie = !keyGenerator && (ctx.req.headers.has('authorization') || ctx.req.headers.has('cookie'));
+      const webCache = hasAuthOrCookie ? null : await getWebCache();
+      let cacheReq: Request | null = null;
 
-    if (webCache) {
-      const hit = await webCache.match(cacheReq);
-      if (hit) {
-        if (method === 'HEAD') {
-          return new Response(null, { status: hit.status, headers: hit.headers });
+      if (webCache) {
+        const cacheKey = keyGenerator ? keyGenerator(ctx) : ctx.req.url;
+        cacheReq = new Request(cacheKey, { method: 'GET' });
+        const hit = await webCache.match(cacheReq);
+        if (hit) {
+          if (method === 'HEAD') {
+            return new Response(null, { status: hit.status, headers: hit.headers });
+          }
+          return hit;
         }
-        return hit;
       }
-    }
 
-    const res = await next();
-    if (!(res instanceof Response)) return res;
+      const res = await next();
+      if (!(res instanceof Response)) return res;
 
-    const ct = (res.headers.get('content-type') || '').toLowerCase();
-    if (ct.includes('text/event-stream')) return res;
-    if (!allowedStatuses.has(res.status)) return res;
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/event-stream')) return res;
+      if (!allowedStatuses.has(res.status)) return res;
 
-    let out = res;
-    if (cacheControl || vary) {
-      const headers = new Headers(res.headers);
-      if (cacheControl && !headers.has('cache-control')) {
-        headers.set('cache-control', cacheControl);
+      let out = res;
+      if (cacheControl || vary) {
+        const headers = new Headers(res.headers);
+        if (cacheControl && !headers.has('cache-control')) {
+          headers.set('cache-control', cacheControl);
+        }
+        if (vary) mergeVary(headers, vary);
+        out = new Response(res.body, { status: res.status, statusText: res.statusText, headers });
       }
-      if (vary) mergeVary(headers, vary);
-      out = new Response(res.body, { status: res.status, statusText: res.statusText, headers });
-    }
 
-    if (webCache && method === 'GET') {
-      const putPromise = webCache.put(cacheReq, out.clone() as any).catch(() => {});
-      const execCtx = (ctx as any).executionCtx;
-      if (wait) {
-        await putPromise;
-      } else if (execCtx && typeof execCtx.waitUntil === 'function') {
-        execCtx.waitUntil(putPromise);
+      if (webCache && cacheReq && method === 'GET') {
+        const cc = (out.headers.get('cache-control') || '').toLowerCase();
+        const uncacheable =
+          out.headers.has('set-cookie') ||
+          cc.includes('no-store') ||
+          cc.includes('private');
+        if (!uncacheable) {
+          const putPromise = webCache.put(cacheReq, out.clone() as any).catch(() => {});
+          const execCtx = (ctx as any).executionCtx;
+          if (wait) {
+            await putPromise;
+          } else if (execCtx && typeof execCtx.waitUntil === 'function') {
+            execCtx.waitUntil(putPromise);
+          }
+        }
       }
-    }
 
-    return out;
+      return out;
+    })();
   };
 
-  const mw: Middleware = async (ctx: Context, next?: Next) => {
-    return wrapCache(ctx, () => Promise.resolve(next ? next() : undefined));
+  const mw: Middleware = (ctx: Context, next?: Next) => {
+    return wrapCache(ctx, () => (next ? next() : undefined));
   };
   (mw as any).__wrapHandler = wrapCache;
   return mw;

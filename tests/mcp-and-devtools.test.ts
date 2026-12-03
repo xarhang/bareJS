@@ -3,7 +3,7 @@ import { BareJS, bareAuth, createToken, Type } from '../src/index';
 import { mcp } from '../src/utils/mcp';
 import { devtools } from '../src/utils/devtools';
 
-describe('Killer Features: barejs/mcp & barejs/devtools', () => {
+describe('Optional Subpaths: barejs/mcp & barejs/devtools', () => {
   test('barejs/mcp auto-discovers routes/schemas as MCP tools and executes tools/call in-memory with auth forwarding', async () => {
     const secret = 'mcp-test-secret-key-at-least-32-chars!!';
     const token = await createToken({ sub: 'agent-1', role: 'admin' }, secret);

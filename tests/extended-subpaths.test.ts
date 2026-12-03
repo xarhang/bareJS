@@ -5,7 +5,7 @@ import { signWebhookPayload, verifyWebhook, sendWebhook } from '../src/utils/web
 import { metrics } from '../src/utils/metrics';
 import { aiStream, parseOpenAISSE } from '../src/utils/ai';
 
-describe('Killer Subpaths: barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai', () => {
+describe('Optional Subpaths: barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai', () => {
   test('barejs/queue processes jobs with concurrency, retries with backoff, moves to DLQ, and retries DLQ', async () => {
     const processed: string[] = [];
     let flakyAttempts = 0;

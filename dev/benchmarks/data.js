@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796267966605,
+  "lastUpdate": 1796268220034,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7252,6 +7252,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3986.1194481354783,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "6edbea188cdaf74db1ab3677bae6b1d6cca2929f",
+          "message": "test(ci): expand clean consumer E2E gate with live WebSocket, SSE, multipart uploads, Argon2id/cookies, idempotency, ETag 304, JSON-RPC & cron",
+          "timestamp": "2026-12-03T03:22:48Z",
+          "tree_id": "c2e71080f9bb74de5357118d3d08cbb0f5734121",
+          "url": "https://github.com/xarhang/bareJS/commit/6edbea188cdaf74db1ab3677bae6b1d6cca2929f"
+        },
+        "date": 1796268219577,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 578.9306337997884,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 917.7116792308533,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3792.7623865595638,
             "unit": "undefined"
           }
         ]

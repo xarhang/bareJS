@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796268638575,
+  "lastUpdate": 1796271397826,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7330,6 +7330,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4451.099374459645,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "878a4e14d7bc0ec1704a4fdf7444706ddf2a0e83",
+          "message": "fix(core,edge,security,runtime): resolve P0/P1/P2 audit bugs and optimize hot-path allocations",
+          "timestamp": "2026-12-03T04:15:41Z",
+          "tree_id": "fd04be244020327bf13a941ff3fcf5e74e91b274",
+          "url": "https://github.com/xarhang/bareJS/commit/878a4e14d7bc0ec1704a4fdf7444706ddf2a0e83"
+        },
+        "date": 1796271397357,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 512.0695224455825,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 858.4388102122626,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3122.937947410284,
             "unit": "undefined"
           }
         ]

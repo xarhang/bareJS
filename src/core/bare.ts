@@ -1938,24 +1938,30 @@ export class BareJS<
           if (out && typeof out.then === 'function') {
             return out.then(
               (v: Response) => {
+                const dp = ctx._defers ? ctx._runDefers() : undefined;
                 ctx.reset(undefined as any);
                 if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-                return v;
+                return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => v) : v;
               },
               (e: any) => {
+                const dp = ctx._defers ? ctx._runDefers() : undefined;
                 ctx.reset(undefined as any);
                 if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-                return zeroArgErrorRes(e);
+                const errRes = zeroArgErrorRes(e);
+                return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => errRes) : errRes;
               }
             );
           }
+          const dp = ctx._defers ? ctx._runDefers() : undefined;
           ctx.reset(undefined as any);
           if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-          return out;
+          return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => out) : out;
         } catch (e) {
+          const dp = ctx._defers ? ctx._runDefers() : undefined;
           ctx.reset(undefined as any);
           if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-          return zeroArgErrorRes(e);
+          const errRes = zeroArgErrorRes(e);
+          return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => errRes) : errRes;
         }
       };
       count++;

@@ -219,7 +219,9 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     prefix: P,
     router: BareRouter<R2>
   ): BareRouter<Routes & PrefixRoutes<P, R2>> {
-    this._mountRouter(prefix, router);
+    if (!this._isPluginInstalled(router)) {
+      this._mountRouter(prefix, router);
+    }
     return this as any;
   }
 

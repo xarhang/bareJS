@@ -89,18 +89,21 @@ const res = await client.safe.get('/orders/:id', { params: { id: 42 } });
 `app.macro()` takes a **single object map** (`{ macroName: { beforeHandle?, resolve? } }`), NOT 2 arguments:
 
 ```ts
-const authPlugin = new BareJS()
+const authPlugin = new BareJS({ name: 'auth-plugin', seed: 'v1' }) // deduplicated if .use()'d multiple times
   .macro({
     auth: {
       beforeHandle: (ctx: Context, role: string) =>
-        ctx.user?.role === role ? undefined : ctx.status(403).json({ error: 'Forbidden' })
+        ctx.user?.role === role ? undefined : ctx.problem(403, { code: 'FORBIDDEN', detail: 'Insufficient role' })
     }
   });
 
 const app = new BareJS()
   .use(authPlugin)
   .derive((ctx) => ({ tenant: ctx.req.headers.get('x-tenant') ?? 'public' }))
-  .get('/public', () => ({ ok: true }))
+  .get('/public', (ctx) => {
+    ctx.defer(() => { /* LIFO request cleanup (also auto-runs Symbol.asyncDispose on derived values) */ });
+    return { ok: true };
+  })
   // Scope bareAuth() to protected groups/routes so /docs and public routes stay accessible:
   .group('/admin', bareAuth({ secret: process.env.JWT_SECRET! }), (g) => {
     g.get('/me', { auth: 'admin' }, (ctx) => ({ tenant: ctx.tenant, user: ctx.user }));

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796267558951,
+  "lastUpdate": 1796267966605,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7213,6 +7213,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3324.6597500982693,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "58ddb8cb68ed6540b9882b4896f1df0558a44789",
+          "message": "ci: add clean npm tarball + strict consumer tsc + live full-system E2E gate (and fix JSXChild/awsLambda types)",
+          "timestamp": "2026-12-03T03:18:37Z",
+          "tree_id": "6337cbf42779e93819a4128be1140aa9e37d808b",
+          "url": "https://github.com/xarhang/bareJS/commit/58ddb8cb68ed6540b9882b4896f1df0558a44789"
+        },
+        "date": 1796267966338,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 853.1069344969881,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1178.6525164856478,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3986.1194481354783,
             "unit": "undefined"
           }
         ]

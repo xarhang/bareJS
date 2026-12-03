@@ -2,7 +2,7 @@
 <br />
 <h1>Bare<span style="color: #F7DF1E;">JS</span></h1>
 <p><strong>The batteries-included TypeScript web framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda.</strong></p>
-<p><i>JIT-compiled O(1) radix router, LIFO context pooling &amp; optional <code>uWebSockets.js</code> · Unified validation (Standard Schema v1: Valibot, ArkType, Zod 4 · TypeBox · JSON Schema) with response secret-stripping · End-to-end <code>bareTreaty</code> RPC, typed WebSockets, SSE, generator streaming, OpenAPI 3.1 &amp; JSON-RPC 2.0 · Built-in <code>bareAuth</code> (JWT/JWKS), <code>basicAuth</code>, <code>Hash</code> (Argon2id/scrypt), <code>cors</code>, <code>csrf</code>, <code>rateLimit</code>, <code>idempotency</code>, <code>circuitBreaker</code>, <code>compress</code> (zstd/br/gzip), <code>file()</code>/<code>staticFile</code>, <code>app.macro()</code>, <code>app.cron()</code> &amp; W3C <code>tracing()</code> · Modular subpaths: <code>barejs/edge</code> (53 KB), <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code>, <code>barejs/aws-lambda</code>, <code>barejs/cloudflare-pages</code> &amp; <code>barejs/netlify</code>.</i></p>
+<p><i>JIT-compiled O(1) radix router, LIFO context pooling &amp; optional <code>uWebSockets.js</code> · Unified validation (Standard Schema v1: Valibot, ArkType, Zod 4 · TypeBox · JSON Schema) with response secret-stripping · End-to-end <code>bareTreaty</code> RPC, typed WebSockets, SSE, generator streaming, OpenAPI 3.1 &amp; JSON-RPC 2.0 · Built-in <code>bareAuth</code> (JWT/JWKS), <code>basicAuth</code>, <code>Hash</code> (Argon2id/scrypt), <code>cors</code>, <code>csrf</code>, <code>rateLimit</code>, <code>idempotency</code>, <code>circuitBreaker</code>, <code>compress</code> (zstd/br/gzip), <code>file()</code>/<code>staticFile</code>, <code>app.macro()</code>, <code>app.cron()</code> &amp; W3C <code>tracing()</code> · Modular subpaths: <code>barejs/edge</code> (33 KB), <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code>, <code>barejs/aws-lambda</code>, <code>barejs/cloudflare-pages</code> &amp; <code>barejs/netlify</code>.</i></p>
 
 <p>
 <a href="https://www.npmjs.com/package/barejs"><img src="https://img.shields.io/npm/v/barejs?style=for-the-badge&logo=npm&color=CB3837" alt="NPM Version"></a>
@@ -77,7 +77,7 @@ Import only what you need — optional modules ship as standalone tree-shakeable
 | :--- | :---: | :--- |
 | `barejs` | Full | Bun & Deno core + all built-in security, resilience, OpenAPI, WebSockets, SSE, RPC, Cron |
 | `barejs/node` | Full | Node.js `>= 20` driver (`node:http`, native RFC 6455 WS, `scrypt`, optional `uWebSockets.js` + `uWS.SSLApp`) |
-| `barejs/edge` | `53 KB` | Zero-`node:*` Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
+| `barejs/edge` | `33 KB` | Zero-`node:*` Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
 | `barejs/html` | `649 B` | XSS-safe `html` tagged template literal + `raw()` + `escapeHtml()` + `.toResponse()` |
 | `barejs/etag` | `1.8 KB` | Edge-safe dynamic `etag()` middleware (`304 Not Modified`, weak FNV-1a default / strong SHA-256) |
 | `barejs/cache` | `2.2 KB` | Edge-safe `cache()` middleware (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
@@ -171,7 +171,7 @@ const app = new BareJS()
 <summary><strong>4. Edge Workers (<code>barejs/edge</code>) &amp; AWS Lambda (<code>barejs/aws-lambda</code>)</strong></summary>
 
 ```typescript
-// Cloudflare Workers / Vercel Edge / Deno Deploy (53 KB, zero node:* imports)
+// Cloudflare Workers / Vercel Edge / Deno Deploy (33 KB, zero node:* imports)
 import { BareJS, cors } from 'barejs/edge';
 export default new BareJS<{ API_KEY: string }>().use(cors()).get('/ping', () => 'pong');
 

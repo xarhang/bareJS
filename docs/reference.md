@@ -54,7 +54,7 @@
 
 | Subpath | Bundle Size | Exports |
 | :--- | :---: | :--- |
-| `barejs/edge` | `53 KB` | Zero-`node:*` Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
+| `barejs/edge` | `33 KB` | Zero-`node:*`, zero-external-dep Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
 | `barejs/html` | `649 B` | `html`, `raw`, `escapeHtml`, `type HtmlString` (XSS-safe tagged template + `.toResponse()`) |
 | `barejs/etag` | `1.8 KB` | `etag(opts?)`, `type EtagOptions` (weak FNV-1a / strong SHA-256 + `304 Not Modified`) |
 | `barejs/cache` | `2.2 KB` | `cache(opts?)`, `type CacheOptions` (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |

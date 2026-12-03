@@ -6,6 +6,8 @@ on:
     paths:
       - 'docs/**'
       - 'llms.txt'
+      - 'skills/barejs/SKILL.md'
+      - 'examples/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -43,6 +45,14 @@ jobs:
             cat docs/migration.md
             printf "\n\n---\n\n"
             cat docs/integrations.md
+            printf "\n\n---\n\n"
+            cat skills/barejs/SKILL.md
+            printf "\n\n---\n\n# Runnable Examples\n"
+            for f in examples/*.ts; do
+              printf "\n## %s\n\n\`\`\`typescript\n" "$f"
+              cat "$f"
+              printf "\`\`\`\n"
+            done
           } > /tmp/site/llms-full.txt
 
       - name: Publish to gh-pages (preserving dev/benchmarks)

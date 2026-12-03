@@ -2,6 +2,22 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.10] - 2026-12-02
+
+### Security & Bug Fixes
+- **Zero-Dependency `barejs/edge` Bundle (`33 KB`)**: Eliminated accidental static `zod` / `@sinclair/typebox` imports from `dist/edge.js` so `barejs/edge` works in clean consumer projects with zero external dependencies.
+- **P0 `cache()` + Middleware Ordering & Private Response Guard**: `__wrapHandler` now preserves `prePipeline` (`bareAuth`, `cors`, `rateLimit`) before cache lookup, and `cache()` skips shared caching for `Set-Cookie`, `Cache-Control: private`/`no-store`, and `Authorization`/`Cookie` requests.
+- **P0 Bun/uWS Native Route Anti-Shadowing**: Prevented offloaded `:param` routes from shadowing auth-protected or multi-handler static routes on the same HTTP method.
+- **P0 uWS Tier 1 Abort Safety & Invalid `Host` DoS Guard**: Fixed pooled `UwsContext` abort race, deduplicated `Set-Cookie`, guarded malformed `Host`/URL with `400 Bad Request` across Node HTTP, uWS, and AWS Lambda, and fixed Node stream close race on oversized bodies.
+- **P1/P2 Fixes**: Fixed CSRF `trustProxy` CIDR allowlist check, wired `tracing()`/`serverTiming()` with `__wrapHandler` for real latency & status, fixed `jsx` `Symbol.for('BareRawHtml')` brand & nested `<Suspense>` IDs, added `BareEdge.use(plugin)` `.install()` + header/cookie preservation + trailing-slash handling, skipped binary MIME types in `compress()`, retained CORS headers on `etag()` `304`, added `ctx.sse()` `iter.return()` cleanup, fixed `app.docs()` `prefix`, merged child `.ws()` routes in `group()`, and added `toSSG()` path-traversal guard.
+- **TypeScript `.d.ts` Fixes**: Fixed `barejs/jsx` callable `Fragment`/`Suspense` & async children types, `bareTreaty` regex-constrained param keys (`:id{[0-9]+}` -> `id`), `BareEdge.use()` standard `Middleware` compatibility, and `awsLambda(edgeApp)` compatibility.
+
+### Performance
+- **Hot-Path Optimizations**: Scoped UAF `Proxy` to explicit `NODE_ENV=development` / `BARE_DEBUG_UAF=1`, added sync fast-paths for `__compress`/`__postResponse`/`__wrapHandler`/`etag`/`cache`, skipped `getEs256TwinToken()` on HS256 JWTs, removed `rateLimit` Map churn, fast-pathed `cors` `Vary: Origin`, memoized `validators` `anyOf`/`oneOf` branch compilers, enabled native `Bun.hash` in `etag()`, and added zero-middleware fast-path in `BareEdge` (+5% to +95% faster across production workloads).
+
+### CI & Quality Gates
+- Added `bun run typecheck`, `bun run test:docs`, `bun run test:consumer` (clean tarball + strict `tsc --noEmit` + live full-system E2E), upgraded CI to Node 22/24 & `actions/*@v7`, and enabled npm OIDC Trusted Publishing in `publish.yml` (**520 tests / 6,963 assertions across 39 files**).
+
 ## [0.2.9] - 2026-12-01
 
 ### Fixed

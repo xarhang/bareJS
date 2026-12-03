@@ -25,7 +25,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -45,7 +44,5 @@ jobs:
       - name: Verify docs & consumer tarball
         run: bun run test:docs && bun run test:consumer
 
-      - name: Publish to npm with Provenance
+      - name: Publish to npm with Provenance (OIDC Trusted Publishing)
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

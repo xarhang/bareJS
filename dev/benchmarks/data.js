@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796281037457,
+  "lastUpdate": 1796281583581,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7798,6 +7798,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4007.524579067603,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "a97c1ac3c3caf9b3f7953e3a759f6057546d4f8e",
+          "message": "feat(queue): add compile-time job name and payload type inference",
+          "timestamp": "2026-12-03T07:05:27Z",
+          "tree_id": "3a22642171b9845e8479333ced6a3ab7e3a675c0",
+          "url": "https://github.com/xarhang/bareJS/commit/a97c1ac3c3caf9b3f7953e3a759f6057546d4f8e"
+        },
+        "date": 1796281583058,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1259.5264342872642,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1739.55187022688,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5190.687105227792,
             "unit": "undefined"
           }
         ]

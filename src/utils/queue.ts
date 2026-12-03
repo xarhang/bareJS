@@ -260,7 +260,6 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
           if (idx !== -1) drainWaiters.splice(idx, 1);
           finish(false);
         }, timeoutMs);
-        if (typeof (timer as any).unref === 'function') (timer as any).unref();
       });
     },
 

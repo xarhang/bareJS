@@ -172,9 +172,15 @@ describe('Killer Subpaths: barejs/queue, barejs/webhooks, barejs/metrics, barejs
       )
       .get('/abort', () =>
         aiStream(async (emit) => {
-          emit.signal.addEventListener('abort', () => { aborted = true; });
-          emit.text('start');
-          await new Promise((r) => setTimeout(r, 5000));
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 5000);
+            emit.signal.addEventListener('abort', () => {
+              aborted = true;
+              clearTimeout(t);
+              resolve();
+            });
+            emit.text('start');
+          });
         })
       );
 

@@ -7,10 +7,10 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
+  verify-bun:
+    name: Verify Bun (Build, Typecheck, Tests, Docs, Security, Consumer)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -20,11 +20,6 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -43,6 +38,71 @@ jobs:
 
       - name: Verify docs, security audit & consumer tarball
         run: bun run test:docs && bun run audit:security && bun run test:consumer
+
+  verify-node:
+    name: Verify Node.js (${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: node ./node_modules/.bin/vitest run
+        env:
+          NODE_OPTIONS: --expose-gc
+      - run: node tests/node-smoke.mjs
+
+  verify-deno:
+    name: Verify Deno (2.x)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: deno test --allow-all --unstable-sloppy-imports --no-check --v8-flags=--expose-gc --config deno.test.json --ignore=tests/playwright.test.ts,tests/production-db.test.ts tests/
+      - run: deno run --allow-net --allow-read --allow-write --allow-env tests/deno-smoke.ts
+
+  publish:
+    name: Publish to npm (OIDC Trusted Publishing)
+    needs: [verify-bun, verify-node, verify-deno]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build package
+        run: bun run build
 
       - name: Publish to npm with Provenance (OIDC Trusted Publishing)
         run: npm publish --access public --provenance

@@ -45,9 +45,28 @@ export interface QueueStats {
   deadLetter: number;
 }
 
-export interface BareQueue {
-  process<T = any>(name: string, handler: (payload: T, job: QueueJob<T>) => Promise<void> | void): BareQueue;
-  enqueue<T = any>(name: string, payload: T, options?: EnqueueOptions): string;
+export interface BareQueue<Jobs extends Record<string, any> = {}> {
+  /**
+   * Register a job handler. Chaining `.process(name, handler)` automatically narrows
+   * `enqueue()` to autocomplete registered job names and enforce payload types at compile time.
+   */
+  process<N extends string, T = N extends keyof Jobs ? Jobs[N] : any>(
+    name: N,
+    handler: (payload: T, job: QueueJob<T>) => Promise<void> | void
+  ): BareQueue<Omit<Jobs, N> & Record<N, T>>;
+  process<T>(
+    name: string,
+    handler: (payload: T, job: QueueJob<T>) => Promise<void> | void
+  ): BareQueue<Jobs>;
+  /**
+   * Enqueue a job. When jobs are registered via chained `.process()` or `createQueue<JobMap>()`,
+   * `name` and `payload` are strictly validated at compile time.
+   */
+  enqueue<K extends keyof Jobs extends never ? string : keyof Jobs & string>(
+    name: K,
+    payload: K extends keyof Jobs ? Jobs[K] : any,
+    options?: EnqueueOptions
+  ): string;
   stats(): QueueStats;
   deadLetter(): DeadLetterJob[];
   retryDeadLetter(id?: string): number;
@@ -60,7 +79,9 @@ export interface BareQueue {
  * delayed jobs, exponential backoff retries, dead-letter queue, and graceful drain.
  * Edge-safe & 0 bytes in core when not imported.
  */
-export const createQueue = (options: QueueOptions = {}): BareQueue => {
+export const createQueue = <Jobs extends Record<string, any> = {}>(
+  options: QueueOptions = {}
+): BareQueue<Jobs> => {
   const concurrency = Math.max(1, options.concurrency ?? 4);
   const defaultRetries = Math.max(0, options.retries ?? 3);
   const backoffMs = Math.max(1, options.backoffMs ?? 100);
@@ -151,11 +172,11 @@ export const createQueue = (options: QueueOptions = {}): BareQueue => {
     checkDrained();
   };
 
-  const api: BareQueue = {
-    process(name, handler) {
+  const api: BareQueue<Jobs> = {
+    process(name: string, handler: (payload: any, job: QueueJob<any>) => Promise<void> | void) {
       handlers.set(name, handler);
       pump();
-      return api;
+      return api as any;
     },
 
     enqueue(name, payload, opts = {}) {

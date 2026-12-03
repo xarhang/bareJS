@@ -36,6 +36,45 @@ describe('Killer Subpaths: barejs/queue, barejs/webhooks, barejs/metrics, barejs
     await queue.stop();
   });
 
+  test('barejs/queue enforces compile-time job name and payload types via chained .process() and JobMap generic', async () => {
+    const received: string[] = [];
+    const typedQueue = createQueue()
+      .process('send-email', (p: { to: string }) => {
+        received.push(p.to);
+      })
+      .process('resize', (p: { width: number }) => {
+        received.push(String(p.width));
+      });
+
+    typedQueue.enqueue('send-email', { to: 'dev@barejs.dev' });
+    typedQueue.enqueue('resize', { width: 640 });
+
+    if (false) {
+      // @ts-expect-error unknown job name must fail at compile time
+      typedQueue.enqueue('send-emial', { to: 'typo@barejs.dev' });
+      // @ts-expect-error wrong payload type must fail at compile time
+      typedQueue.enqueue('send-email', { to: 123 });
+      // @ts-expect-error wrong payload type for second job must fail at compile time
+      typedQueue.enqueue('resize', { width: '640px' });
+    }
+
+    const mappedQueue = createQueue<{ bill: { amount: number } }>();
+    mappedQueue.process('bill', (p) => {
+      received.push(p.amount.toFixed(0));
+    });
+    mappedQueue.enqueue('bill', { amount: 42 });
+    if (false) {
+      // @ts-expect-error wrong payload type on explicit JobMap must fail at compile time
+      mappedQueue.enqueue('bill', { amount: '42' });
+    }
+
+    expect(await typedQueue.drain(2000)).toBe(true);
+    expect(await mappedQueue.drain(2000)).toBe(true);
+    expect(received.sort()).toEqual(['42', '640', 'dev@barejs.dev']);
+    await typedQueue.stop();
+    await mappedQueue.stop();
+  });
+
   test('barejs/webhooks verifies HMAC-SHA256 signatures, blocks replay/tampering, supports key rotation, and retries outgoing webhooks', async () => {
     const oldSecret = 'whsec_old_secret_12345';
     const newSecret = 'whsec_new_secret_67890';

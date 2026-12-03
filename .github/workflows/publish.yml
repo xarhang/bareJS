@@ -41,8 +41,8 @@ jobs:
       - name: Run tests
         run: bun test
 
-      - name: Verify docs & consumer tarball
-        run: bun run test:docs && bun run test:consumer
+      - name: Verify docs, security audit & consumer tarball
+        run: bun run test:docs && bun run audit:security && bun run test:consumer
 
       - name: Publish to npm with Provenance (OIDC Trusted Publishing)
         run: npm publish --access public --provenance

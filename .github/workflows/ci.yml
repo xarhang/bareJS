@@ -21,6 +21,7 @@ jobs:
       - run: bun run typecheck
       - run: bun test
       - run: bun run test:docs
+      - run: bun run audit:security
       - run: bun run test:consumer
 
   test-node:

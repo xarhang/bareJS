@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796280244156,
+  "lastUpdate": 1796281037457,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7759,6 +7759,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4978.5879301287105,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "67b324472e480cb8174ea3bf200c2f5f68824e24",
+          "message": "docs: update README, guide, and landing page for v0.3 DX and 6 optional subpaths",
+          "timestamp": "2026-12-03T06:56:20Z",
+          "tree_id": "f4150fa8e6967b12cf79c0ff87859ed7e1c0da74",
+          "url": "https://github.com/xarhang/bareJS/commit/67b324472e480cb8174ea3bf200c2f5f68824e24"
+        },
+        "date": 1796281037183,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 880.7267685711623,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1256.4571126184635,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4007.524579067603,
             "unit": "undefined"
           }
         ]

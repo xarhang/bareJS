@@ -23,8 +23,10 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install dependencies
-        run: bun install
+      - name: Install dependencies (with latest Elysia & Hono)
+        run: |
+          bun install
+          bun update elysia hono --latest
 
       - name: Run Benchmark Engine
         env:

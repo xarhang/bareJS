@@ -265,10 +265,12 @@
 
       <div class="tabs">
         <button class="tab active" onclick="showTab('quick', this)">Quick Start</button>
-        <button class="tab" onclick="showTab('validation', this)">Validation &amp; OpenAPI</button>
-        <button class="tab" onclick="showTab('security', this)">Security &amp; Observability</button>
+        <button class="tab" onclick="showTab('mcp', this)">MCP, DevTools &amp; AI</button>
+        <button class="tab" onclick="showTab('workflow', this)">Workflows, OTel &amp; Store</button>
+        <button class="tab" onclick="showTab('validation', this)">Validation, RPC &amp; SSE</button>
+        <button class="tab" onclick="showTab('security', this)">Security &amp; Resilience</button>
         <button class="tab" onclick="showTab('cluster', this)">WebSockets, TLS &amp; uWS</button>
-        <button class="tab" onclick="showTab('edge', this)">Edge Workers</button>
+        <button class="tab" onclick="showTab('edge', this)">Edge &amp; Serverless</button>
       </div>
 
       <div id="tab-quick" class="panel active">
@@ -284,8 +286,53 @@ const app = new BareJS()
 app.listen(3000);</pre>
       </div>
 
+      <div id="tab-mcp" class="panel">
+<pre>import { BareJS, Type } from 'barejs';
+import { mcp } from 'barejs/mcp';           // 11 KB — Auto MCP 2025-03-26 Server
+import { devtools } from 'barejs/devtools'; // 8.4 KB — Live UI at /__bare (auto-disabled in prod)
+import { aiStream } from 'barejs/ai';       // 2.5 KB — Typed LLM SSE + AbortSignal
+
+const app = new BareJS()
+  .use(devtools({ path: '/__bare' }))
+  .post('/orders', {
+    body: Type.Object({ item: Type.String(), qty: Type.Integer({ minimum: 1 }) }),
+    detail: { summary: 'Create a new order' }
+  }, (ctx) =&gt; {
+    ctx.defer(() =&gt; console.log('Request cleanup ran'));
+    return { created: ctx.body };
+  })
+  .get('/ai/chat', () =&gt; aiStream(async (emit) =&gt; {
+    emit.text('Hello from BareJS AI!');
+    emit.done();
+  }))
+  .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // Exposes routes to Claude &amp; Cursor!</pre>
+      </div>
+
+      <div id="tab-workflow" class="panel">
+<pre>import { BareJS, rateLimit, idempotency } from 'barejs';
+import { otel } from 'barejs/otel';         // 3.5 KB — OTLP/HTTP Traces (Grafana/Datadog/Honeycomb)
+import { cache } from 'barejs/cache';       // 2.2 KB — HTTP Cache Middleware
+import { upstashStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';
+import { defineWorkflow } from 'barejs/workflow'; // 5.0 KB — Durable Crash-Resumable Workflows
+
+const store = upstashStore({ url: process.env.UPSTASH_URL!, token: process.env.UPSTASH_TOKEN! });
+
+const orderFlow = defineWorkflow('order-flow', async (input: { id: string }, step) =&gt; {
+  const receipt = await step.run('charge', () =&gt; ({ paid: true, id: input.id }));
+  await step.sleep('cooldown', 5000);
+  const approval = await step.waitForEvent&lt;{ by: string }&gt;('approve', 'order.approved');
+  return { receipt, approval };
+}, { store });
+
+const app = new BareJS()
+  .use(otel({ url: 'https://otlp.example.com/v1/traces', serviceName: 'orders-api' }))
+  .use(rateLimit({ max: 100, windowMs: 60_000, store: toRateLimitStore(store) }))
+  .get('/catalog', cache({ cache: toCacheStore(store, 60_000), cacheControl: 'public, max-age=60' }), () =&gt; ({ items: [] }))
+  .post('/orders/:id', idempotency({ store: toIdempotencyStore(store) }), (ctx) =&gt; orderFlow.start({ id: ctx.params.id }));</pre>
+      </div>
+
       <div id="tab-validation" class="panel">
-<pre>import { BareJS, Type, bareClient } from 'barejs';
+<pre>import { BareJS, Type, bareTreaty, bareTransformer } from 'barejs';
 
 const app = new BareJS()
   .post('/orders/:id', {
@@ -294,16 +341,18 @@ const app = new BareJS()
     body: Type.Object({ item: Type.String(), qty: Type.Integer({ minimum: 1 }) }),
     response: Type.Object({ id: Type.Number(), item: Type.String(), qty: Type.Number() })
   }, (ctx) =&gt; ({
-    id: ctx.params.id,
-    item: ctx.body.item,
-    qty: ctx.body.qty,
+    id: ctx.params.id, item: ctx.body.item, qty: ctx.body.qty,
     internalCost: 999 // automatically stripped by response schema
   }))
+  .get('/events', (ctx) =&gt; ctx.sse&lt;{ step: number; at: Date }&gt;((async function* () {
+    yield { data: bareTransformer.serialize({ step: 1, at: new Date() }) };
+  })()))
   .docs({ title: 'Orders API', version: '1.0.0' }); // OpenAPI 3.1 + Scalar UI
 
-// End-to-end typed client (in-memory for tests or remote HTTP/WS URL)
-const api = bareClient(app);
-// Or chained Proxy RPC: bareTreaty(app).orders({ id: 42 }).post({ body: { item: 'book', qty: 1 } });</pre>
+// Compile-time typed RPC with Date/Map/Set/BigInt transformer &amp; typed SSE AsyncIterable&lt;T&gt;
+const api = bareTreaty&lt;typeof app&gt;(app, { transformer: bareTransformer });
+const res = await api.events.get();
+if (res.ok) for await (const chunk of res.data) console.log(chunk.step, chunk.at);</pre>
       </div>
 
       <div id="tab-security" class="panel">
@@ -349,10 +398,10 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 
       <div id="tab-edge" class="panel">
 <pre>import { BareJS, cors, securityHeaders } from 'barejs/edge';
-import { cache } from 'barejs/cache';       // 1.6 KB — Cache-Control + Edge Cache API
+import { cache } from 'barejs/cache';       // 2.2 KB — Cache-Control + Edge Cache API
 import { etag } from 'barejs/etag';         // 1.8 KB — Weak/Strong ETag + 304
 import { html } from 'barejs/html';         // 649 B  — XSS-safe HTML templates
-import { awsLambda } from 'barejs/aws-lambda'; // 2.4 KB — API Gateway v1/v2 &amp; ALB
+import { awsLambda } from 'barejs/aws-lambda'; // 3.0 KB — API Gateway v1/v2 &amp; ALB
 
 const app = new BareJS&lt;{ API_KEY: string }&gt;()
   .use(securityHeaders(), cors({ origin: '*' }))
@@ -382,11 +431,11 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
         </div>
         <div class="card">
           <h3>Resilience, DX &amp; Observability</h3>
-          <p><code>ctx.defer()</code> + <code>Symbol.asyncDispose</code>, RFC 9457 <code>ctx.problem()</code>, live DevTools (<code>/__bare</code>), Prometheus <code>/metrics</code>, job queues, idempotency, singleflight, and circuit breakers.</p>
+          <p><code>ctx.defer()</code> + <code>Symbol.asyncDispose</code>, <code>ctx.signal</code>, RFC 9457 <code>ctx.problem()</code>, live DevTools (<code>/__bare</code>), OTLP traces, Prometheus <code>/metrics</code>, durable workflows, and job queues.</p>
         </div>
         <div class="card">
           <h3>Standard Schema, OpenAPI, Treaty &amp; MCP</h3>
-          <p>Fail-closed Standard Schema v1 (Valibot, ArkType, Zod 4), TypeBox &amp; JSON Schema validation, Scalar UI docs, <code>bareTreaty</code> RPC, and 1-line MCP AI tool server.</p>
+          <p>Fail-closed Standard Schema v1 (Valibot, ArkType, Zod 4), TypeBox &amp; JSON Schema validation, Scalar UI docs, typed SSE + <code>bareTransformer</code> RPC, and 1-line MCP AI tool server.</p>
         </div>
         <div class="card">
           <h3>Real-Time, AI Streaming &amp; Static Files</h3>
@@ -395,24 +444,46 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
       </div>
     </section>
 
+    <section id="ai-skill">
+      <h2>AI Coding Agent Skill &amp; LLM Docs</h2>
+      <p class="sub">Install the official BareJS Agent Skill in Claude Code, Cursor, Codex, OpenCode, or Windsurf so your AI writes idiomatic, bug-free BareJS code on the first try.</p>
+      <div class="actions" style="margin-bottom: 16px;">
+        <div class="install-box">
+          <code id="skill-cmd">bunx skills add xarhang/bareJS</code>
+          <button class="copy-btn" onclick="copySkill(this)">Copy</button>
+        </div>
+        <a class="btn" href="./llms.txt" target="_blank" rel="noopener">llms.txt (Quick)</a>
+        <a class="btn btn-primary" href="./llms-full.txt" target="_blank" rel="noopener">llms-full.txt (104 KB Complete)</a>
+        <a class="btn" href="https://github.com/xarhang/bareJS/blob/main/skills/barejs/SKILL.md" target="_blank" rel="noopener">SKILL.md on GitHub</a>
+      </div>
+    </section>
+
     <section id="docs">
       <h2>Documentation</h2>
       <div class="doc-links">
         <a class="doc-card" href="./docs.html#guide">
           <strong>Comprehensive Guide &rarr;</strong>
-          <span>Validation, cookies, uploads, security, hooks, WebSockets, and clustering.</span>
+          <span>Routing, validation, cookies, uploads, security, hooks, WebSockets, MCP, DevTools, OTel &amp; workflows.</span>
         </a>
         <a class="doc-card" href="./docs.html#reference">
           <strong>API &amp; Config Reference &rarr;</strong>
-          <span>Full Context methods, BareJS app methods, and environment options.</span>
+          <span>Complete Context methods, middleware options, defaults, bareTreaty RPC &amp; all 18 subpaths.</span>
+        </a>
+        <a class="doc-card" href="./docs.html#cookbook">
+          <strong>Production Cookbook &rarr;</strong>
+          <span>JWT+RBAC, DB scoping with ctx.defer(), AI+MCP, distributed stores, durable workflows &amp; FAQ.</span>
+        </a>
+        <a class="doc-card" href="./docs.html#migration">
+          <strong>Migration Guide &rarr;</strong>
+          <span>Side-by-side 1-to-1 migration from Express.js, Hono, and ElysiaJS to BareJS.</span>
         </a>
         <a class="doc-card" href="./docs.html#integrations">
           <strong>Ecosystem Integrations &rarr;</strong>
           <span>Next.js, Astro, SvelteKit, Nuxt, Remix, Better-Auth, GraphQL Yoga, Auth0, Clerk, Sentry &amp; OTel.</span>
         </a>
-        <a class="doc-card" href="./docs.html#llms">
-          <strong>llms.txt &rarr;</strong>
-          <span>Concise AI/LLM-ready documentation for coding agents.</span>
+        <a class="doc-card" href="./llms-full.txt" target="_blank" rel="noopener">
+          <strong>llms-full.txt (AI Docs) &rarr;</strong>
+          <span>Complete 104 KB single-file documentation + SKILL.md + all 9 runnable examples for LLMs.</span>
         </a>
       </div>
     </section>
@@ -438,7 +509,13 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
     function copyInstall() {
       const text = document.getElementById('install-cmd').textContent;
       navigator.clipboard?.writeText(text);
-      const btn = document.querySelector('.copy-btn');
+      const btn = document.querySelector('#install-cmd + .copy-btn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+    }
+    function copySkill(btn) {
+      const text = document.getElementById('skill-cmd').textContent;
+      navigator.clipboard?.writeText(text);
       btn.textContent = 'Copied!';
       setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
     }

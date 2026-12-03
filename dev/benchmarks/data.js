@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796275390203,
+  "lastUpdate": 1796275545995,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7564,6 +7564,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4540.183686887912,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "6263a86b45ef14cd9a5b2c5f500c587785588e88",
+          "message": "feat(core,edge): add ctx.defer() + auto Symbol.asyncDispose, RFC 9457 ctx.problem(), and plugin deduplication",
+          "timestamp": "2026-12-03T05:24:53Z",
+          "tree_id": "784dd5cbdcc67d86be65797accc7a30143b55c1f",
+          "url": "https://github.com/xarhang/bareJS/commit/6263a86b45ef14cd9a5b2c5f500c587785588e88"
+        },
+        "date": 1796275545538,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 868.9759030463076,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1201.7082521586453,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4093.5418080054274,
             "unit": "undefined"
           }
         ]

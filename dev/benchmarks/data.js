@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796285316154,
+  "lastUpdate": 1796286081774,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7993,6 +7993,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5072.61853441107,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "c9c1f2af71a969813f3b0f53c03eb9aebfb8bad6",
+          "message": "feat(store,rpc): add sqliteStore, cache/idempotency bridges, and compile-time SseResponse<T> inference",
+          "timestamp": "2026-12-03T08:20:27Z",
+          "tree_id": "a81ab0edbc2610a900c6522d9483a2042be57606",
+          "url": "https://github.com/xarhang/bareJS/commit/c9c1f2af71a969813f3b0f53c03eb9aebfb8bad6"
+        },
+        "date": 1796286081123,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 848.2886809144667,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1081.6386269957834,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3789.382079761872,
             "unit": "undefined"
           }
         ]

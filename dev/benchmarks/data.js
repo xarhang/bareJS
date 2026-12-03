@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796287933777,
+  "lastUpdate": 1796290291330,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8110,6 +8110,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4874.368491539818,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "331b567cbd23f84ae59662ec8fd1b12595efc821",
+          "message": "perf(core): eliminate redundant async wrapper Promise via Bun.peek fast-path on single-handler routes",
+          "timestamp": "2026-12-03T09:30:34Z",
+          "tree_id": "6524c9dceefb96c43ed33525a5247be92749d86e",
+          "url": "https://github.com/xarhang/bareJS/commit/331b567cbd23f84ae59662ec8fd1b12595efc821"
+        },
+        "date": 1796290290825,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1231.8855654187573,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1620.240124885011,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5052.057256676007,
             "unit": "undefined"
           }
         ]

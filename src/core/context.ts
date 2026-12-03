@@ -33,6 +33,43 @@ export type Handler = (ctx: Context) => Promise<any> | any;
 export type GroupCallback = (router: any) => void;
 export type AuthUser = Record<string, any>;
 
+export interface ProblemDetails {
+  /** URI reference identifying the problem type (default: `'about:blank'`) */
+  type?: string;
+  /** Short, human-readable summary of the problem type (auto-filled from HTTP status if omitted) */
+  title?: string;
+  /** HTTP status code (auto-filled from the `status` argument) */
+  status?: number;
+  /** Human-readable explanation specific to this occurrence */
+  detail?: string;
+  /** URI reference identifying the specific occurrence (auto-filled from request path if omitted) */
+  instance?: string;
+  /** Additional RFC 9457 extension members (e.g. `code`, `errors`, `traceId`) */
+  [key: string]: any;
+}
+
+const HTTP_STATUS_TITLES: Record<number, string> = {
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  402: 'Payment Required',
+  403: 'Forbidden',
+  404: 'Not Found',
+  405: 'Method Not Allowed',
+  406: 'Not Acceptable',
+  408: 'Request Timeout',
+  409: 'Conflict',
+  410: 'Gone',
+  413: 'Payload Too Large',
+  415: 'Unsupported Media Type',
+  422: 'Unprocessable Entity',
+  429: 'Too Many Requests',
+  500: 'Internal Server Error',
+  501: 'Not Implemented',
+  502: 'Bad Gateway',
+  503: 'Service Unavailable',
+  504: 'Gateway Timeout'
+};
+
 export interface CookieOptions {
   httpOnly?: boolean;
   secure?: boolean;
@@ -135,6 +172,7 @@ export class Context {
   public _peerIp: string | undefined = undefined;
   public _trustProxy: boolean | string[] = false;
   public _detached: boolean = false;
+  public _defers: Array<() => any> | undefined = undefined;
   constructor(trustProxy: boolean | string[] = false) {
     this._trustProxy = trustProxy;
   }
@@ -439,6 +477,7 @@ export class Context {
     this._requestId = undefined;
     this._peerIp = undefined;
     this._detached = false;
+    this._defers = undefined;
     return this;
   }
 
@@ -554,6 +593,74 @@ export class Context {
       ? { ...this._headers, 'location': url }
       : { 'location': url };
     return this._applyCookies(new Response(null, { status, headers }));
+  }
+
+  /**
+   * Returns an RFC 9457 Problem Details JSON response (`application/problem+json`).
+   * Auto-fills `title` from standard HTTP status phrases and `instance` from request pathname.
+   */
+  public problem(status: number, detailOrOpts?: string | ProblemDetails): Response {
+    const opts: ProblemDetails = typeof detailOrOpts === 'string'
+      ? { detail: detailOrOpts }
+      : (detailOrOpts ?? {});
+    const url = this.req?.url;
+    let instance = opts.instance;
+    if (instance === undefined && url) {
+      const pathStart = url.indexOf('/', 8);
+      if (pathStart !== -1) {
+        const qStart = url.indexOf('?', pathStart);
+        instance = qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart);
+      }
+    }
+    const payload: Record<string, any> = {
+      type: opts.type ?? 'about:blank',
+      title: opts.title ?? HTTP_STATUS_TITLES[status] ?? 'Error',
+      status,
+      ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
+      ...(instance !== undefined ? { instance } : {}),
+      ...opts
+    };
+    payload.status = status;
+    if (!payload.type) payload.type = 'about:blank';
+    if (!payload.title) payload.title = HTTP_STATUS_TITLES[status] ?? 'Error';
+    const headers: Record<string, string> = this._headers
+      ? { ...this._headers, 'content-type': 'application/problem+json; charset=utf-8' }
+      : { 'content-type': 'application/problem+json; charset=utf-8' };
+    return this._applyCookies(new Response(JSON.stringify(payload), { status, headers }));
+  }
+
+  /**
+   * Registers a request-scoped cleanup callback executed in LIFO order after the handler completes
+   * (even if an error is thrown). Zero overhead on routes that never call `defer()`.
+   */
+  public defer(fn: () => Promise<void> | void): this {
+    if (typeof fn === 'function') {
+      if (!this._defers) this._defers = [];
+      this._defers.push(fn);
+    }
+    return this;
+  }
+
+  /** @internal Runs registered `defer()` callbacks in LIFO order with error isolation. */
+  public _runDefers(): Promise<void> | void {
+    const fns = this._defers;
+    if (!fns || fns.length === 0) return;
+    this._defers = undefined;
+    for (let i = fns.length - 1; i >= 0; i--) {
+      try {
+        const ret = fns[i]!();
+        if (ret && typeof ret.then === 'function') {
+          return (async () => {
+            try { await ret; } catch {}
+            for (let j = i - 1; j >= 0; j--) {
+              try { await fns[j]!(); } catch {}
+            }
+          })();
+        }
+      } catch {
+        // isolate cleanup errors so remaining defers still execute
+      }
+    }
   }
 
   public sse(

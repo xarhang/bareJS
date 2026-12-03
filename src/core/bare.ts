@@ -160,6 +160,10 @@ export interface BareJSOptions {
   poolSize?: number;
   /** Base path prefix applied to all registered routes (e.g. '/api' for Next.js, Astro, SvelteKit). */
   prefix?: string;
+  /** Optional plugin/sub-app name for automatic deduplication when mounted via `.use()`. */
+  name?: string;
+  /** Optional deduplication seed paired with `name`. */
+  seed?: unknown;
 }
 
 export class BareJS<
@@ -335,6 +339,8 @@ export class BareJS<
       ? ('/' + opts.prefix).replace(/\/+/g, '/').replace(/\/$/, '')
       : '';
     super(normalizedPrefix);
+    this.pluginName = opts.name;
+    this.pluginSeed = opts.seed;
     bootstrapConfig();
     this.maxPool = normalizePoolSize(
       opts.poolSize ?? BareJS.DEFAULT_POOL_SIZE,
@@ -746,12 +752,14 @@ export class BareJS<
                 if (!ctx._derivedKeys) ctx._derivedKeys = [];
                 for (let kIdx = 0; kIdx < keys.length; kIdx++) {
                   const k = keys[kIdx]!;
+                  const val = (resolved as any)[k];
                   if (k === 'user') {
-                    ctx.set('user', (resolved as any)[k]);
+                    ctx.set('user', val);
                   } else if (!BareJS.DERIVE_RESERVED.has(k)) {
-                    ctx[k] = (resolved as any)[k];
+                    ctx[k] = val;
                     ctx._derivedKeys.push(k);
                   }
+                  BareJS._registerDisposable(ctx, val);
                 }
               }
               return next();
@@ -772,6 +780,19 @@ export class BareJS<
     return super._add(method, path, expanded);
   }
 
+  private static _registerDisposable(ctx: any, val: any): void {
+    if (!val || typeof val !== 'object') return;
+    const asyncDisp = (Symbol as any).asyncDispose;
+    if (asyncDisp && typeof val[asyncDisp] === 'function') {
+      ctx.defer(() => val[asyncDisp]());
+      return;
+    }
+    const syncDisp = (Symbol as any).dispose;
+    if (syncDisp && typeof val[syncDisp] === 'function') {
+      ctx.defer(() => val[syncDisp]());
+    }
+  }
+
   private _hasDerive = false;
   private static readonly DERIVE_RESERVED = new Set([
     '__proto__', 'constructor', 'prototype',
@@ -779,7 +800,7 @@ export class BareJS<
     'query', 'cookies', 'requestId', 'ip',
     'status', 'json', 'html', 'text', 'redirect', 'sse', 'upload', 'reset',
     'set', 'get', 'setHeader', 'setCookie', 'getSignedCookie', 'deleteCookie',
-    'jsonBody', 'send', 'getQuery',
+    'jsonBody', 'send', 'getQuery', 'defer', 'problem', '_defers', '_runDefers',
     '_status', '_headers', '_query', '_cookies', '_setCookies',
     '_requestId', '_peerIp', '_trustProxy', '_detached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight'
@@ -793,12 +814,14 @@ export class BareJS<
         if (!ctx._derivedKeys) ctx._derivedKeys = [];
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i]!;
+          const val = (derived as any)[k];
           if (k === 'user') {
-            ctx.set('user', (derived as any)[k]);
+            ctx.set('user', val);
           } else if (!BareJS.DERIVE_RESERVED.has(k)) {
-            ctx[k] = (derived as any)[k];
+            ctx[k] = val;
             ctx._derivedKeys.push(k);
           }
+          BareJS._registerDisposable(ctx, val);
         }
       }
       return next();
@@ -1410,6 +1433,7 @@ export class BareJS<
       : undefined;
 
     const releaseCode = `
+      var _dp = ${ctxVar}._defers ? ${ctxVar}._runDefers() : undefined;
       if (!${ctxVar}._detached) {
         ${isDevUaf ? '_uaf.released = true;' : ''}
         if (${ctxVar}.store.size > 0) ${ctxVar}.store.clear();
@@ -1430,10 +1454,10 @@ export class BareJS<
     `;
 
     const handleErrCode = `const errRes = hError(e, ${ctxVar});
-      if (errRes && errRes.then) return errRes.then((r) => { ${isLog ? 'doLog(r.status || 500);' : ''} ${releaseCode} return r; });
+      if (errRes && errRes.then) return errRes.then((r) => { ${isLog ? 'doLog(r.status || 500);' : ''} ${releaseCode} return _dp && _dp.then ? _dp.then(() => r) : r; });
       ${isLog ? 'doLog(errRes.status || 500);' : ''}
       ${releaseCode}
-      return errRes;`;
+      return _dp && _dp.then ? _dp.then(() => errRes) : errRes;`;
 
     const callSuffix = isLog ? '(ctx, doLog)' : '(ctx)';
     const useCompactEmit = this.routes.length > 16;
@@ -1442,13 +1466,13 @@ export class BareJS<
     const emitInvoke = (hName: string) =>
       useCompactEmit
         ? `out = ${hName}${callSuffix};
-       if (out && out.then) return out.then((v) => { _rel(${relArgs}); return v; }, (e) => _onErr(${errArgs}));
-       _rel(${relArgs});
-       return out;`
+       if (out && out.then) return out.then((v) => { var _d = _rel(${relArgs}); return _d && _d.then ? _d.then(() => v) : v; }, (e) => _onErr(${errArgs}));
+       var _d = _rel(${relArgs});
+       return _d && _d.then ? _d.then(() => out) : out;`
         : `out = ${hName}${callSuffix};
-       if (out && out.then) return out.then((v) => { ${releaseCode} return v; }, (e) => { ${handleErrCode} });
+       if (out && out.then) return out.then((v) => { ${releaseCode} return _dp && _dp.then ? _dp.then(() => v) : v; }, (e) => { ${handleErrCode} });
        ${releaseCode}
-       return out;`;
+       return _dp && _dp.then ? _dp.then(() => out) : out;`;
 
     const routerCode = tree.jitCompile(register, 0, 'url', 's', [], emitInvoke);
 
@@ -1633,7 +1657,7 @@ export class BareJS<
 
     const compactHelpers = useCompactEmit
       ? `
-  const _rel = (${relArgs}) => { ${releaseCode} };
+  const _rel = (${relArgs}) => { ${releaseCode} return _dp; };
   const _onErr = (${errArgs}) => { ${handleErrCode} };`
       : '';
     const fnBody = `${compactHelpers}

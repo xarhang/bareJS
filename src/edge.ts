@@ -253,6 +253,8 @@ export class EdgeContext<Env = Record<string, any>> {
     return this.json({ status: this._status, msg, ...extra });
   }
 
+  public _defers: Array<() => any> | undefined = undefined;
+
   public redirect(url: string, status: number = 302): Response {
     const h = new Headers();
     if (this._headers) {
@@ -265,6 +267,63 @@ export class EdgeContext<Env = Record<string, any>> {
     }
     h.set('location', url.replace(/[\r\n]+/g, ''));
     return new Response(null, { status, headers: h });
+  }
+
+  /** RFC 9457 Problem Details JSON response (`application/problem+json`). */
+  public problem(status: number, detailOrOpts?: string | Record<string, any>): Response {
+    const opts: Record<string, any> = typeof detailOrOpts === 'string'
+      ? { detail: detailOrOpts }
+      : (detailOrOpts ?? {});
+    const url = this.req?.url;
+    let instance = opts.instance;
+    if (instance === undefined && url) {
+      const pathStart = url.indexOf('/', 8);
+      if (pathStart !== -1) {
+        const qStart = url.indexOf('?', pathStart);
+        instance = qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart);
+      }
+    }
+    const payload: Record<string, any> = {
+      type: opts.type ?? 'about:blank',
+      title: opts.title ?? (status === 404 ? 'Not Found' : status === 401 ? 'Unauthorized' : status === 403 ? 'Forbidden' : status === 400 ? 'Bad Request' : status === 422 ? 'Unprocessable Entity' : status === 429 ? 'Too Many Requests' : status >= 500 ? 'Internal Server Error' : 'Error'),
+      status,
+      ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
+      ...(instance !== undefined ? { instance } : {}),
+      ...opts
+    };
+    payload.status = status;
+    const h = this.buildHeaders('application/problem+json; charset=utf-8');
+    h.set('content-type', 'application/problem+json; charset=utf-8');
+    return new Response(JSON.stringify(payload), { status, headers: h });
+  }
+
+  /** Registers a request-scoped cleanup callback executed in LIFO order after the handler completes. */
+  public defer(fn: () => Promise<void> | void): this {
+    if (typeof fn === 'function') {
+      if (!this._defers) this._defers = [];
+      this._defers.push(fn);
+    }
+    return this;
+  }
+
+  /** @internal Runs registered `defer()` callbacks in LIFO order with error isolation. */
+  public _runDefers(): Promise<void> | void {
+    const fns = this._defers;
+    if (!fns || fns.length === 0) return;
+    this._defers = undefined;
+    for (let i = fns.length - 1; i >= 0; i--) {
+      try {
+        const ret = fns[i]!();
+        if (ret && typeof ret.then === 'function') {
+          return (async () => {
+            try { await ret; } catch {}
+            for (let j = i - 1; j >= 0; j--) {
+              try { await fns[j]!(); } catch {}
+            }
+          })();
+        }
+      } catch {}
+    }
   }
 }
 
@@ -381,11 +440,23 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
-  public use(...mws: Array<EdgeMiddleware<Env> | ((ctx: any, next?: any) => any) | { install: (app: any) => any }>): this {
+  private _installedPlugins?: Set<string>;
+
+  public use(...mws: Array<EdgeMiddleware<Env> | ((ctx: any, next?: any) => any) | { name?: string; seed?: unknown; install: (app: any) => any }>): this {
     for (let i = 0; i < mws.length; i++) {
-      const mw = mws[i];
-      if (mw && typeof (mw as any).install === 'function') {
-        (mw as any).install(this);
+      const mw = mws[i] as any;
+      if (mw && typeof mw.install === 'function') {
+        if (typeof mw.name === 'string' && mw.name) {
+          let seedKey = '';
+          if (mw.seed !== undefined) {
+            try { seedKey = JSON.stringify(mw.seed); } catch { seedKey = String(mw.seed); }
+          }
+          const key = `${mw.name}::${seedKey}`;
+          if (!this._installedPlugins) this._installedPlugins = new Set();
+          if (this._installedPlugins.has(key)) continue;
+          this._installedPlugins.add(key);
+        }
+        mw.install(this);
         continue;
       }
       if (typeof mw === 'function') {
@@ -563,6 +634,11 @@ export class BareEdge<Env = Record<string, any>> {
         { status, headers: { 'content-type': 'application/json; charset=utf-8' } }
       );
       return this.applyCtxHeaders(fallback, ctx);
+    } finally {
+      if (ctx._defers) {
+        const dp = ctx._runDefers();
+        if (dp && typeof (dp as any).then === 'function') await dp;
+      }
     }
   };
 

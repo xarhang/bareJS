@@ -223,6 +223,25 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     return this as any;
   }
 
+  protected _installedPlugins?: Set<string>;
+  public pluginName?: string;
+  public pluginSeed?: unknown;
+
+  protected _isPluginInstalled(item: any): boolean {
+    const pName = item?.pluginName ?? (typeof item?.install === 'function' ? item.name : undefined);
+    if (typeof pName !== 'string' || !pName) return false;
+    const pSeed = item?.pluginSeed !== undefined ? item.pluginSeed : item?.seed;
+    let seedKey = '';
+    if (pSeed !== undefined) {
+      try { seedKey = JSON.stringify(pSeed); } catch { seedKey = String(pSeed); }
+    }
+    const key = `${pName}::${seedKey}`;
+    if (!this._installedPlugins) this._installedPlugins = new Set();
+    if (this._installedPlugins.has(key)) return true;
+    this._installedPlugins.add(key);
+    return false;
+  }
+
   public use<R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareRouter<Routes & R2>;
   public use<P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareRouter<Routes & PrefixRoutes<P, R2>>;
   public use(...mws: any[]): BareRouter<Routes>;
@@ -233,12 +252,15 @@ export class BareRouter<Routes extends RouteSchema = {}> {
       for (let i = 0; i < rest.length; i++) {
         const item = rest[i];
         if (item instanceof BareRouter || (item && item.routes)) {
-          prefixRouters.push(item);
+          if (!this._isPluginInstalled(item)) prefixRouters.push(item);
         } else if (typeof item === 'function') {
           prefixMws.push(item);
         }
       }
       if (prefixRouters.length === 0) {
+        if (rest.some((item) => item instanceof BareRouter || (item && item.routes))) {
+          return this;
+        }
         throw new TypeError(`BareRouter.use("${prefixOrMw}", ...) requires a BareRouter instance`);
       }
       for (let i = 0; i < prefixRouters.length; i++) {
@@ -258,9 +280,9 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     for (let i = 0; i < all.length; i++) {
       const item = all[i];
       if (item instanceof BareRouter || (item && item.routes)) {
-        this._mountRouter("", item);
+        if (!this._isPluginInstalled(item)) this._mountRouter("", item);
       } else if (item && typeof item.install === 'function') {
-        item.install(this);
+        if (!this._isPluginInstalled(item)) item.install(this);
       } else if (typeof item === 'function') {
         this.groupMiddleware.push(item);
       }

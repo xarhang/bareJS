@@ -101,7 +101,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `keyScope` | `(ctx: Context) => string \| undefined` | SHA-256 of Auth/Cookie | Isolates keys per caller to prevent cross-user replay. |
 
 ### `csrf(options)` & `circuitBreaker(options)` & `compress(options)`
-- **`csrf({ origin?, cookieName?, headerName? })`**: Origin/Fetch-Metadata CSRF guard for state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`).
+- **`csrf({ allowedOrigins?, ignoreMethods?, cookieName?, headerName?, requireToken?, allowMissingOrigin? })`**: Origin/Fetch-Metadata CSRF guard for state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`).
 - **`circuitBreaker({ failureThreshold?: 5, resetTimeoutMs?: 30_000 })`**: `CLOSED → OPEN → HALF_OPEN` resilience guard returning `503` when open.
 - **`compress({ threshold?: 1024 })`**: Compresses text/JSON responses with `zstd`, `br`, or `gzip`; skips binary MIME types (`image/*`, `video/*`, `audio/*`, `font/*`, `application/zip`, `application/pdf`) and SSE streams.
 

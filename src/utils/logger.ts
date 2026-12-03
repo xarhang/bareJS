@@ -44,6 +44,12 @@ export const logger = (options: LoggerOptions = {}): Middleware => {
       ctx.setHeader('x-request-id', reqId);
     }
 
+    if (!sink && format !== 'json') {
+      const idPart = reqId ? ` [${reqId.slice(0, 8)}]` : '';
+      console.log(`[${new Date().toISOString()}] ${ctx.req.method} ${path}${idPart}`);
+      return next?.();
+    }
+
     const entry: LogEntry = {
       timestamp: new Date().toISOString(),
       method: ctx.req.method,
@@ -54,11 +60,8 @@ export const logger = (options: LoggerOptions = {}): Middleware => {
 
     if (sink) {
       sink(entry);
-    } else if (format === 'json') {
-      console.log(JSON.stringify(entry));
     } else {
-      const idPart = reqId ? ` [${reqId.slice(0, 8)}]` : '';
-      console.log(`[${entry.timestamp}] ${entry.method} ${entry.path}${idPart}`);
+      console.log(JSON.stringify(entry));
     }
 
     return next?.();

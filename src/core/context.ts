@@ -218,9 +218,11 @@ export class Context {
         if (eq !== -1 && eq < semi) {
           const k = header.slice(start, eq).trim();
           let v = header.slice(eq + 1, semi).trim();
-          try {
-            v = decodeURIComponent(v);
-          } catch { /* keep raw */ }
+          if (v.indexOf('%') !== -1) {
+            try {
+              v = decodeURIComponent(v);
+            } catch { /* keep raw */ }
+          }
           if (k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
             result[k] = v;
           }

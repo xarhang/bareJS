@@ -1740,18 +1740,21 @@ export class BareJS<
       const innerFetch = this.hotFetch!;
       const reqHooks = this.requestHooks.slice();
       const resHooks = this.responseHooks.slice();
+      const hasResHooks = resHooks.length > 0;
       this.hotFetch = async (req: Request, peerIp?: any) => {
         const ip = typeof peerIp === 'string' ? peerIp : undefined;
-        const start = performance.now();
+        const start = hasResHooks ? performance.now() : 0;
         for (let i = 0; i < reqHooks.length; i++) {
           const maybeRes = await reqHooks[i]!(req, ip);
           if (maybeRes instanceof Response) return maybeRes;
         }
         let res: Response = await innerFetch(req, ip);
-        const durationMs = performance.now() - start;
-        for (let i = 0; i < resHooks.length; i++) {
-          const updated = await resHooks[i]!(req, res, durationMs);
-          if (updated instanceof Response) res = updated;
+        if (hasResHooks) {
+          const durationMs = performance.now() - start;
+          for (let i = 0; i < resHooks.length; i++) {
+            const updated = await resHooks[i]!(req, res, durationMs);
+            if (updated instanceof Response) res = updated;
+          }
         }
         return res;
       };

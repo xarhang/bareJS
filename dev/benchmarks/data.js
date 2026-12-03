@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796286240927,
+  "lastUpdate": 1796287933777,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8071,6 +8071,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3754.5899054505007,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "ce630b36e00a9c9f611a89a207b26be1dc025bac",
+          "message": "docs: include SKILL.md and all runnable examples in llms-full.txt",
+          "timestamp": "2026-12-03T08:51:19Z",
+          "tree_id": "94c0c448213fe922aaa7de4ad52d6b5518741fa2",
+          "url": "https://github.com/xarhang/bareJS/commit/ce630b36e00a9c9f611a89a207b26be1dc025bac"
+        },
+        "date": 1796287933331,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1173.8366393464505,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1448.4448543373298,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4874.368491539818,
             "unit": "undefined"
           }
         ]

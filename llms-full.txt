@@ -1676,3 +1676,560 @@ const app = new BareJS()
   - Component SSR + streaming `<Suspense>`: `import { jsx, Suspense, streamResponse } from 'barejs/jsx';`
   - Pre-rendered static sites: `import { toSSG } from 'barejs/ssg';`
 
+
+
+---
+
+---
+name: barejs
+description: Build fast, type-safe backend APIs, WebSockets, SSR, Edge Workers, and serverless apps with BareJS across Bun, Node.js (uWebSockets.js), Deno 2, Edge, AWS Lambda, Cloudflare Pages, and Netlify. Use when creating, editing, testing, or debugging BareJS applications.
+---
+
+# BareJS Agent Skill
+
+Use this skill whenever working on a project that uses **BareJS** (`barejs`).
+
+## 1. Entrypoints & Modular Subpaths (Check Exports First)
+
+Never install redundant third-party packages for features BareJS already ships:
+
+| Import Path | Use For | Key Exports |
+| :--- | :--- | :--- |
+| `barejs` | Bun & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
+| `barejs/node` | Node.js `>= 20` | Same exports + `node:http`, native RFC 6455 WS, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
+| `barejs/edge` | Edge Workers (`33 KB`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, Web Crypto auth/cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
+| `barejs/html` | XSS-safe HTML templates | `html`, `raw`, `escapeHtml` (`.toResponse()`) |
+| `barejs/etag` | Dynamic API ETag + `304` | `etag({ weak?: boolean })` |
+| `barejs/cache` | `Cache-Control` + Web Cache API | `cache({ cacheControl?, vary?, cacheName?, cache? })` |
+| `barejs/jsx` | JSX/TSX SSR + streaming `<Suspense>` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` (also `barejs/jsx-runtime`) |
+| `barejs/ssg` | Build-time Static Site Generator | `toSSG(app, { dir?, routes?, dirIndex? })` |
+| `barejs/aws-lambda` | AWS Lambda (API GW v1/v2 & ALB) | `awsLambda(app)` / `handle(app)` |
+| `barejs/cloudflare-pages` | Cloudflare Pages Functions | `handle(app)` (`export const onRequest = handle(app)`) |
+| `barejs/netlify` | Netlify Functions v2 | `handle(app)` (`export default handle(app)`) |
+
+## 2. Scaffolding & Setup
+
+```bash
+bun create barejs my-app              # Interactive (Bun, Node.js, Node.js + uWS, Deno)
+bun create barejs my-app --bun        # --bun | --node | --node-uws | --deno
+```
+
+## 3. Routing, Validation & Secret Stripping
+
+- Always chain route methods (`.get()`, `.post()`, `.use()`, `.derive()`, `.macro()`, `.route()`) on `new BareJS()` when you want end-to-end `bareTreaty` / `bareClient` type inference.
+- Supported path patterns: static (`/users`), named params (`/users/:id`), optional params (`/animals/:type?`, `/posts/:year?/:month?`), regex-constrained params (`/users/:id{[0-9]+}` with automatic fall-through to `/users/:slug`), and wildcards (`/files/*` → `ctx.params['*']`).
+- Pass a `RouteSchemas` object directly before the handler. Supports **Standard Schema v1** (Valibot, ArkType, Zod 4, Effect), **TypeBox** (`Type`/`t`), **Zod**, or **Native JSON Schema** (`native()`):
+
+```ts
+import { BareJS, Type, type Context } from 'barejs';
+
+const app = new BareJS()
+  .post('/orders/:id{[0-9]+}', {
+    detail: { summary: 'Create order', tags: ['Orders'] },
+    params: Type.Object({ id: Type.Integer() }),
+    query: Type.Object({ dryRun: Type.Optional(Type.Boolean()) }),
+    cookies: Type.Object({ session: Type.Optional(Type.String()) }),
+    body: Type.Object({ item: Type.String({ minLength: 1 }), qty: Type.Integer({ minimum: 1 }) }),
+    response: {
+      200: Type.Object({ id: Type.Number(), item: Type.String(), qty: Type.Number() }),
+      404: Type.Object({ error: Type.String() })
+    },
+    stripUnknown: true,
+    maxBodySize: 1024 * 1024
+  }, (ctx: Context) => ({
+    id: ctx.params.id,       // auto-coerced to number
+    ...ctx.body,
+    internal_cost: 9999      // automatically stripped by declared response schema!
+  }))
+  .docs('/docs', { title: 'Orders API', version: '1.0.0' });
+```
+
+## 4. End-to-End Type-Safe RPC (`bareTreaty` & `bareClient`)
+
+```ts
+import { bareTreaty, bareClient } from 'barejs';
+
+// Zero-network in-memory (great for tests & SSR) OR remote URL:
+const api = bareTreaty(app); // or bareTreaty<typeof app>('https://api.example.com')
+const { data, error, status } = await api.orders({ id: 42 }).post({
+  body: { item: 'book', qty: 2 },
+  headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': 'req-1' }
+});
+
+// Typed WebSocket client:
+const ws = api.ws.chat.subscribe();
+
+// Non-throwing client alternative:
+const client = bareClient(app);
+const res = await client.safe.get('/orders/:id', { params: { id: 42 } });
+```
+
+> **Type Inference Note:** Use the 3-arg `.post(path, schemas, handler)` form to preserve full `bareTreaty` types; mount cross-cutting middleware (`idempotency()`, `bareAuth()`) via `.use()` or `app.group()` rather than extra per-route middleware args.
+
+## 5. Modular Plugins, `app.derive()` & `app.macro()`
+
+`app.macro()` takes a **single object map** (`{ macroName: { beforeHandle?, resolve? } }`), NOT 2 arguments:
+
+```ts
+const authPlugin = new BareJS({ name: 'auth-plugin', seed: 'v1' }) // deduplicated if .use()'d multiple times
+  .macro({
+    auth: {
+      beforeHandle: (ctx: Context, role: string) =>
+        ctx.user?.role === role ? undefined : ctx.problem(403, { code: 'FORBIDDEN', detail: 'Insufficient role' })
+    }
+  });
+
+const app = new BareJS()
+  .use(authPlugin)
+  .derive((ctx) => ({ tenant: ctx.req.headers.get('x-tenant') ?? 'public' }))
+  .get('/public', (ctx) => {
+    ctx.defer(() => { /* LIFO request cleanup (also auto-runs Symbol.asyncDispose on derived values) */ });
+    return { ok: true };
+  })
+  // Scope bareAuth() to protected groups/routes so /docs and public routes stay accessible:
+  .group('/admin', bareAuth({ secret: process.env.JWT_SECRET! }), (g) => {
+    g.get('/me', { auth: 'admin' }, (ctx) => ({ tenant: ctx.tenant, user: ctx.user }));
+  });
+```
+
+## 6. Security, Resilience & Observability
+
+```ts
+import {
+  BareJS, securityHeaders, cors, csrf, rateLimit, timeout,
+  idempotency, createSingleflight, circuitBreaker, compress,
+  bareAuth, createToken, basicAuth, hasRole, Hash, tracing, healthcheck, redisStore
+} from 'barejs';
+import { etag } from 'barejs/etag';
+
+// Sign HS256 JWT (async):
+const token = await createToken(
+  { id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 },
+  process.env.JWT_SECRET!
+);
+
+const store = redisStore(Bun.redis, { prefix: 'app:' }); // optional shared Redis store
+const sf = createSingleflight();
+
+const app = new BareJS()
+  .use(securityHeaders(), cors({ origin: ['https://app.example.com'], credentials: true }))
+  .use(tracing(), compress(), etag())
+  .use(rateLimit({ windowMs: 60_000, max: 100, store }))
+  .use(healthcheck()) // healthcheck() returns a BarePlugin -> mount via .use(), NOT .get()
+  // idempotency() reads `Idempotency-Key` header by default (replays cached response + X-Idempotent-Replayed: true)
+  .post('/pay', idempotency({ ttlMs: 86_400_000, store }), () => ({ paid: true }))
+  // createSingleflight() returns Promise<{ data, shared }>
+  .get('/report', async () => (await sf('report', async () => ({ total: 100 }))).data)
+  .get('/upstream', circuitBreaker({ failureThreshold: 3, resetTimeoutMs: 5_000 }), () => ({ ok: true }))
+  // basicAuth() uses `{ user, pass }` (NOT username/password)
+  .get('/metrics', basicAuth({ user: 'ops', pass: process.env.OPS_PASS! }), () => 'ok');
+```
+
+## 7. Files, Streaming, WebSockets, JSX, Edge & Meta Frameworks
+
+- **1-line file serving (with root jail):** `app.get('/dl/:name', (ctx) => file(ctx.params.name, { root: './uploads', download: true }))`
+- **Static files:** `app.use(staticFile('./public', { spa: true }))` (middleware — mount via `.use()`, not `.get()`)
+- **Generator streaming:** `app.get('/stream', async function* () { yield 'chunk-1\n'; yield 'chunk-2\n'; })`
+- **SSE:** `app.get('/events', (ctx) => ctx.sse(async (send) => { send({ ok: true }, 'ping'); }))`
+- **Typed WebSockets:** `app.ws('/ws/:room', { body: MsgSchema, open(ws) { ws.subscribe(ws.data.params.room); }, message(ws, data) { ... } })`
+- **JSX Streaming SSR:** `import { jsx, Suspense, streamResponse } from 'barejs/jsx'`
+- **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;`
+- **Meta Frameworks (Next.js App Router, Astro, SvelteKit, Nuxt 3, Remix):**
+  - `const app = new BareJS({ prefix: '/api' }).get('/hello', () => ({ ok: true }));` (or `new BareJS().basePath('/api')`)
+  - `export const GET = app.fetch; export const POST = app.fetch;` (`app.fetch` safely ignores non-string framework `context` 2nd arg)
+- **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);`
+- **Cloudflare Pages:** `import { handle } from 'barejs/cloudflare-pages'; export const onRequest = handle(app);`
+- **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
+- **MCP Server (AI Agents):** `import { mcp } from 'barejs/mcp'; app.use(mcp({ path: '/mcp', name: 'my-mcp' }));` — auto-exposes routes & schemas as MCP tools.
+- **Live Visual DevTools:** `import { devtools } from 'barejs/devtools'; app.use(devtools());` — live UI at `/__bare` (auto-disabled in `NODE_ENV=production`).
+- **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3 });` (drain in `app.onStop(() => q.stop())`).
+- **Signed Webhooks:** `import { verifyWebhook, sendWebhook } from 'barejs/webhooks';` — HMAC-SHA256 verification, replay window, secret rotation, and retrying dispatcher.
+- **Prometheus Metrics:** `import { metrics } from 'barejs/metrics'; app.use(metrics('/metrics'));` — exports Prometheus counters & histograms with ID/UUID path normalization.
+- **AI / LLM Streaming:** `import { aiStream, parseOpenAISSE } from 'barejs/ai';` — typed SSE streaming (`text`, `tool_call`, `usage`, `done`) with automatic `AbortSignal` on disconnect.
+- **Client Disconnect & Typed SSE/Transformer RPC:** `ctx.signal` / `ctx.onAbort(cb)`; `bareTreaty(app, { transformer: bareTransformer })` preserves `Date`/`Map`/`Set`/`BigInt` and decodes SSE as `AsyncIterable<T>`.
+- **OpenTelemetry OTLP:** `import { otel, createOtlpExporter } from 'barejs/otel';` — zero-dep OTLP/HTTP JSON trace exporter for Grafana/Datadog/Honeycomb.
+- **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()`, `cache()`, `idempotency()`, and durable workflows.
+- **Durable Workflows:** `import { defineWorkflow } from 'barejs/workflow';` — crash-resumable `step.run()`, `step.sleep()`, and `step.waitForEvent()` backed by `BareStore`.
+
+## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle
+
+- **Signed Cookies:** `await ctx.setCookie('sid', 'val', { secret, httpOnly: true, sameSite: 'Lax', maxAge: 3600 })`, `await ctx.getSignedCookie('sid', secret)`, `ctx.deleteCookie('sid')`.
+- **File Uploads:**
+  - Buffered: `const { fields, files } = await ctx.upload({ maxFileSize: 10e6, maxFiles: 5, allowedTypes: ['image/png'] });` — each item has `f.safeName` and `f.file` (`File`, e.g. `await Bun.write(dest, f.file)`).
+  - Streaming ($O(\text{chunk})$ memory): `for await (const part of ctx.uploadStream({ maxFileSize: 100e6 })) { if (part.type === 'file') { /* part.stream */ } }`
+- **Sub-Routers & Route Groups:**
+  - `const v1 = new BareRouter().get('/items', () => []); const typed = app.route('/api/v1', v1);`
+  - `app.group('/admin', bareAuth({ secret }), (g) => { g.get('/stats', { auth: 'admin' }, () => ({ ok: true })); });`
+- **JSON-RPC 2.0:** `app.rpc('/rpc', { add: ({ a, b }, ctx) => a + b }, { maxBatchSize: 100 })`
+- **Overlap-Safe Cron:** `app.cron('cleanup', 60_000, async () => { /* ... */ })` (auto-cleared on `app.stop()`).
+- **Lifecycle, Error Handling, TLS & Cluster:**
+  - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)`
+  - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
+  - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
+  - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
+  - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports); `await app.stop()` cleans up server & cron timers.
+  - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`
+
+## 9. Testing, Common Mistakes (Do / Don't) & Production Rules
+
+| Don't (Express / Hono / Elysia habit) | Do (Correct BareJS) |
+| :--- | :--- |
+| `app.macro('auth', { beforeHandle })` (2 args) | `app.macro({ auth: { beforeHandle } })` (single object map) |
+| `basicAuth({ username, password })` | `basicAuth({ user, pass })` |
+| `app.get('/health', healthcheck())` | `app.use(healthcheck())` (`healthcheck()` is a `BarePlugin`) |
+| `app.setNotFound((ctx) => ctx.status(404)...)` | `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (takes **0 args**, no `ctx`!) |
+| `ctx.json(data, 201)` | `ctx.status(201).json(data)` (`ctx.json` takes 1 arg) |
+| `return ctx.status(201).json(obj)` on response-schema routes | `ctx.status(201); return obj;` (returning a `Response` bypasses secret stripping!) |
+| `app.use('/api', authMw)` (Express prefix mw) | `app.group('/api', authMw, (g) => { ... })` or `app.route('/api', subRouter)` |
+| `app.use(bareAuth(...))` globally when `/docs` is public | Mount `bareAuth(...)` on protected groups/routes so `/docs` & public routes stay open |
+| `await ctx.req.json()` when `body` schema is set | Read `ctx.body` directly (already validated, coerced & stripped) |
+| `app.get('/a', h1); app.get('/b', h2);` (unchained) | Chain `const app = new BareJS().get('/a', h1).get('/b', h2)` for `bareTreaty` types |
+| `import { BareJS } from 'barejs'` on Node.js / Edge | Use `'barejs/node'` on Node.js `>= 20`, `'barejs/edge'` on Workers/Edge |
+| `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning (`ctx` is LIFO-pooled) |
+| `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()`, `timeout(ms)` from `'barejs'` |
+
+- **TSX with `barejs/jsx`:** Set `"jsx": "react-jsx", "jsxImportSource": "barejs"` in `tsconfig.json` for `.tsx` files (`<Suspense>` and `async` components are supported).
+
+- **ORMs & Databases (Prisma, Drizzle, Kysely, TypeORM, PostgreSQL, MySQL, Oracle `oracledb`, SQLite, MongoDB):** Inject via module scope or `app.derive()`, declare `response` schemas to strip secret columns, and always close pools in `app.onStop(async () => ...)` — see `docs/integrations.md`.
+- **In-memory testing:** Use `await app.request('/path', { method: 'POST', body: JSON.stringify(...) })` or `bareTreaty(app)` — no port binding needed.
+- **Production mode:** Always set `NODE_ENV=production` to enable static route fast-paths, disable dev UAF Proxy overhead, mask 500 stack traces, and enable `staticFile` metadata caching.
+- **Full reference:** See `https://xarhang.github.io/bareJS/llms.txt` or `https://xarhang.github.io/bareJS/llms-full.txt`.
+
+
+---
+
+# Runnable Examples
+
+## examples/aws-lambda.ts
+
+```typescript
+/**
+ * AWS Lambda Example (API Gateway HTTP API v2, REST API v1 & ALB)
+ * Export `handler` in your Lambda bundle (~2.4 KB adapter, zero core bloat)
+ */
+import { BareJS, cors, securityHeaders } from 'barejs/edge';
+import { etag } from 'barejs/etag';
+import { awsLambda } from 'barejs/aws-lambda';
+
+const app = new BareJS()
+  .use(securityHeaders(), cors(), etag())
+  .get('/hello/:name', (ctx) => ({
+    message: `Hello, ${ctx.params.name}!`,
+    requestId: ctx.requestId
+  }))
+  .post('/echo', async (ctx) => ({
+    received: await ctx.jsonBody()
+  }));
+
+export const handler = awsLambda(app);
+```
+
+## examples/cloudflare-worker.ts
+
+```typescript
+/**
+ * Cloudflare Workers / Vercel Edge / Deno Deploy Example (Zero node:* imports)
+ * Deploy with: wrangler deploy examples/cloudflare-worker.ts
+ */
+import { BareJS, cors, securityHeaders, tracing } from 'barejs/edge';
+import { cache } from 'barejs/cache';
+import { etag } from 'barejs/etag';
+
+interface Env {
+  API_KEY: string;
+}
+
+const app = new BareJS<Env>()
+  .use(securityHeaders(), cors({ origin: '*' }), tracing())
+  .get('/health', () => ({ ok: true, runtime: 'edge' }))
+  .get(
+    '/v1/config',
+    cache({ cacheControl: 'public, max-age=60, stale-while-revalidate=30', vary: 'Accept-Encoding' }),
+    etag(),
+    (ctx) => ({
+      region: ctx.req.headers.get('cf-ipcountry') ?? 'unknown',
+      hasKey: Boolean(ctx.env?.API_KEY)
+    })
+  );
+
+export default app;
+```
+
+## examples/durable-workflow.ts
+
+```typescript
+/**
+ * BareJS Example: Durable Multi-Step Workflow with Crash-Resumable Replay & Events
+ * Run: bun run examples/durable-workflow.ts
+ */
+import { memoryStore } from '../src/utils/store';
+import { defineWorkflow } from '../src/utils/workflow';
+
+const store = memoryStore(); // Swap for sqliteStore(db) or upstashStore(...) in production
+
+const orderFlow = defineWorkflow(
+  'order-fulfillment',
+  async (input: { orderId: string; amount: number }, step) => {
+    const payment = await step.run('charge-card', () => {
+      console.log(`Charging $${input.amount} for ${input.orderId}`);
+      return { receiptId: `rcpt_${input.orderId}`, paid: true };
+    });
+
+    await step.sleep('fraud-cooldown', 20);
+
+    const approval = await step.waitForEvent<{ approvedBy: string }>('wait-approval', 'order.approved');
+
+    const shipment = await step.run('ship', () => ({
+      tracking: `TRK_${input.orderId}`,
+      approvedBy: approval.approvedBy
+    }));
+
+    return { payment, shipment };
+  },
+  { store }
+);
+
+const paused = await orderFlow.start({ orderId: 'ORD-42', amount: 199 }, { runId: 'ORD-42' });
+console.log('Workflow paused:', paused.status, paused.waitingFor);
+
+const completed = await orderFlow.sendEvent('ORD-42', 'order.approved', { approvedBy: 'alice' });
+console.log('Workflow completed:', completed.status, completed.output);
+```
+
+## examples/mcp-and-devtools.ts
+
+```typescript
+/**
+ * BareJS Example: 1-Line MCP Server + Live Visual DevTools UI
+ * Run: bun run examples/mcp-and-devtools.ts
+ * Open: http://localhost:3000/__bare (DevTools) & http://localhost:3000/mcp (MCP Streamable HTTP)
+ */
+import { BareJS, Type } from '../src/index';
+import { mcp } from '../src/utils/mcp';
+import { devtools } from '../src/utils/devtools';
+
+const notes: Array<{ id: number; title: string; body: string }> = [
+  { id: 1, title: 'Welcome', body: 'Try calling this API from Claude or Cursor via /mcp!' }
+];
+
+const app = new BareJS()
+  .use(devtools({ path: '/__bare' }))
+  .get('/notes', { detail: { summary: 'List all notes' } }, () => ({ notes }))
+  .post('/notes', {
+    body: Type.Object({ title: Type.String({ minLength: 1 }), body: Type.String() }),
+    detail: { summary: 'Create a new note' }
+  }, (ctx) => {
+    const note = { id: notes.length + 1, ...ctx.body };
+    notes.push(note);
+    return ctx.status(201).json(note);
+  })
+  .use(mcp({ path: '/mcp', name: 'notes-mcp' }));
+
+app.listen(3000);
+```
+
+## examples/otel-and-store.ts
+
+```typescript
+/**
+ * BareJS Example: OpenTelemetry OTLP Traces + Prometheus Metrics + Unified BareStore
+ * Run: bun run examples/otel-and-store.ts
+ */
+import { BareJS, rateLimit, idempotency } from '../src/index';
+import { cache } from '../src/utils/cache';
+import { otel } from '../src/utils/otel';
+import { metrics } from '../src/utils/metrics';
+import { memoryStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from '../src/utils/store';
+
+const store = memoryStore(); // Swap for sqliteStore(db), upstashStore(...), or kvStore(env.KV)
+const otelMw = otel({
+  url: process.env.OTLP_URL || 'http://localhost:4318/v1/traces',
+  serviceName: 'barejs-demo',
+  flushIntervalMs: 5000
+});
+
+const app = new BareJS()
+  .use(otelMw)
+  .use(metrics({ path: '/metrics', prefix: 'demo_' }))
+  .use(rateLimit({ max: 100, windowMs: 60_000, store: toRateLimitStore(store) }))
+  .get('/catalog', cache({ cache: toCacheStore(store, 60_000), cacheControl: 'public, max-age=60' }), () => ({
+    items: ['barejs-core', 'barejs-edge', 'barejs-workflow']
+  }))
+  .post('/orders', idempotency({ store: toIdempotencyStore(store) }), () => ({ status: 'accepted' }))
+  .onStop(() => otelMw.stop());
+
+app.listen(3000);
+```
+
+## examples/realtime-ws-chat.ts
+
+```typescript
+/**
+ * Real-Time Parameterized WebSocket Chat + XSS-Safe HTML UI (Bun)
+ * Run: bun run examples/realtime-ws-chat.ts
+ */
+import { BareJS, Type } from 'barejs';
+import { html } from 'barejs/html';
+
+const app = new BareJS()
+  .get('/rooms/:room', (ctx) => {
+    const room = ctx.params.room;
+    return html`<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>Room: ${room}</title></head>
+  <body>
+    <h1>BareJS Chat — #${room}</h1>
+    <pre id="log"></pre>
+    <input id="msg" placeholder="Type message..." />
+    <button onclick="ws.send(JSON.stringify({ text: msg.value })); msg.value = ''">Send</button>
+    <script>
+      const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/' + encodeURIComponent(${JSON.stringify(room)}));
+      ws.onmessage = (e) => { log.textContent += e.data + '\\n'; };
+    </script>
+  </body>
+</html>`.toResponse();
+  })
+  .ws('/ws/:room', {
+    body: Type.Object({ text: Type.String({ minLength: 1, maxLength: 500 }) }),
+    open(ws) {
+      ws.subscribe(`room:${ws.data.params.room}`);
+    },
+    message(ws, data) {
+      const payload = JSON.stringify({ room: ws.data.params.room, text: data.text, at: Date.now() });
+      ws.publish(`room:${ws.data.params.room}`, payload);
+      ws.send(payload);
+    }
+  });
+
+app.listen(3000);
+console.log('Chat room live at http://localhost:3000/rooms/general');
+```
+
+## examples/rest-api.ts
+
+```typescript
+import { BareJS, Type, bareAuth, createToken, securityHeaders, type Context } from '../src/index';
+
+const SECRET = process.env.JWT_SECRET || 'barejs-example-secret-key';
+
+const app = new BareJS()
+  .useLog({ format: 'json' })
+  .use(securityHeaders());
+
+const users = [
+  { id: 1, email: 'alice@example.com', role: 'admin', password_hash: '$argon2id$...' },
+  { id: 2, email: 'bob@example.com', role: 'user', password_hash: '$argon2id$...' }
+];
+
+app.get('/health', () => ({ ok: true }));
+
+app.post('/auth/login', {
+  body: Type.Object({
+    email: Type.String({ format: 'email' })
+  })
+}, async (ctx: Context) => {
+  const user = users.find((u) => u.email === ctx.body.email);
+  if (!user) return ctx.status(401).json({ error: 'Invalid credentials' });
+  const token = await createToken({ sub: String(user.id), role: user.role }, SECRET, { expiresIn: '1h' });
+  return ctx.json({ token });
+});
+
+app.get('/users', {
+  response: Type.Array(Type.Object({
+    id: Type.Number(),
+    email: Type.String(),
+    role: Type.String()
+  }))
+}, bareAuth({ secret: SECRET }), () => users);
+
+app.docs({ title: 'BareJS Example API', version: '0.2.1' });
+
+if (import.meta.main) {
+  app.listen(Number(process.env.PORT || 3000));
+}
+
+export default app;
+```
+
+## examples/sqlite-rest-api.ts
+
+```typescript
+/**
+ * Production SQLite REST API Example (Bun)
+ * Run: bun run examples/sqlite-rest-api.ts
+ */
+import { Database } from 'bun:sqlite';
+import { BareJS, Type, securityHeaders, cors, tracing } from 'barejs';
+import { etag } from 'barejs/etag';
+
+const db = new Database(':memory:');
+db.run(`
+  CREATE TABLE items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    price REAL NOT NULL,
+    internal_cost REAL NOT NULL DEFAULT 0
+  )
+`);
+
+const ItemSchema = Type.Object({
+  id: Type.Integer(),
+  name: Type.String(),
+  price: Type.Number()
+});
+
+const app = new BareJS()
+  .use(securityHeaders(), cors(), tracing(), etag())
+  .get('/items', {
+    response: Type.Array(ItemSchema)
+  }, () => db.query('SELECT * FROM items').all() as any[])
+  .post('/items', {
+    body: Type.Object({
+      name: Type.String({ minLength: 1 }),
+      price: Type.Number({ minimum: 0 })
+    }),
+    response: {
+      201: ItemSchema
+    }
+  }, (ctx) => {
+    const info = db
+      .query('INSERT INTO items (name, price, internal_cost) VALUES (?, ?, ?) RETURNING *')
+      .get(ctx.body.name, ctx.body.price, ctx.body.price * 0.4) as any;
+    // `internal_cost` is automatically stripped by the declared response schema
+    return ctx.status(201).json(info);
+  })
+  .docs('/docs', { title: 'BareJS SQLite API', version: '1.0.0' });
+
+app.listen(3000);
+console.log('SQLite REST API running at http://localhost:3000/docs');
+```
+
+## examples/typed-sse-rpc.ts
+
+```typescript
+/**
+ * BareJS Example: End-to-End Compile-Time Typed SSE Streaming + Rich Type Transformer
+ * Run: bun run examples/typed-sse-rpc.ts
+ */
+import { BareJS, bareTreaty, bareTransformer } from '../src/index';
+
+const app = new BareJS()
+  .get('/ticker', (ctx) => {
+    ctx.onAbort(() => console.log('Client disconnected from /ticker'));
+    return ctx.sse<{ tick: number; at: Date }>((async function* () {
+      for (let tick = 1; tick <= 3; tick++) {
+        yield { data: bareTransformer.serialize({ tick, at: new Date() }) };
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    })());
+  });
+
+// Execute in-memory with full compile-time type safety (zero network sockets!)
+const client = bareTreaty<typeof app>(app, { transformer: bareTransformer });
+const res = await client.ticker.get();
+if (res.ok) {
+  for await (const chunk of res.data) {
+    console.log(`Tick #${chunk.tick} at ${chunk.at.toISOString()}`);
+  }
+}
+```

@@ -171,6 +171,10 @@ await app.stop(); // Graceful shutdown & removes SIGINT/SIGTERM listeners
 - **Signed Webhooks (`barejs/webhooks`)**: `app.post('/webhooks', verifyWebhook({ secret, toleranceSec: 300 }), handler)` + `sendWebhook(url, payload, { secret, retries: 3 })` — Web Crypto HMAC-SHA256, replay window, secret rotation.
 - **Prometheus Metrics (`barejs/metrics`)**: `app.use(metrics('/metrics'))` — exports `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, and custom counters/gauges with ID/UUID path normalization.
 - **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` + `parseOpenAISSE(stream)` — structured SSE events with automatic `AbortSignal` cancellation on client disconnect.
+- **Client Disconnect & Streaming RPC**: `ctx.signal` / `ctx.onAbort(cb)` on `Context` & `EdgeContext`; `bareTreaty(app, { transformer: bareTransformer })` preserves `Date`/`Map`/`Set`/`BigInt`/`RegExp`/`URL` and decodes `text/event-stream` responses as `AsyncIterable<T>` with `options.signal`.
+- **OpenTelemetry OTLP (`barejs/otel`)**: `app.use(otel({ url, serviceName, headers }))` — zero-dep OTLP/HTTP JSON (`v1/traces`) batch exporter.
+- **Unified Store (`barejs/store`)**: `memoryStore()`, `upstashStore({ url, token })`, `kvStore(env.KV)`, `toRateLimitStore(store)` for distributed `rateLimit()` & workflows.
+- **Durable Workflows (`barejs/workflow`)**: `defineWorkflow(name, async (input, step) => { await step.run(...); await step.sleep(...); await step.waitForEvent(...); }, { store })` — crash-resumable idempotent step replay.
 - **HTML Templates (`barejs/html`, `649 B`)**: `html\`<h1>Hello ${name}</h1>${raw('<span>✓</span>')}\`.toResponse()` — auto-escapes XSS, supports nested `html`, arrays, and falsy values.
 - **Dynamic ETag (`barejs/etag`, `1.8 KB`)**: `app.use(etag())` (weak `Bun.hash`/FNV-1a default) or `etag({ weak: false })` (strong SHA-256) with `304 Not Modified`.
 - **AWS Lambda (`barejs/aws-lambda`, `2.4 KB`)**: `export const handler = awsLambda(app)` (alias `handle`) — supports API Gateway v1, v2, ALB, `Set-Cookie`, and binary base64.

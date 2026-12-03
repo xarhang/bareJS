@@ -1,13 +1,82 @@
+export interface BareTransformer {
+  serialize(value: any): any;
+  deserialize(value: any): any;
+}
+
+const BARE_TAG = '$bare';
+
+function _serializeValue(val: any): any {
+  if (val === null || val === undefined) return val;
+  const t = typeof val;
+  if (t === 'bigint') return { [BARE_TAG]: 'bigint', v: val.toString() };
+  if (t !== 'object') return val;
+  if (val instanceof Date) return { [BARE_TAG]: 'date', v: val.toISOString() };
+  if (val instanceof Map) {
+    const entries: Array<[any, any]> = [];
+    for (const [k, v] of val.entries()) entries.push([_serializeValue(k), _serializeValue(v)]);
+    return { [BARE_TAG]: 'map', v: entries };
+  }
+  if (val instanceof Set) {
+    const items: any[] = [];
+    for (const v of val.values()) items.push(_serializeValue(v));
+    return { [BARE_TAG]: 'set', v: items };
+  }
+  if (val instanceof RegExp) return { [BARE_TAG]: 'regexp', v: [val.source, val.flags] };
+  if (val instanceof URL) return { [BARE_TAG]: 'url', v: val.href };
+  if (Array.isArray(val)) return val.map(_serializeValue);
+  const out: Record<string, any> = {};
+  for (const k of Object.keys(val)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    out[k] = _serializeValue(val[k]);
+  }
+  return out;
+}
+
+function _deserializeValue(val: any): any {
+  if (val === null || val === undefined || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map(_deserializeValue);
+  if (Object.hasOwn(val, BARE_TAG) && typeof val[BARE_TAG] === 'string' && Object.keys(val).length === 2) {
+    switch (val[BARE_TAG]) {
+      case 'date': return new Date(val.v);
+      case 'bigint': return BigInt(val.v);
+      case 'map': return new Map((val.v as Array<[any, any]>).map(([k, v]) => [_deserializeValue(k), _deserializeValue(v)]));
+      case 'set': return new Set((val.v as any[]).map(_deserializeValue));
+      case 'regexp': return new RegExp(val.v[0], val.v[1]);
+      case 'url': return new URL(val.v);
+    }
+  }
+  const out: Record<string, any> = {};
+  for (const k of Object.keys(val)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    out[k] = _deserializeValue(val[k]);
+  }
+  return out;
+}
+
+/**
+ * Zero-dependency rich type transformer for `bareTreaty` / `bareClient` & server responses.
+ * Preserves `Date`, `Map`, `Set`, `BigInt`, `RegExp`, and `URL` across JSON/SSE boundaries.
+ * Compatible with `superjson` (`{ serialize, deserialize }`) as well.
+ */
+export const bareTransformer: BareTransformer = {
+  serialize: _serializeValue,
+  deserialize: _deserializeValue
+};
+
 export interface ClientRequestOptions {
   params?: Record<string, string | number>;
   query?: Record<string, string | number | boolean | undefined>;
   body?: any;
   headers?: Record<string, string>;
+  /** Optional AbortSignal to cancel the HTTP request or SSE stream. */
+  signal?: AbortSignal;
 }
 
 export interface BareClientOptions {
   headers?: Record<string, string>;
   fetch?: typeof fetch;
+  /** Optional rich-type transformer (e.g. `bareTransformer` or `superjson`) for `Date`/`Map`/`Set`/`BigInt`. */
+  transformer?: BareTransformer;
 }
 
 export type BareClientResult<T = any, E = any> =
@@ -447,6 +516,54 @@ export const bareClient = <AppOrRoutes = any>(
   const baseUrl = isApp ? 'http://localhost' : (baseUrlOrApp as string);
   const fetchImpl = clientOptions.fetch ?? (isApp ? ((input: any, init?: RequestInit) => baseUrlOrApp.fetch(new Request(String(input), init))) as any : fetch);
   const defaultHeaders = clientOptions.headers ?? {};
+  const transformer = clientOptions.transformer;
+
+  const parseSseStream = (body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncIterable<any> => ({
+    async *[Symbol.asyncIterator]() {
+      const reader = body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      const onAbort = () => { reader.cancel().catch(() => {}); };
+      if (signal) {
+        if (signal.aborted) {
+          await reader.cancel().catch(() => {});
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split(/\r?\n\r?\n/);
+          buf = frames.pop() ?? '';
+          for (const frame of frames) {
+            const dataLines: string[] = [];
+            for (const line of frame.split(/\r?\n/)) {
+              if (line.startsWith('data:')) {
+                const raw = line.slice(5);
+                dataLines.push(raw.startsWith(' ') ? raw.slice(1) : raw);
+              }
+            }
+            if (dataLines.length === 0) continue;
+            const joined = dataLines.join('\n');
+            let parsed: any = joined;
+            try {
+              parsed = JSON.parse(joined);
+              if (transformer) parsed = transformer.deserialize(parsed);
+            } catch {
+              /* plain text SSE frame */
+            }
+            yield parsed;
+          }
+        }
+      } finally {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        reader.cancel().catch(() => {});
+      }
+    }
+  });
 
   const requestRaw = async (method: string, path: string, options?: ClientRequestOptions): Promise<BareClientResult> => {
     const url = buildUrl(baseUrl, path, options);
@@ -461,6 +578,7 @@ export const bareClient = <AppOrRoutes = any>(
     }
 
     const init: RequestInit = { method, headers };
+    if (options?.signal) init.signal = options.signal;
     if (options?.body !== undefined && method !== 'GET' && method !== 'HEAD') {
       const b = options.body;
       const isRawBody =
@@ -479,7 +597,7 @@ export const bareClient = <AppOrRoutes = any>(
         if (!headers.has('content-type')) {
           headers.set('Content-Type', 'application/json');
         }
-        init.body = JSON.stringify(b);
+        init.body = JSON.stringify(transformer ? transformer.serialize(b) : b);
       }
     }
 
@@ -487,11 +605,14 @@ export const bareClient = <AppOrRoutes = any>(
     let data: any = null;
     if (res.status !== 204 && res.status !== 205 && res.status !== 304) {
       const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (ct.includes('application/json') || ct.includes('+json')) {
+      if (res.ok && ct.includes('text/event-stream') && res.body) {
+        data = parseSseStream(res.body, options?.signal);
+      } else if (ct.includes('application/json') || ct.includes('+json')) {
         const text = await res.text();
         if (text) {
           try {
             data = JSON.parse(text);
+            if (transformer) data = transformer.deserialize(data);
           } catch {
             data = text;
           }

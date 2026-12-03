@@ -106,6 +106,8 @@ export { Hash as Password, Hash } from './security/hash';
 export {
   bareClient,
   bareTreaty,
+  bareTransformer,
+  type BareTransformer,
   type BareClient,
   type BareSafeClient,
   type BareTreatyNode,

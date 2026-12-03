@@ -71,11 +71,27 @@ export type PrefixRoutes<P extends string, R extends RouteSchema> = {
       : R[K];
 };
 
-type TypedRouterHandler<S extends RouteSchemas, Res> = (
+type CleanParam<S extends string> =
+  S extends `${infer Name}{${string}}` ? Name
+  : S extends `${infer Name}?` ? Name
+  : S;
+
+export type ExtractRouteParams<P extends string> =
+  P extends `${string}:${infer Param}/${infer Rest}`
+    ? (Param extends `${string}?`
+        ? { [K in CleanParam<Param>]?: string }
+        : { [K in CleanParam<Param>]: string }) & ExtractRouteParams<`/${Rest}`>
+    : P extends `${string}:${infer Param}`
+      ? (Param extends `${string}?`
+          ? { [K in CleanParam<Param>]?: string }
+          : { [K in CleanParam<Param>]: string })
+      : Record<string, string>;
+
+type TypedRouterHandler<S extends RouteSchemas, Res, P extends string = string> = (
   ctx: Context & {
     body: S extends { body: infer B } ? InferSchema<B> : any;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, string>;
-    params: S extends { params: infer Pa } ? InferSchema<Pa> : Record<string, any>;
+    params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
     cookies: S extends { cookies: infer C } ? InferSchema<C> : Record<string, string>;
   }
 ) => Res | Promise<Res>;
@@ -84,17 +100,21 @@ type AddRouterRoute<Routes extends RouteSchema, M extends string> = {
   <P extends string, S extends RouteSchemas, Res = S extends { response: infer R } ? (InferResponseSuccess<R> | InferResponseError<R>) : any>(
     path: P,
     schemas: S,
-    handler: TypedRouterHandler<S, Res>
+    handler: TypedRouterHandler<S, Res, P>
   ): BareRouter<Routes & Record<`${M} ${P}`, {
     method: M;
     path: P;
-    params: S extends { params: infer Pa } ? InferSchema<Pa> : Record<string, any>;
+    params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, any>;
     headers: S extends { headers: infer H } ? InferSchema<H> : Record<string, string>;
     body: S extends { body: infer B } ? InferSchema<B> : any;
     response: S extends { response: infer R } ? InferResponseSuccess<R> : Awaited<Res>;
     error: S extends { response: infer R } ? InferResponseError<R> : any;
   }>>;
+  <P extends string, Res>(
+    path: P,
+    handler: (ctx: Context & { params: ExtractRouteParams<P> }) => Res | Promise<Res>
+  ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; params: ExtractRouteParams<P>; response: Awaited<Res>; error: any }>>;
   <P extends string, Res = any>(
     path: P,
     ...handlers: any[]

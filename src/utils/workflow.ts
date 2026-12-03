@@ -1,0 +1,199 @@
+import { memoryStore, type BareStore } from './store';
+
+export interface WorkflowStepContext {
+  /**
+   * Executes `fn` once and persists its JSON-serializable result under `stepId`.
+   * On crash/retry/resume, returns the persisted result immediately without re-executing `fn`.
+   */
+  run<T>(stepId: string, fn: () => Promise<T> | T): Promise<T>;
+  /**
+   * Durable sleep: persists the wake-up timestamp. If the process restarts after the wake-up time,
+   * resumes immediately without sleeping again.
+   */
+  sleep(stepId: string, ms: number): Promise<void>;
+  /**
+   * Pauses the workflow until `workflow.sendEvent(runId, eventName, payload)` is delivered.
+   * Persists wait state so the workflow can be resumed across restarts.
+   */
+  waitForEvent<T = any>(stepId: string, eventName: string): Promise<T>;
+}
+
+export type WorkflowStatus = 'running' | 'waiting' | 'completed' | 'failed';
+
+export interface WorkflowRunState<Out = any> {
+  runId: string;
+  name: string;
+  status: WorkflowStatus;
+  input: any;
+  output?: Out;
+  error?: string;
+  steps: Record<string, { status: 'completed'; value: any } | { status: 'sleeping'; wakeAt: number }>;
+  events: Record<string, any>;
+  waitingFor?: { stepId: string; eventName: string };
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkflowOptions {
+  /** Durable backing store (defaults to in-memory `memoryStore()`; pass `upstashStore()` / `kvStore()` / SQLite for crash durability). */
+  store?: BareStore;
+  /** Optional key TTL in ms for persisted workflow state (default: 7 days). */
+  ttlMs?: number;
+}
+
+export interface BareWorkflow<In = any, Out = any> {
+  readonly name: string;
+  /** Starts a new workflow run (or resumes if `runId` already exists). */
+  start(input: In, options?: { runId?: string }): Promise<WorkflowRunState<Out>>;
+  /** Resumes an existing workflow run from its last persisted step. */
+  resume(runId: string): Promise<WorkflowRunState<Out>>;
+  /** Delivers an external event to a waiting workflow and automatically resumes it. */
+  sendEvent<T = any>(runId: string, eventName: string, payload: T): Promise<WorkflowRunState<Out>>;
+  /** Reads the current persisted state of a workflow run. */
+  status(runId: string): Promise<WorkflowRunState<Out> | undefined>;
+}
+
+class WorkflowSuspendSignal extends Error {
+  constructor(
+    public readonly kind: 'event' | 'sleep',
+    public readonly stepId: string,
+    public readonly eventName?: string
+  ) {
+    super(`WORKFLOW_SUSPEND:${kind}:${stepId}`);
+  }
+}
+
+/**
+ * Zero-dependency durable, crash-resumable multi-step workflow engine backed by `BareStore`.
+ * Completed steps are persisted and replayed idempotently on restart; supports `step.run()`,
+ * `step.sleep()`, and `step.waitForEvent()`. Edge-safe & 0 bytes in core when not imported.
+ */
+export const defineWorkflow = <In = any, Out = any>(
+  name: string,
+  handler: (input: In, step: WorkflowStepContext) => Promise<Out> | Out,
+  options: WorkflowOptions = {}
+): BareWorkflow<In, Out> => {
+  const store = options.store ?? memoryStore();
+  const ttlMs = options.ttlMs ?? 7 * 24 * 60 * 60 * 1000;
+  let seq = 0;
+
+  const stateKey = (runId: string) => `wf:${name}:${runId}`;
+
+  const saveState = async (state: WorkflowRunState<Out>) => {
+    state.updatedAt = Date.now();
+    await store.set(stateKey(state.runId), state, ttlMs);
+  };
+
+  const execute = async (state: WorkflowRunState<Out>): Promise<WorkflowRunState<Out>> => {
+    if (state.status === 'completed') return state;
+    state.status = 'running';
+    state.error = undefined;
+    state.waitingFor = undefined;
+    await saveState(state);
+
+    const stepCtx: WorkflowStepContext = {
+      async run<T>(stepId: string, fn: () => Promise<T> | T): Promise<T> {
+        const existing = state.steps[stepId];
+        if (existing && existing.status === 'completed') {
+          return existing.value as T;
+        }
+        const value = await fn();
+        state.steps[stepId] = { status: 'completed', value };
+        await saveState(state);
+        return value;
+      },
+
+      async sleep(stepId: string, ms: number): Promise<void> {
+        const existing = state.steps[stepId];
+        if (existing && existing.status === 'completed') return;
+        const wakeAt =
+          existing && existing.status === 'sleeping' ? existing.wakeAt : Date.now() + Math.max(0, ms);
+        if (!existing) {
+          state.steps[stepId] = { status: 'sleeping', wakeAt };
+          await saveState(state);
+        }
+        const remaining = wakeAt - Date.now();
+        if (remaining > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+        }
+        state.steps[stepId] = { status: 'completed', value: null };
+        await saveState(state);
+      },
+
+      async waitForEvent<T = any>(stepId: string, eventName: string): Promise<T> {
+        const existing = state.steps[stepId];
+        if (existing && existing.status === 'completed') {
+          return existing.value as T;
+        }
+        if (Object.hasOwn(state.events, eventName)) {
+          const payload = state.events[eventName] as T;
+          state.steps[stepId] = { status: 'completed', value: payload };
+          await saveState(state);
+          return payload;
+        }
+        state.status = 'waiting';
+        state.waitingFor = { stepId, eventName };
+        await saveState(state);
+        throw new WorkflowSuspendSignal('event', stepId, eventName);
+      }
+    };
+
+    try {
+      const output = await handler(state.input as In, stepCtx);
+      state.status = 'completed';
+      state.output = output;
+      state.waitingFor = undefined;
+      await saveState(state);
+      return state;
+    } catch (err: any) {
+      if (err instanceof WorkflowSuspendSignal) {
+        return state;
+      }
+      state.status = 'failed';
+      state.error = err?.message ? String(err.message) : String(err);
+      await saveState(state);
+      return state;
+    }
+  };
+
+  return {
+    name,
+    async start(input: In, opts?: { runId?: string }): Promise<WorkflowRunState<Out>> {
+      const runId = opts?.runId ?? `wf_${Date.now().toString(36)}_${++seq}`;
+      const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
+      if (existing) {
+        return execute(existing);
+      }
+      const initial: WorkflowRunState<Out> = {
+        runId,
+        name,
+        status: 'running',
+        input,
+        steps: {},
+        events: {},
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      await saveState(initial);
+      return execute(initial);
+    },
+
+    async resume(runId: string): Promise<WorkflowRunState<Out>> {
+      const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
+      if (!existing) throw new Error(`[BareJS Workflow] Run "${runId}" not found`);
+      return execute(existing);
+    },
+
+    async sendEvent<T = any>(runId: string, eventName: string, payload: T): Promise<WorkflowRunState<Out>> {
+      const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
+      if (!existing) throw new Error(`[BareJS Workflow] Run "${runId}" not found`);
+      existing.events[eventName] = payload;
+      await saveState(existing);
+      return execute(existing);
+    },
+
+    async status(runId: string): Promise<WorkflowRunState<Out> | undefined> {
+      return store.get<WorkflowRunState<Out>>(stateKey(runId));
+    }
+  };
+};

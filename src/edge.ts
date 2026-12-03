@@ -1,4 +1,4 @@
-import { bareClient, bareTreaty } from './client/index';
+import { bareClient, bareTreaty, bareTransformer, type BareTransformer } from './client/index';
 import { cors } from './security/cors';
 import { securityHeaders } from './security/headers';
 import { rateLimit } from './security/rateLimit';
@@ -304,6 +304,23 @@ export class EdgeContext<Env = Record<string, any>> {
       this._defers.push(fn);
     }
     return this;
+  }
+
+  /** AbortSignal that fires when the client disconnects or aborts the request. */
+  public get signal(): AbortSignal {
+    if (this.req && this.req.signal) return this.req.signal;
+    return new AbortController().signal;
+  }
+
+  /** Registers a callback invoked if the client disconnects. Returns an unsubscribe function. */
+  public onAbort(cb: () => void): () => void {
+    const sig = this.signal;
+    if (sig.aborted) {
+      try { cb(); } catch { /* ignore */ }
+      return () => {};
+    }
+    sig.addEventListener('abort', cb, { once: true });
+    return () => sig.removeEventListener('abort', cb);
   }
 
   /** @internal Runs registered `defer()` callbacks in LIFO order with error isolation. */
@@ -678,6 +695,8 @@ export {
   BareEdge as BareJS,
   bareClient,
   bareTreaty,
+  bareTransformer,
+  type BareTransformer,
   cors,
   securityHeaders,
   rateLimit,

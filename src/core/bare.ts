@@ -1,4 +1,4 @@
-import { BareRouter, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes } from './router';
+import { BareRouter, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes, type ExtractRouteParams } from './router';
 import { RadixNode } from './radix';
 import { Context } from './context';
 import { Type as typebox, Type as t } from '@sinclair/typebox';
@@ -116,11 +116,11 @@ type MacroResolved<
           : {};
     }[keyof Macros & keyof S]>;
 
-type TypedRouteHandler<Derived, Macros extends Record<string, MacroDefinition<any, any, any>>, S, Res> = (
+type TypedRouteHandler<Derived, Macros extends Record<string, MacroDefinition<any, any, any>>, S, Res, P extends string = string> = (
   ctx: Context & Derived & MacroResolved<Macros, S> & {
     body: S extends { body: infer B } ? InferSchema<B> : any;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, string>;
-    params: S extends { params: infer Pa } ? InferSchema<Pa> : Record<string, any>;
+    params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
     cookies: S extends { cookies: infer C } ? InferSchema<C> : Record<string, string>;
   }
 ) => Res | Promise<Res>;
@@ -138,17 +138,21 @@ type AddRoute<
   >(
     path: P,
     schemas: S,
-    handler: TypedRouteHandler<Derived, Macros, S, Res>
+    handler: TypedRouteHandler<Derived, Macros, S, Res, P>
   ): BareJS<Derived, Routes & Record<`${M} ${P}`, {
     method: M;
     path: P;
-    params: S extends { params: infer Pa } ? InferSchema<Pa> : Record<string, any>;
+    params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, any>;
     headers: S extends { headers: infer H } ? InferSchema<H> : Record<string, string>;
     body: S extends { body: infer B } ? InferSchema<B> : any;
     response: S extends { response: infer R } ? InferResponseSuccess<R> : Awaited<Res>;
     error: S extends { response: infer R } ? InferResponseError<R> : any;
   }>, Macros>;
+  <P extends string, Res>(
+    path: P,
+    handler: (ctx: Context & Derived & { params: ExtractRouteParams<P> }) => Res | Promise<Res>
+  ): BareJS<Derived, Routes & Record<`${M} ${P}`, { method: M; path: P; params: ExtractRouteParams<P>; response: Awaited<Res>; error: any }>, Macros>;
   <P extends string, Res = any>(
     path: P,
     ...handlers: any[]

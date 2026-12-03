@@ -173,8 +173,40 @@ export class Context {
   public _trustProxy: boolean | string[] = false;
   public _detached: boolean = false;
   public _defers: Array<() => any> | undefined = undefined;
+  public _abortController: AbortController | undefined = undefined;
   constructor(trustProxy: boolean | string[] = false) {
     this._trustProxy = trustProxy;
+  }
+
+  /**
+   * AbortSignal that fires when the client disconnects or aborts the request.
+   * Zero-allocation when unused — lazily delegates to `req.signal` or an internal `AbortController`.
+   */
+  public get signal(): AbortSignal {
+    if (this._abortController) return this._abortController.signal;
+    if (this.req && this.req.signal) return this.req.signal;
+    this._abortController = new AbortController();
+    if ((this as any)._aborted) this._abortController.abort();
+    return this._abortController.signal;
+  }
+
+  /** Registers a callback invoked if the client disconnects. Returns an unsubscribe function. */
+  public onAbort(cb: () => void): () => void {
+    const sig = this.signal;
+    if (sig.aborted) {
+      try { cb(); } catch { /* ignore */ }
+      return () => {};
+    }
+    sig.addEventListener('abort', cb, { once: true });
+    return () => sig.removeEventListener('abort', cb);
+  }
+
+  /** @internal Signals client disconnect from Node HTTP / uWebSockets adapters. */
+  public _triggerAbort(): void {
+    (this as any)._aborted = true;
+    if (this._abortController && !this._abortController.signal.aborted) {
+      this._abortController.abort();
+    }
   }
 
   public get query(): Record<string, string> {
@@ -478,6 +510,7 @@ export class Context {
     this._peerIp = undefined;
     this._detached = false;
     this._defers = undefined;
+    this._abortController = undefined;
     return this;
   }
 

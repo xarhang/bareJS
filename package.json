@@ -74,6 +74,18 @@
       "types": "./dist/types/utils/ai.d.ts",
       "import": "./dist/ai.js"
     },
+    "./otel": {
+      "types": "./dist/types/utils/otel.d.ts",
+      "import": "./dist/otel.js"
+    },
+    "./store": {
+      "types": "./dist/types/utils/store.d.ts",
+      "import": "./dist/store.js"
+    },
+    "./workflow": {
+      "types": "./dist/types/utils/workflow.d.ts",
+      "import": "./dist/workflow.js"
+    },
     "./aws-lambda": {
       "types": "./dist/types/adapters/aws-lambda.d.ts",
       "import": "./dist/aws-lambda.js"

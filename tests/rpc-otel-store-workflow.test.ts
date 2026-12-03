@@ -1,0 +1,229 @@
+import { describe, expect, test } from 'bun:test';
+import { BareJS, bareTreaty, bareTransformer, rateLimit } from '../src/index';
+import { BareJS as BareEdge } from '../src/edge';
+import { otel } from '../src/utils/otel';
+import { memoryStore, upstashStore, kvStore, toRateLimitStore } from '../src/utils/store';
+import { defineWorkflow } from '../src/utils/workflow';
+
+describe('RPC Streaming/Transformer, ctx.signal, barejs/otel, barejs/store, barejs/workflow', () => {
+  test('ctx.signal and ctx.onAbort() propagate client AbortSignal on BareJS and BareEdge', async () => {
+    let bareAborted = false;
+    let edgeAborted = false;
+
+    const app = new BareJS().get('/abort', (ctx) => {
+      ctx.onAbort(() => { bareAborted = true; });
+      return ctx.json({ aborted: ctx.signal.aborted });
+    });
+
+    const edge = new BareEdge().get('/abort', (ctx) => {
+      ctx.onAbort(() => { edgeAborted = true; });
+      return ctx.json({ aborted: ctx.signal.aborted });
+    });
+
+    const ac1 = new AbortController();
+    ac1.abort();
+    const res1 = await app.fetch(new Request('http://localhost/abort', { signal: ac1.signal }));
+    expect(await res1.json()).toEqual({ aborted: true });
+    expect(bareAborted).toBe(true);
+
+    const ac2 = new AbortController();
+    ac2.abort();
+    const res2 = await edge.fetch(new Request('http://localhost/abort', { signal: ac2.signal }));
+    expect(await res2.json()).toEqual({ aborted: true });
+    expect(edgeAborted).toBe(true);
+  });
+
+  test('bareTreaty streams typed SSE as AsyncIterable<T> and round-trips Date/Map/Set/BigInt via bareTransformer', async () => {
+    const createdAt = new Date('2026-12-02T10:00:00.000Z');
+    const app = new BareJS()
+      .post('/echo', async (ctx) => {
+        const decoded = bareTransformer.deserialize(await ctx.req.json());
+        return ctx.json(
+          bareTransformer.serialize({
+            at: decoded.at,
+            total: decoded.total + 1n,
+            tags: new Set([...decoded.tags, 'server']),
+            meta: new Map([['ok', true]]),
+            re: /^bare$/i,
+            link: new URL('https://barejs.dev')
+          })
+        );
+      })
+      .get('/events', (ctx) =>
+        ctx.sse((async function* () {
+          yield { data: bareTransformer.serialize({ step: 1, at: createdAt }) };
+          yield { data: bareTransformer.serialize({ step: 2, at: createdAt }) };
+        })())
+      );
+
+    const client = bareTreaty<typeof app>(app, { transformer: bareTransformer });
+
+    // 1. Rich type transformer round-trip
+    const echoRes = await client.echo.post({
+      body: { at: createdAt, total: 99n, tags: new Set(['client']) }
+    });
+    expect(echoRes.ok).toBe(true);
+    if (echoRes.ok) {
+      expect(echoRes.data.at instanceof Date).toBe(true);
+      expect(echoRes.data.at.toISOString()).toBe('2026-12-02T10:00:00.000Z');
+      expect(echoRes.data.total).toBe(100n);
+      expect(echoRes.data.tags instanceof Set).toBe(true);
+      expect(echoRes.data.tags.has('server')).toBe(true);
+      expect(echoRes.data.meta instanceof Map).toBe(true);
+      expect(echoRes.data.meta.get('ok')).toBe(true);
+      expect(echoRes.data.re instanceof RegExp).toBe(true);
+      expect(echoRes.data.link instanceof URL).toBe(true);
+    }
+
+    // 2. Typed SSE AsyncIterable streaming
+    const sseRes = await client.events.get();
+    expect(sseRes.ok).toBe(true);
+    if (sseRes.ok) {
+      const items: any[] = [];
+      for await (const chunk of sseRes.data as AsyncIterable<any>) {
+        items.push(chunk);
+      }
+      expect(items.length).toBe(2);
+      expect(items[0].step).toBe(1);
+      expect(items[0].at instanceof Date).toBe(true);
+      expect(items[1].step).toBe(2);
+    }
+  });
+
+  test('barejs/otel exports W3C Trace Context spans in OTLP/HTTP JSON format', async () => {
+    const exportedPayloads: any[] = [];
+    const otelMw = otel({
+      url: 'https://otlp.example.com/v1/traces',
+      serviceName: 'barejs-api',
+      serviceVersion: '0.2.12',
+      headers: { authorization: 'Bearer otlp-key' },
+      batchSize: 10,
+      flushIntervalMs: 0,
+      fetchImpl: (async (url, init) => {
+        expect(String(url)).toBe('https://otlp.example.com/v1/traces');
+        expect((init?.headers as any).authorization).toBe('Bearer otlp-key');
+        exportedPayloads.push(JSON.parse(String(init?.body)));
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch
+    });
+
+    const app = new BareJS()
+      .use(otelMw)
+      .get('/ping', (ctx) => ctx.json({ ok: true }));
+
+    const res = await app.request('/ping');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('traceparent')).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+    expect(otelMw.exporter.buffered).toBe(1);
+
+    expect(await otelMw.flush()).toBe(true);
+    expect(otelMw.exporter.buffered).toBe(0);
+    expect(exportedPayloads.length).toBe(1);
+    const span = exportedPayloads[0].resourceSpans[0].scopeSpans[0].spans[0];
+    expect(span.name).toBe('GET /ping');
+    expect(span.status.code).toBe(1);
+    expect(exportedPayloads[0].resourceSpans[0].resource.attributes[0].value.stringValue).toBe('barejs-api');
+
+    await otelMw.stop();
+  });
+
+  test('barejs/store supports memoryStore, upstashStore, kvStore, and bridges into rateLimit()', async () => {
+    // 1. memoryStore + rateLimit bridge
+    const mem = memoryStore({ maxEntries: 100 });
+    await mem.set('k1', { hello: 'world' }, 5000);
+    expect(await mem.get('k1')).toEqual({ hello: 'world' });
+
+    const app = new BareJS()
+      .use(rateLimit({ max: 2, windowMs: 10_000, store: toRateLimitStore(mem) }))
+      .get('/limited', (ctx) => ctx.json({ ok: true }));
+
+    expect((await app.request('/limited')).status).toBe(200);
+    expect((await app.request('/limited')).status).toBe(200);
+    expect((await app.request('/limited')).status).toBe(429);
+
+    // 2. upstashStore REST adapter
+    const backing = new Map<string, string>();
+    const upstash = upstashStore({
+      url: 'https://redis.upstash.io',
+      token: 'tok_123',
+      fetchImpl: (async (_url, init) => {
+        const [cmd, key, val] = JSON.parse(String(init?.body));
+        if (cmd === 'SET') { backing.set(key, val); return new Response(JSON.stringify({ result: 'OK' })); }
+        if (cmd === 'GET') { return new Response(JSON.stringify({ result: backing.get(key) ?? null })); }
+        if (cmd === 'DEL') { backing.delete(key); return new Response(JSON.stringify({ result: 1 })); }
+        return new Response(JSON.stringify({ result: 1 }));
+      }) as typeof fetch
+    });
+    await upstash.set('user:1', { role: 'admin' }, 1000);
+    expect(await upstash.get('user:1')).toEqual({ role: 'admin' });
+    await upstash.del('user:1');
+    expect(await upstash.get('user:1')).toBeUndefined();
+
+    // 3. kvStore (Cloudflare KV compatible)
+    const kvBacking = new Map<string, string>();
+    const kv = kvStore({
+      async get(k, type) {
+        const v = kvBacking.get(k);
+        if (v === undefined) return null;
+        return type === 'json' ? JSON.parse(v) : v;
+      },
+      async put(k, v) { kvBacking.set(k, v); },
+      async delete(k) { kvBacking.delete(k); }
+    });
+    await kv.set('flag', { enabled: true }, 60_000);
+    expect(await kv.get('flag')).toEqual({ enabled: true });
+    mem.close?.();
+  });
+
+  test('barejs/workflow replays completed steps idempotently across crash/resume and supports waitForEvent + sleep', async () => {
+    const store = memoryStore();
+    let chargeCount = 0;
+    let shouldFailDelivery = true;
+
+    const orderFlow = defineWorkflow(
+      'process-order',
+      async (input: { orderId: string; amount: number }, step) => {
+        const receipt = await step.run('charge-card', () => {
+          chargeCount++;
+          return { receiptId: `rcpt_${input.orderId}`, amount: input.amount };
+        });
+
+        await step.sleep('cooldown', 5);
+
+        const approval = await step.waitForEvent<{ approvedBy: string }>('wait-approval', 'manager.approved');
+
+        const shipment = await step.run('ship-order', () => {
+          if (shouldFailDelivery) {
+            shouldFailDelivery = false;
+            throw new Error('carrier timeout');
+          }
+          return { tracking: `TRK_${input.orderId}`, approvedBy: approval.approvedBy };
+        });
+
+        return { receipt, shipment };
+      },
+      { store }
+    );
+
+    // 1. Start workflow -> runs charge-card + sleep, then pauses at wait-approval
+    const paused = await orderFlow.start({ orderId: 'ORD-1', amount: 500 }, { runId: 'run-1' });
+    expect(paused.status).toBe('waiting');
+    expect(paused.waitingFor).toEqual({ stepId: 'wait-approval', eventName: 'manager.approved' });
+    expect(chargeCount).toBe(1);
+
+    // 2. Deliver approval event -> resumes, replays charge-card (NOT re-executed!), fails at ship-order
+    const failed = await orderFlow.sendEvent('run-1', 'manager.approved', { approvedBy: 'alice' });
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('carrier timeout');
+    expect(chargeCount).toBe(1); // idempotent replay!
+
+    // 3. Resume after crash -> replays charge-card + approval, completes ship-order!
+    const done = await orderFlow.resume('run-1');
+    expect(done.status).toBe('completed');
+    expect(chargeCount).toBe(1); // still charged ONLY ONCE!
+    expect(done.output).toEqual({
+      receipt: { receiptId: 'rcpt_ORD-1', amount: 500 },
+      shipment: { tracking: 'TRK_ORD-1', approvedBy: 'alice' }
+    });
+  });
+});

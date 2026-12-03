@@ -62,7 +62,10 @@
 | `barejs/queue` | `3.5 KB` | `createQueue(opts?)` — Background job queue with concurrency limit, delayed jobs, exponential backoff retries, Dead-Letter Queue, and graceful drain |
 | `barejs/webhooks` | `3.2 KB` | `verifyWebhook(opts)`, `signWebhookPayload()`, `sendWebhook()` — Web Crypto HMAC-SHA256 verification, replay window, secret rotation, retrying dispatcher |
 | `barejs/metrics` | `3.1 KB` | `metrics(opts?)` — Prometheus `/metrics` exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, custom counters/gauges) |
-| `barejs/ai` | `2.6 KB` | `aiStream(producer)`, `parseOpenAISSE(stream)` — Typed LLM SSE streaming with client-disconnect `AbortSignal` propagation |
+| `barejs/ai` | `2.5 KB` | `aiStream(producer)`, `parseOpenAISSE(stream)` — Typed LLM SSE streaming with client-disconnect `AbortSignal` propagation |
+| `barejs/otel` | `3.5 KB` | `otel(opts)`, `createOtlpExporter(opts)` — Zero-dependency OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb |
+| `barejs/store` | `3.1 KB` | `memoryStore()`, `upstashStore()`, `kvStore()`, `toRateLimitStore()` — Unified async `BareStore` for distributed rateLimit/workflows |
+| `barejs/workflow` | `5.0 KB` | `defineWorkflow(name, fn, { store })` — Crash-resumable durable workflows (`step.run`, `step.sleep`, `step.waitForEvent`, `sendEvent`) |
 | `barejs/html` | `649 B` | `html`, `raw`, `escapeHtml`, `type HtmlString` (XSS-safe tagged template + `.toResponse()`) |
 | `barejs/etag` | `1.8 KB` | `etag(opts?)`, `type EtagOptions` (weak `Bun.hash`/FNV-1a / strong SHA-256 + `304 Not Modified`) |
 | `barejs/cache` | `2.2 KB` | `cache(opts?)`, `type CacheOptions` (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |

@@ -1,0 +1,169 @@
+import { tracing, type TracingSpan } from './tracing';
+
+export interface OtlpExporterOptions {
+  /** OTLP/HTTP JSON traces endpoint (e.g. `'https://otlp-gateway.grafana.net/otlp/v1/traces'`). */
+  url: string;
+  /** Service name reported in `resource.attributes["service.name"]` (default: `'barejs-service'`). */
+  serviceName?: string;
+  /** Optional service version (`service.version`). */
+  serviceVersion?: string;
+  /** Optional HTTP headers (e.g. `{ Authorization: 'Bearer ...' }` or `{ 'x-honeycomb-team': '...' }`). */
+  headers?: Record<string, string>;
+  /** Max spans buffered before immediate flush (default: `32`). */
+  batchSize?: number;
+  /** Periodic flush interval in ms (default: `5000`; set `0` to flush on every batchSize/manual flush). */
+  flushIntervalMs?: number;
+  /** Optional custom fetch implementation (useful for testing or custom transports). */
+  fetchImpl?: typeof fetch;
+  /** Optional error callback when OTLP export fails. */
+  onError?: (err: unknown) => void;
+}
+
+export interface OtlpExporter {
+  /** Push a BareJS `TracingSpan` into the OTLP batch buffer. */
+  record(span: TracingSpan): void;
+  /** Flush all buffered spans immediately to the OTLP endpoint. */
+  flush(): Promise<boolean>;
+  /** Stop the periodic flush timer and flush remaining spans. */
+  stop(): Promise<void>;
+  /** Number of spans currently buffered. */
+  readonly buffered: number;
+}
+
+function toOtlpPayload(spans: TracingSpan[], serviceName: string, serviceVersion?: string) {
+  const resourceAttrs: Array<{ key: string; value: { stringValue: string } }> = [
+    { key: 'service.name', value: { stringValue: serviceName } }
+  ];
+  if (serviceVersion) {
+    resourceAttrs.push({ key: 'service.version', value: { stringValue: serviceVersion } });
+  }
+
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: resourceAttrs },
+        scopeSpans: [
+          {
+            scope: { name: 'barejs/otel', version: '1.0.0' },
+            spans: spans.map((s) => {
+              const endMs = Date.now();
+              const startNs = BigInt(Math.max(0, Math.round((endMs - s.durationMs) * 1_000_000))).toString();
+              const endNs = BigInt(Math.max(0, Math.round(endMs * 1_000_000))).toString();
+              return {
+                traceId: s.traceId,
+                spanId: s.spanId,
+                ...(s.parentSpanId ? { parentSpanId: s.parentSpanId } : {}),
+                name: `${s.method} ${s.path}`,
+                kind: 2, // SPAN_KIND_SERVER
+                startTimeUnixNano: startNs,
+                endTimeUnixNano: endNs,
+                attributes: [
+                  { key: 'http.request.method', value: { stringValue: s.method } },
+                  { key: 'url.path', value: { stringValue: s.path } },
+                  { key: 'http.response.status_code', value: { intValue: String(s.status) } }
+                ],
+                status: {
+                  code: s.status >= 500 ? 2 : 1 // ERROR : OK
+                }
+              };
+            })
+          }
+        ]
+      }
+    ]
+  };
+}
+
+/**
+ * Zero-dependency OTLP/HTTP JSON (`v1/traces`) batch exporter.
+ * Works with Grafana Tempo, Datadog, Honeycomb, Jaeger, Axiom, and any OpenTelemetry Collector.
+ * Edge-safe & 0 bytes in core when not imported.
+ */
+export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter => {
+  const url = options.url;
+  const serviceName = options.serviceName ?? 'barejs-service';
+  const serviceVersion = options.serviceVersion;
+  const headers = options.headers ?? {};
+  const batchSize = Math.max(1, options.batchSize ?? 32);
+  const flushIntervalMs = options.flushIntervalMs ?? 5000;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const onError = options.onError;
+
+  let buffer: TracingSpan[] = [];
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  const flush = async (): Promise<boolean> => {
+    if (buffer.length === 0) return true;
+    const batch = buffer;
+    buffer = [];
+    try {
+      const payload = toOtlpPayload(batch, serviceName, serviceVersion);
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        onError?.(new Error(`[BareJS OTLP] Export failed with HTTP ${res.status}`));
+        return false;
+      }
+      return true;
+    } catch (err) {
+      onError?.(err);
+      return false;
+    }
+  };
+
+  if (flushIntervalMs > 0) {
+    timer = setInterval(() => {
+      if (buffer.length > 0) void flush();
+    }, flushIntervalMs);
+    if (typeof (timer as any).unref === 'function') (timer as any).unref();
+  }
+
+  return {
+    record(span: TracingSpan) {
+      buffer.push(span);
+      if (buffer.length >= batchSize) {
+        void flush();
+      }
+    },
+    flush,
+    async stop() {
+      if (timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+      await flush();
+    },
+    get buffered() {
+      return buffer.length;
+    }
+  };
+};
+
+export interface OtelMiddlewareOptions extends OtlpExporterOptions {
+  /** Also add `traceparent` response header (default: `true`). */
+  setResponseHeader?: boolean;
+}
+
+/**
+ * 1-line OpenTelemetry OTLP/HTTP middleware for BareJS.
+ * Automatically propagates W3C `traceparent` and exports spans to your OTLP collector.
+ * Exposes `.exporter` (`flush()`, `stop()`) on the returned middleware function.
+ */
+export const otel = (options: OtelMiddlewareOptions) => {
+  const exporter = createOtlpExporter(options);
+  const mw = tracing({
+    exposeTraceparent: options.setResponseHeader ?? true,
+    onSpan: (span) => exporter.record(span)
+  }) as any;
+  mw.exporter = exporter;
+  mw.flush = () => exporter.flush();
+  mw.stop = () => exporter.stop();
+  return mw as ReturnType<typeof tracing> & {
+    exporter: OtlpExporter;
+    flush: () => Promise<boolean>;
+    stop: () => Promise<void>;
+  };
+};

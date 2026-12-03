@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796281826528,
+  "lastUpdate": 1796282850715,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7876,6 +7876,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4923.212880201683,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "283280f1cd443486e6d0e107b58ebebc27e932b7",
+          "message": "fix(queue,ci): keep drain() timer ref'd for Deno 2.x and gate publish.yml on Bun/Node/Deno CI",
+          "timestamp": "2026-12-03T07:26:36Z",
+          "tree_id": "0c91db7c8a688520356e87401b64bb29454240b0",
+          "url": "https://github.com/xarhang/bareJS/commit/283280f1cd443486e6d0e107b58ebebc27e932b7"
+        },
+        "date": 1796282850126,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 634.1675082709386,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 736.7778761248446,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3122.343585326307,
             "unit": "undefined"
           }
         ]

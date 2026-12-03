@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796290753625,
+  "lastUpdate": 1796290923714,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8188,6 +8188,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4114.673903133903,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "325618ea35462c2348657fac2b82a28fa7526be2",
+          "message": "docs: add AI Agent Skill install section, MCP/DevTools/Workflow tabs, and full doc cards to landing page",
+          "timestamp": "2026-12-03T09:41:08Z",
+          "tree_id": "5e0191c0a042d43311d703a5b9b8469ba6d1424a",
+          "url": "https://github.com/xarhang/bareJS/commit/325618ea35462c2348657fac2b82a28fa7526be2"
+        },
+        "date": 1796290923173,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1124.1941747572816,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1455.630632815869,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4870.432469304229,
             "unit": "undefined"
           }
         ]

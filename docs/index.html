@@ -10,7 +10,7 @@
   <link rel="alternate" type="text/plain" href="https://xarhang.github.io/bareJS/llms.txt" title="BareJS AI Quick Reference (llms.txt)" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="BareJS — TypeScript Web Framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda" />
-  <meta property="og:description" content="O(1) JIT radix router, LIFO context pooling, Standard Schema v1 &amp; TypeBox validation, bareTreaty typed RPC, OpenAPI 3.1, WebSockets, built-in security, and modular subpaths (barejs/edge, barejs/html, barejs/etag, barejs/cache, barejs/jsx, barejs/ssg, barejs/aws-lambda)." />
+  <meta property="og:description" content="O(1) JIT radix router, LIFO context pooling, Standard Schema v1 &amp; TypeBox validation, bareTreaty typed RPC, OpenAPI 3.1, WebSockets, built-in security, and modular subpaths (barejs/edge, barejs/mcp, barejs/devtools, barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai, barejs/html, barejs/etag, barejs/cache, barejs/jsx, barejs/ssg, barejs/aws-lambda)." />
   <meta property="og:url" content="https://xarhang.github.io/bareJS/" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="BareJS — TypeScript Web Framework" />
@@ -28,7 +28,7 @@
     "url": "https://xarhang.github.io/bareJS/",
     "codeRepository": "https://github.com/xarhang/bareJS",
     "downloadUrl": "https://www.npmjs.com/package/barejs",
-    "description": "Batteries-included TypeScript web framework featuring an O(1) JIT radix router, LIFO context pooling, optional uWebSockets.js driver, Standard Schema v1 / TypeBox / Zod validation with response secret-stripping, end-to-end bareTreaty RPC, OpenAPI 3.1, WebSockets, SSE, generator streaming, built-in security (bareAuth JWT/JWKS, basicAuth, Argon2id/scrypt, CORS, CSRF, rateLimit, idempotency, circuitBreaker, W3C tracing), and modular subpaths (barejs/edge, barejs/html, barejs/etag, barejs/cache, barejs/jsx, barejs/ssg, barejs/aws-lambda, barejs/cloudflare-pages, barejs/netlify).",
+    "description": "Batteries-included TypeScript web framework featuring an O(1) JIT radix router, LIFO context pooling, optional uWebSockets.js driver, Standard Schema v1 / TypeBox / Zod validation with response secret-stripping, end-to-end bareTreaty RPC, OpenAPI 3.1, WebSockets, SSE, generator streaming, built-in security (bareAuth JWT/JWKS, basicAuth, Argon2id/scrypt, CORS, CSRF, rateLimit, idempotency, circuitBreaker, W3C tracing), and modular subpaths (barejs/edge, barejs/mcp, barejs/devtools, barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai, barejs/html, barejs/etag, barejs/cache, barejs/jsx, barejs/ssg, barejs/aws-lambda, barejs/cloudflare-pages, barejs/netlify).",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -374,23 +374,23 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
         </div>
         <div class="card">
           <h3>uWebSockets.js, Edge &amp; Modular Subpaths</h3>
-          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus standalone subpaths: <code>barejs/edge</code>, <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code> (streaming <code>&lt;Suspense&gt;</code>), <code>barejs/ssg</code>, <code>barejs/aws-lambda</code>, <code>barejs/cloudflare-pages</code> &amp; <code>barejs/netlify</code>.</p>
+          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus zero-dependency subpaths: <code>barejs/edge</code>, <code>barejs/mcp</code>, <code>barejs/devtools</code>, <code>barejs/queue</code>, <code>barejs/webhooks</code>, <code>barejs/metrics</code>, <code>barejs/ai</code>, <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code> &amp; serverless adapters.</p>
         </div>
         <div class="card">
           <h3>Zero-Trust Security Suite</h3>
-          <p>HS256/RS256/ES256 JWKS auth, Argon2id/scrypt hashing, CIDR trustProxy, CRLF header/cookie guards, CSRF, CORS, and rate limiting.</p>
+          <p>HS256/RS256/ES256 JWKS auth, Argon2id/scrypt hashing, CIDR trustProxy, CRLF header/cookie guards, HMAC-SHA256 webhooks, CSRF, CORS, and rate limiting.</p>
         </div>
         <div class="card">
-          <h3>Resilience &amp; Observability</h3>
-          <p>Idempotency keys, singleflight cache-stampede protection, circuit breaker, structured JSON logging, healthchecks, and lifecycle hooks.</p>
+          <h3>Resilience, DX &amp; Observability</h3>
+          <p><code>ctx.defer()</code> + <code>Symbol.asyncDispose</code>, RFC 9457 <code>ctx.problem()</code>, live DevTools (<code>/__bare</code>), Prometheus <code>/metrics</code>, job queues, idempotency, singleflight, and circuit breakers.</p>
         </div>
         <div class="card">
-          <h3>Standard Schema, OpenAPI &amp; Treaty</h3>
-          <p>Fail-closed Standard Schema v1 (Valibot, ArkType, Zod 4), TypeBox &amp; JSON Schema validation, Scalar UI docs, and <code>bareTreaty</code> RPC.</p>
+          <h3>Standard Schema, OpenAPI, Treaty &amp; MCP</h3>
+          <p>Fail-closed Standard Schema v1 (Valibot, ArkType, Zod 4), TypeBox &amp; JSON Schema validation, Scalar UI docs, <code>bareTreaty</code> RPC, and 1-line MCP AI tool server.</p>
         </div>
         <div class="card">
-          <h3>Real-Time &amp; Static Files</h3>
-          <p>Native WebSockets, SSE streaming, multipart streaming uploads, zstd/br/gzip compression, and SPA-ready static file serving.</p>
+          <h3>Real-Time, AI Streaming &amp; Static Files</h3>
+          <p>Native WebSockets, SSE &amp; typed LLM streaming (<code>barejs/ai</code>), multipart streaming uploads, zstd/br/gzip compression, and SPA-ready static file serving.</p>
         </div>
       </div>
     </section>

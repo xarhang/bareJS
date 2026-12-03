@@ -2,7 +2,7 @@
 <br />
 <h1>Bare<span style="color: #F7DF1E;">JS</span></h1>
 <p><strong>The batteries-included TypeScript web framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda.</strong></p>
-<p><i>JIT-compiled O(1) radix router, LIFO context pooling &amp; optional <code>uWebSockets.js</code> · Unified validation (Standard Schema v1: Valibot, ArkType, Zod 4 · TypeBox · JSON Schema) with response secret-stripping · End-to-end <code>bareTreaty</code> RPC, typed WebSockets, SSE, generator streaming, OpenAPI 3.1 &amp; JSON-RPC 2.0 · Built-in <code>bareAuth</code> (JWT/JWKS), <code>basicAuth</code>, <code>Hash</code> (Argon2id/scrypt), <code>cors</code>, <code>csrf</code>, <code>rateLimit</code>, <code>idempotency</code>, <code>circuitBreaker</code>, <code>compress</code> (zstd/br/gzip), <code>file()</code>/<code>staticFile</code>, <code>app.macro()</code>, <code>app.cron()</code> &amp; W3C <code>tracing()</code> · Modular subpaths: <code>barejs/edge</code> (33 KB), <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code>, <code>barejs/aws-lambda</code>, <code>barejs/cloudflare-pages</code> &amp; <code>barejs/netlify</code>.</i></p>
+<p><i>JIT-compiled O(1) radix router, LIFO context pooling &amp; optional <code>uWebSockets.js</code> · Unified validation (Standard Schema v1: Valibot, ArkType, Zod 4 · TypeBox · JSON Schema) with response secret-stripping · End-to-end <code>bareTreaty</code> RPC, typed WebSockets, SSE, generator streaming, OpenAPI 3.1 &amp; JSON-RPC 2.0 · Built-in <code>bareAuth</code> (JWT/JWKS), <code>basicAuth</code>, <code>Hash</code> (Argon2id/scrypt), <code>cors</code>, <code>csrf</code>, <code>rateLimit</code>, <code>idempotency</code>, <code>circuitBreaker</code>, <code>compress</code> (zstd/br/gzip), <code>file()</code>/<code>staticFile</code>, <code>app.macro()</code>, <code>app.cron()</code>, <code>ctx.defer()</code>, RFC 9457 <code>ctx.problem()</code> &amp; W3C <code>tracing()</code> · Modular subpaths: <code>barejs/edge</code>, <code>barejs/mcp</code> (1-line MCP Server), <code>barejs/devtools</code> (Live Profiler UI), <code>barejs/queue</code>, <code>barejs/webhooks</code>, <code>barejs/metrics</code>, <code>barejs/ai</code>, <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code>, <code>barejs/aws-lambda</code>, <code>barejs/cloudflare-pages</code> &amp; <code>barejs/netlify</code>.</i></p>
 
 <p>
 <a href="https://www.npmjs.com/package/barejs"><img src="https://img.shields.io/npm/v/barejs?style=for-the-badge&logo=npm&color=CB3837" alt="NPM Version"></a>
@@ -21,8 +21,11 @@
 
 ```typescript
 import { BareJS, Type, type Context } from 'barejs';
+import { mcp } from 'barejs/mcp';
+import { devtools } from 'barejs/devtools';
 
 const app = new BareJS()
+  .use(devtools()) // Live profiler UI at /__bare (auto-disabled in NODE_ENV=production)
   .get('/', () => ({ hello: 'world' }))
   .post('/orders/:id', {
     params: Type.Object({ id: Type.Integer() }),
@@ -32,7 +35,8 @@ const app = new BareJS()
       404: Type.Object({ error: Type.String() })
     }
   }, (ctx: Context) => ({ id: ctx.params.id, ...ctx.body, internal_cost: 9999 })) // internal_cost auto-stripped
-  .docs('/docs', { title: 'Orders API', version: '1.0.0' });
+  .docs('/docs', { title: 'Orders API', version: '1.0.0' }) // OpenAPI 3.1 + Scalar UI
+  .use(mcp({ path: '/mcp', name: 'orders-mcp' }));          // Auto-exposes routes as MCP Tools for AI Agents!
 
 app.listen(3000);
 ```
@@ -71,15 +75,21 @@ deno add npm:barejs     # Deno (>= 2.0)
 
 ## Package Exports & Bundle Sizes
 
-Import only what you need — optional modules ship as standalone tree-shakeable subpaths so core stays lean:
+Import only what you need — optional modules ship as standalone tree-shakeable subpaths (0 runtime dependencies) so core stays lean:
 
 | Import Path | Size | Target / Purpose |
 | :--- | :---: | :--- |
 | `barejs` | Full | Bun & Deno core + all built-in security, resilience, OpenAPI, WebSockets, SSE, RPC, Cron |
 | `barejs/node` | Full | Node.js `>= 20` driver (`node:http`, native RFC 6455 WS, `scrypt`, optional `uWebSockets.js` + `uWS.SSLApp`) |
-| `barejs/edge` | `33 KB` | Zero-`node:*` Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
+| `barejs/edge` | `36 KB` | Zero-`node:*`, zero-external-dep Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
+| `barejs/mcp` | `11 KB` | 1-line **MCP (Model Context Protocol 2025-03-26)** Streamable HTTP server auto-generated from BareJS routes & schemas |
+| `barejs/devtools` | `8.4 KB` | Live dark-mode **DevTools UI** (`/__bare`), SSE waterfall, per-route p50/p95/p99 latency, redacted headers, SSRF-safe replay |
+| `barejs/webhooks` | `3.7 KB` | Web Crypto HMAC-SHA256 `verifyWebhook()` (replay window + key rotation) & retrying `sendWebhook()` dispatcher |
+| `barejs/metrics` | `3.5 KB` | Zero-dep **Prometheus `/metrics`** exporter (`http_requests_total`, duration histograms, auto ID/UUID path normalization) |
+| `barejs/queue` | `2.8 KB` | Background **Job Queue** (`createQueue`): concurrency limit, delayed jobs, exponential backoff retries, Dead-Letter Queue |
+| `barejs/ai` | `2.5 KB` | Typed **AI/LLM SSE streaming** (`aiStream`) with client-disconnect `AbortSignal` + `parseOpenAISSE()` |
 | `barejs/html` | `649 B` | XSS-safe `html` tagged template literal + `raw()` + `escapeHtml()` + `.toResponse()` |
-| `barejs/etag` | `1.8 KB` | Edge-safe dynamic `etag()` middleware (`304 Not Modified`, weak FNV-1a default / strong SHA-256) |
+| `barejs/etag` | `1.8 KB` | Edge-safe dynamic `etag()` middleware (`304 Not Modified`, weak `Bun.hash`/FNV-1a default / strong SHA-256) |
 | `barejs/cache` | `2.2 KB` | Edge-safe `cache()` middleware (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
 | `barejs/jsx` | `4.5 KB` | Zero-dep JSX/TSX SSR (`jsx-runtime`, async components, streaming `<Suspense>`, `renderToReadableStream`) |
 | `barejs/ssg` | `2.1 KB` | Build-time Static Site Generator (`toSSG(app, { dir, routes })`) |
@@ -91,17 +101,17 @@ Import only what you need — optional modules ship as standalone tree-shakeable
 
 ## Batteries Included (At a Glance)
 
-Everything below ships in `barejs` with full TypeScript types — no extra packages required:
+Everything below ships in `barejs` with full TypeScript types — **0 runtime dependencies**:
 
 | Area | Built-In APIs & Exports |
 | :--- | :--- |
-| **Routing & Core** | `BareJS`, `BareRouter`, `new BareJS({ prefix })` / `app.basePath()`, optional params (`:type?`), regex params (`:id{[0-9]+}`), `*` wildcards, `app.group()`, `app.route()`, `app.use(plugin)`, `app.derive()`, `app.macro()`, `app.onRequest()`, `app.onResponse()`, `app.onError()`, `app.setNotFound()`, `app.request()`, `app.listenCluster()`, native `tls`, `uWebSockets.js` (`engine: 'uws'`), lazy LIFO `Context` pool |
+| **Routing & Core** | `BareJS`, `BareRouter`, `new BareJS({ prefix, name, seed })` / `app.basePath()`, optional params (`:type?`), regex params (`:id{[0-9]+}`), `*` wildcards, `app.group()`, `app.route()`, `app.use(plugin)` (with `name`/`seed` deduplication), `app.derive()` (auto `Symbol.asyncDispose`), `ctx.defer()`, RFC 9457 `ctx.problem()`, `app.macro()`, `app.onRequest()`, `app.onResponse()`, `app.onError()`, `app.setNotFound()`, `app.request()`, `app.listenCluster()`, native `tls`, `uWebSockets.js` (`engine: 'uws'`), lazy LIFO `Context` pool |
 | **Validation & Schemas** | `RouteSchemas` (`body`, `query`, `params`, `headers`, `cookies`, `response` single or per-status `{ 200, 404 }`, `maxBodySize`, `stripUnknown`) — **Standard Schema v1** (Valibot, ArkType, Zod 4, Effect), **TypeBox** (`Type`/`t`), **Zod** (`Z`/`z`), **Native** (`native()`), auto-coercion, recursive response secret-field stripping |
-| **Typed RPC & Docs** | `bareTreaty(app \| url)` (chained Proxy RPC + typed `.subscribe()` WebSockets), `bareClient(app \| url)` (with non-throwing `client.safe.*`), `app.docs()` (**OpenAPI 3.1** + Scalar UI), `app.rpc()` (**JSON-RPC 2.0**) |
-| **Auth & Security** | `bareAuth()` (HS256/RS256/ES256/JWKS + `createToken`, `revokeToken`, `isTokenRevoked`), `basicAuth()`, `hasRole()`, `Hash` (Argon2id/bcrypt/scrypt), HMAC-signed `HttpOnly` cookies (`ctx.setCookie` / `ctx.getSignedCookie`), `cors()`, `csrf()`, `securityHeaders()`, `rateLimit()`, `trustProxy` CIDR allowlist, CRLF injection guards |
-| **Resilience & State** | `idempotency()` (`409` in-flight + `X-Idempotent-Replayed`), `createSingleflight()`, `circuitBreaker()`, `timeout()`, `redisStore()` (`Bun.redis` / `ioredis`), `app.cron()`, `app.onDrain()` |
+| **Typed RPC, Docs & AI/MCP** | `bareTreaty(app \| url)` (chained Proxy RPC + typed `.subscribe()` WebSockets), `bareClient(app \| url)` (with non-throwing `client.safe.*`), `app.docs()` (**OpenAPI 3.1** + Scalar UI), `app.rpc()` (**JSON-RPC 2.0**), `barejs/mcp` (**MCP Server**), `barejs/ai` (**LLM SSE Streaming**) |
+| **Auth & Security** | `bareAuth()` (HS256/RS256/ES256/JWKS + `createToken`, `revokeToken`, `isTokenRevoked`), `basicAuth()`, `hasRole()`, `Hash` (Argon2id/bcrypt/scrypt), HMAC-signed `HttpOnly` cookies (`ctx.setCookie` / `ctx.getSignedCookie`), `cors()`, `csrf()`, `securityHeaders()`, `rateLimit()`, `trustProxy` CIDR allowlist, `barejs/webhooks` (HMAC-SHA256 + replay window), CRLF injection guards |
+| **Resilience, Jobs & State** | `idempotency()` (`409` in-flight + `X-Idempotent-Replayed`), `createSingleflight()`, `circuitBreaker()`, `timeout()`, `redisStore()` (`Bun.redis` / `ioredis`), `app.cron()`, `barejs/queue` (background jobs + DLQ), `app.onDrain()` |
 | **Real-Time, Files & HTML** | `app.ws('/ws/:room')` (fail-closed schemas + pub/sub), `ctx.sse()`, **Generator Streaming** (`function*` / `async function*`), `file()` 1-liner (root jail + download), `staticFile()` (ETag/`304`/Range `206`/SPA), `ctx.upload()` / `ctx.uploadStream()`, `compress()` (`zstd`/`br`/`gzip`), `html`/`raw` (`barejs/html`), `etag()` (`barejs/etag`) |
-| **Observability** | Zero-dep W3C `tracing()` (`traceparent` + `Server-Timing`), `serverTiming()`, `logger()`, `app.useLog({ format: 'json' })`, `healthcheck()` |
+| **Observability & DevTools** | `barejs/devtools` (Live Visual Dashboard + Replay), `barejs/metrics` (Prometheus `/metrics`), W3C `tracing()` (`traceparent` + `Server-Timing`), `serverTiming()`, `logger()`, `app.useLog({ format: 'json' })`, `healthcheck()` |
 | **External Interop** | Standard `Request`/`Response` works directly with **Next.js**, **Astro**, **SvelteKit**, **Nuxt**, **Remix**, **SolidStart**, **TanStack Start**, **Better-Auth**, **GraphQL Yoga**, **Auth0**, **Clerk**, **Sentry**, **OpenTelemetry** ([recipes](./docs/integrations.md)) |
 
 ---

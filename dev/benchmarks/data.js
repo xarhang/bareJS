@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796279738248,
+  "lastUpdate": 1796280244156,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -7720,6 +7720,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4045.600208116545,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "3ee66281458b9c75e49f053701fa687f8d5f7563",
+          "message": "feat(subpaths,docs): add barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai and update docs/llms/SKILL.md",
+          "timestamp": "2026-12-03T06:43:10Z",
+          "tree_id": "3609e17043ffaab4265fab80ef8842903677ea82",
+          "url": "https://github.com/xarhang/bareJS/commit/3ee66281458b9c75e49f053701fa687f8d5f7563"
+        },
+        "date": 1796280243419,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1178.8344233615933,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1533.338391670359,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4978.5879301287105,
             "unit": "undefined"
           }
         ]

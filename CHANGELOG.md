@@ -2,6 +2,20 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Compile-Time Route Params & Return Inference on Schema-Less Routes**: Added `ExtractRouteParams<P>` and typed `(path, handler)` overloads on `BareJS` and `BareRouter` so `.get('/users/:id', (ctx) => ...)` infers `ctx.params.id` and `bareTreaty` return types without `TS7006` implicit `any`.
+- **Client Disconnect `AbortSignal` (`ctx.signal` & `ctx.onAbort()`)**: Lazy zero-overhead `AbortSignal` getter and `onAbort(cb)` helper on both `Context` and `EdgeContext`.
+- **Compile-Time Typed SSE Streaming & Rich Type Transformer in `bareTreaty`**: `ctx.sse<T>()` returns `SseResponse<T>`, automatically unwrapped to `AsyncIterable<T>` in `bareTreaty` / `bareClient` with `options.signal` cancellation, plus opt-in `bareTransformer` (`Date`, `Map`, `Set`, `BigInt`, `RegExp`, `URL`; `superjson`-compatible).
+- **`barejs/otel` (`3.5 KB`)**: Zero-dependency OpenTelemetry OTLP/HTTP JSON (`v1/traces`) batch exporter (`otel()`, `createOtlpExporter()`) for Grafana Tempo, Datadog, Honeycomb, and Jaeger.
+- **`barejs/store` (`5.4 KB`)**: Unified `BareStore` adapters (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`) and middleware bridges (`toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`) for distributed `rateLimit()`, `cache()`, `idempotency()`, and workflows.
+- **`barejs/workflow` (`5.0 KB`)**: Zero-dependency durable, crash-resumable multi-step workflows (`defineWorkflow`, `step.run`, `step.sleep`, `step.waitForEvent`, `sendEvent`, `resume`) backed by `BareStore`.
+
+### Fixed
+- **Deno 2.x `barejs/queue` `drain()`**: Kept `drain()` timeout timer ref'd until drained so Deno's event loop stays alive while awaiting `queue.drain()`.
+- **Multi-Runtime Release Gate**: Updated `.github/workflows/publish.yml` so npm publish requires `verify-bun`, `verify-node` (22 & 24), and `verify-deno` (2.x) to all pass before publishing.
+
 ## [0.2.11] - 2026-12-02
 
 ### Added

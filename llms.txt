@@ -165,8 +165,14 @@ await app.stop(); // Graceful shutdown & removes SIGINT/SIGTERM listeners
 > **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`).
 
 ## 8. Optional Subpaths, Macros & Observability
+- **MCP Server (`barejs/mcp`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp' }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools and executes `tools/call` in-memory via `app.fetch()` with auth header forwarding.
+- **Live Visual DevTools (`barejs/devtools`)**: `app.use(devtools({ path: '/__bare' }))` — live dark-mode dashboard, SSE request waterfall, per-route p50/p95/p99 latency, redacted headers, and SSRF-safe replay (auto-disabled in `NODE_ENV=production`).
+- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3 }); q.process('email', fn); q.enqueue('email', payload, { delayMs });` — exponential backoff, Dead-Letter Queue, and graceful `q.stop()`.
+- **Signed Webhooks (`barejs/webhooks`)**: `app.post('/webhooks', verifyWebhook({ secret, toleranceSec: 300 }), handler)` + `sendWebhook(url, payload, { secret, retries: 3 })` — Web Crypto HMAC-SHA256, replay window, secret rotation.
+- **Prometheus Metrics (`barejs/metrics`)**: `app.use(metrics('/metrics'))` — exports `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, and custom counters/gauges with ID/UUID path normalization.
+- **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` + `parseOpenAISSE(stream)` — structured SSE events with automatic `AbortSignal` cancellation on client disconnect.
 - **HTML Templates (`barejs/html`, `649 B`)**: `html\`<h1>Hello ${name}</h1>${raw('<span>✓</span>')}\`.toResponse()` — auto-escapes XSS, supports nested `html`, arrays, and falsy values.
-- **Dynamic ETag (`barejs/etag`, `1.8 KB`)**: `app.use(etag())` (weak FNV-1a 64-bit default) or `etag({ weak: false })` (strong SHA-256) with `304 Not Modified`.
+- **Dynamic ETag (`barejs/etag`, `1.8 KB`)**: `app.use(etag())` (weak `Bun.hash`/FNV-1a default) or `etag({ weak: false })` (strong SHA-256) with `304 Not Modified`.
 - **AWS Lambda (`barejs/aws-lambda`, `2.4 KB`)**: `export const handler = awsLambda(app)` (alias `handle`) — supports API Gateway v1, v2, ALB, `Set-Cookie`, and binary base64.
 - **Composable Macros (`app.macro`)**: `const plugin = new BareJS().macro({ auth: { beforeHandle, resolve } }); app.use(plugin).get('/me', { auth: 'admin' }, handler);`
 - **Cookie & Per-Status Response Schemas**: `RouteSchemas` supports `cookies` validation and `response: { 200: OkSchema, 404: ErrSchema }` (reflected in OpenAPI 3.1 & `bareTreaty`).

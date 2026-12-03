@@ -47,6 +47,8 @@
 | `file(path, { root?, download?, contentType? })` | Ergonomic 1-liner static/download file response with root-jail traversal protection. |
 | `staticFile(root, { spa, cacheMetadata, etag })` | Static file middleware with SPA fallback (`index.html`) and production LRU metadata cache. |
 | `tracing(opts?)` / `serverTiming(name?)` | Zero-dependency W3C `traceparent` + `Server-Timing` observability middleware. |
+| `ctx.defer(fn)` / `Symbol.asyncDispose` | Request-scoped LIFO cleanup callbacks (runs after handler completes, even on error; auto-disposes derived/macro values; 0 overhead when unused). |
+| `ctx.problem(status, detailOrOpts?)` | RFC 9457 Problem Details JSON response (`application/problem+json`) with auto `title`, `instance`, extension members, and CORS/cookie preservation. |
 
 ---
 
@@ -54,9 +56,15 @@
 
 | Subpath | Bundle Size | Exports |
 | :--- | :---: | :--- |
-| `barejs/edge` | `33 KB` | Zero-`node:*`, zero-external-dep Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
+| `barejs/edge` | `36 KB` | Zero-`node:*`, zero-external-dep Edge runtime (Cloudflare Workers, Vercel Edge, Deno Deploy) |
+| `barejs/mcp` | `11 KB` | `mcp(opts?)` — 1-line MCP (Model Context Protocol 2025-03-26) Streamable HTTP server auto-generated from BareJS routes & schemas |
+| `barejs/devtools` | `8.4 KB` | `devtools(opts?)` — Live visual DevTools UI (`/__bare`), SSE request waterfall, p50/p95/p99 latency profiler, redacted headers, SSRF-safe replay (auto-disabled in prod) |
+| `barejs/queue` | `3.5 KB` | `createQueue(opts?)` — Background job queue with concurrency limit, delayed jobs, exponential backoff retries, Dead-Letter Queue, and graceful drain |
+| `barejs/webhooks` | `3.2 KB` | `verifyWebhook(opts)`, `signWebhookPayload()`, `sendWebhook()` — Web Crypto HMAC-SHA256 verification, replay window, secret rotation, retrying dispatcher |
+| `barejs/metrics` | `3.1 KB` | `metrics(opts?)` — Prometheus `/metrics` exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, custom counters/gauges) |
+| `barejs/ai` | `2.6 KB` | `aiStream(producer)`, `parseOpenAISSE(stream)` — Typed LLM SSE streaming with client-disconnect `AbortSignal` propagation |
 | `barejs/html` | `649 B` | `html`, `raw`, `escapeHtml`, `type HtmlString` (XSS-safe tagged template + `.toResponse()`) |
-| `barejs/etag` | `1.8 KB` | `etag(opts?)`, `type EtagOptions` (weak FNV-1a / strong SHA-256 + `304 Not Modified`) |
+| `barejs/etag` | `1.8 KB` | `etag(opts?)`, `type EtagOptions` (weak `Bun.hash`/FNV-1a / strong SHA-256 + `304 Not Modified`) |
 | `barejs/cache` | `2.2 KB` | `cache(opts?)`, `type CacheOptions` (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
 | `barejs/jsx` / `barejs/jsx-runtime` | `4.5 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` |
 | `barejs/ssg` | `2.1 KB` | `toSSG(app, opts?)` (build-time Static Site Generator) |

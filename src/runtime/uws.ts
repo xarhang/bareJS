@@ -689,7 +689,7 @@ export function serveUws(
     });
   });
 
-  const stopFn = () => {
+  const closeListenSocket = () => {
     if (listenSocket) {
       try {
         uwsMod.us_listen_socket_close(listenSocket);
@@ -699,11 +699,19 @@ export function serveUws(
   };
 
   const drainFn = async (timeoutMs: number = 5000) => {
-    stopFn();
+    closeListenSocket();
     const deadline = Date.now() + timeoutMs;
     while (inFlight > 0 && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 10));
     }
+  };
+
+  const stopFn = (closeActiveConnections: boolean = false) => {
+    if (closeActiveConnections) {
+      closeListenSocket();
+      return;
+    }
+    return drainFn(5000);
   };
 
   Object.defineProperty(app, 'port', {

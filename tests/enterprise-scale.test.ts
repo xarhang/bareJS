@@ -512,4 +512,67 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     expect(body).toEqual({ ok: true });
     expect(events.indexOf('slow:end')).toBeLessThan(events.indexOf('onStop'));
   });
+
+  it('file(path, { request: ctx.req }) supports HTTP Byte-Range (206 Partial Content & 416)', async () => {
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { file } = await import('../src/utils/file');
+
+    const dir = mkdtempSync(join(tmpdir(), 'bare-file-range-'));
+    try {
+      const binPath = join(dir, 'clip.bin');
+      const payload = new Uint8Array(1024);
+      for (let i = 0; i < payload.length; i++) payload[i] = i & 0xff;
+      writeFileSync(binPath, payload);
+
+      const app = new BareJS().get('/clip', (ctx) => file(binPath, { request: ctx.req }));
+
+      const r206 = await app.request('/clip', { headers: { range: 'bytes=10-19' } });
+      expect(r206.status).toBe(206);
+      expect(r206.headers.get('content-range')).toBe('bytes 10-19/1024');
+      expect(r206.headers.get('accept-ranges')).toBe('bytes');
+      const slice = new Uint8Array(await r206.arrayBuffer());
+      expect(Array.from(slice)).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+
+      const r416 = await app.request('/clip', { headers: { range: 'bytes=5000-6000' } });
+      expect(r416.status).toBe(416);
+      expect(r416.headers.get('content-range')).toBe('bytes */1024');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('toSSG() rejects traversal before fetch even on 404 and staticFile() serves index.html & clean URLs', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { toSSG } = await import('../src/utils/ssg');
+    const { staticFile } = await import('../src/utils/static');
+
+    const dir = mkdtempSync(join(tmpdir(), 'bare-ssg-clean-'));
+    try {
+      const contentApp = new BareJS()
+        .get('/', (ctx) => ctx.html('<h1>Home</h1>'))
+        .get('/docs/intro', (ctx) => ctx.html('<h1>Intro</h1>'));
+
+      // Traversal fails closed even though '/../escape' would 404
+      const bad = await toSSG(contentApp, { dir, routes: ['/../escape'] });
+      expect(bad.success).toBe(false);
+
+      const ok = await toSSG(contentApp, { dir });
+      expect(ok.success).toBe(true);
+
+      const serveApp = new BareJS().use(staticFile(dir));
+      const rootRes = await serveApp.request('/');
+      expect(rootRes.status).toBe(200);
+      expect(await rootRes.text()).toBe('<h1>Home</h1>');
+
+      const cleanRes = await serveApp.request('/docs/intro');
+      expect(cleanRes.status).toBe(200);
+      expect(await cleanRes.text()).toBe('<h1>Intro</h1>');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

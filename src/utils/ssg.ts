@@ -90,6 +90,8 @@ export const toSSG = async (app: FetchableApp, options: ToSSGOptions = {}): Prom
     }
 
     for (const routePath of targets) {
+      // Fail-closed traversal check before dispatching app.fetch()
+      routeToFilePath(dir, routePath, 'text/html', dirIndex);
       const res = await app.fetch(new Request(`${origin}${routePath}`, { method: 'GET' }));
       if (res.status < 200 || res.status >= 300) continue;
 

@@ -13,7 +13,7 @@
 - `barejs/cache` (`2.2 KB`): `cache`, `type CacheOptions`
 - `barejs/jsx` / `barejs/jsx-runtime` (`4.5 KB`): `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse`
 - `barejs/ssg` (`2.1 KB`): `toSSG`, `type ToSSGOptions`, `type ToSSGResult`
-- `barejs/aws-lambda` (`3.0 KB`): `awsLambda`, `handle`, `type AwsLambdaEvent`, `type AwsLambdaResult`
+- `barejs/aws-lambda` (`3.0 KB`): `awsLambda`, `handle`, `type LambdaEvent`, `type LambdaResult`
 - `barejs/cloudflare-pages` (`768 B`): `handle`, `cloudflarePages` (`export const onRequest = handle(app)`)
 - `barejs/netlify` (`752 B`): `handle`, `netlify` (`export default handle(app)`)
 

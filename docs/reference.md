@@ -148,7 +148,7 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 | `barejs/etag` | `1.8 KB` | `etag({ weak?: true })` — Weak (`Bun.hash`/FNV-1a) or strong (SHA-256) ETag + `304 Not Modified`. |
 | `barejs/cache` | `2.2 KB` | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
 | `barejs/jsx` | `4.5 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse`. |
-| `barejs/ssg` | `2.1 KB` | `toSSG(app, { dir?, routes?, concurrency? })` — Build-time Static Site Generator with path-traversal guard. |
+| `barejs/ssg` | `2.1 KB` | `toSSG(app, { dir?, routes?, dirIndex?, fs?, origin? })` — Build-time Static Site Generator with fail-closed path-traversal guard. |
 | `barejs/aws-lambda` | `3.0 KB` | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
 | `barejs/cloudflare-pages` | `768 B` | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
 | `barejs/netlify` | `752 B` | `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter. |

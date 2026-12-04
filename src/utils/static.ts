@@ -130,19 +130,44 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
       etag = cached.etag;
     } else {
       try {
-        const [realRoot, resolvedFile] = await Promise.all([
-          getRealRoot(),
-          realpath(filePath)
-        ]);
+        const realRoot = await getRealRoot();
         const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
-        if (resolvedFile !== realRoot && !resolvedFile.startsWith(realPrefix)) {
-          return ctx.status(403).send('Forbidden');
+        const resolveSafeFile = async (candidate: string): Promise<{ resolved: string; st: Awaited<ReturnType<typeof stat>> } | null> => {
+          try {
+            const r = await realpath(candidate);
+            if (r !== realRoot && !r.startsWith(realPrefix)) return null;
+            const s = await stat(r);
+            return { resolved: r, st: s };
+          } catch {
+            return null;
+          }
+        };
+
+        let found = await resolveSafeFile(filePath);
+        if (found && found.st.isDirectory()) {
+          // Serve directory index.html if present (e.g. GET / or GET /docs/)
+          const idxFile = await resolveSafeFile(resolve(found.resolved, 'index.html'));
+          found = idxFile && idxFile.st.isFile() ? idxFile : null;
+        } else if (!found && !filePath.endsWith('.html')) {
+          // Clean URL fallback for SSG output (e.g. GET /docs/intro -> docs/intro.html)
+          const htmlFile = await resolveSafeFile(`${filePath}.html`);
+          if (htmlFile && htmlFile.st.isFile()) found = htmlFile;
         }
-        const st = await stat(resolvedFile);
-        if (st.isDirectory()) return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
-        realFile = resolvedFile;
-        fileSize = st.size;
-        mtimeMs = Math.floor(st.mtimeMs);
+
+        if (!found || !found.st.isFile()) {
+          // Re-check symlink escape explicitly so traversal returns 403
+          try {
+            const rawReal = await realpath(filePath);
+            if (rawReal !== realRoot && !rawReal.startsWith(realPrefix)) {
+              return ctx.status(403).send('Forbidden');
+            }
+          } catch {}
+          return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+        }
+
+        realFile = found.resolved;
+        fileSize = Number(found.st.size);
+        mtimeMs = Math.floor(Number(found.st.mtimeMs));
         etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
 
         if (metaCache) {

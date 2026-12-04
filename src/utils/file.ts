@@ -13,8 +13,10 @@ export interface FileResponseOptions {
   cacheControl?: string;
   /** Additional custom response headers */
   headers?: Record<string, string>;
-  /** HTTP status code (default: 200) */
+  /** Optional HTTP status code (default: 200) */
   status?: number;
+  /** Optional incoming Request (e.g. `ctx.req`) to enable HTTP Byte-Range (`206 Partial Content` / `416`) streaming */
+  request?: Request;
 }
 
 const sanitizeHeaderVal = (v: string): string => v.replace(/[\r\n]+/g, '');
@@ -22,6 +24,7 @@ const sanitizeHeaderVal = (v: string): string => v.replace(/[\r\n]+/g, '');
 /**
  * Ergonomic 1-liner file response helper:
  *   `app.get('/logo', () => file('public/logo.png'))`
+ *   `app.get('/video', (ctx) => file('media/clip.mp4', { request: ctx.req }))`
  *   `app.get('/dl/:name', (ctx) => file(ctx.params.name, { root: './uploads', download: true }))`
  *
  * Uses zero-copy `Bun.file` on Bun and streaming `fs.createReadStream` on Node.js.
@@ -88,6 +91,7 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
   const handle = runtime.openFile(resolved);
   const headers: Record<string, string> = {
     'content-type': sanitizeHeaderVal(options.type || handle.type || 'application/octet-stream'),
+    'accept-ranges': 'bytes',
     'content-length': String(st.size)
   };
   if (options.cacheControl) {
@@ -101,6 +105,38 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
   if (options.headers) {
     for (const [k, v] of Object.entries(options.headers)) {
       headers[k] = sanitizeHeaderVal(String(v));
+    }
+  }
+
+  const rangeHeader = options.request?.headers?.get?.('range');
+  if (rangeHeader && rangeHeader.startsWith('bytes=') && st.size > 0) {
+    const spec = rangeHeader.slice(6).split(',')[0]!.trim();
+    const dash = spec.indexOf('-');
+    if (dash !== -1) {
+      const startStr = spec.slice(0, dash).trim();
+      const endStr = spec.slice(dash + 1).trim();
+      let start: number;
+      let end: number;
+      if (startStr === '') {
+        const suffix = Number(endStr);
+        start = Number.isFinite(suffix) && suffix > 0 ? Math.max(0, st.size - suffix) : st.size;
+        end = st.size - 1;
+      } else {
+        start = Number(startStr);
+        end = endStr === '' ? st.size - 1 : Math.min(Number(endStr), st.size - 1);
+      }
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= st.size || start > end) {
+        return new Response('Range Not Satisfiable', {
+          status: 416,
+          headers: { 'content-range': `bytes */${st.size}` }
+        });
+      }
+      headers['content-range'] = `bytes ${start}-${end}/${st.size}`;
+      headers['content-length'] = String(end - start + 1);
+      return new Response(handle.slice(start, end + 1), {
+        status: 206,
+        headers
+      });
     }
   }
 

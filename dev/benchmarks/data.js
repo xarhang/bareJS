@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796291222619,
+  "lastUpdate": 1796352253774,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8266,6 +8266,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4220.88367125925,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "2f95d7f2981252e6fc2f9ec5ec6445e7a3b1eee8",
+          "message": "fix(security): unminify npm dist bundles, remove global ReadableStream Proxy, and drop native peerDependencies for Socket.dev",
+          "timestamp": "2026-12-04T02:43:20Z",
+          "tree_id": "ffb385e93a9f1173e8ebe3185ee6123e79a5ffad",
+          "url": "https://github.com/xarhang/bareJS/commit/2f95d7f2981252e6fc2f9ec5ec6445e7a3b1eee8"
+        },
+        "date": 1796352253495,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 860.34530015332,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1083.3913937817708,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3692.554576928403,
             "unit": "undefined"
           }
         ]

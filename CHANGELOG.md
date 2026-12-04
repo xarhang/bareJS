@@ -5,6 +5,8 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **Graceful Shutdown Drain Ordering (`app.stop()` / `app.drain()`)**: `BareJS.stop()` now `await`s `server.stop(closeActiveConnections)` (and the Bun runtime adapter returns `server.stop()`'s Promise), guaranteeing that in-flight requests finish before `onStop` hooks close DB pools or Redis connections.
+- **Unicode & Percent-Encoded Route Params**: `RadixTree` (JIT + interpreted) and `BareEdge` now safely `decodeURIComponent()` dynamic `:param` and `*` segments when `'%'` is present (0 ns overhead on ASCII params; malformed sequences fall back safely without throwing).
 - **P1 Bun Native Routes `ctx.detach()` & `ctx.sse()` UAF Fix (`buildBunNativeRoutes`)**: Guarded all 4 pool release branches on `Bun.serve({ routes })` native routes with `!ctx._detached && !ctx._poolDetached` so `ctx.detach()` and `ctx.sse()` never suffer Use-After-Free on live Bun TCP servers.
 - **Typed `app.use()` Middleware Overload**: Added typed `(ctx, next) => any` overload to `BareRouter.use()` and `BareJS.use()` so inline middlewares get contextual `Context & Derived` typing under `strict: true`.
 - **P0 Context Pool Hygiene (`releaseCode`)**: Cleared `_rFilter`, `_abortController`, and `_aborted` in the JIT inline pool release path (`BareJS.compile()`) so a prior route's response schema filter can never leak into a subsequent schema-less `ctx.json()` call on a recycled `Context`.

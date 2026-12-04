@@ -408,8 +408,9 @@ export class BareJS<
       }
     }
     if (this.server) {
-      this.server.stop(closeActiveConnections);
+      const srv = this.server;
       this.server = undefined;
+      await srv.stop(closeActiveConnections);
     }
     for (const hook of this.stopHooks) {
       try {

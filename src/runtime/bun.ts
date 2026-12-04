@@ -87,7 +87,20 @@ export const bunDriver: RuntimeDriver = {
 
     return {
       stop(closeActiveConnections = false) {
-        server.stop(closeActiveConnections);
+        if (closeActiveConnections) {
+          server.stop(true);
+          return;
+        }
+        const p = server.stop(false);
+        if (!p || typeof (p as any).then !== 'function') return;
+        return new Promise<void>((resolve) => {
+          const t = setTimeout(() => resolve(), 5000);
+          if (typeof (t as any).unref === 'function') (t as any).unref();
+          Promise.resolve(p).then(
+            () => { clearTimeout(t); resolve(); },
+            () => { clearTimeout(t); resolve(); }
+          );
+        });
       },
       port: server.port ?? opts.port,
       raw: server

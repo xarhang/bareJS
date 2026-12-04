@@ -89,7 +89,7 @@ describe("Bug-Hunting & Adversarial Edge-Case Suite", () => {
 
     const client = bareClient(app);
     const res = await client.get("/files/:name", { params: { name: "a/b?c=1" } });
-    expect(res).toEqual({ name: "a%2Fb%3Fc%3D1" });
+    expect(res).toEqual({ name: "a/b?c=1" });
   });
 
   test("5. circuitBreaker HALF_OPEN probe flag is not cleared by an unrelated in-flight CLOSED request", async () => {

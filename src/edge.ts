@@ -393,6 +393,10 @@ class EdgeRadixNode<Env> {
   }
 
   search(pathname: string): { entry: EdgeRouteEntry<Env>; params: Record<string, string> } | null {
+    const safeDecode = (v: string): string => {
+      if (v.indexOf('%') === -1) return v;
+      try { return decodeURIComponent(v); } catch { return v; }
+    };
     const parts = pathname.split('/').filter(Boolean);
     const match = (
       node: EdgeRadixNode<Env>,
@@ -404,7 +408,7 @@ class EdgeRadixNode<Env> {
         const params: Record<string, string> = Object.create(null);
         for (let i = 0; i < node.paramNames.length; i++) {
           const name = node.paramNames[i]!;
-          if (!FORBIDDEN_KEYS.has(name)) params[name] = vals[i]!;
+          if (!FORBIDDEN_KEYS.has(name)) params[name] = safeDecode(vals[i]!);
         }
         return { entry: node.entry, params };
       }
@@ -433,9 +437,9 @@ class EdgeRadixNode<Env> {
         const params: Record<string, string> = Object.create(null);
         for (let i = 0; i < node.wildcardNode.paramNames.length; i++) {
           const name = node.wildcardNode.paramNames[i]!;
-          if (!FORBIDDEN_KEYS.has(name)) params[name] = vals[i]!;
+          if (!FORBIDDEN_KEYS.has(name)) params[name] = safeDecode(vals[i]!);
         }
-        params['*'] = parts.slice(idx).join('/');
+        params['*'] = safeDecode(parts.slice(idx).join('/'));
         return { entry: node.wildcardNode.entry, params };
       }
       return null;

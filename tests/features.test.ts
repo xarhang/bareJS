@@ -52,7 +52,7 @@ describe("Advanced Features (SSE, OpenAPI, RPC Client, onError)", () => {
 
     expect(await client.get("/hello")).toBe("plain text");
     expect(await client.put("/item/:id", { params: { id: "a/b" }, body: { k: 1 } })).toEqual({
-      id: "a%2Fb",
+      id: "a/b",
       body: { k: 1 }
     });
     expect(await client.patch("/item/:id", { params: { id: 5 } })).toEqual({ patched: "5" });

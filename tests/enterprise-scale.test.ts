@@ -471,4 +471,45 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
       await app.stop();
     }
   });
+
+  it('percent-decodes Unicode/emoji path params safely in BareJS and BareEdge', async () => {
+    const { BareEdge } = await import('../src/edge');
+    const app = new BareJS().get('/items/:tag', (ctx) => ({ tag: ctx.params.tag }));
+    const edge = new BareEdge().get('/items/:tag', (ctx) => ctx.json({ tag: ctx.params.tag }));
+
+    expect(await (await app.request('/items/%F0%9F%9A%80')).json()).toEqual({ tag: '🚀' });
+    expect(await (await app.request('/items/hello%20world')).json()).toEqual({ tag: 'hello world' });
+    expect(await (await app.request('/items/%E0%A4%A')).json()).toEqual({ tag: '%E0%A4%A' }); // malformed % stays safe
+    expect(await (await edge.request('/items/%F0%9F%9A%80')).json()).toEqual({ tag: '🚀' });
+  });
+
+  it('app.drain(false) awaits server.stop() so in-flight requests finish BEFORE onStop runs', async () => {
+    const events: string[] = [];
+    const app = new BareJS()
+      .use((ctx, next) => next())
+      .get('/slow', async () => {
+        events.push('slow:start');
+        await new Promise((r) => setTimeout(r, 80));
+        events.push('slow:end');
+        return { ok: true };
+      })
+      .onDrain(() => {
+        events.push('onDrain');
+      })
+      .onStop(() => {
+        events.push('onStop');
+      });
+
+    const server = app.listen(0, '127.0.0.1');
+    if ((server as any).ready) await (server as any).ready;
+    const port = (server as any).port;
+
+    const reqPromise = fetch(`http://127.0.0.1:${port}/slow`).then((r) => r.json());
+    await new Promise((r) => setTimeout(r, 20));
+    await app.drain(false);
+    const body = await reqPromise;
+
+    expect(body).toEqual({ ok: true });
+    expect(events.indexOf('slow:end')).toBeLessThan(events.indexOf('onStop'));
+  });
 });

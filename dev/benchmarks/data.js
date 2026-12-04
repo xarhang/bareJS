@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796356409006,
+  "lastUpdate": 1796358126228,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8500,6 +8500,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5014.261116958295,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "be451b99f9e3ba4a660639d418863ce28bc69609",
+          "message": "docs: add independence note (not affiliated with Holepunch Bare runtime)",
+          "timestamp": "2026-12-04T04:21:14Z",
+          "tree_id": "91e38cd03e90bf9b52ec61ba478d431e9cdc6e4a",
+          "url": "https://github.com/xarhang/bareJS/commit/be451b99f9e3ba4a660639d418863ce28bc69609"
+        },
+        "date": 1796358125846,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 823.0667687776141,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1171.7536598249321,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4566.736807376408,
             "unit": "undefined"
           }
         ]

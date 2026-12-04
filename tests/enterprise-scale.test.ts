@@ -439,4 +439,36 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     expect(await r2.json()).toEqual({ ok: true, chargeNo: 1 });
     expect(charges).toBe(1);
   });
+
+  it('P1 regression: ctx.detach() preserves Context across live TCP Bun.serve({ routes }) native fast-path', async () => {
+    const audits: Array<{ expected: string; actual: string | undefined }> = [];
+    // No global middleware or schemas -> qualifies for buildBunNativeRoutes() fast-path on live TCP server
+    const app = new BareJS({ poolSize: 4 }).get('/native-detach/:id', (ctx) => {
+      const expected = ctx.params.id!;
+      ctx.set('tag', expected);
+      ctx.detach();
+      setTimeout(() => {
+        audits.push({ expected, actual: ctx.get('tag') });
+      }, 15);
+      return { ok: true, id: expected };
+    });
+
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      if ((server as any).ready) await (server as any).ready;
+      const port = (server as any).port;
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) =>
+          fetch(`http://127.0.0.1:${port}/native-detach/item-${i}`).then((r) => r.json())
+        )
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(audits.length).toBe(20);
+      for (const a of audits) {
+        expect(a.actual).toBe(a.expected);
+      }
+    } finally {
+      await app.stop();
+    }
+  });
 });

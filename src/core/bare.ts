@@ -760,6 +760,7 @@ export class BareJS<
   ): BareJS<Derived & D2, Routes & PrefixRoutes<P, R2>, Macros & M2>;
   public override use<R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareJS<Derived, Routes & R2, Macros>;
   public override use<P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareJS<Derived, Routes & PrefixRoutes<P, R2>, Macros>;
+  public override use(mw: (ctx: Context & Derived, next: () => any) => any): BareJS<Derived, Routes, Macros>;
   public override use(...mws: any[]): BareJS<Derived, Routes, Macros>;
   public override use(prefixOrMw: any, ...rest: any[]): any {
     const mergeMacrosFrom = (candidate: any) => {
@@ -2140,27 +2141,35 @@ export class BareJS<
             return out.then(
               (v: Response) => {
                 const dp = ctx._defers ? ctx._runDefers() : undefined;
-                ctx.reset(undefined as any);
-                if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+                if (!ctx._detached && !ctx._poolDetached) {
+                  ctx.reset(undefined as any);
+                  if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+                }
                 return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => v) : v;
               },
               (e: any) => {
                 const dp = ctx._defers ? ctx._runDefers() : undefined;
-                ctx.reset(undefined as any);
-                if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+                if (!ctx._detached && !ctx._poolDetached) {
+                  ctx.reset(undefined as any);
+                  if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+                }
                 const errRes = zeroArgErrorRes(e);
                 return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => errRes) : errRes;
               }
             );
           }
           const dp = ctx._defers ? ctx._runDefers() : undefined;
-          ctx.reset(undefined as any);
-          if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+          if (!ctx._detached && !ctx._poolDetached) {
+            ctx.reset(undefined as any);
+            if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+          }
           return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => out) : out;
         } catch (e) {
           const dp = ctx._defers ? ctx._runDefers() : undefined;
-          ctx.reset(undefined as any);
-          if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+          if (!ctx._detached && !ctx._poolDetached) {
+            ctx.reset(undefined as any);
+            if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+          }
           const errRes = zeroArgErrorRes(e);
           return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => errRes) : errRes;
         }

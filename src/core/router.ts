@@ -294,6 +294,7 @@ export class BareRouter<Routes extends RouteSchema = {}> {
 
   public use<R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareRouter<Routes & R2>;
   public use<P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareRouter<Routes & PrefixRoutes<P, R2>>;
+  public use(mw: Middleware): BareRouter<Routes>;
   public use(...mws: any[]): BareRouter<Routes>;
   public use(prefixOrMw: any, ...rest: any[]): any {
     if (typeof prefixOrMw === 'string') {

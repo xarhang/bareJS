@@ -16,6 +16,16 @@
 - `barejs/aws-lambda` (`3.0 KB`): `awsLambda`, `handle`, `type LambdaEvent`, `type LambdaResult`
 - `barejs/cloudflare-pages` (`768 B`): `handle`, `cloudflarePages` (`export const onRequest = handle(app)`)
 - `barejs/netlify` (`752 B`): `handle`, `netlify` (`export default handle(app)`)
+- `barejs/mcp`: `mcp`, `type McpOptions`, `type McpCustomTool` (Streamable HTTP JSON-RPC 2.0 MCP server)
+- `barejs/ai`: `aiStream`, `parseOpenAISSE`, `type AiStreamEmitter` (AI token streaming & SSE parser)
+- `barejs/workflow`: `createWorkflow`, `type WorkflowContext`, `type WorkflowRun` (durable memoized workflows)
+- `barejs/store`: `memoryStore`, `sqliteStore`, `redisStore`, `toCacheStore`, `type BareStore` (pluggable KV store)
+- `barejs/webhooks`: `verifyWebhook`, `signWebhookPayload`, `sendWebhook` (HMAC-SHA256 verification & retry sender)
+- `barejs/otel`: `otel`, `createOtlpExporter`, `type OtelMiddlewareOptions` (W3C `traceparent` + OTLP/HTTP exporter)
+- `barejs/queue`: `createQueue`, `type QueueOptions` (persistent background job queue with retries & DLQ)
+- `barejs/metrics`: `metrics`, `type MetricsOptions` (Prometheus metrics middleware)
+- `barejs/devtools`: `devtools`, `type DevtoolsOptions` (local request inspector UI, auto-disabled in production)
+- *Node.js ephemeral port tip*: When calling `const srv = await app.listen(0)` on Node.js, await `srv.ready` before reading `srv.port`.
 
 ## 1. Scaffolding (`create-barejs`) & Minimal App (Bun, Node.js, Deno, Edge)
 ```bash

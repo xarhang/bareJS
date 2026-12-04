@@ -75,12 +75,15 @@ const styleToString = (style: Record<string, any>): string => {
   return out;
 };
 
+const SAFE_ATTR_NAME_RE = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/;
+
 const renderAttrs = (props: Record<string, any>): string => {
   let out = '';
   for (const [rawKey, val] of Object.entries(props)) {
     if (rawKey === 'children' || rawKey === 'key' || rawKey === 'dangerouslySetInnerHTML') continue;
     if (val === null || val === undefined || val === false) continue;
     const key = rawKey === 'className' ? 'class' : rawKey === 'htmlFor' ? 'for' : rawKey;
+    if (!SAFE_ATTR_NAME_RE.test(key)) continue;
     if (key === 'style' && typeof val === 'object') {
       const css = styleToString(val);
       if (css) out += ` style="${escapeHtml(css)}"`;

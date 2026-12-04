@@ -122,14 +122,18 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}) => {
       const fullEndpoint = (app.prefix ? `${app.prefix}${endpoint}` : endpoint).replace(/\/+/g, '/').replace(/\/$/, '') || '/metrics';
 
       if (typeof app.onRequest === 'function') {
-        app.onRequest((req: Request) => {
+        app.onRequest((reqOrCtx: any) => {
+          const req: Request = reqOrCtx?.req ?? reqOrCtx;
+          if (!req?.url) return;
           const norm = normalizePath(req.url);
           if (norm !== fullEndpoint) inFlight++;
         });
       }
 
       if (typeof app.onResponse === 'function') {
-        app.onResponse((req: Request, res: Response, durationMs: number) => {
+        app.onResponse((reqOrCtx: any, res: Response, durationMs?: number) => {
+          const req: Request = reqOrCtx?.req ?? reqOrCtx;
+          if (!req?.url) return;
           let norm = normalizePath(req.url);
           if (norm === fullEndpoint) return;
           inFlight = Math.max(0, inFlight - 1);

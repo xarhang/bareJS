@@ -245,31 +245,58 @@ type TreatyLeaf<R extends RouteEndpoint> =
       }
   : {};
 
-type PathToTree<Path extends string, Leaf> =
+type TreatyMethodKey = 'get' | 'post' | 'put' | 'patch' | 'delete' | 'subscribe';
+
+type PathToRawTree<Path extends string, Leaf> =
   Path extends ''
     ? Leaf
     : Path extends `:${infer Param}/${infer Rest}`
-      ? { (params: Record<StripParamModifier<Param>, string | number> | string | number): PathToTree<Rest, Leaf> }
+      ? { __bareParam__: { [P in StripParamModifier<Param>]: PathToRawTree<Rest, Leaf> } }
       : Path extends `:${infer Param}`
-        ? { (params: Record<StripParamModifier<Param>, string | number> | string | number): Leaf }
+        ? { __bareParam__: { [P in StripParamModifier<Param>]: Leaf } }
         : Path extends `${infer Seg}/${infer Rest}`
-          ? { [K in Seg]: PathToTree<Rest, Leaf> }
+          ? { [K in Seg]: PathToRawTree<Rest, Leaf> }
           : { [K in Path]: Leaf };
+
+type CollapseTreatyTree<T> =
+  T extends Record<string, any>
+    ? ('__bareParam__' extends keyof T
+        ? {
+            [K in Exclude<keyof T, '__bareParam__'>]: K extends TreatyMethodKey
+              ? T[K]
+              : CollapseTreatyTree<T[K]>;
+          } & (
+            T['__bareParam__'] extends Record<string, any>
+              ? {
+                  (params: Record<keyof T['__bareParam__'] & string, string | number> | string | number): CollapseTreatyTree<
+                    UnionToIntersection<T['__bareParam__'][keyof T['__bareParam__']]>
+                  >;
+                }
+              : {}
+          )
+        : {
+            [K in keyof T]: K extends TreatyMethodKey
+              ? T[K]
+              : CollapseTreatyTree<T[K]>;
+          })
+    : T;
 
 export type TreatyTree<Routes extends RouteSchema> =
   string extends keyof Routes
     ? BareTreatyNode
     : [keyof Routes] extends [never]
       ? BareTreatyNode
-      : UnionToIntersection<
-          {
-            [K in keyof Routes]: Routes[K] extends infer R extends RouteEndpoint
-              ? PathToTree<
-                  TrimLeadingSlash<R['path'] extends string ? R['path'] : (K extends `${string} ${infer P}` ? P : '')>,
-                  TreatyLeaf<R>
-                >
-              : never;
-          }[keyof Routes]
+      : CollapseTreatyTree<
+          UnionToIntersection<
+            {
+              [K in keyof Routes]: Routes[K] extends infer R extends RouteEndpoint
+                ? PathToRawTree<
+                    TrimLeadingSlash<R['path'] extends string ? R['path'] : (K extends `${string} ${infer P}` ? P : '')>,
+                    TreatyLeaf<R>
+                  >
+                : never;
+            }[keyof Routes]
+          >
         >;
 
 export interface BareClient<Routes extends RouteSchema = RouteSchema> {

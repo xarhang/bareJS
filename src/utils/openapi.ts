@@ -86,9 +86,25 @@ const zodToJsonSchema = (schema: any): Record<string, any> => {
 
 const extractSchema = (schema: any): Record<string, any> => {
   if (!schema) return { type: 'object' };
+  if (typeof schema === 'function') {
+    if ((schema as any).__schema) return extractSchema((schema as any).__schema);
+    return { type: 'object' };
+  }
+  if (typeof schema !== 'object') return { type: 'object' };
   if ('_def' in schema) return zodToJsonSchema(schema);
+  if ('~standard' in schema) {
+    const std = (schema as any)['~standard'];
+    if (typeof std?.jsonSchema?.input === 'function') {
+      try {
+        const out = std.jsonSchema.input({ target: 'draft-2020-12' });
+        if (out && typeof out === 'object') return out;
+      } catch {}
+    }
+    return { type: 'object' };
+  }
   // TypeBox or plain JSON Schema
-  return JSON.parse(JSON.stringify(schema));
+  const serialized = JSON.stringify(schema);
+  return serialized ? JSON.parse(serialized) : { type: 'object' };
 };
 
 export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {}) => {
@@ -102,7 +118,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
 
     const openApiPath = ('/' + route.path)
       .replace(/\/+/g, '/')
-      .replace(/:([a-zA-Z0-9_]+)/g, '{$1}')
+      .replace(/:([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??/g, '{$1}')
       .replace(/\/\*$/, '/{wildcard}');
 
     if (!paths[openApiPath]) paths[openApiPath] = {};

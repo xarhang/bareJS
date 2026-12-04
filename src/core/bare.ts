@@ -1963,6 +1963,24 @@ export class BareJS<
     } else {
       this.hotFetch = compiledFetch;
     }
+    if (this.routes.some((r) => r.method === 'GET' || r.method === 'ALL')) {
+      const baseHotFetch = this.hotFetch!;
+      this.hotFetch = (req: Request, peerIp?: any) => {
+        const out = baseHotFetch(req, peerIp);
+        if (req.method !== 'HEAD') return out;
+        const handleHead = (res: Response): Response | Promise<Response> => {
+          if (res.status !== 404) return res;
+          const getReq = new Request(req.url, { method: 'GET', headers: req.headers, signal: req.signal });
+          const getOut = baseHotFetch(getReq, peerIp);
+          const strip = (r: Response) => {
+            try { r.body?.cancel?.().catch?.(() => {}); } catch {}
+            return new Response(null, { status: r.status, statusText: r.statusText, headers: r.headers });
+          };
+          return getOut && typeof (getOut as any).then === 'function' ? (getOut as Promise<Response>).then(strip) : strip(getOut);
+        };
+        return out && typeof (out as any).then === 'function' ? (out as Promise<Response>).then(handleHead) : handleHead(out);
+      };
+    }
     if (this.requestHooks.length > 0 || this.responseHooks.length > 0) {
       const innerFetch = this.hotFetch!;
       const reqHooks = this.requestHooks.slice();

@@ -143,7 +143,15 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
         if (valid) break;
       }
     } else {
-      const candidate = (format === 'sha256-prefix' ? sigHeader.replace(/^sha256=/i, '') : sigHeader).toLowerCase();
+      let candidate: string;
+      if (format === 'sha256-prefix') {
+        if (!/^sha256=/i.test(sigHeader)) {
+          return ctx.status(401).json({ status: 'error', code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Malformed webhook signature' });
+        }
+        candidate = sigHeader.slice(7).toLowerCase();
+      } else {
+        candidate = sigHeader.toLowerCase();
+      }
       for (const sec of secrets) {
         const expected = await hmacSha256Hex(sec, rawBody);
         if (timingSafeEqualStr(expected, candidate)) {

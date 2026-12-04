@@ -230,11 +230,12 @@ export const mcp = (options: McpOptions = {}) => {
       app.post(endpoint, async (ctx: Context) => {
         let rpc: any;
         try {
-          rpc = await ctx.jsonBody();
+          const raw = await ctx.req.text();
+          rpc = JSON.parse(raw);
         } catch (err: any) {
           return jsonRpcErr(null, -32700, err?.message || 'Parse error', 400);
         }
-        if (!rpc || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
+        if (!rpc || typeof rpc !== 'object' || Array.isArray(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
           return jsonRpcErr(rpc?.id ?? null, -32600, 'Invalid Request', 400);
         }
 

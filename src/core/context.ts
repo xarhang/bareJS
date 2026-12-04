@@ -624,7 +624,8 @@ export class Context {
     const headers: Record<string, string> = this._headers
       ? { ...this._headers, 'content-type': 'text/html; charset=utf-8' }
       : { 'content-type': 'text/html; charset=utf-8' };
-    return this._applyCookies(new Response(content, { status: code, headers }));
+    const body = code === 204 || code === 205 || code === 304 ? null : content;
+    return this._applyCookies(new Response(body, { status: code, headers }));
   }
 
   public text(content: string, status?: number): Response {
@@ -635,7 +636,8 @@ export class Context {
     const headers: Record<string, string> = this._headers
       ? { ...this._headers, 'content-type': 'text/plain; charset=utf-8' }
       : { 'content-type': 'text/plain; charset=utf-8' };
-    return this._applyCookies(new Response(content, { status: code, headers }));
+    const body = code === 204 || code === 205 || code === 304 ? null : content;
+    return this._applyCookies(new Response(body, { status: code, headers }));
   }
 
   public redirect(url: string, status: number = 302): Response {

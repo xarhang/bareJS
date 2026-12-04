@@ -70,6 +70,18 @@ export const cache = (options: CacheOptions = {}): Middleware => {
   const wait = options.wait ?? false;
   const allowedStatuses = new Set<number>(options.cacheableStatuses ?? [200]);
 
+  const varyHeaders = vary
+    ? Array.from(
+        new Set(
+          (Array.isArray(vary) ? vary : [vary])
+            .flatMap((v) => v.split(','))
+            .map((v) => v.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      ).sort()
+    : [];
+  const varyStar = varyHeaders.includes('*');
+
   let cachedStorageRef: any = undefined;
   let cachedWebCache: CacheLike | null = null;
   const getWebCache = async (): Promise<CacheLike | null> => {
@@ -90,12 +102,27 @@ export const cache = (options: CacheOptions = {}): Middleware => {
 
     return (async () => {
       const hasAuthOrCookie = !keyGenerator && (ctx.req.headers.has('authorization') || ctx.req.headers.has('cookie'));
-      const webCache = hasAuthOrCookie ? null : await getWebCache();
+      const webCache = (hasAuthOrCookie || varyStar) ? null : await getWebCache();
       let cacheReq: Request | null = null;
 
       if (webCache) {
-        const cacheKey = keyGenerator ? keyGenerator(ctx) : ctx.req.url;
-        cacheReq = new Request(cacheKey, { method: 'GET' });
+        let cacheKey = keyGenerator ? keyGenerator(ctx) : ctx.req.url;
+        let reqHeaders: Headers | undefined;
+        if (varyHeaders.length > 0) {
+          reqHeaders = new Headers();
+          const parts: string[] = [];
+          for (let i = 0; i < varyHeaders.length; i++) {
+            const hk = varyHeaders[i]!;
+            const hv = (ctx.req.headers.get(hk) ?? '').trim();
+            if (hv) reqHeaders.set(hk, hv);
+            parts.push(`${hk}=${hv}`);
+          }
+          if (!keyGenerator) {
+            const sep = cacheKey.includes('?') ? '&' : '?';
+            cacheKey = `${cacheKey}${sep}__bare_vary=${encodeURIComponent(parts.join('&'))}`;
+          }
+        }
+        cacheReq = new Request(cacheKey, reqHeaders ? { method: 'GET', headers: reqHeaders } : { method: 'GET' });
         const hit = await webCache.match(cacheReq);
         if (hit) {
           if (method === 'HEAD') {

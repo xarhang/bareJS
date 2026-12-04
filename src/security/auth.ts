@@ -552,11 +552,11 @@ export const basicAuth = (credentials: { user: string; pass: string }) => {
 
   const mw = async (ctx: any, next: Next) => {
     const authHeader = ctx.req.headers.get('Authorization');
-    if (!authHeader?.startsWith('Basic ')) {
+    if (!authHeader || !/^basic\s+/i.test(authHeader)) {
       return ctx.setHeader('WWW-Authenticate', 'Basic realm="Restricted"').status(401).json({ status: 'error', message: 'Basic Auth required' });
     }
 
-    const token = authHeader.slice(6).trim();
+    const token = authHeader.replace(/^basic\s+/i, '').trim();
     if (!token) {
       return ctx.setHeader('WWW-Authenticate', 'Basic realm="Restricted"').status(401).json({ status: 'error', message: 'Missing credentials' });
     }
@@ -574,6 +574,7 @@ export const basicAuth = (credentials: { user: string; pass: string }) => {
     const passMatch = timingSafeEqual(sha256(pass), expectedPassHash);
 
     if (userMatch && passMatch) {
+      ctx.set('user', { user });
       return next?.();
     }
 

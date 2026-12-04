@@ -575,4 +575,147 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('Round 8 regressions: MCP native() + -32700, cache Vary isolation, otel thrown spans, JSX attr guard, webhook sha256-prefix, bareTreaty multi-method :id', async () => {
+    const { native, bareTreaty } = await import('../src/index');
+    const { mcp } = await import('../src/utils/mcp');
+    const { cache } = await import('../src/utils/cache');
+    const { memoryStore, toCacheStore } = await import('../src/utils/store');
+    const { otel } = await import('../src/utils/otel');
+    const { jsx, renderToString } = await import('../src/utils/jsx');
+    const { verifyWebhook } = await import('../src/utils/webhooks');
+
+    // 1. MCP + native() schema + malformed JSON -32700
+    const mcpApp = new BareJS()
+      .post('/run', { body: native({ properties: { prompt: { type: 'string' } }, required: ['prompt'] }) }, (ctx) => ({ ok: ctx.body.prompt }))
+      .use(mcp({ path: '/mcp' }));
+    const listRes = await mcpApp.request('/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    });
+    expect(listRes.status).toBe(200);
+    const listJson: any = await listRes.json();
+    expect(listJson.result.tools.some((t: any) => t.name === 'post_run')).toBe(true);
+
+    const badJsonRes = await mcpApp.request('/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{invalid json'
+    });
+    expect(badJsonRes.status).toBe(400);
+    expect(((await badJsonRes.json()) as any).error.code).toBe(-32700);
+
+    // 2. cache() Vary partitioning (no cross-variant poisoning)
+    const cacheApp = new BareJS()
+      .use(cache({ cache: toCacheStore(memoryStore()), cacheControl: 'public, max-age=60', vary: 'Accept-Language', wait: true }))
+      .get('/loc', (ctx) => ({ lang: ctx.req.headers.get('accept-language') }));
+    const en = (await (await cacheApp.request('/loc', { headers: { 'accept-language': 'en' } })).json()) as any;
+    const fr = (await (await cacheApp.request('/loc', { headers: { 'accept-language': 'fr' } })).json()) as any;
+    expect(en.lang).toBe('en');
+    expect(fr.lang).toBe('fr');
+
+    // 3. otel() emits error span on unhandled thrown exception
+    const exportedBatches: any[] = [];
+    const otelMw = otel({
+      url: 'http://otlp.local/v1/traces',
+      batchSize: 100,
+      flushIntervalMs: 0,
+      fetchImpl: (async (_u: any, init: any) => {
+        exportedBatches.push(JSON.parse(String(init?.body || '{}')));
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch
+    });
+    const otelApp = new BareJS()
+      .use(otelMw)
+      .get('/boom', () => { throw new Error('kaboom'); });
+    const boomRes = await otelApp.request('/boom', {
+      headers: { traceparent: '00-22222222222222222222222222222222-2222222222222222-01' }
+    });
+    expect(boomRes.status).toBe(500);
+    await otelMw.flush();
+    const spans = exportedBatches.flatMap((b) => b.resourceSpans?.[0]?.scopeSpans?.[0]?.spans ?? []);
+    expect(spans.length).toBe(1);
+    expect(spans[0].traceId).toBe('22222222222222222222222222222222');
+    expect(spans[0].status.code).toBe(2);
+
+    // 4. JSX dynamic attribute name XSS guard
+    const safeHtml = await renderToString(jsx('div', { ['foo" onmouseover="alert(1)']: 'bar', 'data-ok': 'yes', children: 'z' }));
+    expect(safeHtml).toBe('<div data-ok="yes">z</div>');
+
+    // 5. verifyWebhook sha256-prefix rejects raw hex without sha256= prefix
+    const whApp = new BareJS()
+      .post('/hook', verifyWebhook({ secret: 'topsecret', header: 'x-hub-signature-256', format: 'sha256-prefix' }), () => ({ ok: true }));
+    const whRes = await whApp.request('/hook', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': '0'.repeat(64) },
+      body: '{"a":1}'
+    });
+    expect(whRes.status).toBe(401);
+
+    // 6. bareTreaty multi-method parameterized route type inference + runtime
+    const rpcApp = new BareJS()
+      .get('/products/:id', (ctx) => ({ id: ctx.params.id, op: 'get' as const }))
+      .put('/products/:id', (ctx) => ({ id: ctx.params.id, op: 'put' as const }))
+      .delete('/products/:id', (ctx) => ({ id: ctx.params.id, op: 'del' as const }));
+    const client = bareTreaty<typeof rpcApp>(rpcApp);
+    const g = await client.products({ id: 7 }).get();
+    const p = await client.products({ id: 7 }).put();
+    const d = await client.products({ id: 7 }).delete();
+    expect(g.ok && g.data.op).toBe('get');
+    expect(p.ok && p.data.op).toBe('put');
+    expect(d.ok && d.data.op).toBe('del');
+  });
+
+  it('Round 9 regressions: 204 null-body, HEAD->GET fallback, BareEdge user/mid-opt/group/route, OpenAPI regex path, basicAuth case-insensitive', async () => {
+    const { basicAuth, generateOpenAPISpec, Type } = await import('../src/index');
+    const { BareEdge } = await import('../src/edge');
+
+    // 1. 204 null-body + HEAD fallback + basicAuth case-insensitive + OpenAPI regex path
+    const app = new BareJS()
+      .get('/no-content', (ctx) => ctx.status(204).text(''))
+      .get('/hello/:id{[0-9]+}', { params: Type.Object({ id: Type.Integer() }) }, (ctx) => ctx.setHeader('x-id', String(ctx.params.id)).text('hi'))
+      .get('/basic', basicAuth({ user: 'admin', pass: 'pa:ss' }), () => ({ ok: true }));
+
+    const nc = await app.request('/no-content');
+    expect(nc.status).toBe(204);
+    expect(await nc.text()).toBe('');
+
+    const hd = await app.request('/hello/42', { method: 'HEAD' });
+    expect(hd.status).toBe(200);
+    expect(hd.headers.get('x-id')).toBe('42');
+    expect(await hd.text()).toBe('');
+
+    const ba = await app.request('/basic', {
+      headers: { Authorization: 'basic ' + btoa('admin:pa:ss') }
+    });
+    expect(ba.status).toBe(200);
+
+    const spec = generateOpenAPISpec((app as any).routes);
+    expect(Object.keys(spec.paths)).toContain('/hello/{id}');
+    expect(Object.keys(spec.paths)).not.toContain('/hello/{id}{[0-9]+}');
+
+    // 2. BareEdge mid-path optional param + group() + route() + store-backed user + HEAD fallback
+    const sub = new BareEdge().get('/ping', () => ({ pong: true }));
+    const edge = new BareEdge()
+      .get('/:lang?/docs', (ctx) => ({ lang: ctx.params.lang ?? 'en' }))
+      .group('/v1', (g) => {
+        g.use(async (ctx, next) => {
+          ctx.set('user', { sub: 'u1' });
+          return next();
+        });
+        g.get('/me', (ctx) => ({ user: ctx.user }));
+      })
+      .route('/sub', sub);
+
+    expect(((await (await edge.request('/docs')).json()) as any).lang).toBe('en');
+    expect(((await (await edge.request('/fr/docs')).json()) as any).lang).toBe('fr');
+    expect(((await (await edge.request('/v1/me')).json()) as any).user.sub).toBe('u1');
+    expect(((await (await edge.request('/sub/ping')).json()) as any).pong).toBe(true);
+    const edgeHead = await edge.request('/sub/ping', { method: 'HEAD' });
+    expect(edgeHead.status).toBe(200);
+    expect(await edgeHead.text()).toBe('');
+  });
 });
+
+

@@ -10,7 +10,9 @@ import { logger } from './utils/logger';
 import { generateOpenAPISpec, renderDocsHTML } from './utils/openapi';
 
 export type EdgeNext = () => Promise<any> | any;
-export type EdgeMiddleware<Env = Record<string, any>> = (ctx: EdgeContext<Env>, next: EdgeNext) => Promise<any> | any;
+export type EdgeMiddleware<Env = Record<string, any>> = {
+  bivarianceHack(ctx: EdgeContext<Env>, next: EdgeNext): Promise<any> | any;
+}['bivarianceHack'];
 export type EdgeHandler<Env = Record<string, any>> = (ctx: EdgeContext<Env>) => Promise<any> | any;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -33,7 +35,6 @@ export class EdgeContext<Env = Record<string, any>> {
   public executionCtx: any;
   private _store: Map<string, any> | null = null;
   public body: any = undefined;
-  public user: any = undefined;
 
   public _status: number = 200;
   public _headers: Record<string, string> | undefined = undefined;
@@ -54,6 +55,15 @@ export class EdgeContext<Env = Record<string, any>> {
   public get store(): Map<string, any> {
     if (!this._store) this._store = new Map();
     return this._store;
+  }
+
+  public get user(): any {
+    return this._store ? this._store.get('user') : undefined;
+  }
+
+  public set user(value: any) {
+    if (value === undefined) this._store?.delete('user');
+    else this.store.set('user', value);
   }
 
   public get requestId(): string {
@@ -232,7 +242,8 @@ export class EdgeContext<Env = Record<string, any>> {
     if (!this._headers && !this._setCookies && code === 200) {
       return new Response(data, TEXT_200_INIT);
     }
-    return new Response(data, {
+    const body = code === 204 || code === 205 || code === 304 ? null : data;
+    return new Response(body, {
       status: code,
       headers: this.buildHeaders('text/plain; charset=utf-8')
     });
@@ -243,7 +254,8 @@ export class EdgeContext<Env = Record<string, any>> {
     if (!this._headers && !this._setCookies && code === 200) {
       return new Response(data, HTML_200_INIT);
     }
-    return new Response(data, {
+    const body = code === 204 || code === 205 || code === 304 ? null : data;
+    return new Response(body, {
       status: code,
       headers: this.buildHeaders('text/html; charset=utf-8')
     });
@@ -285,7 +297,7 @@ export class EdgeContext<Env = Record<string, any>> {
     }
     const payload: Record<string, any> = {
       type: opts.type ?? 'about:blank',
-      title: opts.title ?? (status === 404 ? 'Not Found' : status === 401 ? 'Unauthorized' : status === 403 ? 'Forbidden' : status === 400 ? 'Bad Request' : status === 422 ? 'Unprocessable Entity' : status === 429 ? 'Too Many Requests' : status >= 500 ? 'Internal Server Error' : 'Error'),
+      title: opts.title ?? (status === 404 ? 'Not Found' : status === 401 ? 'Unauthorized' : status === 403 ? 'Forbidden' : status === 400 ? 'Bad Request' : status === 422 ? 'Unprocessable Entity' : status === 429 ? 'Too Many Requests' : status === 503 ? 'Service Unavailable' : status >= 500 ? 'Internal Server Error' : 'Error'),
       status,
       ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
       ...(instance !== undefined ? { instance } : {}),
@@ -486,7 +498,7 @@ export class BareEdge<Env = Record<string, any>> {
 
   private _installedPlugins?: Set<string>;
 
-  public use(...mws: Array<EdgeMiddleware<Env> | ((ctx: any, next?: any) => any) | { name?: string; seed?: unknown; install: (app: any) => any }>): this {
+  public use(...mws: Array<EdgeMiddleware<Env> | { name?: string; seed?: unknown; install: (app: any) => any }>): this {
     for (let i = 0; i < mws.length; i++) {
       const mw = mws[i] as any;
       if (mw && typeof mw.install === 'function') {
@@ -525,20 +537,43 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
+  private registeredRoutes: Array<{ method: string; path: string; middlewares: EdgeMiddleware<Env>[]; handler: EdgeHandler<Env> }> = [];
+
+  /** Mounts a sub-BareEdge router under `prefix`, inheriting its routes and middlewares. */
+  public route(prefix: string, subApp: BareEdge<Env>): this {
+    const cleanPrefix = ('/' + prefix).replace(/\/+/g, '/').replace(/\/$/, '');
+    const subMws = subApp.middlewares;
+    for (let i = 0; i < subApp.registeredRoutes.length; i++) {
+      const r = subApp.registeredRoutes[i]!;
+      const joined = (cleanPrefix + '/' + r.path).replace(/\/+/g, '/');
+      this.add(r.method, joined, ...subMws, ...r.middlewares, r.handler as any);
+    }
+    return this;
+  }
+
+  /** Groups routes and middlewares under a shared path prefix. */
+  public group(prefix: string, fn: (sub: BareEdge<Env>) => void): this {
+    const sub = new BareEdge<Env>();
+    fn(sub);
+    return this.route(prefix, sub);
+  }
+
   private add(method: string, path: string, ...fns: EdgeMiddleware<Env>[]): this {
     if (fns.length === 0) return this;
     const handler = fns[fns.length - 1] as EdgeHandler<Env>;
-    const middlewares = fns.slice(0, -1);
+    const middlewares = fns.slice(0, -1) as EdgeMiddleware<Env>[];
     const joined = (this.prefix + '/' + path).replace(/\/+/g, '/');
     const cleanPath = joined.length > 1 && joined.endsWith('/') ? joined.slice(0, -1) : (joined || '/');
+    this.registeredRoutes.push({ method, path: cleanPath, middlewares, handler });
     const entry: EdgeRouteEntry<Env> = { middlewares, handler };
 
-    // Expand optional `:param?` segments (e.g. `/quote/:pair?` -> `/quote` and `/quote/:pair`)
+    // Expand optional `:param?` segments anywhere in the path (e.g. `/:lang?/docs` -> `/docs` and `/:lang/docs`)
     const expandOptional = (p: string): string[] => {
       const segs = p.split('/').filter(Boolean);
       const optIdx = segs.findIndex((s) => s.startsWith(':') && s.endsWith('?'));
       if (optIdx === -1) return [p];
-      const without = '/' + segs.slice(0, optIdx).join('/');
+      const withoutSegs = segs.filter((_, i) => i !== optIdx);
+      const without = '/' + withoutSegs.join('/');
       const withParam = '/' + segs.map((s, i) => (i === optIdx ? s.slice(0, -1) : s)).join('/');
       return [...expandOptional(without), ...expandOptional(withParam)];
     };
@@ -621,6 +656,7 @@ export class BareEdge<Env = Record<string, any>> {
 
     let entry: EdgeRouteEntry<Env> | undefined = this.staticRoutes.get(`${method}:${pathname}`);
     let params: Record<string, string> = EMPTY_PARAMS;
+    let isHeadFallback = false;
 
     if (!entry) {
       const tree = this.dynamicTrees.get(method);
@@ -631,6 +667,21 @@ export class BareEdge<Env = Record<string, any>> {
           params = matched.params;
         }
       }
+    }
+
+    if (!entry && method === 'HEAD') {
+      entry = this.staticRoutes.get(`GET:${pathname}`);
+      if (!entry) {
+        const getTree = this.dynamicTrees.get('GET');
+        if (getTree) {
+          const matched = getTree.search(pathname);
+          if (matched) {
+            entry = matched.entry;
+            params = matched.params;
+          }
+        }
+      }
+      if (entry) isHeadFallback = true;
     }
 
     const ctx = new EdgeContext<Env>(req, params, env ?? ({} as Env), executionCtx);
@@ -671,7 +722,11 @@ export class BareEdge<Env = Record<string, any>> {
 
         raw = await dispatch(0);
       }
-      const res = this.normalizeResponse(ctx, raw);
+      let res = this.normalizeResponse(ctx, raw);
+      if (isHeadFallback) {
+        try { res.body?.cancel?.().catch?.(() => {}); } catch {}
+        res = new Response(null, { status: res.status, statusText: res.statusText, headers: res.headers });
+      }
 
       for (let i = 0; i < this.responseHooks.length; i++) {
         await this.responseHooks[i]!(ctx, res);

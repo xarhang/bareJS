@@ -57,10 +57,18 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
     ctx.set('traceparent', traceparent);
     if (exposeTp) ctx.setHeader('traceparent', traceparent);
 
-    const res = await next();
+    let res: any;
+    let thrownErr: unknown;
+    let didThrow = false;
+    try {
+      res = await next();
+    } catch (err) {
+      didThrow = true;
+      thrownErr = err;
+    }
     const durationMs = performance.now() - t0;
 
-    if (metricName) {
+    if (!didThrow && metricName) {
       const timingVal = `${metricName};dur=${durationMs.toFixed(2)}`;
       if (res instanceof Response) {
         try { res.headers.append('Server-Timing', timingVal); } catch {}
@@ -74,10 +82,12 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
       const slash = url.indexOf('/', 8);
       const q = slash === -1 ? -1 : url.indexOf('?', slash);
       const path = slash === -1 ? '/' : (q === -1 ? url.slice(slash) : url.slice(slash, q));
-      const status = res instanceof Response ? res.status : (ctx._status || 200);
+      const errStatus = didThrow && typeof (thrownErr as any)?.status === 'number' ? (thrownErr as any).status : 500;
+      const status = didThrow ? errStatus : (res instanceof Response ? res.status : (ctx._status || 200));
       onSpan({ traceId, spanId, parentSpanId, traceparent, method: ctx.req.method, path, status, durationMs });
     }
 
+    if (didThrow) throw thrownErr;
     return res;
   };
   (wrapTracing as any).__wrapHandler = wrapTracing;

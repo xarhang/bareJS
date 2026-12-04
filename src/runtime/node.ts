@@ -73,7 +73,7 @@ const MIME_MAP: Record<string, string> = {
   '.csv': 'text/csv; charset=utf-8',
 };
 
-function toWebRequest(req: IncomingMessage, maxBodySize: number): { request?: Request; errorStatus?: number } {
+function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortSignal): { request?: Request; errorStatus?: number } {
   const host = req.headers.host || 'localhost';
   const url = `http://${host}${req.url || '/'}`;
   const method = req.method || 'GET';
@@ -119,14 +119,14 @@ function toWebRequest(req: IncomingMessage, maxBodySize: number): { request?: Re
             const err: any = new Error('Payload Too Large');
             err.status = 413;
             try { controller.error(err); } catch {}
-            nodeStream.destroy();
+            nodeStream.pause();
             return;
           }
           try {
             controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
           } catch {
             closed = true;
-            nodeStream.destroy();
+            nodeStream.pause();
           }
         });
         nodeStream.on('end', () => {
@@ -142,12 +142,13 @@ function toWebRequest(req: IncomingMessage, maxBodySize: number): { request?: Re
       },
       cancel() {
         closed = true;
-        nodeStream.destroy();
+        nodeStream.pause();
       }
     });
   }
 
   const init: RequestInit & { duplex?: 'half' } = { method, headers };
+  if (signal) init.signal = signal;
   if (body) {
     init.body = body;
     init.duplex = 'half';
@@ -172,6 +173,9 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
     : [];
   if (cookies.length > 0) {
     headersObj['set-cookie'] = cookies;
+  }
+  if (webRes.status === 413 && !headersObj['connection']) {
+    headersObj['connection'] = 'close';
   }
 
   res.writeHead(webRes.status, headersObj);
@@ -224,28 +228,48 @@ export const nodeDriver: RuntimeDriver = {
         throw new Error("[BareJS] engine: 'uws' was requested, but 'uWebSockets.js' is not installed.");
       }
     }
+    let inFlight = 0;
+    let draining = false;
+    const activeWsSockets = new Set<any>();
     const reqHandler = async (req: IncomingMessage, res: ServerResponse) => {
-      const parsed = toWebRequest(req, opts.maxRequestBodySize);
-      if (parsed.errorStatus || !parsed.request) {
-        const status = parsed.errorStatus === 400 ? 400 : 413;
-        const msg = status === 400 ? 'Bad Request' : 'Payload Too Large';
-        res.writeHead(status, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ status: 'error', message: msg }));
-        req.resume();
-        return;
-      }
+      inFlight++;
+      const ac = new AbortController();
+      const onAbortClose = () => {
+        if (!res.writableEnded && !res.writableFinished) {
+          ac.abort();
+        }
+      };
+      res.once('close', onAbortClose);
 
-      const peerIp = req.socket?.remoteAddress;
       try {
-        const webRes = await opts.fetch(parsed.request, peerIp);
-        await writeWebResponse(webRes, res);
-      } catch (err: any) {
-        if (!res.headersSent) {
-          const status = err?.status === 413 ? 413 : 500;
-          res.writeHead(status, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ status: 'error', message: err?.message || 'Internal Server Error' }));
-        } else if (!res.writableEnded) {
-          res.end();
+        const parsed = toWebRequest(req, opts.maxRequestBodySize, ac.signal);
+        if (parsed.errorStatus || !parsed.request) {
+          const status = parsed.errorStatus === 400 ? 400 : 413;
+          const msg = status === 400 ? 'Bad Request' : 'Payload Too Large';
+          res.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
+          res.end(JSON.stringify({ status: 'error', message: msg }));
+          req.resume();
+          return;
+        }
+
+        const peerIp = req.socket?.remoteAddress;
+        try {
+          const webRes = await opts.fetch(parsed.request, peerIp);
+          await writeWebResponse(webRes, res);
+        } catch (err: any) {
+          if (!res.headersSent) {
+            const status = err?.status === 413 ? 413 : 500;
+            res.writeHead(status, { 'content-type': 'application/json', ...(status === 413 ? { connection: 'close' } : {}) });
+            res.end(JSON.stringify({ status: 'error', message: err?.message || 'Internal Server Error' }));
+          } else if (!res.writableEnded) {
+            res.end();
+          }
+        }
+      } finally {
+        res.off('close', onAbortClose);
+        inFlight--;
+        if (draining && inFlight === 0 && typeof (server as any).closeIdleConnections === 'function') {
+          queueMicrotask(() => (server as any).closeIdleConnections());
         }
       }
     };
@@ -321,6 +345,10 @@ export const nodeDriver: RuntimeDriver = {
         );
 
         let closed = false;
+        activeWsSockets.add(socket);
+        const cleanupSocket = () => {
+          activeWsSockets.delete(socket);
+        };
         const wsWrapper: any = {
           data,
           send(msg: string | Uint8Array | Buffer) {
@@ -335,6 +363,7 @@ export const nodeDriver: RuntimeDriver = {
           close(code = 1000, reason = '') {
             if (closed || socket.destroyed) return;
             closed = true;
+            cleanupSocket();
             const reasonBuf = Buffer.from(reason, 'utf8');
             const payload = Buffer.allocUnsafe(2 + reasonBuf.length);
             payload.writeUInt16BE(code, 0);
@@ -444,13 +473,23 @@ export const nodeDriver: RuntimeDriver = {
           buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
           processFrames();
         });
+        socket.on('end', () => {
+          if (!closed) {
+            closed = true;
+            cleanupSocket();
+            socket.destroy();
+            wsCfg.adapter.close(wsWrapper, 1006, '');
+          }
+        });
         socket.on('close', () => {
+          cleanupSocket();
           if (!closed) {
             closed = true;
             wsCfg.adapter.close(wsWrapper, 1006, '');
           }
         });
         socket.on('error', () => {
+          cleanupSocket();
           if (!closed) {
             closed = true;
             wsCfg.adapter.close(wsWrapper, 1006, '');
@@ -535,8 +574,17 @@ export const nodeDriver: RuntimeDriver = {
 
     const stopFn = (closeActiveConnections = false) =>
       new Promise<void>((resolve) => {
-        if (closeActiveConnections && typeof (server as any).closeAllConnections === 'function') {
-          (server as any).closeAllConnections();
+        draining = true;
+        if (closeActiveConnections) {
+          for (const sock of activeWsSockets) {
+            try { sock.destroy(); } catch {}
+          }
+          activeWsSockets.clear();
+          if (typeof (server as any).closeAllConnections === 'function') {
+            (server as any).closeAllConnections();
+          }
+        } else if (typeof (server as any).closeIdleConnections === 'function') {
+          (server as any).closeIdleConnections();
         }
         server.close(() => resolve());
       });

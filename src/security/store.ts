@@ -111,10 +111,12 @@ export const redisStore = (client: any, options: RedisStoreOptions = {}): BareSt
       try {
         const parsed = JSON.parse(typeof raw === 'string' ? raw : String(raw));
         if (typeof parsed.rawBodyBase64 === 'string') {
-          const buf = Buffer.from(parsed.rawBodyBase64, 'base64');
+          const bin = atob(parsed.rawBodyBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
           return {
             status: parsed.status,
-            rawBody: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+            rawBody: bytes.buffer,
             contentType: parsed.contentType,
             headers: parsed.headers,
             expiresAt: parsed.expiresAt
@@ -132,7 +134,12 @@ export const redisStore = (client: any, options: RedisStoreOptions = {}): BareSt
         expiresAt: entry.expiresAt
       };
       if (entry.rawBody !== undefined) {
-        serializable.rawBodyBase64 = Buffer.from(entry.rawBody).toString('base64');
+        const bytes = new Uint8Array(entry.rawBody);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        serializable.rawBodyBase64 = btoa(bin);
         serializable.contentType = entry.contentType;
         if (entry.headers) serializable.headers = entry.headers;
       } else {

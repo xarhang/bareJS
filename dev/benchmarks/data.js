@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796352253774,
+  "lastUpdate": 1796352968981,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8305,6 +8305,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3692.554576928403,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "917f87f3defb68ac4a34604aee78651f5031c29c",
+          "message": "feat(dx): add ctx.detach(), enforce response schema secret stripping in ctx.json(), and preserve bareTreaty types with inline route middlewares",
+          "timestamp": "2026-12-04T02:55:15Z",
+          "tree_id": "c891b8ccc7bf9e08c373449a08f50faf34e96338",
+          "url": "https://github.com/xarhang/bareJS/commit/917f87f3defb68ac4a34604aee78651f5031c29c"
+        },
+        "date": 1796352968462,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 846.2263978431603,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1118.6348366807233,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3668.8715216431096,
             "unit": "undefined"
           }
         ]

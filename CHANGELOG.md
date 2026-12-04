@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.2.15] - 2026-12-04
 
 ### Fixed
 - **Graceful Shutdown Drain Ordering (`app.stop()` / `app.drain()`)**: `BareJS.stop()` now `await`s `server.stop(closeActiveConnections)` (and the Bun runtime adapter returns `server.stop()`'s Promise), guaranteeing that in-flight requests finish before `onStop` hooks close DB pools or Redis connections.

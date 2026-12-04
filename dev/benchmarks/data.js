@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796376856762,
+  "lastUpdate": 1796389479949,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8617,6 +8617,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3753.0691397789747,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "0906f7dd7dd4283e5196acc8a2de6a787a3d4202",
+          "message": "fix: pre-register TypeBox formats, support optional/regex params in BareEdge, preserve Derived/Macros in group()",
+          "timestamp": "2026-12-04T13:03:43Z",
+          "tree_id": "4a29eb61cd772e5c2aa5160302284df688bab88b",
+          "url": "https://github.com/xarhang/bareJS/commit/0906f7dd7dd4283e5196acc8a2de6a787a3d4202"
+        },
+        "date": 1796389479317,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1219.8172395417,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1603.8357605399056,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5055.930674138784,
             "unit": "undefined"
           }
         ]

@@ -104,7 +104,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 ### `csrf(options)` & `circuitBreaker(options)` & `compress(options)`
 - **`csrf({ allowedOrigins?, ignoreMethods?, cookieName?, headerName?, requireToken?, allowMissingOrigin? })`**: Origin/Fetch-Metadata CSRF guard for state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`).
 - **`circuitBreaker({ failureThreshold?: 5, resetTimeoutMs?: 30_000 })`**: `CLOSED → OPEN → HALF_OPEN` resilience guard returning `503` when open.
-- **`compress({ threshold?: 1024 })`**: Compresses text/JSON responses with `zstd`, `br`, or `gzip`; skips binary MIME types (`image/*`, `video/*`, `audio/*`, `font/*`, `application/zip`, `application/pdf`) and SSE streams.
+- **`compress({ minSize?: 1024 })`**: Compresses text/JSON responses with `zstd`, `br`, or `gzip`; skips binary MIME types (`image/*`, `video/*`, `audio/*`, `font/*`, `application/zip`, `application/pdf`) and SSE streams.
 
 ---
 
@@ -135,10 +135,10 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 | Subpath | Bundle Size | Exports & Key Options |
 | :--- | :---: | :--- |
 | `barejs/edge` | `39 KB` | `BareEdge` (`BareJS`), `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `securityHeaders`, `rateLimit`, `timeout`, `circuitBreaker`, `healthcheck`, `logger`, `etag`, `cache`. Zero `node:*` imports. |
-| `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, authHeaderPassthrough?: true })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
+| `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, forwardHeaders? })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
 | `barejs/devtools` | `8.4 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
 | `barejs/queue` | `3.2 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter? })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, optional `BareStore` persistence + `await q.restore()`, `drain()`, `stop()`. |
-| `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], headerName?: 'x-bare-signature', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)`, `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
+| `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)`, `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
 | `barejs/metrics` | `3.5 KB` | `metrics({ path?: '/metrics', prefix?: '', includeDefaultLabels? })` — Prometheus text exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`) + `incCounter()`, `setGauge()`. |
 | `barejs/ai` | `2.5 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |
 | `barejs/otel` | `3.5 KB` | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |

@@ -336,7 +336,10 @@ export class BareJS<
    * Pass into long-lived SSE / `aiStream` / background loops for clean rolling-update shutdowns.
    */
   public get shutdownSignal(): AbortSignal {
-    if (!this._shutdownController) this._shutdownController = new AbortController();
+    if (!this._shutdownController) {
+      this._shutdownController = new AbortController();
+      if (this._draining) this._shutdownController.abort();
+    }
     return this._shutdownController.signal;
   }
 
@@ -2267,7 +2270,7 @@ export class BareJS<
   \x1b[33m |____/ \\__,_|_|  \\___| \\___/|_____|\x1b[0m
                                          
    \x1b[32m🚀 ${this.name} is running in development mode\x1b[0m
-   \x1b[90m⚙️  Runtime: ${runtime.name} | Pool Size: ${this.maxPool} | JIT: Enabled | Port: ${finalPort}\x1b[0m
+   \x1b[90m⚙️  Runtime: ${runtime.name} | Pool Size: ${this.maxPool} | JIT: ${canUseJit() ? 'Enabled' : 'Fallback (Interpreted)'} | Port: ${finalPort}\x1b[0m
    \x1b[36m🛡️  Hash: ${BARE_CONFIG.hash.algorithm} (${BARE_CONFIG.hash.memoryCost / 1024}MB) | Iterations: ${BARE_CONFIG.hash.timeCost}\x1b[0m
       `);
     }

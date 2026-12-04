@@ -320,20 +320,37 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
  * Singleflight Helper for Thundering-Herd / Cache-Stampede Protection.
  * Coalesces N concurrent identical async calls into 1 underlying execution.
  */
-export const createSingleflight = () => {
+export interface Singleflight {
+  <T>(key: string, fn: () => Promise<T>): Promise<{ data: T; shared: boolean }>;
+  do<T>(key: string, fn: () => Promise<T>): Promise<T>;
+  size(): number;
+}
+
+export const createSingleflight = (): Singleflight => {
   const inFlight = new Map<string, Promise<any>>();
 
-  return async <T>(key: string, fn: () => Promise<T>): Promise<{ data: T; shared: boolean }> => {
+  const run = async <T>(key: string, fn: () => Promise<T>): Promise<{ data: T; shared: boolean }> => {
     const existing = inFlight.get(key);
     if (existing) {
       const data = await existing;
       return { data, shared: true };
     }
-    const promise = fn().finally(() => {
-      inFlight.delete(key);
-    });
+    const promise = Promise.resolve()
+      .then(fn)
+      .finally(() => {
+        inFlight.delete(key);
+      });
     inFlight.set(key, promise);
     const data = await promise;
     return { data, shared: false };
   };
+
+  return Object.assign(run, {
+    do<T>(key: string, fn: () => Promise<T>): Promise<T> {
+      return run(key, fn).then((r) => r.data);
+    },
+    size(): number {
+      return inFlight.size;
+    }
+  });
 };

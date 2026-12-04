@@ -64,9 +64,34 @@ const stripProtoKeys = (root: unknown): void => {
 /**
  * 4. TOKEN GENERATOR (Standard JWT)
  */
-export const createToken = async (payload: object, secret: string): Promise<string> => {
+export interface CreateTokenOptions {
+  /** Expiration duration in seconds (number) or shorthand string like `'30s'`, `'15m'`, `'2h'`, `'7d'`. Sets `exp` claim if not already present. */
+  expiresIn?: number | string;
+}
+
+const parseDurationSeconds = (val: number | string): number => {
+  if (typeof val === 'number') return val;
+  const m = /^(\d+(?:\.\d+)?)\s*(s|m|h|d)?$/i.exec(val.trim());
+  if (!m) throw new Error(`[BareJS Auth] Invalid expiresIn duration: "${val}"`);
+  const num = Number(m[1]);
+  const unit = (m[2] || 's').toLowerCase();
+  if (unit === 'm') return Math.floor(num * 60);
+  if (unit === 'h') return Math.floor(num * 3600);
+  if (unit === 'd') return Math.floor(num * 86400);
+  return Math.floor(num);
+};
+
+export const createToken = async (
+  payload: object,
+  secret: string,
+  options?: CreateTokenOptions
+): Promise<string> => {
   const header = JSON.stringify({ alg: "HS256", typ: "JWT" });
-  const body = JSON.stringify(payload);
+  const finalPayload: Record<string, any> =
+    options?.expiresIn !== undefined && (payload as any).exp === undefined
+      ? { ...payload, exp: Math.floor(Date.now() / 1000) + parseDurationSeconds(options.expiresIn) }
+      : (payload as Record<string, any>);
+  const body = JSON.stringify(finalPayload);
 
   const encodedHeader = base64Url(header);
   const encodedBody = base64Url(body);
@@ -162,6 +187,8 @@ export interface BareAuthOptions {
   jwksCacheTtlMs?: number;
   issuer?: string | string[];
   audience?: string | string[];
+  /** Optional cookie name to read JWT from when `Authorization: Bearer` header is absent. */
+  cookieName?: string;
   revocationStore?: RevocationStore;
   isRevoked?: (payload: any, token: string) => boolean | Promise<boolean>;
 }
@@ -223,6 +250,19 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
   const allowedAlgs: JwtAlgorithm[] = opts.algorithms ?? (publicKey || jwksUri ? ['RS256', 'ES256'] : ['HS256']);
   const expectedIss = opts.issuer === undefined ? null : (Array.isArray(opts.issuer) ? opts.issuer : [opts.issuer]);
   const expectedAud = opts.audience === undefined ? null : (Array.isArray(opts.audience) ? opts.audience : [opts.audience]);
+  const cookieName = opts.cookieName;
+
+  const extractToken = (ctx: any): string | null => {
+    const authHeader = ctx.req.headers.get('Authorization');
+    if (authHeader?.startsWith('Bearer ')) return authHeader.slice(7);
+    if (cookieName) {
+      const cookies = ctx.cookies;
+      if (cookies && Object.hasOwn(cookies, cookieName) && cookies[cookieName]) {
+        return cookies[cookieName];
+      }
+    }
+    return null;
+  };
 
   const finishAuth = (ctx: any, decoded: any, next: any) => {
     ctx.set('user', decoded);
@@ -305,13 +345,10 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
       if (!secret) {
         return ctx.status(401).send("Unsupported token algorithm");
       }
-      const authHeader = ctx.req.headers.get('Authorization');
-
-      if (!authHeader?.startsWith('Bearer ')) {
+      const token = extractToken(ctx);
+      if (!token) {
         return ctx.status(401).send("Bearer token required");
       }
-
-      const token = authHeader.slice(7);
       const firstDot = token.indexOf('.');
       const secondDot = firstDot === -1 ? -1 : token.indexOf('.', firstDot + 1);
       if (firstDot === -1 || secondDot === -1 || token.indexOf('.', secondDot + 1) !== -1) {
@@ -428,12 +465,10 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
   };
 
   const mw = async (ctx: any, next: any) => {
-    const authHeader = ctx.req.headers.get('Authorization');
-    if (!authHeader?.startsWith('Bearer ')) {
+    const token = extractToken(ctx);
+    if (!token) {
       return ctx.status(401).send("Bearer token required");
     }
-
-    const token = authHeader.slice(7);
     const firstDot = token.indexOf('.');
     const secondDot = firstDot === -1 ? -1 : token.indexOf('.', firstDot + 1);
     if (firstDot === -1 || secondDot === -1 || token.indexOf('.', secondDot + 1) !== -1) {

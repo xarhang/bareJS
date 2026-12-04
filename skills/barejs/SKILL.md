@@ -15,7 +15,7 @@ Never install redundant third-party packages for features BareJS already ships:
 | :--- | :--- | :--- |
 | `barejs` | Bun & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
 | `barejs/node` | Node.js `>= 20` | Same exports + `node:http`, native RFC 6455 WS, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
-| `barejs/edge` | Edge Workers (`33 KB`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, Web Crypto auth/cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
+| `barejs/edge` | Edge Workers (`39 KB`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, Web Crypto auth/cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
 | `barejs/html` | XSS-safe HTML templates | `html`, `raw`, `escapeHtml` (`.toResponse()`) |
 | `barejs/etag` | Dynamic API ETag + `304` | `etag({ weak?: boolean })` |
 | `barejs/cache` | `Cache-Control` + Web Cache API | `cache({ cacheControl?, vary?, cacheName?, cache? })` |

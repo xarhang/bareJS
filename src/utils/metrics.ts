@@ -29,9 +29,11 @@ const normalizePath = (url: string): string => {
  * Tracks `http_requests_total`, `http_requests_in_flight`, and `http_request_duration_seconds` histograms
  * with automatic ID/UUID path normalization to prevent label cardinality explosions.
  */
-export const metrics = (options: MetricsOptions = {}) => {
+export const metrics = (pathOrOptions: string | MetricsOptions = {}) => {
+  const options: MetricsOptions = typeof pathOrOptions === 'string' ? { path: pathOrOptions } : pathOrOptions;
   const endpoint = ('/' + (options.path ?? '/metrics')).replace(/\/+/g, '/').replace(/\/$/, '') || '/metrics';
-  const prefix = options.prefix ?? 'barejs_';
+  const explicitPrefix = options.prefix;
+  const prefix = explicitPrefix ?? 'barejs_';
   const buckets = (options.buckets ?? DEFAULT_BUCKETS).slice().sort((a, b) => a - b);
   const maxRoutes = Math.max(10, options.maxRoutes ?? 200);
 
@@ -88,25 +90,30 @@ export const metrics = (options: MetricsOptions = {}) => {
     return lines.join('\n') + '\n';
   };
 
+  const qualifyCustom = (name: string): string =>
+    explicitPrefix && !name.startsWith(explicitPrefix) ? `${explicitPrefix}${name}` : name;
+
   return {
     name: 'barejs-metrics',
     seed: endpoint,
 
     incCounter(name: string, help: string, labels?: Record<string, string>, value: number = 1) {
-      let c = customCounters.get(name);
+      const fullName = qualifyCustom(name);
+      let c = customCounters.get(fullName);
       if (!c) {
         c = { help, values: new Map() };
-        customCounters.set(name, c);
+        customCounters.set(fullName, c);
       }
       const lbl = formatLabels(labels);
       c.values.set(lbl, (c.values.get(lbl) ?? 0) + value);
     },
 
     setGauge(name: string, help: string, value: number, labels?: Record<string, string>) {
-      let g = customGauges.get(name);
+      const fullName = qualifyCustom(name);
+      let g = customGauges.get(fullName);
       if (!g) {
         g = { help, values: new Map() };
-        customGauges.set(name, g);
+        customGauges.set(fullName, g);
       }
       g.values.set(formatLabels(labels), value);
     },

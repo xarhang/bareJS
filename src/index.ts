@@ -76,7 +76,7 @@ export { cors, type CorsOptions } from './security/cors';
 export { csrf, type CsrfOptions } from './security/csrf';
 export { timeout, type TimeoutOptions } from './security/timeout';
 export { rateLimit, type RateLimitOptions } from './security/rateLimit';
-export { idempotency, createSingleflight, type IdempotencyOptions } from './security/idempotency';
+export { idempotency, createSingleflight, type IdempotencyOptions, type Singleflight } from './security/idempotency';
 export {
   redisStore,
   type BareStore,
@@ -98,7 +98,7 @@ export { etag, type EtagOptions } from './utils/etag';
 
 // --- 6. Authentication (Bun Native) ---
 // Always deploy using process.env [2026-01-06]
-export { bareAuth, createToken, basicAuth, hasRole, revokeToken, isTokenRevoked, type BareAuthOptions, type JwtAlgorithm } from './security/auth';
+export { bareAuth, createToken, basicAuth, hasRole, revokeToken, isTokenRevoked, type BareAuthOptions, type CreateTokenOptions, type JwtAlgorithm } from './security/auth';
 // --- 7. Hashing ---
 export { Hash as Password, Hash } from './security/hash';
 

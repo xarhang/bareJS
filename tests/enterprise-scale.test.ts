@@ -136,4 +136,109 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     expect(proc.status).toBe(0);
     expect(stdout).toBe('NO_JIT_OK');
   });
+
+  it('app.shutdownSignal is already aborted when lazily accessed inside onDrain or after stop()', async () => {
+    const app = new BareJS();
+    let abortedInDrain = false;
+
+    // Intentionally NEVER access app.shutdownSignal before stop()
+    app.onDrain(() => {
+      abortedInDrain = app.shutdownSignal.aborted;
+    });
+
+    await app.stop();
+    expect(abortedInDrain).toBe(true);
+    expect(app.shutdownSignal.aborted).toBe(true);
+  });
+
+  it('createQueue({ store }) persists and restores delayed jobs ({ delayMs }) across restarts', async () => {
+    const store = memoryStore();
+    const q1 = createQueue({ store, storeKey: 'test:queue:delayed' });
+    q1.enqueue('remind', 'delayed-1', { delayMs: 80 });
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Simulate crash/restart before delayMs elapses (stop q1 without running delayed-1)
+    const received: string[] = [];
+    const q2 = createQueue({ store, storeKey: 'test:queue:delayed' });
+    q2.process('remind', async (payload: string) => {
+      received.push(payload);
+    });
+
+    const restored = await q2.restore();
+    expect(restored).toBe(1);
+    await q2.drain(2000);
+    expect(received).toEqual(['delayed-1']);
+    await q1.stop();
+  });
+
+  it('createToken({ expiresIn }) and bareAuth({ cookieName }) work end-to-end', async () => {
+    const { createToken, bareAuth } = await import('../src/security/auth');
+    const SECRET = 'super-secret-key-for-cookie-auth-test-32chars!';
+    const token = await createToken({ sub: 'u_99', role: 'admin' }, SECRET, { expiresIn: '15m' });
+    const expiredToken = await createToken({ sub: 'u_old' }, SECRET, { expiresIn: -10 });
+
+    const app = new BareJS()
+      .get('/me', bareAuth({ secret: SECRET, cookieName: 'session' }), (ctx) => ({
+        user: ctx.get('user'),
+      }));
+
+    // Cookie auth works when Authorization header is absent
+    const okRes = await app.request('/me', { headers: { cookie: `session=${token}` } });
+    expect(okRes.status).toBe(200);
+    const body = (await okRes.json()) as any;
+    expect(body.user.sub).toBe('u_99');
+    expect(typeof body.user.exp).toBe('number');
+
+    // Expired token created via expiresIn is rejected
+    const expRes = await app.request('/me', { headers: { cookie: `session=${expiredToken}` } });
+    expect(expRes.status).toBe(401);
+  });
+
+  it('createSingleflight() supports both callable and .do()/.size() on core and edge', async () => {
+    const { createSingleflight: coreSf } = await import('../src/security/idempotency');
+    const { createSingleflight: edgeSf } = await import('../src/edge');
+
+    for (const createSf of [coreSf, edgeSf]) {
+      const sf = createSf();
+      let calls = 0;
+      const task = async () => {
+        calls++;
+        await new Promise((r) => setTimeout(r, 20));
+        return 'ok-val';
+      };
+      const [a, b] = await Promise.all([sf('k1', task), sf.do('k1', task)]);
+      expect(a.data).toBe('ok-val');
+      expect(b).toBe('ok-val');
+      expect(calls).toBe(1);
+      expect(sf.size()).toBe(0);
+    }
+  });
+
+  it('metrics() supports string shorthand and applies explicit prefix to custom counters/gauges', async () => {
+    const { metrics } = await import('../src/utils/metrics');
+    const m1 = metrics('/prom');
+    const app1 = new BareJS().use(m1).get('/ping', () => 'pong');
+    await app1.request('/ping');
+    const r1 = await app1.request('/prom');
+    expect(r1.status).toBe(200);
+    expect(await r1.text()).toContain('barejs_http_requests_total');
+
+    const m2 = metrics({ path: '/metrics', prefix: 'myapp_' });
+    m2.incCounter('orders_total', 'Orders processed');
+    m2.setGauge('active_jobs', 'Active jobs', 5);
+    const app2 = new BareJS().use(m2);
+    const r2 = await app2.request('/metrics');
+    const txt2 = await r2.text();
+    expect(txt2).toContain('myapp_orders_total 1');
+    expect(txt2).toContain('myapp_active_jobs 5');
+  });
+
+  it('app.group() infers router and ctx types cleanly without manual annotations', async () => {
+    const app = new BareJS().group('/ops', (g) => {
+      g.get('/status/:id', (ctx) => ({ id: ctx.params.id, ok: true }));
+    });
+    const res = await app.request('/ops/status/7');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: '7', ok: true });
+  });
 });

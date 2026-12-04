@@ -7,7 +7,7 @@
 ## 0. Complete Export & Subpath Index (Check Here First!)
 - `barejs` (core): `BareJS`, `BareRouter`, `Context`, `Type`/`T`/`TypeBox`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards)
 - `barejs/node`: Node.js `>= 20` build (same exports + native RFC 6455 WS, `scrypt`, optional `uWebSockets.js` / `ws` / `@node-rs/argon2`)
-- `barejs/edge` (`33 KB`): Zero-`node:*`, zero-external-dep Edge build (Cloudflare Workers, Vercel Edge, Deno Deploy)
+- `barejs/edge` (`39 KB`): Zero-`node:*`, zero-external-dep Edge build (Cloudflare Workers, Vercel Edge, Deno Deploy)
 - `barejs/html` (`1.3 KB`): `html`, `raw`, `escapeHtml`, `type HtmlString`
 - `barejs/etag` (`2.4 KB`): `etag`, `type EtagOptions`
 - `barejs/cache` (`2.2 KB`): `cache`, `type CacheOptions`

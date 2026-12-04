@@ -669,22 +669,29 @@ export class BareEdge<Env = Record<string, any>> {
 
 export function createSingleflight() {
   const inflight = new Map<string, Promise<any>>();
-  return {
+  const run = async <T>(key: string, fn: () => Promise<T>): Promise<{ data: T; shared: boolean }> => {
+    const existing = inflight.get(key);
+    if (existing) {
+      const data = await existing;
+      return { data, shared: true };
+    }
+    const p = Promise.resolve()
+      .then(fn)
+      .finally(() => {
+        inflight.delete(key);
+      });
+    inflight.set(key, p);
+    const data = await p;
+    return { data, shared: false };
+  };
+  return Object.assign(run, {
     do<T>(key: string, fn: () => Promise<T>): Promise<T> {
-      const existing = inflight.get(key);
-      if (existing) return existing;
-      const p = Promise.resolve()
-        .then(fn)
-        .finally(() => {
-          inflight.delete(key);
-        });
-      inflight.set(key, p);
-      return p;
+      return run(key, fn).then((r) => r.data);
     },
     size(): number {
       return inflight.size;
     }
-  };
+  });
 }
 
 export { tracing, serverTiming, type TracingOptions, type TracingSpan } from './utils/tracing';

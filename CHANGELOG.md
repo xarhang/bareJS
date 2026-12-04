@@ -2,6 +2,15 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased]
+
+### Added & Fixed
+- **Auth Ergonomics (`createToken` & `bareAuth`)**: Added optional 3rd argument `{ expiresIn?: number | string }` (e.g. `'15m'`, `'2h'`, `'7d'`) to `createToken()` and optional `cookieName?: string` fallback to `bareAuth()` when `Authorization: Bearer` is absent.
+- **Unified `createSingleflight()` API**: Both `barejs` and `barejs/edge` now return a callable `Singleflight` function that also exposes `.do(key, fn)` and `.size()`.
+- **Prometheus Metrics Ergonomics (`barejs/metrics`)**: `metrics()` now accepts a string path shorthand (`metrics('/metrics')`) in addition to `MetricsOptions`, and explicit `prefix` now consistently qualifies custom `incCounter()` and `setGauge()` metrics.
+- **Typed `app.group()`**: Added TypeScript overloads to `BareRouter.group()` so callback parameter `g` is inferred cleanly under `strict: true` with zero `TS7006` errors.
+- **Bug Fixes**: Fixed `app.shutdownSignal` returning `aborted: false` when lazily accessed inside `onDrain()` / after `stop()`; persisted and restored delayed jobs (`{ delayMs }`) in `barejs/queue`; fixed startup banner to display `JIT: Fallback (Interpreted)` when dynamic code evaluation is disallowed; fixed doc option typos (`compress.minSize`, `mcp.forwardHeaders`, `verifyWebhook.header`) and auto-rewrote relative example imports to `'barejs'` in `llms-full.txt`.
+
 ## [0.2.13] - 2026-12-04
 
 ### Added & Fixed

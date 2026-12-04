@@ -232,7 +232,9 @@ export class BareRouter<Routes extends RouteSchema = {}> {
 
   protected _onMergeRouter(_prefix: string, _router: BareRouter<any>): void {}
 
-  public group = (path: string, ...args: any[]) => {
+  public group(path: string, callback: (router: BareRouter<any>) => void): this;
+  public group(path: string, ...args: [...Middleware[], (router: BareRouter<any>) => void]): this;
+  public group(path: string, ...args: any[]): this {
     const callback = args.pop();
     const middleware = args;
 
@@ -244,7 +246,7 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     this._onMergeRouter("", subRouter);
     this._onRouteMutate?.();
     return this;
-  };
+  }
 
   private _mountRouter(prefix: string, router: BareRouter<any>) {
     const base = (this.prefix + "/" + prefix).replace(/\/+/g, "/").replace(/\/$/, "");

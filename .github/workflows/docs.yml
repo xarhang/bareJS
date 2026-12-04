@@ -51,7 +51,12 @@ jobs:
             printf "\n\n---\n\n# Runnable Examples\n"
             for f in examples/*.ts; do
               printf "\n## %s\n\n\`\`\`typescript\n" "$f"
-              cat "$f"
+              sed -E \
+                -e "s|from ['\"]\.\./src/index['\"]|from 'barejs'|g" \
+                -e "s|from ['\"]\.\./src/edge['\"]|from 'barejs/edge'|g" \
+                -e "s|from ['\"]\.\./src/utils/([a-z0-9-]+)['\"]|from 'barejs/\1'|g" \
+                -e "s|from ['\"]\.\./src/adapters/([a-z0-9-]+)['\"]|from 'barejs/\1'|g" \
+                "$f"
               printf "\`\`\`\n"
             done
           } > /tmp/site/llms-full.txt

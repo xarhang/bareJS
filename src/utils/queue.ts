@@ -106,6 +106,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
   const handlers = new Map<string, (payload: any, job: QueueJob<any>) => Promise<void> | void>();
   const pending: QueueJob[] = [];
   const deadLetters: DeadLetterJob[] = [];
+  const delayedEntries = new Map<ReturnType<typeof setTimeout>, { job: QueueJob; runAt: number }>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const drainWaiters: Array<() => void> = [];
 
@@ -117,7 +118,8 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
 
   const persistSnapshot = () => {
     if (!persistStore) return;
-    void persistStore.set(storeKey, { pending: [...pending], deadLetters: [...deadLetters] }).catch(() => {});
+    const delayed = Array.from(delayedEntries.values());
+    void persistStore.set(storeKey, { pending: [...pending], delayed, deadLetters: [...deadLetters] }).catch(() => {});
   };
 
   const checkDrained = () => {
@@ -128,14 +130,19 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
     }
   };
 
-  const schedule = (fn: () => void, ms: number) => {
+  const schedule = (fn: () => void, ms: number, delayedJob?: QueueJob) => {
     const t = setTimeout(() => {
       timers.delete(t);
+      delayedEntries.delete(t);
       if (!stopped) fn();
       checkDrained();
     }, ms);
     if (typeof (t as any).unref === 'function') (t as any).unref();
     timers.add(t);
+    if (delayedJob) {
+      delayedEntries.set(t, { job: delayedJob, runAt: Date.now() + ms });
+      persistSnapshot();
+    }
   };
 
   const pump = () => {
@@ -170,8 +177,9 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
             const delay = Math.min(maxBackoffMs, backoffMs * Math.pow(2, job.attempts - 1));
             schedule(() => {
               pending.push(job);
+              persistSnapshot();
               pump();
-            }, delay);
+            }, delay, job);
           } else {
             const dl: DeadLetterJob = {
               ...job,
@@ -220,7 +228,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
           pending.push(job);
           persistSnapshot();
           pump();
-        }, delayMs);
+        }, delayMs, job);
       } else {
         pending.push(job);
         persistSnapshot();
@@ -231,7 +239,11 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
 
     async restore() {
       if (!persistStore) return 0;
-      const snap = await persistStore.get<{ pending?: QueueJob[]; deadLetters?: DeadLetterJob[] }>(storeKey);
+      const snap = await persistStore.get<{
+        pending?: QueueJob[];
+        delayed?: Array<{ job: QueueJob; runAt: number }>;
+        deadLetters?: DeadLetterJob[];
+      }>(storeKey);
       if (!snap) return 0;
       let restored = 0;
       if (Array.isArray(snap.pending)) {
@@ -240,6 +252,24 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
             pending.push(job);
             restored++;
           }
+        }
+      }
+      if (Array.isArray(snap.delayed)) {
+        const now = Date.now();
+        for (const entry of snap.delayed) {
+          if (!entry?.job || pending.length + timers.size >= maxQueueSize) continue;
+          const remaining = Math.max(0, (entry.runAt ?? 0) - now);
+          if (remaining === 0) {
+            pending.push(entry.job);
+          } else {
+            const job = entry.job;
+            schedule(() => {
+              pending.push(job);
+              persistSnapshot();
+              pump();
+            }, remaining, job);
+          }
+          restored++;
         }
       }
       if (Array.isArray(snap.deadLetters)) {

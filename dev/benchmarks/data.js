@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796358126228,
+  "lastUpdate": 1796376380114,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8539,6 +8539,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4566.736807376408,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "31e949e9571a6c2de53a20e34512502070f9927d",
+          "message": "fix: resolve blind-test bugs, auth/metrics/singleflight/group ergonomics, and llms-full example imports",
+          "timestamp": "2026-12-04T09:25:26Z",
+          "tree_id": "c8c47bf86f23a8e5904d80c1276009482fb37335",
+          "url": "https://github.com/xarhang/bareJS/commit/31e949e9571a6c2de53a20e34512502070f9927d"
+        },
+        "date": 1796376379583,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 624.4011851918614,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 856.6266271658138,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3240.2536157702707,
             "unit": "undefined"
           }
         ]

@@ -791,8 +791,8 @@ export class BareJS<
     return this as any;
   }
 
-  public override group(path: string, callback: (router: BareJS<any, Derived, Macros>) => void): this;
-  public override group(path: string, ...args: [...Middleware[], (router: BareJS<any, Derived, Macros>) => void]): this;
+  public override group(path: string, callback: (router: BareJS<Derived, any, Macros>) => void): this;
+  public override group(path: string, ...args: [...Middleware[], (router: BareJS<Derived, any, Macros>) => void]): this;
   public override group(path: string, ...args: any[]): this {
     return super.group(path, ...(args as [any]));
   }

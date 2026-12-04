@@ -383,6 +383,12 @@ const validateJsonSchemaNode = (
         }
       } catch { /* ignore invalid regex */ }
     }
+    if (typeof schema.format === 'string') {
+      const fmtFn = FormatRegistry.Get(schema.format);
+      if (fmtFn && !fmtFn(val)) {
+        return { ok: false, error: { message: `Field '${path}' must match format '${schema.format}'`, path } };
+      }
+    }
   }
 
   if (Array.isArray(val)) {

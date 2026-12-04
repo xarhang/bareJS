@@ -233,7 +233,10 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     expect(txt2).toContain('myapp_active_jobs 5');
   });
 
-  it('app.group() preserves Derived and Macros types cleanly without manual annotations', async () => {
+  it('app.group() preserves Derived and Macros types cleanly without collapsing ctx to any', async () => {
+    type IsAny<T> = 0 extends (1 & T) ? true : false;
+    type AssertFalse<T extends false> = T;
+
     const app = new BareJS()
       .derive(() => ({ tenant: 'acme' }))
       .macro({
@@ -244,11 +247,17 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
         },
       })
       .group('/ops', (g) => {
-        g.get('/status/:id', { requireRole: 'admin' }, (ctx) => ({
-          id: ctx.params.id,
-          tenant: ctx.tenant,
-          ok: true,
-        }));
+        g.get('/status/:id', { requireRole: 'admin' }, (ctx) => {
+          const _ctxNotAny: AssertFalse<IsAny<typeof ctx>> = false;
+          const _tenantNotAny: AssertFalse<IsAny<typeof ctx.tenant>> = false;
+          void _ctxNotAny;
+          void _tenantNotAny;
+          return {
+            id: ctx.params.id,
+            tenant: ctx.tenant,
+            ok: true,
+          };
+        });
       });
 
     const denied = await app.request('/ops/status/7');
@@ -308,5 +317,50 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     expect(await (await app.request('/quote/GBP-USD')).json()).toEqual({ pair: 'GBP-USD' });
     expect(await (await app.request('/users/42')).json()).toEqual({ kind: 'numeric', id: '42' });
     expect(await (await app.request('/users/alice')).json()).toEqual({ kind: 'slug', slug: 'alice' });
+  });
+
+  it('ctx.sse(AsyncIterable) serializes raw yielded objects and numbers as JSON', async () => {
+    const app = new BareJS().get('/ticks', (ctx) =>
+      ctx.sse((async function* () {
+        yield { seq: 1, status: 'paid' };
+        yield 42;
+        yield { event: 'done', data: { ok: true } };
+      })())
+    );
+    const res = await app.request('/ticks');
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain('data: {"seq":1,"status":"paid"}\n\n');
+    expect(text).toContain('data: 42\n\n');
+    expect(text).toContain('event: done\ndata: {"ok":true}\n\n');
+  });
+
+  it('Node --disallow-code-generation-from-strings enforces TypeBox format validation in interpreted fallback', async () => {
+    const script = `
+      import { BareJS, Type } from './dist/node.js';
+      const app = new BareJS().post('/check', {
+        body: Type.Object({ email: Type.String({ format: 'email' }) }),
+      }, (ctx) => ({ ok: true, email: ctx.body.email }));
+      const bad = await app.request('/check', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'not-an-email' }),
+      });
+      if (bad.status !== 400) throw new Error('Expected 400, got ' + bad.status);
+      const ok = await app.request('/check', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'alice@example.com' }),
+      });
+      if (ok.status !== 200) throw new Error('Expected 200, got ' + ok.status);
+      console.log('CSP_FORMAT_OK');
+    `;
+    const proc = spawnSync('node', ['--disallow-code-generation-from-strings', '--input-type=module', '-e', script], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    });
+    expect((proc.stderr || '').trim()).toBe('');
+    expect(proc.status).toBe(0);
+    expect((proc.stdout || '').trim()).toBe('CSP_FORMAT_OK');
   });
 });

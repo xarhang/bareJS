@@ -722,19 +722,28 @@ export class Context {
     const encoder = _sharedTextEncoder;
     const formatDataLines = (raw: string): string =>
       raw.split(/\r\n|\r|\n/).map((line) => `data: ${line}`).join('\n') + '\n\n';
-    const formatChunk = (chunk: string | { event?: string; data: any; id?: string; retry?: number }): Uint8Array => {
+    const formatChunk = (chunk: any): Uint8Array => {
       if (typeof chunk === 'string') {
         return encoder.encode(formatDataLines(chunk));
       }
-      let out = '';
-      if (chunk.id !== undefined) out += `id: ${String(chunk.id).replace(/[\r\n]/g, '')}\n`;
-      if (chunk.event !== undefined) out += `event: ${String(chunk.event).replace(/[\r\n]/g, '')}\n`;
-      if (chunk.retry !== undefined && Number.isFinite(chunk.retry)) out += `retry: ${Math.max(0, Math.floor(chunk.retry))}\n`;
-      const payload = chunk.data === undefined
-        ? ''
-        : (typeof chunk.data === 'string' ? chunk.data : JSON.stringify(chunk.data));
-      out += formatDataLines(payload);
-      return encoder.encode(out);
+      if (
+        chunk !== null &&
+        typeof chunk === 'object' &&
+        !Array.isArray(chunk) &&
+        ('data' in chunk || 'event' in chunk || 'id' in chunk || 'retry' in chunk)
+      ) {
+        let out = '';
+        if (chunk.id !== undefined) out += `id: ${String(chunk.id).replace(/[\r\n]/g, '')}\n`;
+        if (chunk.event !== undefined) out += `event: ${String(chunk.event).replace(/[\r\n]/g, '')}\n`;
+        if (chunk.retry !== undefined && Number.isFinite(chunk.retry)) out += `retry: ${Math.max(0, Math.floor(chunk.retry))}\n`;
+        const payload = chunk.data === undefined
+          ? ''
+          : (typeof chunk.data === 'string' ? chunk.data : JSON.stringify(chunk.data));
+        out += formatDataLines(payload);
+        return encoder.encode(out);
+      }
+      const rawPayload = chunk === undefined ? '' : JSON.stringify(chunk);
+      return encoder.encode(formatDataLines(rawPayload));
     };
 
     let closed = false;

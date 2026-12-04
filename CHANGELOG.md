@@ -5,9 +5,10 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Fixed
-- **TypeBox Standard JSON Schema Formats**: Pre-registered standard RFC formats (`email`, `uuid`, `uri`, `url`, `date-time`, `date`, `time`, `ipv4`, `ipv6`, `hostname`) in TypeBox `FormatRegistry` so `Type.String({ format: 'email' })` works out of the box without throwing `Unknown format 'email'`.
+- **TypeBox Standard JSON Schema Formats (JIT + No-JIT CSP)**: Pre-registered standard RFC formats (`email`, `uuid`, `uri`, `url`, `date-time`, `date`, `time`, `ipv4`, `ipv6`, `hostname`) in TypeBox `FormatRegistry` and enforced them inside the interpreted fallback validator (`--disallow-code-generation-from-strings`) as well as JIT mode.
 - **`barejs/edge` Optional & Regex Route Params**: Added full support for optional `:param?` segments and regex-constrained `:id{[0-9]+}` parameters (with automatic fallthrough to generic `:slug` routes) in `BareEdge`.
-- **`BareJS.group()` Derived & Macro Type Preservation**: Overrode `group()` on `BareJS<Routes, Derived, Macros>` so grouped routes preserve `app.derive()` and `app.macro()` types under `strict: true` with zero manual annotations.
+- **`BareJS.group()` Derived & Macro Type Preservation**: Overrode `group()` on `BareJS<Derived, Routes, Macros>` with exact generic order (`BareJS<Derived, any, Macros>`) so grouped routes preserve `app.derive()` and `app.macro()` types under `strict: true` without collapsing `ctx` to `any`.
+- **`ctx.sse(AsyncIterable)` Raw Chunk Serialization**: Yielding raw objects, numbers, booleans, or arrays from an `AsyncIterable` now JSON-serializes them cleanly instead of emitting empty `data: ` frames (while still supporting `{ event, data, id, retry }` envelopes).
 - **Docs Accuracy**: Fixed `app.onRequest(req)` / `app.onResponse(req, res, durationMs)` example in `docs/guide.md` and clarified exact parameter/return signatures for `barejs/metrics`, `barejs/webhooks`, `barejs/queue`, and `barejs/ai` in `docs/reference.md`.
 
 ## [0.2.14] - 2026-12-04

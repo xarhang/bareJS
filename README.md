@@ -227,10 +227,10 @@ Measured in-process on **Bun** with [`mitata`](https://github.com/evanwash/mitat
 
 | Scenario | **BareJS** | **ElysiaJS** | **Hono** |
 | :--- | :---: | :---: | :---: |
-| **1. 100 Routes + Dynamic Params** | **`1.43 µs`**<br><sub>`p99: 8.52 µs`</sub> | `1.88 µs`<br><sub>`p99: 9.76 µs`</sub> | `3.84 µs`<br><sub>`p99: 15.18 µs`</sub> |
-| **2. 10 Middlewares + Deep Path** | **`1.24 µs`**<br><sub>`p99: 6.80 µs`</sub> | `1.99 µs`<br><sub>`p99: 9.78 µs`</sub> | `3.93 µs`<br><sub>`p99: 15.99 µs`</sub> |
-| **3. POST JSON + Schema Validation** | **`3.94 µs`**<br><sub>`p99: 14.03 µs`</sub> | `5.01 µs`<br><sub>`p99: 16.81 µs`</sub> | `4.99 µs`<br><sub>`p99: 18.07 µs`</sub> |
-| **4. Async Handler + Query Parsing** | **`1.68 µs`**<br><sub>`p99: 8.18 µs`</sub> | `2.10 µs`<br><sub>`p99: 10.86 µs`</sub> | `3.50 µs`<br><sub>`p99: 13.64 µs`</sub> |
+| **1. 100 Routes + Dynamic Params** | **`1.25 µs`**<br><sub>`p99: 7.44 µs`</sub> | `1.65 µs`<br><sub>`p99: 8.36 µs`</sub> | `3.34 µs`<br><sub>`p99: 12.84 µs`</sub> |
+| **2. 10 Middlewares + Deep Path** | **`1.09 µs`**<br><sub>`p99: 6.19 µs`</sub> | `1.69 µs`<br><sub>`p99: 8.38 µs`</sub> | `3.52 µs`<br><sub>`p99: 12.80 µs`</sub> |
+| **3. POST JSON + Schema Validation** | **`3.52 µs`**<br><sub>`p99: 12.37 µs`</sub> | `4.54 µs`<br><sub>`p99: 14.80 µs`</sub> | `4.18 µs`<br><sub>`p99: 14.29 µs`</sub> |
+| **4. Async Handler + Query Parsing** | **`1.50 µs`**<br><sub>`p99: 7.28 µs`</sub> | `1.76 µs`<br><sub>`p99: 8.19 µs`</sub> | `2.90 µs`<br><sub>`p99: 10.73 µs`</sub> |
 
 > Last Updated: 2026-12-04 (github action — `linux`, AMD EPYC 7763 64-Core Processor, Bun `1.4.5`, Elysia `1.4.32`, Hono `4.13.23`)
 

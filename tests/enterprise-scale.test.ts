@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { BareJS } from '../src/core/bare';
 import { createQueue } from '../src/utils/queue';
 import { memoryStore } from '../src/utils/store';
@@ -125,13 +126,14 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
       if (r3.status !== 500 || d3.handled !== 'kaboom') throw new Error('Error handler failed: ' + JSON.stringify(d3));
       console.log('NO_JIT_OK');
     `;
-    const proc = Bun.spawnSync(['node', '--disallow-code-generation-from-strings', '--input-type=module', '-e', script], {
+    const proc = spawnSync('node', ['--disallow-code-generation-from-strings', '--input-type=module', '-e', script], {
       cwd: process.cwd(),
+      encoding: 'utf8',
     });
-    const stdout = proc.stdout.toString().trim();
-    const stderr = proc.stderr.toString().trim();
+    const stdout = (proc.stdout || '').trim();
+    const stderr = (proc.stderr || '').trim();
     expect(stderr).toBe('');
-    expect(proc.exitCode).toBe(0);
+    expect(proc.status).toBe(0);
     expect(stdout).toBe('NO_JIT_OK');
   });
 });

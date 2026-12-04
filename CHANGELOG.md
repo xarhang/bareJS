@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.2.14] - 2026-12-04
 
 ### Added & Fixed
 - **Auth Ergonomics (`createToken` & `bareAuth`)**: Added optional 3rd argument `{ expiresIn?: number | string }` (e.g. `'15m'`, `'2h'`, `'7d'`) to `createToken()` and optional `cookieName?: string` fallback to `bareAuth()` when `Authorization: Bearer` is absent.

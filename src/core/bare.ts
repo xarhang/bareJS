@@ -899,7 +899,7 @@ export class BareJS<
     'set', 'get', 'setHeader', 'setCookie', 'getSignedCookie', 'deleteCookie',
     'jsonBody', 'send', 'getQuery', 'defer', 'problem', '_defers', '_runDefers',
     '_status', '_headers', '_query', '_cookies', '_setCookies',
-    '_requestId', '_peerIp', '_trustProxy', '_detached',
+    '_requestId', '_peerIp', '_trustProxy', '_detached', '_poolDetached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight'
   ]);
   public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes, Macros> {
@@ -1586,7 +1586,7 @@ export class BareJS<
 
     const releaseCode = `
       var _dp = ${ctxVar}._defers ? ${ctxVar}._runDefers() : undefined;
-      if (!${ctxVar}._detached) {
+      if (!${ctxVar}._detached && !${ctxVar}._poolDetached) {
         ${isDevUaf ? '_uaf.released = true;' : ''}
         if (${ctxVar}.store.size > 0) ${ctxVar}.store.clear();
         ${deriveCleanup}
@@ -1600,6 +1600,9 @@ export class BareJS<
         ${ctxVar}._headers = undefined;
         ${ctxVar}._requestId = undefined;
         ${ctxVar}._peerIp = undefined;
+        ${ctxVar}._rFilter = undefined;
+        ${ctxVar}._abortController = undefined;
+        ${ctxVar}._aborted = false;
         ${ctxVar}.params = EMPTY_PARAMS;
         if (poolState.top < maxPool) pool[poolState.top++] = ${ctxVar};
       }

@@ -363,4 +363,80 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     expect(proc.status).toBe(0);
     expect((proc.stdout || '').trim()).toBe('CSP_FORMAT_OK');
   });
+
+  it('P0 regression: pooled Context clears _rFilter so schema-less ctx.json() is never stripped by a prior route schema', async () => {
+    const { Type } = await import('../src/index');
+    const app = new BareJS({ poolSize: 1 })
+      .post('/quote', {
+        response: Type.Object({ fee: Type.Number() }),
+      }, () => ({ fee: 10, secret: 'x' }))
+      .post('/charge', (ctx) => ctx.status(201).json({ ok: true, paymentId: 'pay_123' }));
+
+    const qRes = await app.request('/quote', { method: 'POST' });
+    expect(qRes.status).toBe(200);
+    expect(await qRes.json()).toEqual({ fee: 10 });
+
+    // Next request pops the EXACT same pooled Context (poolSize: 1)
+    const cRes = await app.request('/charge', { method: 'POST' });
+    expect(cRes.status).toBe(201);
+    expect(await cRes.json()).toEqual({ ok: true, paymentId: 'pay_123' });
+  });
+
+  it('P1 regression: queue.stop() preserves pending immediate and delayed jobs in BareStore across restart', async () => {
+    const store = memoryStore();
+    let markActive!: () => void;
+    const activeStarted = new Promise<void>((r) => { markActive = r; });
+
+    const q1 = createQueue({ concurrency: 1, store, storeKey: 'test:queue:stop-preserve' });
+    const inst1Done: string[] = [];
+    q1.process('task', async (p: string) => {
+      if (p === 'active-1') {
+        markActive();
+        await new Promise((r) => setTimeout(r, 35));
+      }
+      inst1Done.push(p);
+    });
+
+    q1.enqueue('task', 'active-1');
+    q1.enqueue('task', 'pending-2');
+    q1.enqueue('task', 'delayed-3', { delayMs: 80 });
+
+    await activeStarted;
+    await q1.stop();
+    expect(inst1Done).toEqual(['active-1']);
+
+    // Instance 2 restores BOTH pending-2 AND delayed-3!
+    const inst2Done: string[] = [];
+    const q2 = createQueue({ concurrency: 2, store, storeKey: 'test:queue:stop-preserve' });
+    q2.process('task', async (p: string) => {
+      inst2Done.push(p);
+    });
+    const restored = await q2.restore();
+    expect(restored).toBe(2);
+    await q2.drain(2000);
+    expect(inst2Done.sort()).toEqual(['delayed-3', 'pending-2']);
+  });
+
+  it('P1 regression: ctx.detach() does not prevent idempotency() from committing cache and releasing lock', async () => {
+    const { idempotency } = await import('../src/security/idempotency');
+    const { toIdempotencyStore } = await import('../src/utils/store');
+    const store = toIdempotencyStore(memoryStore());
+    let charges = 0;
+
+    const app = new BareJS().post('/pay', idempotency({ store }), (ctx) => {
+      ctx.detach();
+      charges++;
+      return ctx.status(201).json({ ok: true, chargeNo: charges });
+    });
+
+    const r1 = await app.request('/pay', { method: 'POST', headers: { 'Idempotency-Key': 'k-detach-1' } });
+    expect(r1.status).toBe(201);
+    expect(await r1.json()).toEqual({ ok: true, chargeNo: 1 });
+
+    // 2nd request with same key must get cached response (not 409 stuck lock, not chargeNo: 2)
+    const r2 = await app.request('/pay', { method: 'POST', headers: { 'Idempotency-Key': 'k-detach-1' } });
+    expect(r2.status).toBe(201);
+    expect(await r2.json()).toEqual({ ok: true, chargeNo: 1 });
+    expect(charges).toBe(1);
+  });
 });

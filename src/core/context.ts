@@ -155,6 +155,7 @@ export class Context {
   public _peerIp: string | undefined = undefined;
   public _trustProxy: boolean | string[] = false;
   public _detached: boolean = false;
+  public _poolDetached: boolean = false;
   public _defers: Array<() => any> | undefined = undefined;
   public _abortController: AbortController | undefined = undefined;
   public _rFilter: ((data: any, status?: number) => any) | undefined = undefined;
@@ -490,6 +491,7 @@ export class Context {
     this._requestId = undefined;
     this._peerIp = undefined;
     this._detached = false;
+    this._poolDetached = false;
     this._defers = undefined;
     this._abortController = undefined;
     this._rFilter = undefined;
@@ -501,7 +503,7 @@ export class Context {
    * Call `ctx.detach()` if you pass `ctx` into a detached background task (`setTimeout`, queue, etc.).
    */
   public detach(): this {
-    this._detached = true;
+    this._poolDetached = true;
     if (this.params && this.params !== EMPTY_PARAMS) {
       this.params = { ...this.params };
     }
@@ -719,6 +721,8 @@ export class Context {
       | AsyncIterable<T | { event?: string; data: T; id?: string; retry?: number }>
       | ((send: (data: T, event?: string, id?: string) => void, close: () => void) => Promise<void> | void)
   ): SseResponse<T> {
+    // Auto-detach pooled Context so long-lived SSE streams can safely read ctx.signal / ctx.params
+    this.detach();
     const encoder = _sharedTextEncoder;
     const formatDataLines = (raw: string): string =>
       raw.split(/\r\n|\r|\n/).map((line) => `data: ${line}`).join('\n') + '\n\n';

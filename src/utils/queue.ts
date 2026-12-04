@@ -123,7 +123,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
   };
 
   const checkDrained = () => {
-    if (active === 0 && pending.length === 0 && timers.size === 0) {
+    if (stopped ? active === 0 : (active === 0 && pending.length === 0 && timers.size === 0)) {
       while (drainWaiters.length > 0) {
         drainWaiters.shift()!();
       }
@@ -320,7 +320,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
     },
 
     drain(timeoutMs = 10_000) {
-      if (active === 0 && pending.length === 0 && timers.size === 0) {
+      if (stopped ? active === 0 : (active === 0 && pending.length === 0 && timers.size === 0)) {
         return Promise.resolve(true);
       }
       return new Promise<boolean>((resolve) => {
@@ -345,7 +345,11 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       stopped = true;
       for (const t of timers) clearTimeout(t);
       timers.clear();
-      pending.length = 0;
+      if (!persistStore) {
+        pending.length = 0;
+      } else {
+        persistSnapshot();
+      }
       await api.drain(5000);
     }
   };

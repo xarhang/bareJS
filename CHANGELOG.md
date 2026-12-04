@@ -5,6 +5,10 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **P0 Context Pool Hygiene (`releaseCode`)**: Cleared `_rFilter`, `_abortController`, and `_aborted` in the JIT inline pool release path (`BareJS.compile()`) so a prior route's response schema filter can never leak into a subsequent schema-less `ctx.json()` call on a recycled `Context`.
+- **P1 Queue Stop Persistence (`barejs/queue`)**: Preserved unstarted `pending` immediate jobs in `BareStore` during `queue.stop()` while draining in-flight active jobs, so `queue.restore()` recovers both pending immediate and delayed jobs with zero data loss.
+- **P1 `ctx.detach()` + `idempotency()` Compatibility**: Separated pool detachment (`_poolDetached`) from timeout cancellation (`_detached`) so calling `ctx.detach()` inside an idempotent route still commits the response cache and releases external locks.
+- **`ctx.sse()` Auto-Detach**: Automatically detaches the pooled `Context` inside `ctx.sse()` so long-lived SSE generators reading `ctx.signal` / `ctx.params` never trigger Use-After-Free warnings.
 - **TypeBox Standard JSON Schema Formats (JIT + No-JIT CSP)**: Pre-registered standard RFC formats (`email`, `uuid`, `uri`, `url`, `date-time`, `date`, `time`, `ipv4`, `ipv6`, `hostname`) in TypeBox `FormatRegistry` and enforced them inside the interpreted fallback validator (`--disallow-code-generation-from-strings`) as well as JIT mode.
 - **`barejs/edge` Optional & Regex Route Params**: Added full support for optional `:param?` segments and regex-constrained `:id{[0-9]+}` parameters (with automatic fallthrough to generic `:slug` routes) in `BareEdge`.
 - **`BareJS.group()` Derived & Macro Type Preservation**: Overrode `group()` on `BareJS<Derived, Routes, Macros>` with exact generic order (`BareJS<Derived, any, Macros>`) so grouped routes preserve `app.derive()` and `app.macro()` types under `strict: true` without collapsing `ctx` to `any`.

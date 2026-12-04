@@ -351,6 +351,7 @@ interface EdgeRouteEntry<Env> {
 
 class EdgeRadixNode<Env> {
   children: Record<string, EdgeRadixNode<Env>> = Object.create(null);
+  regexNodes: Array<{ pattern: string; regex: RegExp; target: EdgeRadixNode<Env> }> = [];
   paramNode: EdgeRadixNode<Env> | null = null;
   wildcardNode: EdgeRadixNode<Env> | null = null;
   entry: EdgeRouteEntry<Env> | null = null;
@@ -366,9 +367,22 @@ class EdgeRadixNode<Env> {
         node = node.wildcardNode;
         break;
       } else if (part.startsWith(':')) {
-        if (!node.paramNode) node.paramNode = new EdgeRadixNode<Env>();
-        paramNames.push(part.slice(1));
-        node = node.paramNode;
+        const braceStart = part.indexOf('{');
+        if (braceStart > 1 && part.endsWith('}')) {
+          const paramName = part.slice(1, braceStart);
+          const pattern = part.slice(braceStart + 1, -1);
+          let rNode = node.regexNodes.find((r) => r.pattern === pattern);
+          if (!rNode) {
+            rNode = { pattern, regex: new RegExp(`^(?:${pattern})$`), target: new EdgeRadixNode<Env>() };
+            node.regexNodes.push(rNode);
+          }
+          paramNames.push(paramName);
+          node = rNode.target;
+        } else {
+          if (!node.paramNode) node.paramNode = new EdgeRadixNode<Env>();
+          paramNames.push(part.slice(1));
+          node = node.paramNode;
+        }
       } else {
         if (!node.children[part]) node.children[part] = new EdgeRadixNode<Env>();
         node = node.children[part]!;
@@ -399,6 +413,15 @@ class EdgeRadixNode<Env> {
       if (child) {
         const res = match(child, idx + 1, vals);
         if (res) return res;
+      }
+      for (let i = 0; i < node.regexNodes.length; i++) {
+        const rn = node.regexNodes[i]!;
+        if (rn.regex.test(seg)) {
+          vals.push(seg);
+          const res = match(rn.target, idx + 1, vals);
+          if (res) return res;
+          vals.pop();
+        }
       }
       if (node.paramNode) {
         vals.push(seg);
@@ -506,15 +529,27 @@ export class BareEdge<Env = Record<string, any>> {
     const cleanPath = joined.length > 1 && joined.endsWith('/') ? joined.slice(0, -1) : (joined || '/');
     const entry: EdgeRouteEntry<Env> = { middlewares, handler };
 
-    if (!cleanPath.includes(':') && !cleanPath.includes('*')) {
-      this.staticRoutes.set(`${method}:${cleanPath}`, entry);
-    } else {
-      let tree = this.dynamicTrees.get(method);
-      if (!tree) {
-        tree = new EdgeRadixNode<Env>();
-        this.dynamicTrees.set(method, tree);
+    // Expand optional `:param?` segments (e.g. `/quote/:pair?` -> `/quote` and `/quote/:pair`)
+    const expandOptional = (p: string): string[] => {
+      const segs = p.split('/').filter(Boolean);
+      const optIdx = segs.findIndex((s) => s.startsWith(':') && s.endsWith('?'));
+      if (optIdx === -1) return [p];
+      const without = '/' + segs.slice(0, optIdx).join('/');
+      const withParam = '/' + segs.map((s, i) => (i === optIdx ? s.slice(0, -1) : s)).join('/');
+      return [...expandOptional(without), ...expandOptional(withParam)];
+    };
+
+    for (const expandedPath of expandOptional(cleanPath)) {
+      if (!expandedPath.includes(':') && !expandedPath.includes('*')) {
+        this.staticRoutes.set(`${method}:${expandedPath}`, entry);
+      } else {
+        let tree = this.dynamicTrees.get(method);
+        if (!tree) {
+          tree = new EdgeRadixNode<Env>();
+          this.dynamicTrees.set(method, tree);
+        }
+        tree.insert(expandedPath, entry);
       }
-      tree.insert(cleanPath, entry);
     }
     return this;
   }

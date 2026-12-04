@@ -4,12 +4,30 @@
  * Optimized for Bun Runtime & Mechanical Sympathy [2026-01-05]
  */
 
+import { FormatRegistry } from '@sinclair/typebox';
 import * as Compiler from '@sinclair/typebox/compiler';
-import { z } from 'zod'; 
+import { z } from 'zod';
 import type { Context, Middleware, Next } from '../core/context';
 
+// Pre-register standard JSON Schema formats so Type.String({ format: 'email' | 'uuid' | ... }) works out of the box
+const DEFAULT_FORMATS: Record<string, (v: string) => boolean> = {
+  email: (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
+  uuid: (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v),
+  uri: (v) => { try { new URL(v); return true; } catch { return false; } },
+  url: (v) => { try { const u = new URL(v); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; } },
+  'date-time': (v) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(v) && !Number.isNaN(Date.parse(v)),
+  date: (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)),
+  time: (v) => /^\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/i.test(v),
+  ipv4: (v) => /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(v),
+  ipv6: (v) => /^[0-9a-f:]+$/i.test(v) && v.includes(':'),
+  hostname: (v) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(v) && v.length <= 253,
+};
+for (const [name, fn] of Object.entries(DEFAULT_FORMATS)) {
+  if (!FormatRegistry.Has(name)) FormatRegistry.Set(name, fn);
+}
+
 // --- Types & Constants ---
-export const Z = z; 
+export const Z = z;
 
 /**
  * Standardized High-Performance Error Response

@@ -233,12 +233,80 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     expect(txt2).toContain('myapp_active_jobs 5');
   });
 
-  it('app.group() infers router and ctx types cleanly without manual annotations', async () => {
-    const app = new BareJS().group('/ops', (g) => {
-      g.get('/status/:id', (ctx) => ({ id: ctx.params.id, ok: true }));
+  it('app.group() preserves Derived and Macros types cleanly without manual annotations', async () => {
+    const app = new BareJS()
+      .derive(() => ({ tenant: 'acme' }))
+      .macro({
+        requireRole: {
+          beforeHandle(ctx, role: string) {
+            if (ctx.req.headers.get('x-role') !== role) return ctx.status(403).json({ error: 'Forbidden' });
+          },
+        },
+      })
+      .group('/ops', (g) => {
+        g.get('/status/:id', { requireRole: 'admin' }, (ctx) => ({
+          id: ctx.params.id,
+          tenant: ctx.tenant,
+          ok: true,
+        }));
+      });
+
+    const denied = await app.request('/ops/status/7');
+    expect(denied.status).toBe(403);
+    const allowed = await app.request('/ops/status/7', { headers: { 'x-role': 'admin' } });
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toEqual({ id: '7', tenant: 'acme', ok: true });
+  });
+
+  it('TypeBox FormatRegistry pre-registers standard JSON Schema formats (email, uuid, uri, date-time)', async () => {
+    const { Type } = await import('../src/index');
+    const app = new BareJS().post('/signup', {
+      body: Type.Object({
+        email: Type.String({ format: 'email' }),
+        id: Type.String({ format: 'uuid' }),
+        website: Type.String({ format: 'uri' }),
+        createdAt: Type.String({ format: 'date-time' }),
+      }),
+    }, (ctx) => ({ ok: true, email: ctx.body.email }));
+
+    const okRes = await app.request('/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'alice@cloudledger.io',
+        id: '550e8400-e29b-41d4-a716-446655440000',
+        website: 'https://cloudledger.io',
+        createdAt: '2026-12-04T10:00:00Z',
+      }),
     });
-    const res = await app.request('/ops/status/7');
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ id: '7', ok: true });
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({ ok: true, email: 'alice@cloudledger.io' });
+
+    const badRes = await app.request('/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'not-an-email',
+        id: '550e8400-e29b-41d4-a716-446655440000',
+        website: 'https://cloudledger.io',
+        createdAt: '2026-12-04T10:00:00Z',
+      }),
+    });
+    expect(badRes.status).toBe(400);
+    const errBody = await badRes.text();
+    expect(errBody).not.toContain('Unknown format');
+  });
+
+  it('BareEdge supports optional :param? and regex :id{[0-9]+} with fallthrough', async () => {
+    const { BareEdge } = await import('../src/edge');
+    const app = new BareEdge()
+      .get('/quote/:pair?', (ctx) => ctx.json({ pair: ctx.params.pair ?? 'USD-EUR' }))
+      .get('/users/:id{[0-9]+}', (ctx) => ctx.json({ kind: 'numeric', id: ctx.params.id }))
+      .get('/users/:slug', (ctx) => ctx.json({ kind: 'slug', slug: ctx.params.slug }));
+
+    expect(await (await app.request('/quote')).json()).toEqual({ pair: 'USD-EUR' });
+    expect(await (await app.request('/quote/GBP-USD')).json()).toEqual({ pair: 'GBP-USD' });
+    expect(await (await app.request('/users/42')).json()).toEqual({ kind: 'numeric', id: '42' });
+    expect(await (await app.request('/users/alice')).json()).toEqual({ kind: 'slug', slug: 'alice' });
   });
 });

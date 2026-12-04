@@ -219,4 +219,4 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 - **Why did `barejs/edge` fail to import `node:fs`?**
   `barejs/edge` is intentionally zero-Node (`39 KB`) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
 - **How do I avoid `Context` Use-After-Free in background tasks?**
-  `Context` instances are pooled and reset after the response is sent. Read any needed values (`const ip = ctx.ip; const body = ctx.body;`) before starting detached background work (`queue.enqueue(...)`).
+  `Context` instances are pooled and reset after the response is sent. Either call `ctx.detach()` before handing `ctx` to a background task (`setTimeout`, queue, etc.) so that instance is never recycled, or copy the needed primitives (`const ip = ctx.ip; const body = ctx.body;`) beforehand.

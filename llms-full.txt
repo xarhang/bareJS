@@ -171,7 +171,7 @@ await app.stop(); // Graceful shutdown & removes SIGINT/SIGTERM listeners
 - **Signed Webhooks (`barejs/webhooks`)**: `app.post('/webhooks', verifyWebhook({ secret, toleranceSec: 300 }), handler)` + `sendWebhook(url, payload, { secret, retries: 3 })` — Web Crypto HMAC-SHA256, replay window, secret rotation.
 - **Prometheus Metrics (`barejs/metrics`)**: `app.use(metrics('/metrics'))` — exports `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, and custom counters/gauges with ID/UUID path normalization.
 - **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` + `parseOpenAISSE(stream)` — structured SSE events with automatic `AbortSignal` cancellation on client disconnect.
-- **Client Disconnect & Streaming RPC**: `ctx.signal` / `ctx.onAbort(cb)` on `Context` & `EdgeContext`; `bareTreaty(app, { transformer: bareTransformer })` preserves `Date`/`Map`/`Set`/`BigInt`/`RegExp`/`URL` and decodes `text/event-stream` responses as `AsyncIterable<T>` with `options.signal`.
+- **Client Disconnect, Pool Detach & Streaming RPC**: `ctx.signal` / `ctx.onAbort(cb)` on `Context` & `EdgeContext`; `ctx.detach()` retires a `Context` from the LIFO pool for safe background tasks; `ctx.json()` automatically strips secret fields on routes with a `response` schema; `bareTreaty(app, { transformer: bareTransformer })` preserves full types even with inline per-route middlewares, round-trips `Date`/`Map`/`Set`/`BigInt`/`RegExp`/`URL`, and decodes SSE as `AsyncIterable<T>`.
 - **OpenTelemetry OTLP (`barejs/otel`)**: `app.use(otel({ url, serviceName, headers }))` — zero-dep OTLP/HTTP JSON (`v1/traces`) batch exporter.
 - **Unified Store (`barejs/store`)**: `memoryStore()`, `sqliteStore(db)`, `upstashStore({ url, token })`, `kvStore(env.KV)` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()` for distributed `rateLimit()`, `cache()`, `idempotency()`, and workflows.
 - **Durable Workflows (`barejs/workflow`)**: `defineWorkflow(name, async (input, step) => { await step.run(...); await step.sleep(...); await step.waitForEvent(...); }, { store })` — crash-resumable idempotent step replay.
@@ -754,9 +754,10 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `ctx.signal` | `AbortSignal` | Lazy `AbortSignal` that fires when the client disconnects or aborts (0 ns overhead when unused). |
 | `ctx.onAbort(cb)` | `() => void` | Registers a client-disconnect listener; returns an unsubscribe function. |
 | `ctx.defer(fn)` | `this` | Registers a request-scoped LIFO cleanup callback executed after the handler completes (even on thrown errors). |
+| `ctx.detach()` | `this` | Detaches this `Context` from the LIFO pool so it is never recycled (safe to pass into background tasks / `setTimeout`). |
 | `ctx.status(code)` | `this` | Sets HTTP response status code (chainable). |
 | `ctx.setHeader(name, value)` | `this` | Sets response header (chainable, CRLF-guarded, copy-on-write safe). |
-| `ctx.json(data)` | `Response` | Returns `application/json` response. |
+| `ctx.json(data)` | `Response` | Returns `application/json` response (automatically strips undeclared secret fields when the route defines a `response` schema). |
 | `ctx.problem(status, detailOrOpts?)` | `Response` | RFC 9457 `application/problem+json` response with auto `title`, `instance`, extension members, and CORS/cookie preservation. |
 | `ctx.send(msg, extra?)` | `Response` | Returns standardized `{ status, msg, ...extra }` JSON response. |
 | `ctx.html(html, status?)` | `Response` | Returns `text/html; charset=utf-8` response. |
@@ -1117,7 +1118,7 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 - **Why did `barejs/edge` fail to import `node:fs`?**
   `barejs/edge` is intentionally zero-Node (`39 KB`) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
 - **How do I avoid `Context` Use-After-Free in background tasks?**
-  `Context` instances are pooled and reset after the response is sent. Read any needed values (`const ip = ctx.ip; const body = ctx.body;`) before starting detached background work (`queue.enqueue(...)`).
+  `Context` instances are pooled and reset after the response is sent. Either call `ctx.detach()` before handing `ctx` to a background task (`setTimeout`, queue, etc.) so that instance is never recycled, or copy the needed primitives (`const ip = ctx.ip; const body = ctx.body;`) beforehand.
 
 
 ---
@@ -1764,7 +1765,7 @@ const client = bareClient(app);
 const res = await client.safe.get('/orders/:id', { params: { id: 42 } });
 ```
 
-> **Type Inference Note:** Use the 3-arg `.post(path, schemas, handler)` form to preserve full `bareTreaty` types; mount cross-cutting middleware (`idempotency()`, `bareAuth()`) via `.use()` or `app.group()` rather than extra per-route middleware args.
+> **Type Inference & Safety Note:** `bareTreaty` preserves full compile-time types across `.get(path, handler)`, `.post(path, schemas, handler)`, and inline per-route middlewares (`.post(path, mw1, [mw2], schemas, handler)`). Both `return obj` and `return ctx.status(201).json(obj)` automatically enforce route `response` schema secret stripping. Call `ctx.detach()` if passing `ctx` into a detached background task.
 
 ## 5. Modular Plugins, `app.derive()` & `app.macro()`
 

@@ -150,25 +150,13 @@
   "license": "MIT",
   "peerDependencies": {
     "@sinclair/typebox": ">=0.34.46",
-    "zod": ">=3.24.0",
-    "ws": ">=8.17.1",
-    "@node-rs/argon2": ">=2.0.2",
-    "bcryptjs": ">=2.4.3"
+    "zod": ">=3.24.0"
   },
   "peerDependenciesMeta": {
     "@sinclair/typebox": {
       "optional": true
     },
     "zod": {
-      "optional": true
-    },
-    "ws": {
-      "optional": true
-    },
-    "@node-rs/argon2": {
-      "optional": true
-    },
-    "bcryptjs": {
       "optional": true
     }
   },

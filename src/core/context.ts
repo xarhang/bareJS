@@ -1,24 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const _peek: ((p: any) => any) | undefined = (globalThis as any).Bun?.peek;
-
-let _userStreamsCreated = 0;
-const _userStreams = new WeakSet<ReadableStream>();
-if (typeof globalThis.ReadableStream === 'function' && !(globalThis.ReadableStream as any).__bareTracked) {
-  const OrigRS = globalThis.ReadableStream;
-  const ProxiedRS = new Proxy(OrigRS, {
-    construct(target, args, newTarget) {
-      const inst = Reflect.construct(target, args, newTarget);
-      if (args[0] && typeof args[0].pull === 'function') {
-        _userStreamsCreated++;
-        _userStreams.add(inst);
-      }
-      return inst;
-    }
-  });
-  (ProxiedRS as any).__bareTracked = true;
-  globalThis.ReadableStream = ProxiedRS;
-}
 const _sharedTextDecoder = new TextDecoder();
 const _sharedTextEncoder = new TextEncoder();
 const EMPTY_PARAMS: Params = Object.freeze({});
@@ -446,10 +428,7 @@ export class Context {
           throw err;
         }
       }
-      if (
-        (lenHeader === null && headers.get("transfer-encoding") !== null) ||
-        (_userStreamsCreated > 0 && this.req.body && _userStreams.has(this.req.body))
-      ) {
+      if (lenHeader === null && headers.get("transfer-encoding") !== null) {
         return this.readBodyWithLimit(maxBytes).then(
           (bytes) => {
             try {

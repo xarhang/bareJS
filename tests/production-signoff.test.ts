@@ -1306,7 +1306,7 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     ctx.reset(
       new Request("http://localhost/j", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Transfer-Encoding": "chunked" },
         body: bigStream,
         duplex: "half"
       } as any)

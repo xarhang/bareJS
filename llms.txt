@@ -156,18 +156,19 @@ app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256'], jwksUri: 'https://aut
 ## 7. Lifecycle & Error Handling
 ```ts
 app.onStart(() => console.log('Server started'));
-app.onDrain(async () => console.log('Draining...')); // Also triggered by IPC DRAIN_REQUEST
+app.onDrain(async () => console.log('Draining...')); // Runs once before socket stop (also triggered by IPC DRAIN_REQUEST); app.shutdownSignal aborts first
 app.onStop(async () => await db.close());
 app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }));
 app.setNotFound(() => ({ status: 404, message: 'Custom Not Found' }));
-await app.stop(); // Graceful shutdown & removes SIGINT/SIGTERM listeners
+await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> closes server -> runs onStop
 ```
-> **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`).
+> **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`). If the runtime blocks `new Function` (e.g. Node `--disallow-code-generation-from-strings` or strict CSP), BareJS automatically falls back to interpreted routing, handler pipelines, and response projection.
 
 ## 8. Optional Subpaths, Macros & Observability
 - **MCP Server (`barejs/mcp`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp' }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools and executes `tools/call` in-memory via `app.fetch()` with auth header forwarding.
 - **Live Visual DevTools (`barejs/devtools`)**: `app.use(devtools({ path: '/__bare' }))` — live dark-mode dashboard, SSE request waterfall, per-route p50/p95/p99 latency, redacted headers, and SSRF-safe replay (auto-disabled in `NODE_ENV=production`).
-- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3 }); q.process('email', fn); q.enqueue('email', payload, { delayMs });` — exponential backoff, Dead-Letter Queue, and graceful `q.stop()`.
+- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore(); q.process('email', fn); q.enqueue('email', payload, { delayMs });` — exponential backoff, Dead-Letter Queue, optional `BareStore` persistence/restore, and graceful `q.stop()`.
+- **Distributed Cron Lock**: `app.cron('sync', 60_000, fn, { store, lockTtlMs: 55_000 })` — uses `store.incr()` so only 1 worker/pod executes per tick across `listenCluster()` / Kubernetes.
 - **Signed Webhooks (`barejs/webhooks`)**: `app.post('/webhooks', verifyWebhook({ secret, toleranceSec: 300 }), handler)` + `sendWebhook(url, payload, { secret, retries: 3 })` — Web Crypto HMAC-SHA256, replay window, secret rotation.
 - **Prometheus Metrics (`barejs/metrics`)**: `app.use(metrics('/metrics'))` — exports `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, and custom counters/gauges with ID/UUID path normalization.
 - **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` + `parseOpenAISSE(stream)` — structured SSE events with automatic `AbortSignal` cancellation on client disconnect.

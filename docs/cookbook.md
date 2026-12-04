@@ -189,14 +189,35 @@ const app = new BareJS()
 
 ---
 
-## 7. Multi-Core TLS Cluster + Graceful Shutdown
+## 7. Multi-Core Cluster, Distributed Cron/Queue & Graceful Shutdown
 
 ```typescript
 import { BareJS, healthcheck } from 'barejs';
+import { createQueue } from 'barejs/queue';
+import { upstashStore } from 'barejs/store';
+
+const store = upstashStore({
+  url: process.env.UPSTASH_REDIS_REST_URL!,
+  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+});
+
+const jobs = createQueue({ concurrency: 4, store, storeKey: 'app:queue:email' })
+  .process('welcome', async (p: { to: string }) => { /* send email */ });
+await jobs.restore(); // Resume any pending jobs after a rolling restart
 
 const app = new BareJS()
   .use(healthcheck({ path: '/healthz' }))
-  .onDrain(async () => { /* stop accepting background jobs */ })
+  // Distributed lock: only 1 worker/pod executes per tick across the entire cluster
+  .cron('sync-invoices', 60_000, async () => { /* ... */ }, { store, lockTtlMs: 55_000 })
+  // Clean rolling-update exit for long-lived SSE / AI streams
+  .get('/events', (ctx) => ctx.sse(async (send) => {
+    const combined = AbortSignal.any([ctx.signal, app.shutdownSignal]);
+    while (!combined.aborted) {
+      send({ ts: Date.now() });
+      await Bun.sleep(1000);
+    }
+  }))
+  .onDrain(async () => { await jobs.stop(); })
   .onStop(async () => { /* close DB pools */ });
 
 app.listenCluster(8443, undefined, '0.0.0.0', {
@@ -220,3 +241,7 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
   `barejs/edge` is intentionally zero-Node (`39 KB`) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
 - **How do I avoid `Context` Use-After-Free in background tasks?**
   `Context` instances are pooled and reset after the response is sent. Either call `ctx.detach()` before handing `ctx` to a background task (`setTimeout`, queue, etc.) so that instance is never recycled, or copy the needed primitives (`const ip = ctx.ip; const body = ctx.body;`) beforehand.
+- **How do I keep TypeScript fast with 100–300+ routes?**
+  Split domain endpoints into separate `new BareRouter()` modules (e.g. `usersRouter`, `ordersRouter`) and mount them via `app.route('/users', usersRouter)` instead of chaining 200+ `.get()` calls on a single `BareJS` instance.
+- **Does BareJS work under strict CSP / `--disallow-code-generation-from-strings`?**
+  Yes. BareJS probes dynamic code evaluation once at startup and automatically falls back to interpreted Radix routing, pipeline execution, and response projection with zero `EvalError`s when `new Function` is blocked.

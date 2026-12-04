@@ -156,18 +156,19 @@ app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256'], jwksUri: 'https://aut
 ## 7. Lifecycle & Error Handling
 ```ts
 app.onStart(() => console.log('Server started'));
-app.onDrain(async () => console.log('Draining...')); // Also triggered by IPC DRAIN_REQUEST
+app.onDrain(async () => console.log('Draining...')); // Runs once before socket stop (also triggered by IPC DRAIN_REQUEST); app.shutdownSignal aborts first
 app.onStop(async () => await db.close());
 app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }));
 app.setNotFound(() => ({ status: 404, message: 'Custom Not Found' }));
-await app.stop(); // Graceful shutdown & removes SIGINT/SIGTERM listeners
+await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> closes server -> runs onStop
 ```
-> **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`).
+> **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`). If the runtime blocks `new Function` (e.g. Node `--disallow-code-generation-from-strings` or strict CSP), BareJS automatically falls back to interpreted routing, handler pipelines, and response projection.
 
 ## 8. Optional Subpaths, Macros & Observability
 - **MCP Server (`barejs/mcp`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp' }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools and executes `tools/call` in-memory via `app.fetch()` with auth header forwarding.
 - **Live Visual DevTools (`barejs/devtools`)**: `app.use(devtools({ path: '/__bare' }))` — live dark-mode dashboard, SSE request waterfall, per-route p50/p95/p99 latency, redacted headers, and SSRF-safe replay (auto-disabled in `NODE_ENV=production`).
-- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3 }); q.process('email', fn); q.enqueue('email', payload, { delayMs });` — exponential backoff, Dead-Letter Queue, and graceful `q.stop()`.
+- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore(); q.process('email', fn); q.enqueue('email', payload, { delayMs });` — exponential backoff, Dead-Letter Queue, optional `BareStore` persistence/restore, and graceful `q.stop()`.
+- **Distributed Cron Lock**: `app.cron('sync', 60_000, fn, { store, lockTtlMs: 55_000 })` — uses `store.incr()` so only 1 worker/pod executes per tick across `listenCluster()` / Kubernetes.
 - **Signed Webhooks (`barejs/webhooks`)**: `app.post('/webhooks', verifyWebhook({ secret, toleranceSec: 300 }), handler)` + `sendWebhook(url, payload, { secret, retries: 3 })` — Web Crypto HMAC-SHA256, replay window, secret rotation.
 - **Prometheus Metrics (`barejs/metrics`)**: `app.use(metrics('/metrics'))` — exports `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, and custom counters/gauges with ID/UUID path normalization.
 - **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` + `parseOpenAISSE(stream)` — structured SSE events with automatic `AbortSignal` cancellation on client disconnect.
@@ -782,13 +783,13 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `app.ws(path, handlers)` | `{ body?, query?, headers?, open?, message?, close?, drain? }` | Native WebSocket route with fail-closed validation and pub/sub (`subscribe`, `unsubscribe`, `publish`). |
 | `app.docs(path?, opts?)` | `{ title?, version?, description?, jsonPath? }` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects auth schemes & per-status responses). |
 | `app.rpc(path, procedures)` | `this` | Mounts a JSON-RPC 2.0 endpoint supporting single and batch calls. |
-| `app.cron(name, schedule, fn)` | `this` | Registers an overlap-locked scheduled task (auto-stopped on `app.stop()`). |
+| `app.cron(name, intervalMs, fn, opts?)` | `this` | Registers an overlap-locked scheduled task (`{ store?, lockTtlMs?, runOnStart?, onError? }`). Pass a shared `BareStore` for cluster/Kubernetes distributed locking. Auto-stopped on `app.stop()`. |
 | `app.onRequest(fn)` / `app.onResponse(fn)` | `this` | Global request/response lifecycle hooks (0 ns overhead when unused). |
 | `app.onError(fn)` / `app.setNotFound(fn)` | `this` | Custom error handler and 404 handler (both chainable). |
-| `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. |
+| `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. `app.shutdownSignal` (`AbortSignal`) aborts before `onDrain` for clean SSE/WebSocket shutdown. |
 | `app.trustProxy(val)` | `boolean \| string[]` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
 | `app.useLog(opts)` | `boolean \| { format?: 'pretty' \| 'json', onLog? }` | Built-in request logger. |
-| `app.listen(port?, host?, reusePort?, opts?)` | `{ engine?: 'auto' \| 'uws' \| 'http', tls?, maxRequestBodySize?, trustProxy? }` | Starts the HTTP/WebSocket server on Bun, Node.js (`uWebSockets.js` / `node:http`), or Deno. |
+| `app.listen(port?, host?, reusePort?, opts?)` | `{ engine?: 'auto' \| 'uws' \| 'http', tls?, maxRequestBodySize?, trustProxy? }` | Starts the HTTP/WebSocket server on Bun, Node.js (`uWebSockets.js` / `node:http`), or Deno. Automatically falls back to interpreted routing/projection if `new Function` is blocked (e.g. `--disallow-code-generation-from-strings`). |
 | `app.listenCluster(port?, workers?, host?, opts?)` | Same as `listen()` | Spawns multi-core workers (`reusePort` on Bun or `node:cluster` on Node.js) with TLS support. |
 | `app.fetch(req, peerIp?)` / `app.request(path, init?)` | `Promise<Response>` | Web Standard Fetch handler (for Next.js/Astro/Workers/Lambda) and in-memory test helper. |
 
@@ -867,7 +868,7 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 | `barejs/edge` | `39 KB` | `BareEdge` (`BareJS`), `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `securityHeaders`, `rateLimit`, `timeout`, `circuitBreaker`, `healthcheck`, `logger`, `etag`, `cache`. Zero `node:*` imports. |
 | `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, authHeaderPassthrough?: true })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
 | `barejs/devtools` | `8.4 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
-| `barejs/queue` | `2.8 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, onDeadLetter? })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, `drain()`, `stop()`. |
+| `barejs/queue` | `3.2 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter? })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, optional `BareStore` persistence + `await q.restore()`, `drain()`, `stop()`. |
 | `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], headerName?: 'x-bare-signature', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)`, `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
 | `barejs/metrics` | `3.5 KB` | `metrics({ path?: '/metrics', prefix?: '', includeDefaultLabels? })` — Prometheus text exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`) + `incCounter()`, `setGauge()`. |
 | `barejs/ai` | `2.5 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |
@@ -1088,14 +1089,35 @@ const app = new BareJS()
 
 ---
 
-## 7. Multi-Core TLS Cluster + Graceful Shutdown
+## 7. Multi-Core Cluster, Distributed Cron/Queue & Graceful Shutdown
 
 ```typescript
 import { BareJS, healthcheck } from 'barejs';
+import { createQueue } from 'barejs/queue';
+import { upstashStore } from 'barejs/store';
+
+const store = upstashStore({
+  url: process.env.UPSTASH_REDIS_REST_URL!,
+  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+});
+
+const jobs = createQueue({ concurrency: 4, store, storeKey: 'app:queue:email' })
+  .process('welcome', async (p: { to: string }) => { /* send email */ });
+await jobs.restore(); // Resume any pending jobs after a rolling restart
 
 const app = new BareJS()
   .use(healthcheck({ path: '/healthz' }))
-  .onDrain(async () => { /* stop accepting background jobs */ })
+  // Distributed lock: only 1 worker/pod executes per tick across the entire cluster
+  .cron('sync-invoices', 60_000, async () => { /* ... */ }, { store, lockTtlMs: 55_000 })
+  // Clean rolling-update exit for long-lived SSE / AI streams
+  .get('/events', (ctx) => ctx.sse(async (send) => {
+    const combined = AbortSignal.any([ctx.signal, app.shutdownSignal]);
+    while (!combined.aborted) {
+      send({ ts: Date.now() });
+      await Bun.sleep(1000);
+    }
+  }))
+  .onDrain(async () => { await jobs.stop(); })
   .onStop(async () => { /* close DB pools */ });
 
 app.listenCluster(8443, undefined, '0.0.0.0', {
@@ -1119,6 +1141,10 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
   `barejs/edge` is intentionally zero-Node (`39 KB`) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
 - **How do I avoid `Context` Use-After-Free in background tasks?**
   `Context` instances are pooled and reset after the response is sent. Either call `ctx.detach()` before handing `ctx` to a background task (`setTimeout`, queue, etc.) so that instance is never recycled, or copy the needed primitives (`const ip = ctx.ip; const body = ctx.body;`) beforehand.
+- **How do I keep TypeScript fast with 100–300+ routes?**
+  Split domain endpoints into separate `new BareRouter()` modules (e.g. `usersRouter`, `ordersRouter`) and mount them via `app.route('/users', usersRouter)` instead of chaining 200+ `.get()` calls on a single `BareJS` instance.
+- **Does BareJS work under strict CSP / `--disallow-code-generation-from-strings`?**
+  Yes. BareJS probes dynamic code evaluation once at startup and automatically falls back to interpreted Radix routing, pipeline execution, and response projection with zero `EvalError`s when `new Function` is blocked.
 
 
 ---
@@ -1843,13 +1869,13 @@ const app = new BareJS()
 - **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
 - **MCP Server (AI Agents):** `import { mcp } from 'barejs/mcp'; app.use(mcp({ path: '/mcp', name: 'my-mcp' }));` — auto-exposes routes & schemas as MCP tools.
 - **Live Visual DevTools:** `import { devtools } from 'barejs/devtools'; app.use(devtools());` — live UI at `/__bare` (auto-disabled in `NODE_ENV=production`).
-- **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3 });` (drain in `app.onStop(() => q.stop())`).
+- **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore();` (optional `BareStore` persistence; drain in `app.onDrain(() => q.stop())`).
 - **Signed Webhooks:** `import { verifyWebhook, sendWebhook } from 'barejs/webhooks';` — HMAC-SHA256 verification, replay window, secret rotation, and retrying dispatcher.
 - **Prometheus Metrics:** `import { metrics } from 'barejs/metrics'; app.use(metrics('/metrics'));` — exports Prometheus counters & histograms with ID/UUID path normalization.
 - **AI / LLM Streaming:** `import { aiStream, parseOpenAISSE } from 'barejs/ai';` — typed SSE streaming (`text`, `tool_call`, `usage`, `done`) with automatic `AbortSignal` on disconnect.
 - **Client Disconnect & Typed SSE/Transformer RPC:** `ctx.signal` / `ctx.onAbort(cb)`; `bareTreaty(app, { transformer: bareTransformer })` preserves `Date`/`Map`/`Set`/`BigInt` and decodes SSE as `AsyncIterable<T>`.
 - **OpenTelemetry OTLP:** `import { otel, createOtlpExporter } from 'barejs/otel';` — zero-dep OTLP/HTTP JSON trace exporter for Grafana/Datadog/Honeycomb.
-- **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()`, `cache()`, `idempotency()`, and durable workflows.
+- **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()`, `cache()`, `idempotency()`, `app.cron()`, `barejs/queue`, and durable workflows.
 - **Durable Workflows:** `import { defineWorkflow } from 'barejs/workflow';` — crash-resumable `step.run()`, `step.sleep()`, and `step.waitForEvent()` backed by `BareStore`.
 
 ## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle
@@ -1859,16 +1885,16 @@ const app = new BareJS()
   - Buffered: `const { fields, files } = await ctx.upload({ maxFileSize: 10e6, maxFiles: 5, allowedTypes: ['image/png'] });` — each item has `f.safeName` and `f.file` (`File`, e.g. `await Bun.write(dest, f.file)`).
   - Streaming ($O(\text{chunk})$ memory): `for await (const part of ctx.uploadStream({ maxFileSize: 100e6 })) { if (part.type === 'file') { /* part.stream */ } }`
 - **Sub-Routers & Route Groups:**
-  - `const v1 = new BareRouter().get('/items', () => []); const typed = app.route('/api/v1', v1);`
+  - `const v1 = new BareRouter().get('/items', () => []); const typed = app.route('/api/v1', v1);` (split 100+ routes into `BareRouter` modules for fast TS IDE performance)
   - `app.group('/admin', bareAuth({ secret }), (g) => { g.get('/stats', { auth: 'admin' }, () => ({ ok: true })); });`
 - **JSON-RPC 2.0:** `app.rpc('/rpc', { add: ({ a, b }, ctx) => a + b }, { maxBatchSize: 100 })`
-- **Overlap-Safe Cron:** `app.cron('cleanup', 60_000, async () => { /* ... */ })` (auto-cleared on `app.stop()`).
+- **Overlap-Safe & Distributed Cron:** `app.cron('cleanup', 60_000, async () => { /* ... */ }, { store, lockTtlMs: 55_000 })` (pass shared `BareStore` for cluster/K8s single-runner lock; auto-cleared on `app.stop()`).
 - **Lifecycle, Error Handling, TLS & Cluster:**
-  - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)`
+  - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` + `app.shutdownSignal` (`AbortSignal` for rolling-update SSE/WS shutdown)
   - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
   - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
-  - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports); `await app.stop()` cleans up server & cron timers.
+  - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports); `await app.stop()` cleans up server & cron timers. Automatically falls back to interpreted mode if `new Function` is disallowed by CSP/V8 flags.
   - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`
 
 ## 9. Testing, Common Mistakes (Do / Don't) & Production Rules
@@ -1880,7 +1906,7 @@ const app = new BareJS()
 | `app.get('/health', healthcheck())` | `app.use(healthcheck())` (`healthcheck()` is a `BarePlugin`) |
 | `app.setNotFound((ctx) => ctx.status(404)...)` | `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (takes **0 args**, no `ctx`!) |
 | `ctx.json(data, 201)` | `ctx.status(201).json(data)` (`ctx.json` takes 1 arg) |
-| `return ctx.status(201).json(obj)` on response-schema routes | `ctx.status(201); return obj;` (returning a `Response` bypasses secret stripping!) |
+| `return new Response(JSON.stringify(obj))` on response-schema routes | `ctx.status(201); return obj;` or `return ctx.status(201).json(obj)` (both run response-schema secret stripping) |
 | `app.use('/api', authMw)` (Express prefix mw) | `app.group('/api', authMw, (g) => { ... })` or `app.route('/api', subRouter)` |
 | `app.use(bareAuth(...))` globally when `/docs` is public | Mount `bareAuth(...)` on protected groups/routes so `/docs` & public routes stay open |
 | `await ctx.req.json()` when `body` schema is set | Read `ctx.body` directly (already validated, coerced & stripped) |

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796423445509,
+  "lastUpdate": 1796428079716,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8890,6 +8890,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3046.3461670913975,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "9ded1fe08eb01a15353bb202239db4e8c95ea092",
+          "message": "fix: Round 8-10 blind-test fixes (MCP, Cache Vary, OTel, bareTreaty, Node HTTP/WS, BareEdge parity & security)",
+          "timestamp": "2026-12-04T23:47:08Z",
+          "tree_id": "fd034e216bfb13d96cbaea78827474de498247fd",
+          "url": "https://github.com/xarhang/bareJS/commit/9ded1fe08eb01a15353bb202239db4e8c95ea092"
+        },
+        "date": 1796428079228,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 561.0101262061523,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 768.6755723930735,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3353.829830787679,
             "unit": "undefined"
           }
         ]

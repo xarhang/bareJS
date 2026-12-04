@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796391764959,
+  "lastUpdate": 1796393385479,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8734,6 +8734,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5177.741652613828,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "b8a63de87b863b57f5720382e8424f99fae83ad2",
+          "message": "fix(p1): guard buildBunNativeRoutes pool release with _poolDetached and add typed app.use() overload",
+          "timestamp": "2026-12-04T14:08:50Z",
+          "tree_id": "b8b15a3c51184151d5fafa1a80b2f53e5b540b04",
+          "url": "https://github.com/xarhang/bareJS/commit/b8a63de87b863b57f5720382e8424f99fae83ad2"
+        },
+        "date": 1796393385009,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1057.8594343857549,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1484.0113083133049,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4749.005901802539,
             "unit": "undefined"
           }
         ]

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796396759604,
+  "lastUpdate": 1796423445509,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8851,6 +8851,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3111.1339656194427,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "cabeb801fa537007b5aa8f9a7cbec32c5a3e0d35",
+          "message": "fix: uws graceful drain, SSG static index & traversal guard, and file() Byte-Range support",
+          "timestamp": "2026-12-04T22:29:45Z",
+          "tree_id": "0c5e2c557226cbedf5ec05832cb7fc405a11067b",
+          "url": "https://github.com/xarhang/bareJS/commit/cabeb801fa537007b5aa8f9a7cbec32c5a3e0d35"
+        },
+        "date": 1796423444977,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 532.4897895672792,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 757.395199862002,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3046.3461670913975,
             "unit": "undefined"
           }
         ]

@@ -96,23 +96,49 @@ type TypedRouterHandler<S extends RouteSchemas, Res, P extends string = string> 
   }
 ) => Res | Promise<Res>;
 
+type RouterRouteRecord<M extends string, P extends string, S, Res> = Record<`${M} ${P}`, {
+  method: M;
+  path: P;
+  params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
+  query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, any>;
+  headers: S extends { headers: infer H } ? InferSchema<H> : Record<string, string>;
+  body: S extends { body: infer B } ? InferSchema<B> : any;
+  response: S extends { response: infer R } ? InferResponseSuccess<R> : Awaited<Res>;
+  error: S extends { response: infer R } ? InferResponseError<R> : any;
+}>;
+
 type AddRouterRoute<Routes extends RouteSchema, M extends string> = {
   <P extends string, S extends RouteSchemas, Res = S extends { response: infer R } ? (InferResponseSuccess<R> | InferResponseError<R>) : any>(
     path: P,
     schemas: S,
     handler: TypedRouterHandler<S, Res, P>
-  ): BareRouter<Routes & Record<`${M} ${P}`, {
-    method: M;
-    path: P;
-    params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
-    query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, any>;
-    headers: S extends { headers: infer H } ? InferSchema<H> : Record<string, string>;
-    body: S extends { body: infer B } ? InferSchema<B> : any;
-    response: S extends { response: infer R } ? InferResponseSuccess<R> : Awaited<Res>;
-    error: S extends { response: infer R } ? InferResponseError<R> : any;
-  }>>;
+  ): BareRouter<Routes & RouterRouteRecord<M, P, S, Res>>;
+  <P extends string, S extends RouteSchemas, Res = S extends { response: infer R } ? (InferResponseSuccess<R> | InferResponseError<R>) : any>(
+    path: P,
+    mw1: Middleware,
+    schemas: S,
+    handler: TypedRouterHandler<S, Res, P>
+  ): BareRouter<Routes & RouterRouteRecord<M, P, S, Res>>;
+  <P extends string, S extends RouteSchemas, Res = S extends { response: infer R } ? (InferResponseSuccess<R> | InferResponseError<R>) : any>(
+    path: P,
+    mw1: Middleware,
+    mw2: Middleware,
+    schemas: S,
+    handler: TypedRouterHandler<S, Res, P>
+  ): BareRouter<Routes & RouterRouteRecord<M, P, S, Res>>;
   <P extends string, Res>(
     path: P,
+    handler: (ctx: Context & { params: ExtractRouteParams<P> }) => Res | Promise<Res>
+  ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; params: ExtractRouteParams<P>; response: Awaited<Res>; error: any }>>;
+  <P extends string, Res>(
+    path: P,
+    mw1: Middleware,
+    handler: (ctx: Context & { params: ExtractRouteParams<P> }) => Res | Promise<Res>
+  ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; params: ExtractRouteParams<P>; response: Awaited<Res>; error: any }>>;
+  <P extends string, Res>(
+    path: P,
+    mw1: Middleware,
+    mw2: Middleware,
     handler: (ctx: Context & { params: ExtractRouteParams<P> }) => Res | Promise<Res>
   ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; params: ExtractRouteParams<P>; response: Awaited<Res>; error: any }>>;
   <P extends string, Res = any>(

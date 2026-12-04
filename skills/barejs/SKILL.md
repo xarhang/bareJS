@@ -82,7 +82,7 @@ const client = bareClient(app);
 const res = await client.safe.get('/orders/:id', { params: { id: 42 } });
 ```
 
-> **Type Inference Note:** Use the 3-arg `.post(path, schemas, handler)` form to preserve full `bareTreaty` types; mount cross-cutting middleware (`idempotency()`, `bareAuth()`) via `.use()` or `app.group()` rather than extra per-route middleware args.
+> **Type Inference & Safety Note:** `bareTreaty` preserves full compile-time types across `.get(path, handler)`, `.post(path, schemas, handler)`, and inline per-route middlewares (`.post(path, mw1, [mw2], schemas, handler)`). Both `return obj` and `return ctx.status(201).json(obj)` automatically enforce route `response` schema secret stripping. Call `ctx.detach()` if passing `ctx` into a detached background task.
 
 ## 5. Modular Plugins, `app.derive()` & `app.macro()`
 

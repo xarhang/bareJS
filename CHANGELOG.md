@@ -2,6 +2,14 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased]
+
+### Added & Fixed
+- **Safe Pool Detachment (`ctx.detach()`)**: Retire a `Context` instance (and snapshot its `params`) from the LIFO pool in 1 call when handing `ctx` to detached background tasks (`setTimeout`, job queues, etc.) with 0 ns overhead when unused.
+- **Automatic Secret Stripping in `ctx.json()`**: Routes declaring a `response` schema now automatically run secret-field stripping inside `return ctx.status(201).json(obj)` as well as plain object returns, without affecting middleware error responses (`401`/`400`).
+- **Inline Per-Route Middleware Type Inference**: Added typed `(path, mw1, [mw2], [schemas], handler)` overloads to `BareJS` and `BareRouter` so `bareTreaty` preserves full compile-time types even when middlewares are inserted inline on a route.
+- **Supply-Chain Hygiene (Socket.dev)**: Published unminified, human-readable ESM bundles in `dist/`, removed the `globalThis.ReadableStream` Proxy monkey-patch (`Reflect.construct`) in favor of standard `Transfer-Encoding` chunked detection, and removed redundant native `peerDependencies` (`ws`, `@node-rs/argon2`, `bcryptjs`).
+
 ## [0.2.12] - 2026-12-03
 
 ### Added

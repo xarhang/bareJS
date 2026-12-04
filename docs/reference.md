@@ -24,9 +24,10 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `ctx.signal` | `AbortSignal` | Lazy `AbortSignal` that fires when the client disconnects or aborts (0 ns overhead when unused). |
 | `ctx.onAbort(cb)` | `() => void` | Registers a client-disconnect listener; returns an unsubscribe function. |
 | `ctx.defer(fn)` | `this` | Registers a request-scoped LIFO cleanup callback executed after the handler completes (even on thrown errors). |
+| `ctx.detach()` | `this` | Detaches this `Context` from the LIFO pool so it is never recycled (safe to pass into background tasks / `setTimeout`). |
 | `ctx.status(code)` | `this` | Sets HTTP response status code (chainable). |
 | `ctx.setHeader(name, value)` | `this` | Sets response header (chainable, CRLF-guarded, copy-on-write safe). |
-| `ctx.json(data)` | `Response` | Returns `application/json` response. |
+| `ctx.json(data)` | `Response` | Returns `application/json` response (automatically strips undeclared secret fields when the route defines a `response` schema). |
 | `ctx.problem(status, detailOrOpts?)` | `Response` | RFC 9457 `application/problem+json` response with auto `title`, `instance`, extension members, and CORS/cookie preservation. |
 | `ctx.send(msg, extra?)` | `Response` | Returns standardized `{ status, msg, ...extra }` JSON response. |
 | `ctx.html(html, status?)` | `Response` | Returns `text/html; charset=utf-8` response. |

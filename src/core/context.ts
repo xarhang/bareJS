@@ -157,6 +157,7 @@ export class Context {
   public _detached: boolean = false;
   public _defers: Array<() => any> | undefined = undefined;
   public _abortController: AbortController | undefined = undefined;
+  public _rFilter: ((data: any, status?: number) => any) | undefined = undefined;
   constructor(trustProxy: boolean | string[] = false) {
     this._trustProxy = trustProxy;
   }
@@ -491,6 +492,19 @@ export class Context {
     this._detached = false;
     this._defers = undefined;
     this._abortController = undefined;
+    this._rFilter = undefined;
+    return this;
+  }
+
+  /**
+   * Detaches this `Context` from the LIFO object pool so it will never be recycled after the response.
+   * Call `ctx.detach()` if you pass `ctx` into a detached background task (`setTimeout`, queue, etc.).
+   */
+  public detach(): this {
+    this._detached = true;
+    if (this.params && this.params !== EMPTY_PARAMS) {
+      this.params = { ...this.params };
+    }
     return this;
   }
 
@@ -511,6 +525,30 @@ export class Context {
 
   public json(data: any): Response {
     const status = this._status || 200;
+    if (this._rFilter !== undefined) {
+      const filtered = this._rFilter(data, status);
+      if (filtered && typeof filtered.then === 'function') {
+        const headersSnap = this._headers;
+        const cookiesSnap = this._setCookies;
+        this._setCookies = undefined;
+        return filtered.then((val: any) => {
+          let r: Response;
+          if (!headersSnap) {
+            r = status === 200 ? Response.json(val) : Response.json(val, { status });
+          } else {
+            const headers = headersSnap["content-type"] === undefined
+              ? { ...headersSnap, "content-type": "application/json" }
+              : headersSnap;
+            r = Response.json(val, { status, headers: headers as any });
+          }
+          if (cookiesSnap) {
+            for (let i = 0; i < cookiesSnap.length; i++) r.headers.append('Set-Cookie', cookiesSnap[i]!);
+          }
+          return r;
+        }) as any;
+      }
+      data = filtered;
+    }
     let res: Response;
 
     if (!this._headers) {

@@ -1,6 +1,6 @@
 import { BareRouter, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes, type ExtractRouteParams } from './router';
 import { RadixNode } from './radix';
-import { Context } from './context';
+import { Context, type Middleware } from './context';
 import { Type as typebox, Type as t } from '@sinclair/typebox';
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -125,6 +125,17 @@ type TypedRouteHandler<Derived, Macros extends Record<string, MacroDefinition<an
   }
 ) => Res | Promise<Res>;
 
+type BareRouteRecord<M extends string, P extends string, S, Res> = Record<`${M} ${P}`, {
+  method: M;
+  path: P;
+  params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
+  query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, any>;
+  headers: S extends { headers: infer H } ? InferSchema<H> : Record<string, string>;
+  body: S extends { body: infer B } ? InferSchema<B> : any;
+  response: S extends { response: infer R } ? InferResponseSuccess<R> : Awaited<Res>;
+  error: S extends { response: infer R } ? InferResponseError<R> : any;
+}>;
+
 type AddRoute<
   Derived extends Record<string, any>,
   Routes extends RouteSchema,
@@ -139,18 +150,41 @@ type AddRoute<
     path: P,
     schemas: S,
     handler: TypedRouteHandler<Derived, Macros, S, Res, P>
-  ): BareJS<Derived, Routes & Record<`${M} ${P}`, {
-    method: M;
-    path: P;
-    params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
-    query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, any>;
-    headers: S extends { headers: infer H } ? InferSchema<H> : Record<string, string>;
-    body: S extends { body: infer B } ? InferSchema<B> : any;
-    response: S extends { response: infer R } ? InferResponseSuccess<R> : Awaited<Res>;
-    error: S extends { response: infer R } ? InferResponseError<R> : any;
-  }>, Macros>;
+  ): BareJS<Derived, Routes & BareRouteRecord<M, P, S, Res>, Macros>;
+  <
+    P extends string,
+    S extends RouteSchemas & MacroOptions<Macros>,
+    Res = S extends { response: infer R } ? (InferResponseSuccess<R> | InferResponseError<R>) : any
+  >(
+    path: P,
+    mw1: Middleware,
+    schemas: S,
+    handler: TypedRouteHandler<Derived, Macros, S, Res, P>
+  ): BareJS<Derived, Routes & BareRouteRecord<M, P, S, Res>, Macros>;
+  <
+    P extends string,
+    S extends RouteSchemas & MacroOptions<Macros>,
+    Res = S extends { response: infer R } ? (InferResponseSuccess<R> | InferResponseError<R>) : any
+  >(
+    path: P,
+    mw1: Middleware,
+    mw2: Middleware,
+    schemas: S,
+    handler: TypedRouteHandler<Derived, Macros, S, Res, P>
+  ): BareJS<Derived, Routes & BareRouteRecord<M, P, S, Res>, Macros>;
   <P extends string, Res>(
     path: P,
+    handler: (ctx: Context & Derived & { params: ExtractRouteParams<P> }) => Res | Promise<Res>
+  ): BareJS<Derived, Routes & Record<`${M} ${P}`, { method: M; path: P; params: ExtractRouteParams<P>; response: Awaited<Res>; error: any }>, Macros>;
+  <P extends string, Res>(
+    path: P,
+    mw1: Middleware,
+    handler: (ctx: Context & Derived & { params: ExtractRouteParams<P> }) => Res | Promise<Res>
+  ): BareJS<Derived, Routes & Record<`${M} ${P}`, { method: M; path: P; params: ExtractRouteParams<P>; response: Awaited<Res>; error: any }>, Macros>;
+  <P extends string, Res>(
+    path: P,
+    mw1: Middleware,
+    mw2: Middleware,
     handler: (ctx: Context & Derived & { params: ExtractRouteParams<P> }) => Res | Promise<Res>
   ): BareJS<Derived, Routes & Record<`${M} ${P}`, { method: M; path: P; params: ExtractRouteParams<P>; response: Awaited<Res>; error: any }>, Macros>;
   <P extends string, Res = any>(
@@ -1191,6 +1225,7 @@ export class BareJS<
       };
     };
 
+    const setRFilter = rFilter ? 'ctx._rFilter = rFilter;\n' : '';
     if (len === 1) {
       const fn0 = pipeline[0]!;
       const bunPeek = (globalThis as any).Bun?.peek;
@@ -1199,7 +1234,7 @@ export class BareJS<
         if (bunPeek && bunPeekStatus) {
           return wrapIdem(
             new Function('fn0', 'json200', 'text200', '_peek', '_peekStatus', ...extraNames, `let lastHdrs = null, lastInit200 = null; return function(${argSig}) {
-              const p = fn0(ctx, noop);
+              ${setRFilter}const p = fn0(ctx, noop);
               if (p && _peekStatus(p) === 'fulfilled') {
                 const res = _peek(p);
                 ${finalizeCode}
@@ -1210,13 +1245,13 @@ export class BareJS<
         }
         return wrapIdem(
           new Function('fn0', 'json200', 'text200', ...extraNames, `let lastHdrs = null, lastInit200 = null; return function(${argSig}) {
-            return fn0(ctx, noop).then((res) => { ${finalizeCode} });
+            ${setRFilter}return fn0(ctx, noop).then((res) => { ${finalizeCode} });
           }`)(fn0, json200, text200, ...extraVals)
         );
       }
       return wrapIdem(
         new Function('fn0', 'json200', 'text200', ...extraNames, `let lastHdrs = null, lastInit200 = null; return function(${argSig}) {
-          const res = fn0(ctx, noop);
+          ${setRFilter}const res = fn0(ctx, noop);
           if (res && res.then) return res.then(v => { const res = v; ${finalizeCode} });
           ${finalizeCode}
         }`)(fn0, json200, text200, ...extraVals)
@@ -1240,7 +1275,7 @@ export class BareJS<
         code += `}\n`;
       }
       code += `
-        let res = fn${len - 1}(ctx, noop);
+        ${setRFilter}let res = fn${len - 1}(ctx, noop);
         if (res && res.then) res = await res;
         ${finalizeCode}
       `;
@@ -1257,7 +1292,7 @@ export class BareJS<
               if (r instanceof Response) { applyShortCircuit(r, ctx); ${isLog ? 'if (!ctx._detached) doLog(r.status);' : ''} return r; }
             }
           }
-          let res = fns[fns.length - 1](ctx, noop);
+          ${setRFilter}let res = fns[fns.length - 1](ctx, noop);
           if (res && typeof res.then === 'function') res = await res;
           ${finalizeCode}
         };
@@ -1270,7 +1305,7 @@ export class BareJS<
         code += `}\n`;
       }
       code += `
-        let res = fn${len - 1}(ctx, noop);
+        ${setRFilter}let res = fn${len - 1}(ctx, noop);
         if (res && res.then) return res.then(v => { let res = v; ${finalizeCode} });
         ${finalizeCode}
       `;

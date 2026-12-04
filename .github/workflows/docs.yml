@@ -31,6 +31,7 @@ jobs:
           cp docs/docs.html /tmp/site/docs.html
           cp docs/robots.txt /tmp/site/robots.txt
           cp docs/sitemap.xml /tmp/site/sitemap.xml
+          cp docs/og-image.png /tmp/site/og-image.png
           cp docs/*.md /tmp/site/docs/
           cp llms.txt /tmp/site/llms.txt
           {
@@ -63,6 +64,7 @@ jobs:
           cp /tmp/site/docs.html /tmp/gh-pages/docs.html
           cp /tmp/site/robots.txt /tmp/gh-pages/robots.txt
           cp /tmp/site/sitemap.xml /tmp/gh-pages/sitemap.xml
+          cp /tmp/site/og-image.png /tmp/gh-pages/og-image.png
           cp /tmp/site/llms.txt /tmp/gh-pages/llms.txt
           cp /tmp/site/llms-full.txt /tmp/gh-pages/llms-full.txt
           mkdir -p /tmp/gh-pages/docs
@@ -70,7 +72,7 @@ jobs:
           cd /tmp/gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html docs.html robots.txt sitemap.xml llms.txt llms-full.txt docs/
+          git add index.html docs.html robots.txt sitemap.xml og-image.png llms.txt llms-full.txt docs/
           if git diff --cached --quiet; then
             echo "No documentation changes to deploy."
           else

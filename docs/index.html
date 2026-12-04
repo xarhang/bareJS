@@ -10,12 +10,18 @@
   <link rel="alternate" type="text/plain" href="https://xarhang.github.io/bareJS/llms.txt" title="BareJS AI Quick Reference (llms.txt)" />
   <link rel="alternate" type="text/plain" href="https://xarhang.github.io/bareJS/llms-full.txt" title="BareJS Complete AI Documentation (llms-full.txt)" />
   <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="BareJS" />
   <meta property="og:title" content="BareJS — TypeScript Web Framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda" />
   <meta property="og:description" content="O(1) JIT radix router, LIFO context pooling, Standard Schema v1 &amp; TypeBox validation, bareTreaty typed RPC + SSE, OpenAPI 3.1, WebSockets, built-in security, AI Agent Skill, and 18 modular subpaths (barejs/edge, barejs/mcp, barejs/devtools, barejs/otel, barejs/store, barejs/workflow, barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai, barejs/html, barejs/etag, barejs/cache, barejs/jsx, barejs/ssg, barejs/aws-lambda)." />
   <meta property="og:url" content="https://xarhang.github.io/bareJS/" />
+  <meta property="og:image" content="https://xarhang.github.io/bareJS/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="BareJS — Zero-Dependency TypeScript Web Framework for Bun, Node.js, Deno, Edge, and AWS Lambda" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="BareJS — TypeScript Web Framework" />
-  <meta name="twitter:description" content="Batteries-included TypeScript web framework for Bun, Node.js (uWebSockets.js), Deno, Edge &amp; AWS Lambda." />
+  <meta name="twitter:description" content="Zero-dependency TypeScript web framework for Bun, Node.js (uWebSockets.js), Deno, Edge &amp; AWS Lambda." />
+  <meta name="twitter:image" content="https://xarhang.github.io/bareJS/og-image.png" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -28,14 +34,47 @@
     "programmingLanguage": "TypeScript",
     "license": "https://opensource.org/licenses/MIT",
     "url": "https://xarhang.github.io/bareJS/",
+    "image": "https://xarhang.github.io/bareJS/og-image.png",
     "codeRepository": "https://github.com/xarhang/bareJS",
     "downloadUrl": "https://www.npmjs.com/package/barejs",
-    "description": "Batteries-included TypeScript web framework featuring an O(1) JIT radix router, LIFO context pooling, optional uWebSockets.js driver, Standard Schema v1 / TypeBox / Zod validation with response secret-stripping, end-to-end bareTreaty RPC with typed SSE streaming & bareTransformer, OpenAPI 3.1, WebSockets, built-in security (bareAuth JWT/JWKS, basicAuth, Argon2id/scrypt, CORS, CSRF, rateLimit, idempotency, circuitBreaker, W3C tracing), official AI Agent Skill, and 18 zero-dependency modular subpaths (barejs/edge, barejs/mcp, barejs/devtools, barejs/otel, barejs/store, barejs/workflow, barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai, barejs/html, barejs/etag, barejs/cache, barejs/jsx, barejs/ssg, barejs/aws-lambda, barejs/cloudflare-pages, barejs/netlify).",
+    "description": "Zero-dependency TypeScript web framework featuring an O(1) JIT radix router with automatic interpreted fallback for strict CSP / --disallow-code-generation-from-strings, LIFO context pooling with ctx.detach(), optional uWebSockets.js driver, Standard Schema v1 / TypeBox / Zod validation with response secret-stripping (including ctx.json()), end-to-end bareTreaty RPC with inline middleware inference, typed SSE streaming & bareTransformer, OpenAPI 3.1, WebSockets, distributed cron locks & persistent queues via BareStore, app.shutdownSignal graceful drain, built-in security (bareAuth JWT/JWKS, basicAuth, Argon2id/scrypt, CORS, CSRF, rateLimit, idempotency, circuitBreaker, W3C tracing), official AI Agent Skill, and 18 zero-dependency modular subpaths.",
     "offers": {
       "@type": "Offer",
       "price": "0",
       "priceCurrency": "USD"
     }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What runtimes does BareJS support?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "BareJS runs on Bun, Node.js (uWebSockets.js or node:http), Deno 2, Cloudflare Workers, Vercel Edge, Deno Deploy, AWS Lambda, Cloudflare Pages, and Netlify with zero runtime dependencies."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does BareJS support Standard Schema, Zod, Valibot, ArkType, and TypeBox?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. BareJS ships built-in TypeBox (Type/T) and Z/z schemas and natively validates any Standard Schema v1 library including Zod, Valibot, and ArkType, with automatic response secret-field stripping and OpenAPI 3.1 generation."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does BareJS work in strict CSP or --disallow-code-generation-from-strings environments?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. BareJS probes dynamic code evaluation once at startup and automatically falls back to interpreted Radix routing, handler pipelines, and response projection with zero EvalErrors when new Function is disallowed."
+        }
+      }
+    ]
   }
   </script>
   <style>

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796356319822,
+  "lastUpdate": 1796356409006,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8461,6 +8461,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3274.6654052881486,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "5547613900fa719e2764b88da3f9a6bf66a2d8fe",
+          "message": "test: use cross-runtime node:child_process spawnSync in enterprise-scale.test.ts",
+          "timestamp": "2026-12-04T03:52:37Z",
+          "tree_id": "7576b7c355f34aa6ebf0fe96ffc5d1aa14000c92",
+          "url": "https://github.com/xarhang/bareJS/commit/5547613900fa719e2764b88da3f9a6bf66a2d8fe"
+        },
+        "date": 1796356408731,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1132.2121308943738,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1471.338992288198,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5014.261116958295,
             "unit": "undefined"
           }
         ]

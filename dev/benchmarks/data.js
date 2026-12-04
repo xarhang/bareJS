@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796393385479,
+  "lastUpdate": 1796395842092,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8773,6 +8773,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4749.005901802539,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "bd000a8d74ee48cba2d62d2c0dd713c9d55ab8f3",
+          "message": "fix: await server.stop() before onStop hooks and percent-decode Unicode route params",
+          "timestamp": "2026-12-04T14:49:49Z",
+          "tree_id": "b733a5bfbb4e77c0ef54439852d2aed125e6c126",
+          "url": "https://github.com/xarhang/bareJS/commit/bd000a8d74ee48cba2d62d2c0dd713c9d55ab8f3"
+        },
+        "date": 1796395841698,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 750.3891197455225,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1030.5925458138909,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4210.692317933697,
             "unit": "undefined"
           }
         ]

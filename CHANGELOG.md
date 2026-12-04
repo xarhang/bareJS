@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.2.13] - 2026-12-04
 
 ### Added & Fixed
 - **Safe Pool Detachment (`ctx.detach()`)**: Retire a `Context` instance (and snapshot its `params`) from the LIFO pool in 1 call when handing `ctx` to detached background tasks (`setTimeout`, job queues, etc.) with 0 ns overhead when unused.
@@ -12,6 +12,7 @@ All notable changes to **BareJS** are documented in this file.
 - **Distributed Cron Lock & Persistent Job Queue (`BareStore`)**: `app.cron(name, ms, fn, { store, lockTtlMs })` now acquires an atomic distributed lock via `store.incr()` so only 1 worker/pod executes per tick across `listenCluster()` / Kubernetes; `createQueue({ store, storeKey })` persists pending & dead-letter jobs and exposes `await queue.restore()` for crash-resumable restarts.
 - **Graceful Shutdown Signal (`app.shutdownSignal`)**: Added lazy `AbortSignal` getter on `BareJS` that aborts as soon as `app.drain()` or `app.stop()` begins (before `onDrain` and socket shutdown), enabling clean rolling-update termination of long-lived SSE / AI streams and WebSocket loops.
 - **Automatic Interpreted Fallback (Strict CSP / `--disallow-code-generation-from-strings`)**: BareJS now probes dynamic code evaluation once at startup and seamlessly falls back to interpreted Radix routing, handler pipelines, and response-schema projection when `new Function` is disallowed — with 0% hot-path overhead when JIT is allowed.
+- **Docs, SEO & AI Indexing**: Added `og-image.png`, `FAQPage` & `TechArticle` JSON-LD, `<noscript>` Markdown index in `docs/docs.html`, explicit AI crawler rules in `docs/robots.txt`, and `<lastmod>` dates in `docs/sitemap.xml` (**544 tests / 7,123 assertions across 45 files**).
 
 ## [0.2.12] - 2026-12-03
 

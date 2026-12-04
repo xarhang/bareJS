@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796390460691,
+  "lastUpdate": 1796391764959,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8695,6 +8695,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4945.65504362771,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "61e3c9c810f7a3f846472c610349375668bc0409",
+          "message": "fix(p0): clear _rFilter/_abortController in JIT pool release, preserve pending queue jobs on stop, separate _poolDetached, auto-detach ctx.sse()",
+          "timestamp": "2026-12-04T13:41:52Z",
+          "tree_id": "934ba5aec905bf93c4f374f8a97edd42f810325b",
+          "url": "https://github.com/xarhang/bareJS/commit/61e3c9c810f7a3f846472c610349375668bc0409"
+        },
+        "date": 1796391764696,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1191.2651537452832,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1708.8381853401083,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5177.741652613828,
             "unit": "undefined"
           }
         ]

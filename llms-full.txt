@@ -7,7 +7,7 @@
 ## 0. Complete Export & Subpath Index (Check Here First!)
 - `barejs` (core): `BareJS`, `BareRouter`, `Context`, `Type`/`T`/`TypeBox`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards)
 - `barejs/node`: Node.js `>= 20` build (same exports + native RFC 6455 WS, `scrypt`, optional `uWebSockets.js` / `ws` / `@node-rs/argon2`)
-- `barejs/edge` (`33 KB`): Zero-`node:*`, zero-external-dep Edge build (Cloudflare Workers, Vercel Edge, Deno Deploy)
+- `barejs/edge` (`39 KB`): Zero-`node:*`, zero-external-dep Edge build (Cloudflare Workers, Vercel Edge, Deno Deploy)
 - `barejs/html` (`1.3 KB`): `html`, `raw`, `escapeHtml`, `type HtmlString`
 - `barejs/etag` (`2.4 KB`): `etag`, `type EtagOptions`
 - `barejs/cache` (`2.2 KB`): `cache`, `type CacheOptions`
@@ -837,7 +837,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 ### `csrf(options)` & `circuitBreaker(options)` & `compress(options)`
 - **`csrf({ allowedOrigins?, ignoreMethods?, cookieName?, headerName?, requireToken?, allowMissingOrigin? })`**: Origin/Fetch-Metadata CSRF guard for state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`).
 - **`circuitBreaker({ failureThreshold?: 5, resetTimeoutMs?: 30_000 })`**: `CLOSED → OPEN → HALF_OPEN` resilience guard returning `503` when open.
-- **`compress({ threshold?: 1024 })`**: Compresses text/JSON responses with `zstd`, `br`, or `gzip`; skips binary MIME types (`image/*`, `video/*`, `audio/*`, `font/*`, `application/zip`, `application/pdf`) and SSE streams.
+- **`compress({ minSize?: 1024 })`**: Compresses text/JSON responses with `zstd`, `br`, or `gzip`; skips binary MIME types (`image/*`, `video/*`, `audio/*`, `font/*`, `application/zip`, `application/pdf`) and SSE streams.
 
 ---
 
@@ -868,10 +868,10 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 | Subpath | Bundle Size | Exports & Key Options |
 | :--- | :---: | :--- |
 | `barejs/edge` | `39 KB` | `BareEdge` (`BareJS`), `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `securityHeaders`, `rateLimit`, `timeout`, `circuitBreaker`, `healthcheck`, `logger`, `etag`, `cache`. Zero `node:*` imports. |
-| `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, authHeaderPassthrough?: true })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
+| `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, forwardHeaders? })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
 | `barejs/devtools` | `8.4 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
 | `barejs/queue` | `3.2 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter? })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, optional `BareStore` persistence + `await q.restore()`, `drain()`, `stop()`. |
-| `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], headerName?: 'x-bare-signature', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)`, `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
+| `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)`, `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
 | `barejs/metrics` | `3.5 KB` | `metrics({ path?: '/metrics', prefix?: '', includeDefaultLabels? })` — Prometheus text exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`) + `incCounter()`, `setGauge()`. |
 | `barejs/ai` | `2.5 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |
 | `barejs/otel` | `3.5 KB` | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |
@@ -1726,7 +1726,7 @@ Never install redundant third-party packages for features BareJS already ships:
 | :--- | :--- | :--- |
 | `barejs` | Bun & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
 | `barejs/node` | Node.js `>= 20` | Same exports + `node:http`, native RFC 6455 WS, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
-| `barejs/edge` | Edge Workers (`33 KB`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, Web Crypto auth/cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
+| `barejs/edge` | Edge Workers (`39 KB`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, Web Crypto auth/cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
 | `barejs/html` | XSS-safe HTML templates | `html`, `raw`, `escapeHtml` (`.toResponse()`) |
 | `barejs/etag` | Dynamic API ETag + `304` | `etag({ weak?: boolean })` |
 | `barejs/cache` | `Cache-Control` + Web Cache API | `cache({ cacheControl?, vary?, cacheName?, cache? })` |
@@ -1991,8 +1991,8 @@ export default app;
  * BareJS Example: Durable Multi-Step Workflow with Crash-Resumable Replay & Events
  * Run: bun run examples/durable-workflow.ts
  */
-import { memoryStore } from '../src/utils/store';
-import { defineWorkflow } from '../src/utils/workflow';
+import { memoryStore } from 'barejs/store';
+import { defineWorkflow } from 'barejs/workflow';
 
 const store = memoryStore(); // Swap for sqliteStore(db) or upstashStore(...) in production
 
@@ -2033,9 +2033,9 @@ console.log('Workflow completed:', completed.status, completed.output);
  * Run: bun run examples/mcp-and-devtools.ts
  * Open: http://localhost:3000/__bare (DevTools) & http://localhost:3000/mcp (MCP Streamable HTTP)
  */
-import { BareJS, Type } from '../src/index';
-import { mcp } from '../src/utils/mcp';
-import { devtools } from '../src/utils/devtools';
+import { BareJS, Type } from 'barejs';
+import { mcp } from 'barejs/mcp';
+import { devtools } from 'barejs/devtools';
 
 const notes: Array<{ id: number; title: string; body: string }> = [
   { id: 1, title: 'Welcome', body: 'Try calling this API from Claude or Cursor via /mcp!' }
@@ -2064,11 +2064,11 @@ app.listen(3000);
  * BareJS Example: OpenTelemetry OTLP Traces + Prometheus Metrics + Unified BareStore
  * Run: bun run examples/otel-and-store.ts
  */
-import { BareJS, rateLimit, idempotency } from '../src/index';
-import { cache } from '../src/utils/cache';
-import { otel } from '../src/utils/otel';
-import { metrics } from '../src/utils/metrics';
-import { memoryStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from '../src/utils/store';
+import { BareJS, rateLimit, idempotency } from 'barejs';
+import { cache } from 'barejs/cache';
+import { otel } from 'barejs/otel';
+import { metrics } from 'barejs/metrics';
+import { memoryStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';
 
 const store = memoryStore(); // Swap for sqliteStore(db), upstashStore(...), or kvStore(env.KV)
 const otelMw = otel({
@@ -2137,7 +2137,7 @@ console.log('Chat room live at http://localhost:3000/rooms/general');
 ## examples/rest-api.ts
 
 ```typescript
-import { BareJS, Type, bareAuth, createToken, securityHeaders, type Context } from '../src/index';
+import { BareJS, Type, bareAuth, createToken, securityHeaders, type Context } from 'barejs';
 
 const SECRET = process.env.JWT_SECRET || 'barejs-example-secret-key';
 
@@ -2240,7 +2240,7 @@ console.log('SQLite REST API running at http://localhost:3000/docs');
  * BareJS Example: End-to-End Compile-Time Typed SSE Streaming + Rich Type Transformer
  * Run: bun run examples/typed-sse-rpc.ts
  */
-import { BareJS, bareTreaty, bareTransformer } from '../src/index';
+import { BareJS, bareTreaty, bareTransformer } from 'barejs';
 
 const app = new BareJS()
   .get('/ticker', (ctx) => {

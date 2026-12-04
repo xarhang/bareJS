@@ -266,10 +266,11 @@ const app = new BareJS()
   // Built-in structured JSON access logging (or pass custom onLog callback)
   .useLog({ format: 'json' })
   // Zero-overhead request/response lifecycle hooks
-  .onRequest((ctx) => ctx.set('startedAt', performance.now()))
-  .onResponse((ctx, res) => {
-    const ms = (performance.now() - (ctx.get('startedAt') ?? 0)).toFixed(2);
-    console.log(`[${ctx.requestId}] ${ctx.req.method} ${res.status} (${ms}ms)`);
+  .onRequest((req) => {
+    console.log(`--> ${req.method} ${new URL(req.url).pathname}`);
+  })
+  .onResponse((req, res, durationMs) => {
+    console.log(`<-- ${req.method} ${res.status} (${durationMs.toFixed(2)}ms)`);
   })
   .use(healthcheck({
     path: '/health',

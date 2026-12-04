@@ -160,13 +160,13 @@ const app = new BareJS()
 - **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
 - **MCP Server (AI Agents):** `import { mcp } from 'barejs/mcp'; app.use(mcp({ path: '/mcp', name: 'my-mcp' }));` — auto-exposes routes & schemas as MCP tools.
 - **Live Visual DevTools:** `import { devtools } from 'barejs/devtools'; app.use(devtools());` — live UI at `/__bare` (auto-disabled in `NODE_ENV=production`).
-- **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3 });` (drain in `app.onStop(() => q.stop())`).
+- **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore();` (optional `BareStore` persistence; drain in `app.onDrain(() => q.stop())`).
 - **Signed Webhooks:** `import { verifyWebhook, sendWebhook } from 'barejs/webhooks';` — HMAC-SHA256 verification, replay window, secret rotation, and retrying dispatcher.
 - **Prometheus Metrics:** `import { metrics } from 'barejs/metrics'; app.use(metrics('/metrics'));` — exports Prometheus counters & histograms with ID/UUID path normalization.
 - **AI / LLM Streaming:** `import { aiStream, parseOpenAISSE } from 'barejs/ai';` — typed SSE streaming (`text`, `tool_call`, `usage`, `done`) with automatic `AbortSignal` on disconnect.
 - **Client Disconnect & Typed SSE/Transformer RPC:** `ctx.signal` / `ctx.onAbort(cb)`; `bareTreaty(app, { transformer: bareTransformer })` preserves `Date`/`Map`/`Set`/`BigInt` and decodes SSE as `AsyncIterable<T>`.
 - **OpenTelemetry OTLP:** `import { otel, createOtlpExporter } from 'barejs/otel';` — zero-dep OTLP/HTTP JSON trace exporter for Grafana/Datadog/Honeycomb.
-- **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()`, `cache()`, `idempotency()`, and durable workflows.
+- **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()`, `cache()`, `idempotency()`, `app.cron()`, `barejs/queue`, and durable workflows.
 - **Durable Workflows:** `import { defineWorkflow } from 'barejs/workflow';` — crash-resumable `step.run()`, `step.sleep()`, and `step.waitForEvent()` backed by `BareStore`.
 
 ## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle
@@ -176,16 +176,16 @@ const app = new BareJS()
   - Buffered: `const { fields, files } = await ctx.upload({ maxFileSize: 10e6, maxFiles: 5, allowedTypes: ['image/png'] });` — each item has `f.safeName` and `f.file` (`File`, e.g. `await Bun.write(dest, f.file)`).
   - Streaming ($O(\text{chunk})$ memory): `for await (const part of ctx.uploadStream({ maxFileSize: 100e6 })) { if (part.type === 'file') { /* part.stream */ } }`
 - **Sub-Routers & Route Groups:**
-  - `const v1 = new BareRouter().get('/items', () => []); const typed = app.route('/api/v1', v1);`
+  - `const v1 = new BareRouter().get('/items', () => []); const typed = app.route('/api/v1', v1);` (split 100+ routes into `BareRouter` modules for fast TS IDE performance)
   - `app.group('/admin', bareAuth({ secret }), (g) => { g.get('/stats', { auth: 'admin' }, () => ({ ok: true })); });`
 - **JSON-RPC 2.0:** `app.rpc('/rpc', { add: ({ a, b }, ctx) => a + b }, { maxBatchSize: 100 })`
-- **Overlap-Safe Cron:** `app.cron('cleanup', 60_000, async () => { /* ... */ })` (auto-cleared on `app.stop()`).
+- **Overlap-Safe & Distributed Cron:** `app.cron('cleanup', 60_000, async () => { /* ... */ }, { store, lockTtlMs: 55_000 })` (pass shared `BareStore` for cluster/K8s single-runner lock; auto-cleared on `app.stop()`).
 - **Lifecycle, Error Handling, TLS & Cluster:**
-  - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)`
+  - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` + `app.shutdownSignal` (`AbortSignal` for rolling-update SSE/WS shutdown)
   - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
   - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
-  - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports); `await app.stop()` cleans up server & cron timers.
+  - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports); `await app.stop()` cleans up server & cron timers. Automatically falls back to interpreted mode if `new Function` is disallowed by CSP/V8 flags.
   - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`
 
 ## 9. Testing, Common Mistakes (Do / Don't) & Production Rules
@@ -197,7 +197,7 @@ const app = new BareJS()
 | `app.get('/health', healthcheck())` | `app.use(healthcheck())` (`healthcheck()` is a `BarePlugin`) |
 | `app.setNotFound((ctx) => ctx.status(404)...)` | `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (takes **0 args**, no `ctx`!) |
 | `ctx.json(data, 201)` | `ctx.status(201).json(data)` (`ctx.json` takes 1 arg) |
-| `return ctx.status(201).json(obj)` on response-schema routes | `ctx.status(201); return obj;` (returning a `Response` bypasses secret stripping!) |
+| `return new Response(JSON.stringify(obj))` on response-schema routes | `ctx.status(201); return obj;` or `return ctx.status(201).json(obj)` (both run response-schema secret stripping) |
 | `app.use('/api', authMw)` (Express prefix mw) | `app.group('/api', authMw, (g) => { ... })` or `app.route('/api', subRouter)` |
 | `app.use(bareAuth(...))` globally when `/docs` is public | Mount `bareAuth(...)` on protected groups/routes so `/docs` & public routes stay open |
 | `await ctx.req.json()` when `body` schema is set | Read `ctx.body` directly (already validated, coerced & stripped) |

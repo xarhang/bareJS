@@ -774,35 +774,43 @@ const compileProjector = (schema: any): ((val: any) => any) | null => {
     }
     const itemStmts = buildProjectorStatements(schema.items, 'item', 'outItem');
     if (itemStmts === null) return (val: any) => projectWithSchema(val, schema);
-    return new Function(
-      `return function(arr) {
-        if (!Array.isArray(arr)) return arr;
-        const len = arr.length;
-        const out = new Array(len);
-        for (let i = 0; i < len; i++) {
-          const item = arr[i];
-          if (item && typeof item === 'object' && !Array.isArray(item)) {
-            const outItem = {};
-            ${itemStmts}
-            out[i] = outItem;
-          } else {
-            out[i] = item;
+    try {
+      return new Function(
+        `return function(arr) {
+          if (!Array.isArray(arr)) return arr;
+          const len = arr.length;
+          const out = new Array(len);
+          for (let i = 0; i < len; i++) {
+            const item = arr[i];
+            if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const outItem = {};
+              ${itemStmts}
+              out[i] = outItem;
+            } else {
+              out[i] = item;
+            }
           }
-        }
-        return out;
-      }`
-    )();
+          return out;
+        }`
+      )();
+    } catch {
+      return (val: any) => projectWithSchema(val, schema);
+    }
   }
   const objStmts = buildProjectorStatements(schema, 'o', 'out');
   if (objStmts === null) return (val: any) => projectWithSchema(val, schema);
-  return new Function(
-    `return function(o) {
-      if (!o || typeof o !== 'object' || Array.isArray(o)) return o;
-      const out = {};
-      ${objStmts}
-      return out;
-    }`
-  )();
+  try {
+    return new Function(
+      `return function(o) {
+        if (!o || typeof o !== 'object' || Array.isArray(o)) return o;
+        const out = {};
+        ${objStmts}
+        return out;
+      }`
+    )();
+  } catch {
+    return (val: any) => projectWithSchema(val, schema);
+  }
 };
 
 const STATUS_CODE_RE = /^[1-5]\d\d$/;

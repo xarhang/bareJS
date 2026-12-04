@@ -52,13 +52,13 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `app.ws(path, handlers)` | `{ body?, query?, headers?, open?, message?, close?, drain? }` | Native WebSocket route with fail-closed validation and pub/sub (`subscribe`, `unsubscribe`, `publish`). |
 | `app.docs(path?, opts?)` | `{ title?, version?, description?, jsonPath? }` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects auth schemes & per-status responses). |
 | `app.rpc(path, procedures)` | `this` | Mounts a JSON-RPC 2.0 endpoint supporting single and batch calls. |
-| `app.cron(name, schedule, fn)` | `this` | Registers an overlap-locked scheduled task (auto-stopped on `app.stop()`). |
+| `app.cron(name, intervalMs, fn, opts?)` | `this` | Registers an overlap-locked scheduled task (`{ store?, lockTtlMs?, runOnStart?, onError? }`). Pass a shared `BareStore` for cluster/Kubernetes distributed locking. Auto-stopped on `app.stop()`. |
 | `app.onRequest(fn)` / `app.onResponse(fn)` | `this` | Global request/response lifecycle hooks (0 ns overhead when unused). |
 | `app.onError(fn)` / `app.setNotFound(fn)` | `this` | Custom error handler and 404 handler (both chainable). |
-| `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. |
+| `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. `app.shutdownSignal` (`AbortSignal`) aborts before `onDrain` for clean SSE/WebSocket shutdown. |
 | `app.trustProxy(val)` | `boolean \| string[]` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
 | `app.useLog(opts)` | `boolean \| { format?: 'pretty' \| 'json', onLog? }` | Built-in request logger. |
-| `app.listen(port?, host?, reusePort?, opts?)` | `{ engine?: 'auto' \| 'uws' \| 'http', tls?, maxRequestBodySize?, trustProxy? }` | Starts the HTTP/WebSocket server on Bun, Node.js (`uWebSockets.js` / `node:http`), or Deno. |
+| `app.listen(port?, host?, reusePort?, opts?)` | `{ engine?: 'auto' \| 'uws' \| 'http', tls?, maxRequestBodySize?, trustProxy? }` | Starts the HTTP/WebSocket server on Bun, Node.js (`uWebSockets.js` / `node:http`), or Deno. Automatically falls back to interpreted routing/projection if `new Function` is blocked (e.g. `--disallow-code-generation-from-strings`). |
 | `app.listenCluster(port?, workers?, host?, opts?)` | Same as `listen()` | Spawns multi-core workers (`reusePort` on Bun or `node:cluster` on Node.js) with TLS support. |
 | `app.fetch(req, peerIp?)` / `app.request(path, init?)` | `Promise<Response>` | Web Standard Fetch handler (for Next.js/Astro/Workers/Lambda) and in-memory test helper. |
 
@@ -137,7 +137,7 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 | `barejs/edge` | `39 KB` | `BareEdge` (`BareJS`), `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `securityHeaders`, `rateLimit`, `timeout`, `circuitBreaker`, `healthcheck`, `logger`, `etag`, `cache`. Zero `node:*` imports. |
 | `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, authHeaderPassthrough?: true })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
 | `barejs/devtools` | `8.4 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
-| `barejs/queue` | `2.8 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, onDeadLetter? })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, `drain()`, `stop()`. |
+| `barejs/queue` | `3.2 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter? })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, optional `BareStore` persistence + `await q.restore()`, `drain()`, `stop()`. |
 | `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], headerName?: 'x-bare-signature', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)`, `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
 | `barejs/metrics` | `3.5 KB` | `metrics({ path?: '/metrics', prefix?: '', includeDefaultLabels? })` — Prometheus text exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`) + `incCounter()`, `setGauge()`. |
 | `barejs/ai` | `2.5 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |

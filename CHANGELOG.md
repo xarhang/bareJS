@@ -9,6 +9,9 @@ All notable changes to **BareJS** are documented in this file.
 - **Automatic Secret Stripping in `ctx.json()`**: Routes declaring a `response` schema now automatically run secret-field stripping inside `return ctx.status(201).json(obj)` as well as plain object returns, without affecting middleware error responses (`401`/`400`).
 - **Inline Per-Route Middleware Type Inference**: Added typed `(path, mw1, [mw2], [schemas], handler)` overloads to `BareJS` and `BareRouter` so `bareTreaty` preserves full compile-time types even when middlewares are inserted inline on a route.
 - **Supply-Chain Hygiene (Socket.dev)**: Published unminified, human-readable ESM bundles in `dist/`, removed the `globalThis.ReadableStream` Proxy monkey-patch (`Reflect.construct`) in favor of standard `Transfer-Encoding` chunked detection, and removed redundant native `peerDependencies` (`ws`, `@node-rs/argon2`, `bcryptjs`).
+- **Distributed Cron Lock & Persistent Job Queue (`BareStore`)**: `app.cron(name, ms, fn, { store, lockTtlMs })` now acquires an atomic distributed lock via `store.incr()` so only 1 worker/pod executes per tick across `listenCluster()` / Kubernetes; `createQueue({ store, storeKey })` persists pending & dead-letter jobs and exposes `await queue.restore()` for crash-resumable restarts.
+- **Graceful Shutdown Signal (`app.shutdownSignal`)**: Added lazy `AbortSignal` getter on `BareJS` that aborts as soon as `app.drain()` or `app.stop()` begins (before `onDrain` and socket shutdown), enabling clean rolling-update termination of long-lived SSE / AI streams and WebSocket loops.
+- **Automatic Interpreted Fallback (Strict CSP / `--disallow-code-generation-from-strings`)**: BareJS now probes dynamic code evaluation once at startup and seamlessly falls back to interpreted Radix routing, handler pipelines, and response-schema projection when `new Function` is disallowed — with 0% hot-path overhead when JIT is allowed.
 
 ## [0.2.12] - 2026-12-03
 

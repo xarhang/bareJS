@@ -1,3 +1,9 @@
+export interface QueuePersistStore {
+  get<T = any>(key: string): Promise<T | undefined>;
+  set<T = any>(key: string, value: T, ttlMs?: number): Promise<void>;
+  del(key: string): Promise<void>;
+}
+
 export interface QueueOptions {
   /** Max concurrent jobs processed simultaneously (default: `4`). */
   concurrency?: number;
@@ -11,6 +17,10 @@ export interface QueueOptions {
   maxQueueSize?: number;
   /** Optional hook called when a job exhausts all retries and moves to the dead-letter queue. */
   onDeadLetter?: (job: DeadLetterJob) => void;
+  /** Optional persistent `BareStore` (e.g. `sqliteStore()` or `upstashStore()`) so pending & DLQ jobs survive restarts. */
+  store?: QueuePersistStore;
+  /** Storage key prefix when `store` is configured (default: `'bare:queue'`). */
+  storeKey?: string;
 }
 
 export interface EnqueueOptions {
@@ -67,6 +77,8 @@ export interface BareQueue<Jobs extends Record<string, any> = {}> {
     payload: K extends keyof Jobs ? Jobs[K] : any,
     options?: EnqueueOptions
   ): string;
+  /** Restores persisted pending & dead-letter jobs from the configured `store` and resumes processing. */
+  restore(): Promise<number>;
   stats(): QueueStats;
   deadLetter(): DeadLetterJob[];
   retryDeadLetter(id?: string): number;
@@ -76,7 +88,7 @@ export interface BareQueue<Jobs extends Record<string, any> = {}> {
 
 /**
  * Zero-dependency in-process background job queue with bounded concurrency,
- * delayed jobs, exponential backoff retries, dead-letter queue, and graceful drain.
+ * delayed jobs, exponential backoff retries, dead-letter queue, optional `BareStore` persistence, and graceful drain.
  * Edge-safe & 0 bytes in core when not imported.
  */
 export const createQueue = <Jobs extends Record<string, any> = {}>(
@@ -88,6 +100,8 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
   const maxBackoffMs = Math.max(backoffMs, options.maxBackoffMs ?? 30_000);
   const maxQueueSize = Math.max(1, options.maxQueueSize ?? 10_000);
   const onDeadLetter = options.onDeadLetter;
+  const persistStore = options.store;
+  const storeKey = options.storeKey ?? 'bare:queue';
 
   const handlers = new Map<string, (payload: any, job: QueueJob<any>) => Promise<void> | void>();
   const pending: QueueJob[] = [];
@@ -100,6 +114,11 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
   let failed = 0;
   let seq = 0;
   let stopped = false;
+
+  const persistSnapshot = () => {
+    if (!persistStore) return;
+    void persistStore.set(storeKey, { pending: [...pending], deadLetters: [...deadLetters] }).catch(() => {});
+  };
 
   const checkDrained = () => {
     if (active === 0 && pending.length === 0 && timers.size === 0) {
@@ -133,6 +152,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
         };
         deadLetters.push(dl);
         if (deadLetters.length > maxQueueSize) deadLetters.shift();
+        persistSnapshot();
         try { onDeadLetter?.(dl); } catch {}
         continue;
       }
@@ -165,6 +185,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
         })
         .finally(() => {
           active--;
+          persistSnapshot();
           pump();
           checkDrained();
         });
@@ -197,13 +218,40 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       if (delayMs > 0) {
         schedule(() => {
           pending.push(job);
+          persistSnapshot();
           pump();
         }, delayMs);
       } else {
         pending.push(job);
+        persistSnapshot();
         pump();
       }
       return id;
+    },
+
+    async restore() {
+      if (!persistStore) return 0;
+      const snap = await persistStore.get<{ pending?: QueueJob[]; deadLetters?: DeadLetterJob[] }>(storeKey);
+      if (!snap) return 0;
+      let restored = 0;
+      if (Array.isArray(snap.pending)) {
+        for (const job of snap.pending) {
+          if (pending.length < maxQueueSize) {
+            pending.push(job);
+            restored++;
+          }
+        }
+      }
+      if (Array.isArray(snap.deadLetters)) {
+        for (const dl of snap.deadLetters) {
+          if (deadLetters.length < maxQueueSize) {
+            deadLetters.push(dl);
+            restored++;
+          }
+        }
+      }
+      if (pending.length > 0) pump();
+      return restored;
     },
 
     stats() {

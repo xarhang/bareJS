@@ -24,6 +24,18 @@ export function normalizePoolSize(
   return Math.min(maximumSize, Math.max(0, requested));
 }
 
+let _canUseJit: boolean | undefined;
+function canUseJit(): boolean {
+  if (_canUseJit !== undefined) return _canUseJit;
+  try {
+    new Function('');
+    _canUseJit = true;
+  } catch {
+    _canUseJit = false;
+  }
+  return _canUseJit;
+}
+
 const ZERO_ARG_RE = /^\s*(?:async\s+)?(?:\(\s*\)|function\s*(?:\w+\s*)?\(\s*\))/;
 const PURE_STATIC_STR_RE = /^\s*\(\s*\)\s*=>\s*(?:'[^'\\]*'|"[^"\\]*")\s*$/;
 
@@ -62,6 +74,10 @@ export interface CronOptions {
   runOnStart?: boolean;
   /** Optional error handler when the cron callback throws or rejects */
   onError?: (err: any) => void;
+  /** Optional distributed store (e.g. from `barejs/store`) so multi-worker / Kubernetes pods never run the same cron tick twice. */
+  store?: { incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> };
+  /** Distributed lock TTL in ms (default: `Math.max(1000, Math.floor(intervalMs * 0.9))`). */
+  lockTtlMs?: number;
 }
 
 export interface NotFoundResponse {
@@ -296,6 +312,9 @@ export class BareJS<
   public async drain(closeActiveConnections = false): Promise<void> {
     if (this._draining) return;
     this._draining = true;
+    if (this._shutdownController && !this._shutdownController.signal.aborted) {
+      this._shutdownController.abort();
+    }
     for (const hook of this.drainHooks) {
       try {
         await hook();
@@ -310,6 +329,17 @@ export class BareJS<
    * Built-in overlap-safe background interval scheduler.
    * Automatically cleared when app.stop() is called.
    */
+  private _shutdownController?: AbortController;
+
+  /**
+   * AbortSignal that fires as soon as `app.drain()` or `app.stop()` begins (before `onDrain` and socket shutdown).
+   * Pass into long-lived SSE / `aiStream` / background loops for clean rolling-update shutdowns.
+   */
+  public get shutdownSignal(): AbortSignal {
+    if (!this._shutdownController) this._shutdownController = new AbortController();
+    return this._shutdownController.signal;
+  }
+
   public cron(
     name: string,
     intervalMs: number,
@@ -319,11 +349,17 @@ export class BareJS<
     if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
       throw new RangeError(`cron("${name}") intervalMs must be a positive finite number`);
     }
+    const distStore = options.store;
+    const lockTtlMs = options.lockTtlMs ?? Math.max(1000, Math.floor(intervalMs * 0.9));
     let running = false;
     const tick = async () => {
       if (running) return;
       running = true;
       try {
+        if (distStore) {
+          const { count } = await distStore.incr(`cron:lock:${name}`, lockTtlMs);
+          if (count > 1) return;
+        }
         await fn();
       } catch (err) {
         options.onError?.(err);
@@ -332,6 +368,7 @@ export class BareJS<
       }
     };
     const timer = setInterval(tick, intervalMs);
+    if (typeof (timer as any).unref === 'function') (timer as any).unref();
     this.crons.push({ name, timer });
     if (options.runOnStart) {
       void tick();
@@ -340,6 +377,9 @@ export class BareJS<
   }
 
   public async stop(closeActiveConnections = false): Promise<void> {
+    if (this._shutdownController && !this._shutdownController.signal.aborted) {
+      this._shutdownController.abort();
+    }
     for (const c of this.crons) {
       clearInterval(c.timer);
     }
@@ -353,6 +393,16 @@ export class BareJS<
     if (this.ipcDrainHandler) {
       process.off("message", this.ipcDrainHandler);
       this.ipcDrainHandler = undefined;
+    }
+    if (!this._draining) {
+      this._draining = true;
+      for (const hook of this.drainHooks) {
+        try {
+          await hook();
+        } catch (e) {
+          console.error(`[${this.name}] onDrain error:`, e);
+        }
+      }
     }
     if (this.server) {
       this.server.stop(closeActiveConnections);
@@ -1225,6 +1275,47 @@ export class BareJS<
       };
     };
 
+    if (!canUseJit()) {
+      return wrapIdem(async (ctx: Context, doLog?: any) => {
+        for (let i = 0; i < len - 1; i++) {
+          const r = await pipeline[i]!(ctx, noop);
+          if (r instanceof Response) {
+            applyCtxHeadersToRes(r, ctx);
+            if (isLog && doLog && !ctx._detached) doLog(r.status);
+            return r;
+          }
+        }
+        if (rFilter) ctx._rFilter = rFilter;
+        let res = await pipeline[len - 1]!(ctx, noop);
+        if (rFilter && !(res instanceof Response)) res = await rFilter(res, ctx._status || 200);
+        if (res instanceof Response) {
+          applyCtxHeadersToRes(res, ctx);
+          if (idemCommit) await idemCommit(ctx, res, res.status);
+          if (isLog && doLog && !ctx._detached) doLog(res.status);
+          return res;
+        }
+        if (res !== null && typeof res === 'object' && (typeof (res as any)[Symbol.asyncIterator] === 'function' || typeof (res as any)[Symbol.iterator] === 'function') && !Array.isArray(res)) {
+          const streamRes = generatorToResponse(res, ctx._status || 200, ctx._headers);
+          if (isLog && doLog && !ctx._detached) doLog(streamRes.status);
+          return streamRes;
+        }
+        const finalStatus = ctx._status || 200;
+        if (idemCommit) await idemCommit(ctx, res, finalStatus);
+        const savedFilter = ctx._rFilter;
+        ctx._rFilter = undefined;
+        let outRes: Response;
+        try {
+          outRes = typeof res === 'string'
+            ? ctx.text(res, finalStatus)
+            : ctx.status(finalStatus).json(res === undefined ? null : res);
+        } finally {
+          ctx._rFilter = savedFilter;
+        }
+        if (isLog && doLog && !ctx._detached) doLog(finalStatus);
+        return outRes;
+      });
+    }
+
     const setRFilter = rFilter ? 'ctx._rFilter = rFilter;\n' : '';
     if (len === 1) {
       const fn0 = pipeline[0]!;
@@ -1760,7 +1851,53 @@ export class BareJS<
   };
 `;
 
-    const compiledFetch = new Function(...args, fnBody)(...values);
+    const compiledFetch = canUseJit()
+      ? new Function(...args, fnBody)(...values)
+      : async (req: Request, peerIp?: string): Promise<Response> => {
+          const url = req.url;
+          const s = url.indexOf('/', 8);
+          const q = s === -1 ? -1 : url.indexOf('?', s);
+          const rawPath = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
+          const ctx = new Context(this._trustProxyBox.val);
+          ctx.req = req;
+          ctx._peerIp = typeof peerIp === 'string' ? peerIp : undefined;
+          try {
+            const matched = this.tree.lookup(req.method, rawPath, 0, ctx);
+            if (matched) {
+              const out = await matched(ctx);
+              if (ctx._defers) await ctx._runDefers();
+              return out;
+            }
+            if (req.method === 'OPTIONS' && runGlobalOptions) {
+              const optRes = await runGlobalOptions(ctx);
+              if (optRes instanceof Response) {
+                if (ctx._defers) await ctx._runDefers();
+                return optRes;
+              }
+            }
+            if (runStatic) {
+              const stRes = await runStatic(ctx);
+              if (stRes instanceof Response) {
+                if (ctx._defers) await ctx._runDefers();
+                return stRes;
+              }
+            }
+            const errorBody = this.notFoundHandler();
+            const status = errorBody.status || 404;
+            const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ctx);
+            if (ctx._defers) await ctx._runDefers();
+            return nfRes;
+          } catch (e: any) {
+            if (ctx._defers) await ctx._runDefers();
+            if (this.errorHandler) {
+              const errOut = await this.errorHandler(e, ctx);
+              if (errOut instanceof Response) return applyCtxHeaders(errOut, ctx);
+              return applyCtxHeaders(Response.json(errOut, { status: ctx._status || 500 }), ctx);
+            }
+            const status = e?.status || 500;
+            return applyCtxHeaders(Response.json({ status, message: e?.message || 'Internal Server Error' }, { status }), ctx);
+          }
+        };
     const denoUpgrade = (globalThis as any).Deno?.upgradeWebSocket;
     if (this.wsRoutes.size > 0 && typeof denoUpgrade === 'function') {
       const wsRoutes = this.wsRoutes;

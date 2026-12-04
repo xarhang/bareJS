@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796352968981,
+  "lastUpdate": 1796353986390,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8344,6 +8344,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3668.8715216431096,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "f9aa46fa1d39ecc0e8a8f407c333d558c34ac7ac",
+          "message": "feat: add distributed cron lock, persistent queue restore, shutdownSignal, and automatic no-JIT fallback",
+          "timestamp": "2026-12-04T03:12:16Z",
+          "tree_id": "f23ad5f228ee875879a0d38c8b7fc09020ce2a00",
+          "url": "https://github.com/xarhang/bareJS/commit/f9aa46fa1d39ecc0e8a8f407c333d558c34ac7ac"
+        },
+        "date": 1796353986125,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 829.9162893793624,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1123.564364957919,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3694.2989565839825,
             "unit": "undefined"
           }
         ]

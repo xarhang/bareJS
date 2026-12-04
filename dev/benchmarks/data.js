@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796389479949,
+  "lastUpdate": 1796390460691,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8656,6 +8656,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5055.930674138784,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "0cd4afb58460331775e3e5f6bdfabd837181451f",
+          "message": "fix: preserve non-any group() generics, enforce format validation in no-JIT fallback, and serialize raw ctx.sse chunks",
+          "timestamp": "2026-12-04T13:20:06Z",
+          "tree_id": "da72dc46117f6365f507416b1c005adbee317447",
+          "url": "https://github.com/xarhang/bareJS/commit/0cd4afb58460331775e3e5f6bdfabd837181451f"
+        },
+        "date": 1796390460242,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1073.2706301116757,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1507.3411647088228,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4945.65504362771,
             "unit": "undefined"
           }
         ]

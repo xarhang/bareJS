@@ -78,7 +78,7 @@ describe('QA & Security Audit Regression Suite', () => {
     expect(res.status).toBeLessThan(500);
   });
 
-  it('4. Context.ip falls back when X-Forwarded-For first segment is empty', async () => {
+  it('4. Context.ip selects first non-empty X-Forwarded-For segment and falls back only when all segments are empty', async () => {
     const app = new BareJS().trustProxy(true);
     app.get('/ip', (ctx) => ({ ip: ctx.ip }));
 
@@ -88,7 +88,15 @@ describe('QA & Security Audit Regression Suite', () => {
       }),
       '192.0.2.1'
     );
-    expect(await res1.json()).toEqual({ ip: '203.0.113.5' });
+    expect(await res1.json()).toEqual({ ip: '10.0.0.1' });
+
+    const res1b = await app.fetch(
+      new Request('http://localhost/ip', {
+        headers: { 'x-forwarded-for': '  ,  ', 'x-real-ip': '203.0.113.5' }
+      }),
+      '192.0.2.1'
+    );
+    expect(await res1b.json()).toEqual({ ip: '203.0.113.5' });
 
     const res2 = await app.fetch(
       new Request('http://localhost/ip', {

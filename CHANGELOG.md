@@ -2,6 +2,16 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.17] - 2026-12-05
+
+### Fixed
+- **`ctx.ip` Leading-Comma `X-Forwarded-For` & Case-Insensitive `::FFFF:` CIDR (`src/core/context.ts`)**: Iterates comma-separated `X-Forwarded-For` segments and returns the first non-empty trimmed value (preventing leading-comma headers from falling back to spoofable `X-Real-IP`), and strips `::ffff:` case-insensitively in `isTrustedProxyIp()`.
+- **In-Memory `bareClient(app)` & `bareTreaty(app)` `AbortSignal` (`src/client/index.ts`)**: Immediately rejects pre-aborted signals and races `app.fetch(req)` against the `'abort'` event for mid-flight cancellation parity with network `fetch()`.
+- **`app.use(derivePlugin)` Middleware Propagation (`src/core/bare.ts`)**: Propagates `__isDerive` middlewares from mounted `BareJS` plugins onto host `groupMiddleware` so runtime behavior matches `Derived & D2` TypeScript types.
+- **Node.js Native TLS URL Scheme & Unmatched WS Upgrade `404` (`src/runtime/node.ts`)**: Uses `https://` in `ctx.req.url` when `opts.tls` is enabled and writes `HTTP/1.1 404 Not Found` before closing sockets on unmatched WebSocket upgrade paths.
+- **`BareEdge` `ctx.setCookie()` Deduplication (`src/edge.ts`)**: Clears `EdgeContext._setCookies` after consuming in `buildHeaders()` and `redirect()` so `BareEdge.applyCtxHeaders()` never emits duplicate `Set-Cookie` headers.
+- **`toSSG()` Backslash & Null-Byte Guard (`src/utils/ssg.ts`)**: Rejects `\` and `\0` in `routeToFilePath()` to block Windows path traversal.
+
 ## [0.2.16] - 2026-12-04
 
 ### Added & Fixed

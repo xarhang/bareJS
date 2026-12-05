@@ -73,9 +73,9 @@ const MIME_MAP: Record<string, string> = {
   '.csv': 'text/csv; charset=utf-8',
 };
 
-function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortSignal): { request?: Request; errorStatus?: number } {
+function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortSignal, isTls = false): { request?: Request; errorStatus?: number } {
   const host = req.headers.host || 'localhost';
-  const url = `http://${host}${req.url || '/'}`;
+  const url = `${isTls ? 'https' : 'http'}://${host}${req.url || '/'}`;
   const method = req.method || 'GET';
 
   const clRaw = req.headers['content-length'];
@@ -242,7 +242,7 @@ export const nodeDriver: RuntimeDriver = {
       res.once('close', onAbortClose);
 
       try {
-        const parsed = toWebRequest(req, opts.maxRequestBodySize, ac.signal);
+        const parsed = toWebRequest(req, opts.maxRequestBodySize, ac.signal, Boolean(opts.tls));
         if (parsed.errorStatus || !parsed.request) {
           const status = parsed.errorStatus === 400 ? 400 : 413;
           const msg = status === 400 ? 'Bad Request' : 'Payload Too Large';
@@ -500,6 +500,7 @@ export const nodeDriver: RuntimeDriver = {
       server.on('upgrade', async (req, socket, head) => {
         const matched = matchWsRoute(wsCfg.routes, req.url || '/');
         if (!matched) {
+          try { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); } catch {}
           socket.destroy();
           return;
         }

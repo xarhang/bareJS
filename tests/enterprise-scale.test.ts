@@ -716,6 +716,55 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     expect(edgeHead.status).toBe(200);
     expect(await edgeHead.text()).toBe('');
   });
+
+  it('Round 11 regressions: XFF leading comma + ::FFFF: CIDR, in-memory bareClient/bareTreaty AbortSignal, app.use(derivePlugin)', async () => {
+    const { bareClient, bareTreaty } = await import('../src/index');
+
+    // 1. XFF leading comma & uppercase ::FFFF: CIDR
+    const ipApp = new BareJS()
+      .trustProxy(['10.0.0.0/8'])
+      .get('/ip', (ctx) => ({ ip: ctx.ip }));
+    const r1 = (await (await ipApp.fetch(
+      new Request('http://localhost/ip', { headers: { 'x-forwarded-for': ', 198.51.100.2', 'x-real-ip': '5.6.7.8' } }),
+      '::FFFF:10.1.2.3'
+    )).json()) as any;
+    expect(r1.ip).toBe('198.51.100.2');
+
+    // 2. In-memory bareClient(app) / bareTreaty(app) AbortSignal
+    const slowApp = new BareJS().get('/slow', async () => {
+      await new Promise((r) => setTimeout(r, 300));
+      return { done: true };
+    });
+    const ac = new AbortController();
+    ac.abort(new Error('pre-aborted'));
+    await expect(bareClient(slowApp).get('/slow', { signal: ac.signal })).rejects.toThrow('pre-aborted');
+    const t0 = performance.now();
+    await expect(bareTreaty(slowApp).slow.get({ signal: AbortSignal.timeout(40) })).rejects.toThrow();
+    expect(performance.now() - t0).toBeLessThan(200);
+
+    // 3. app.use(derivePlugin) propagates derive() to host routes
+    const derivePlugin = new BareJS().derive(() => ({ fromPlugin: 'ok-derived' }));
+    const hostApp = new BareJS()
+      .use(derivePlugin)
+      .get('/host', (ctx) => ({ fromPlugin: ctx.fromPlugin }));
+    const hr = (await (await hostApp.request('/host')).json()) as any;
+    expect(hr.fromPlugin).toBe('ok-derived');
+
+    // 4. BareEdge setCookie emits each cookie once (no duplicate Set-Cookie) & toSSG blocks backslash traversal
+    const { BareEdge } = await import('../src/edge');
+    const { toSSG } = await import('../src/utils/ssg');
+    const edgeCookieApp = new BareEdge().get('/c', (ctx) => {
+      ctx.setCookie('a', '1', { path: '/' });
+      ctx.setCookie('b', '2', { path: '/' });
+      return ctx.json({ ok: true });
+    });
+    const cookieRes = await edgeCookieApp.request('/c');
+    expect((cookieRes.headers as any).getSetCookie().length).toBe(2);
+
+    const ssgBad = await toSSG(hostApp, { dir: '/tmp/bare-ssg-bs', routes: ['/..\\pwn'] });
+    expect(ssgBad.success).toBe(false);
+  });
 });
+
 
 

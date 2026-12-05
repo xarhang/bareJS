@@ -32,7 +32,7 @@ const routeToFilePath = (dir: string, routePath: string, contentType: string, di
   const noQuery = routePath.split('?')[0]!.split('#')[0]!;
   let norm = (noQuery.startsWith('/') ? noQuery : '/' + noQuery).replace(/\/+/g, '/');
   if (norm.length > 1 && norm.endsWith('/')) norm = norm.slice(0, -1);
-  if (norm.split('/').some((seg) => seg === '..')) {
+  if (norm.includes('\\') || norm.includes('\0') || norm.split('/').some((seg) => seg === '..')) {
     throw new Error(`[BareJS SSG] Invalid route path (path traversal): ${routePath}`);
   }
   if (norm === '/' || norm === '') return `${cleanDir}/index.html`;

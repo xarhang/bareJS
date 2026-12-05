@@ -764,16 +764,27 @@ export class BareJS<
   public override use(mw: (ctx: Context & Derived, next: () => any) => any): BareJS<Derived, Routes, Macros>;
   public override use(...mws: any[]): BareJS<Derived, Routes, Macros>;
   public override use(prefixOrMw: any, ...rest: any[]): any {
-    const mergeMacrosFrom = (candidate: any) => {
-      if (candidate && typeof candidate === 'object' && candidate.macros && typeof candidate.macros === 'object') {
-        for (const [k, def] of Object.entries(candidate.macros)) {
-          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-          if (def && typeof def === 'object') this.macros[k] = def as any;
+    const mergePluginFrom = (candidate: any) => {
+      if (candidate && typeof candidate === 'object') {
+        if (candidate.macros && typeof candidate.macros === 'object') {
+          for (const [k, def] of Object.entries(candidate.macros)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+            if (def && typeof def === 'object') this.macros[k] = def as any;
+          }
+        }
+        if (Array.isArray(candidate.groupMiddleware)) {
+          for (let j = 0; j < candidate.groupMiddleware.length; j++) {
+            const mw = candidate.groupMiddleware[j];
+            if (mw && (mw as any).__isDerive && !this.groupMiddleware.includes(mw)) {
+              this.groupMiddleware.push(mw);
+              this._hasDerive = true;
+            }
+          }
         }
       }
     };
-    mergeMacrosFrom(prefixOrMw);
-    for (let i = 0; i < rest.length; i++) mergeMacrosFrom(rest[i]);
+    mergePluginFrom(prefixOrMw);
+    for (let i = 0; i < rest.length; i++) mergePluginFrom(rest[i]);
     return super.use(prefixOrMw, ...rest);
   }
 

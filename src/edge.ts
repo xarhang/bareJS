@@ -220,6 +220,7 @@ export class EdgeContext<Env = Record<string, any>> {
       for (let i = 0; i < this._setCookies.length; i++) {
         h.append('set-cookie', this._setCookies[i]!);
       }
+      this._setCookies = undefined;
     }
     if (!h.has('content-type')) h.set('content-type', defaultContentType);
     return h;
@@ -275,6 +276,7 @@ export class EdgeContext<Env = Record<string, any>> {
       for (let i = 0; i < this._setCookies.length; i++) {
         h.append('set-cookie', this._setCookies[i]!);
       }
+      this._setCookies = undefined;
     }
     h.set('location', url.replace(/[\r\n]+/g, ''));
     return new Response(null, { status, headers: h });

@@ -548,7 +548,25 @@ export const bareClient = <AppOrRoutes = any>(
 ): BareClient<AppOrRoutes extends { __routes?: infer R extends RouteSchema } ? R : RouteSchema> => {
   const isApp = typeof baseUrlOrApp === 'object' && baseUrlOrApp !== null && typeof baseUrlOrApp.fetch === 'function';
   const baseUrl = isApp ? 'http://localhost' : (baseUrlOrApp as string);
-  const fetchImpl = clientOptions.fetch ?? (isApp ? ((input: any, init?: RequestInit) => baseUrlOrApp.fetch(new Request(String(input), init))) as any : fetch);
+  const fetchImpl = clientOptions.fetch ?? (isApp
+    ? ((input: any, init?: RequestInit) => {
+        const sig = init?.signal;
+        if (sig?.aborted) {
+          return Promise.reject(sig.reason ?? new DOMException('The operation was aborted.', 'AbortError'));
+        }
+        const req = new Request(String(input), init);
+        const resPromise = Promise.resolve(baseUrlOrApp.fetch(req));
+        if (!sig) return resPromise;
+        return new Promise<Response>((resolve, reject) => {
+          const onAbort = () => reject(sig.reason ?? new DOMException('The operation was aborted.', 'AbortError'));
+          sig.addEventListener('abort', onAbort, { once: true });
+          resPromise.then(
+            (r) => { sig.removeEventListener('abort', onAbort); resolve(r); },
+            (e) => { sig.removeEventListener('abort', onAbort); reject(e); }
+          );
+        });
+      }) as any
+    : fetch);
   const defaultHeaders = clientOptions.headers ?? {};
   const transformer = clientOptions.transformer;
 

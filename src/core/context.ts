@@ -123,7 +123,7 @@ function ipv4ToInt(ip: string): number | null {
 export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean | string[]): boolean {
   if (trustProxy === true) return true;
   if (!trustProxy || !Array.isArray(trustProxy) || trustProxy.length === 0 || typeof peerIp !== 'string' || !peerIp) return false;
-  const normalized = peerIp.startsWith('::ffff:') ? peerIp.slice(7) : peerIp;
+  const normalized = peerIp.toLowerCase().startsWith('::ffff:') ? peerIp.slice(7) : peerIp;
   const peerInt = ipv4ToInt(normalized);
   for (let i = 0; i < trustProxy.length; i++) {
     const rule = trustProxy[i]!;
@@ -827,8 +827,11 @@ export class Context {
     if (isTrustedProxyIp(this._peerIp, this._trustProxy)) {
       const xff = this.req?.headers?.get('x-forwarded-for');
       if (xff) {
-        const first = xff.split(',')[0]?.trim();
-        if (first) return first;
+        const parts = xff.split(',');
+        for (let i = 0; i < parts.length; i++) {
+          const seg = parts[i]!.trim();
+          if (seg) return seg;
+        }
       }
       const forwarded =
         this.req?.headers?.get('x-real-ip')?.trim() ||

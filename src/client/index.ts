@@ -258,6 +258,8 @@ type PathToRawTree<Path extends string, Leaf> =
           ? { [K in Seg]: PathToRawTree<Rest, Leaf> }
           : { [K in Path]: Leaf };
 
+type ParamArg<K extends string> = K extends any ? Record<K, string | number> : never;
+
 type CollapseTreatyTree<T> =
   T extends Record<string, any>
     ? ('__bareParam__' extends keyof T
@@ -268,7 +270,7 @@ type CollapseTreatyTree<T> =
           } & (
             T['__bareParam__'] extends Record<string, any>
               ? {
-                  (params: Record<keyof T['__bareParam__'] & string, string | number> | string | number): CollapseTreatyTree<
+                  (params: ParamArg<keyof T['__bareParam__'] & string> | string | number): CollapseTreatyTree<
                     UnionToIntersection<T['__bareParam__'][keyof T['__bareParam__']]>
                   >;
                 }

@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.2.16] - 2026-12-04
 
 ### Added & Fixed
 - **uWebSockets.js Graceful Drain Ordering (`src/runtime/uws.ts`)**: `uWS` `stop(false)` now delegates to `drainFn()` and awaits in-flight HTTP requests before `onStop` hooks run, matching Bun and `node:http`.

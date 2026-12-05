@@ -10,9 +10,8 @@ import { logger } from './utils/logger';
 import { generateOpenAPISpec, renderDocsHTML } from './utils/openapi';
 
 export type EdgeNext = () => Promise<any> | any;
-export type EdgeMiddleware<Env = Record<string, any>> = {
-  bivarianceHack(ctx: EdgeContext<Env>, next: EdgeNext): Promise<any> | any;
-}['bivarianceHack'];
+export type EdgeMiddleware<Env = Record<string, any>> = (ctx: EdgeContext<Env>, next: EdgeNext) => Promise<any> | any;
+export type EdgeCompatMiddleware = (ctx: any, next?: any) => any;
 export type EdgeHandler<Env = Record<string, any>> = (ctx: EdgeContext<Env>) => Promise<any> | any;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -498,7 +497,9 @@ export class BareEdge<Env = Record<string, any>> {
 
   private _installedPlugins?: Set<string>;
 
-  public use(...mws: Array<EdgeMiddleware<Env> | { name?: string; seed?: unknown; install: (app: any) => any }>): this {
+  public use(mw: EdgeMiddleware<Env>): this;
+  public use(...mws: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | { name?: string; seed?: unknown; install: (app: any) => any }>): this;
+  public use(...mws: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | { name?: string; seed?: unknown; install: (app: any) => any }>): this {
     for (let i = 0; i < mws.length; i++) {
       const mw = mws[i] as any;
       if (mw && typeof mw.install === 'function') {
@@ -558,7 +559,7 @@ export class BareEdge<Env = Record<string, any>> {
     return this.route(prefix, sub);
   }
 
-  private add(method: string, path: string, ...fns: EdgeMiddleware<Env>[]): this {
+  private add(method: string, path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this {
     if (fns.length === 0) return this;
     const handler = fns[fns.length - 1] as EdgeHandler<Env>;
     const middlewares = fns.slice(0, -1) as EdgeMiddleware<Env>[];
@@ -593,14 +594,37 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
-  public get(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('GET', path, ...fns); }
-  public post(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('POST', path, ...fns); }
-  public put(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('PUT', path, ...fns); }
-  public patch(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('PATCH', path, ...fns); }
-  public delete(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('DELETE', path, ...fns); }
-  public options(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('OPTIONS', path, ...fns); }
-  public head(path: string, ...fns: EdgeMiddleware<Env>[]): this { return this.add('HEAD', path, ...fns); }
-  public all(path: string, ...fns: EdgeMiddleware<Env>[]): this {
+  public get(path: string, handler: EdgeHandler<Env>): this;
+  public get(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
+  public get(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('GET', path, ...fns); }
+
+  public post(path: string, handler: EdgeHandler<Env>): this;
+  public post(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
+  public post(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('POST', path, ...fns); }
+
+  public put(path: string, handler: EdgeHandler<Env>): this;
+  public put(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
+  public put(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('PUT', path, ...fns); }
+
+  public patch(path: string, handler: EdgeHandler<Env>): this;
+  public patch(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
+  public patch(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('PATCH', path, ...fns); }
+
+  public delete(path: string, handler: EdgeHandler<Env>): this;
+  public delete(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
+  public delete(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('DELETE', path, ...fns); }
+
+  public options(path: string, handler: EdgeHandler<Env>): this;
+  public options(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
+  public options(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('OPTIONS', path, ...fns); }
+
+  public head(path: string, handler: EdgeHandler<Env>): this;
+  public head(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
+  public head(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('HEAD', path, ...fns); }
+
+  public all(path: string, handler: EdgeHandler<Env>): this;
+  public all(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
+  public all(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this {
     for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']) {
       this.add(m, path, ...fns);
     }

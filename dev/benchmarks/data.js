@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796443061050,
+  "lastUpdate": 1796467120825,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -8968,6 +8968,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3847.506110711718,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "aba121f8e2d1256794237668fa65dfe22c7f2af2",
+          "message": "chore(release): v0.2.17",
+          "timestamp": "2026-12-05T10:37:48Z",
+          "tree_id": "2f51280b20ac65696c034b771eeed52855c77f93",
+          "url": "https://github.com/xarhang/bareJS/commit/aba121f8e2d1256794237668fa65dfe22c7f2af2"
+        },
+        "date": 1796467120541,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1351.2245108415425,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1754.5797382721526,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5388.882358887953,
             "unit": "undefined"
           }
         ]

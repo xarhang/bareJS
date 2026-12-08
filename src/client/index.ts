@@ -509,7 +509,7 @@ const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsClient<In
     for (const cb of openListeners) cb();
   };
   socket.onclose = (ev) => {
-    emitClose(ev.code, ev.reason);
+    emitClose(ev.code || 1006, ev.reason);
   };
   socket.onerror = () => {
     queueMicrotask(() => {

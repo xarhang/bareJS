@@ -1,4 +1,5 @@
 import type { Context } from '../core/context';
+import { isProdEnv } from '../core/env';
 
 export interface DevtoolsOptions {
   /** Mount path for the DevTools dashboard & API (default: `'/__bare'`). */
@@ -147,9 +148,10 @@ export const devtools = (options: DevtoolsOptions = {}) => {
     name: 'barejs-devtools',
     seed: basePath,
     install(app: any) {
-      const isEnabled = options.enabled ?? (typeof process === 'undefined' || process.env?.NODE_ENV !== 'production');
+      const isEnabled = options.enabled ?? !isProdEnv();
       if (!isEnabled) return;
 
+      const ALLOWED_REPLAY_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
       const fullBase = (app.prefix ? `${app.prefix}${basePath}` : basePath).replace(/\/+/g, '/').replace(/\/$/, '') || '/__bare';
       const entries: DevtoolsEntry[] = [];
       const latencies = new Map<string, number[]>();
@@ -204,10 +206,16 @@ export const devtools = (options: DevtoolsOptions = {}) => {
 
           const routeKey = `${req.method} ${pathname}`;
           let arr = latencies.get(routeKey);
-          if (!arr) {
+          if (arr) {
+            latencies.delete(routeKey);
+          } else {
+            if (latencies.size >= maxEntries) {
+              const oldestKey = latencies.keys().next().value;
+              if (oldestKey !== undefined) latencies.delete(oldestKey);
+            }
             arr = [];
-            latencies.set(routeKey, arr);
           }
+          latencies.set(routeKey, arr);
           arr.push(entry.durationMs);
           if (arr.length > maxEntries) arr.shift();
 
@@ -243,10 +251,24 @@ export const devtools = (options: DevtoolsOptions = {}) => {
         app.post(`${basePath}/api/replay`, async (ctx: Context) => {
           const body = await ctx.jsonBody();
           const method = typeof body?.method === 'string' ? body.method.toUpperCase() : 'GET';
-          const path = typeof body?.path === 'string' ? body.path : '/';
-          // SSRF guard: only allow relative paths starting with '/' (never '//' or external URLs)
-          if (!path.startsWith('/') || path.startsWith('//')) {
+          if (!ALLOWED_REPLAY_METHODS.has(method)) {
+            return ctx.problem(400, 'Unsupported replay HTTP method');
+          }
+          const path = body?.path;
+          // SSRF & CRLF guard: require non-empty relative path starting with '/', never '//', control chars, backslashes, or DevTools self-target
+          if (
+            typeof path !== 'string' ||
+            path.length === 0 ||
+            !path.startsWith('/') ||
+            path.startsWith('//') ||
+            /[\\\r\n\x00-\x1f\x7f]/.test(path)
+          ) {
             return ctx.problem(400, 'Replay path must be a relative path starting with /');
+          }
+          const qIdx = path.indexOf('?');
+          const cleanPath = (qIdx === -1 ? path : path.slice(0, qIdx)).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+          if (cleanPath === fullBase || cleanPath.startsWith(fullBase + '/')) {
+            return ctx.problem(400, 'Replay cannot target DevTools endpoints');
           }
           const res: Response = await app.fetch(new Request(`http://localhost${path}`, { method }));
           return Response.json({ replayed: true, status: res.status });

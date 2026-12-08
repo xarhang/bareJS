@@ -67,6 +67,19 @@ if (!existsSync(distDir)) {
       }
     }
   }
+
+  for (const bundleName of ['index.js', 'node.js']) {
+    const bundlePath = join(distDir, bundleName);
+    if (existsSync(bundlePath)) {
+      const content = readFileSync(bundlePath, 'utf8');
+      if (/const\s+isProd\d*\s*=\s*false\s*;/.test(content)) {
+        failures.push(`dist/${bundleName} constant-folded NODE_ENV check into 'const isProd = false;'`);
+      }
+      if (!content.includes('NODE_ENV')) {
+        failures.push(`dist/${bundleName} is missing runtime NODE_ENV lookup`);
+      }
+    }
+  }
 }
 
 if (failures.length > 0) {

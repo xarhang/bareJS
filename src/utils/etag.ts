@@ -67,6 +67,19 @@ export const etag = (options: EtagOptions = {}): Middleware => {
   const weak = options.weak ?? true;
   const retained = options.retainedHeaders ?? DEFAULT_RETAINED;
 
+  const STREAMING_BRAND = Symbol.for('barejs.streaming');
+
+  const make304 = (sourceHeaders: Headers, tag: string): Response => {
+    const h = new Headers();
+    for (let i = 0; i < retained.length; i++) {
+      const k = retained[i]!;
+      const v = sourceHeaders.get(k);
+      if (v !== null) h.set(k, v);
+    }
+    h.set('etag', tag);
+    return new Response(null, { status: 304, headers: h });
+  };
+
   const applyEtag = (ctx: Context, res: any): any => {
     const method = ctx.req.method;
     if (method !== 'GET' && method !== 'HEAD') return res;
@@ -75,11 +88,18 @@ export const etag = (options: EtagOptions = {}): Middleware => {
     if (res instanceof Response) {
       response = res;
     } else if (typeof res === 'string') {
+      const hdrs = ctx._headers ? { 'content-type': 'text/plain; charset=utf-8', ...ctx._headers } : { 'content-type': 'text/plain; charset=utf-8' };
       response = new Response(res, {
         status: ctx._status || 200,
-        headers: ctx._headers || { 'content-type': 'text/plain; charset=utf-8' }
+        headers: hdrs
       });
     } else if (res !== undefined && res !== null) {
+      if (
+        typeof res === 'object' &&
+        (typeof res.next === 'function' || typeof res[Symbol.asyncIterator] === 'function')
+      ) {
+        return res;
+      }
       response = Response.json(res, {
         status: ctx._status || 200,
         headers: ctx._headers
@@ -89,29 +109,34 @@ export const etag = (options: EtagOptions = {}): Middleware => {
     }
 
     if (response.status !== 200) return response;
-    if (response.headers.has('etag')) return response;
+
+    const existingTag = response.headers.get('etag');
+    if (existingTag) {
+      const inm = ctx.req.headers.get('if-none-match');
+      if (inm && matchesIfNoneMatch(inm, existingTag)) {
+        try { response.body?.cancel?.().catch?.(() => {}); } catch {}
+        return make304(response.headers, existingTag);
+      }
+      return response;
+    }
+
+    if ((response as any)[STREAMING_BRAND] === true) return response;
     const ct = (response.headers.get('content-type') || '').toLowerCase();
-    if (ct.includes('text/event-stream')) return response;
+    if (ct.includes('text/event-stream') || ct.includes('application/x-ndjson')) return response;
+    const te = (response.headers.get('transfer-encoding') || '').toLowerCase();
+    if (te.includes('chunked')) return response;
+    const cc = (response.headers.get('cache-control') || '').toLowerCase();
+    if (cc.includes('no-transform')) return response;
 
     return (async () => {
       const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength === 0) {
-        return new Response(bytes, { status: response.status, headers: response.headers });
-      }
 
       const digest = weak ? fastHashHex(bytes) : await strongSha256Hex(bytes);
       const tag = weak ? `W/"${digest}"` : `"${digest}"`;
 
       const inm = ctx.req.headers.get('if-none-match');
       if (inm && matchesIfNoneMatch(inm, tag)) {
-        const h = new Headers();
-        for (let i = 0; i < retained.length; i++) {
-          const k = retained[i]!;
-          const v = response.headers.get(k);
-          if (v !== null) h.set(k, v);
-        }
-        h.set('etag', tag);
-        return new Response(null, { status: 304, headers: h });
+        return make304(response.headers, tag);
       }
 
       const outHeaders = new Headers(response.headers);

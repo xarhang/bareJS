@@ -7,11 +7,12 @@ import { readFileSync } from "node:fs";
 import { bootstrapConfig } from "./loader";
 import { BARE_CONFIG } from "./config";
 import { generateOpenAPISpec, renderDocsHTML, type OpenAPIOptions } from "../utils/openapi";
-import { compileSingleSchema, type RouteSchemas } from "../security/validators";
+import { compileSingleSchema, coerceFields, buildHeaderObject, type RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
+import { isDevEnv, isProdEnv, isDebugUafEnv } from "./env";
 
 export type { WebSocketRouteHandler, ServeTlsOptions };
 
@@ -62,10 +63,11 @@ function zeroArgErrorRes(err: any): Response {
       message: err.message || 'Bad Request'
     }, { status: err.status });
   }
+  const dev = isDevEnv();
   return Response.json({
     status: 500,
-    message: process.env.NODE_ENV === 'development' ? (err?.message || "Internal Server Error") : "Internal Server Error",
-    stack: process.env.NODE_ENV === 'development' ? err?.stack : undefined
+    message: dev ? (err?.message || "Internal Server Error") : "Internal Server Error",
+    stack: dev ? err?.stack : undefined
   }, { status: 500 });
 }
 
@@ -133,7 +135,7 @@ type MacroResolved<
     }[keyof Macros & keyof S]>;
 
 type TypedRouteHandler<Derived, Macros extends Record<string, MacroDefinition<any, any, any>>, S, Res, P extends string = string> = (
-  ctx: Context & Derived & MacroResolved<Macros, S> & {
+  ctx: Omit<Context, 'body' | 'query' | 'params' | 'cookies'> & Derived & MacroResolved<Macros, S> & {
     body: S extends { body: infer B } ? InferSchema<B> : any;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, string>;
     params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
@@ -257,6 +259,7 @@ export class BareJS<
   private shutdownHandler?: () => Promise<void>;
   private ipcDrainHandler?: (msg: any) => void;
   private _draining = false;
+  private _stopped = false;
   private wsAdapter = {
     open(ws: any) { ws.data?.open?.(ws); },
     message(ws: any, msg: any) { ws.data?.message?.(ws, msg); },
@@ -412,11 +415,14 @@ export class BareJS<
       this.server = undefined;
       await srv.stop(closeActiveConnections);
     }
-    for (const hook of this.stopHooks) {
-      try {
-        await hook();
-      } catch (e) {
-        console.error(`[${this.name}] onStop error:`, e);
+    if (!this._stopped) {
+      this._stopped = true;
+      for (const hook of this.stopHooks) {
+        try {
+          await hook();
+        } catch (e) {
+          console.error(`[${this.name}] onStop error:`, e);
+        }
       }
     }
   }
@@ -596,21 +602,8 @@ export class BareJS<
         const urlStr = typeof urlOrReq === 'string' ? urlOrReq : urlOrReq.url;
         const runHeaders = (validQuery?: any): any => {
           if (!headersCheck) return { ok: true, query: validQuery };
-          const hdrObj: Record<string, string> = {};
           const src = rawHeaders ?? (typeof urlOrReq !== 'string' ? urlOrReq.headers : undefined);
-          if (src) {
-            if (typeof (src as Headers).forEach === 'function') {
-              (src as Headers).forEach((v, k) => {
-                const lower = k.toLowerCase();
-                if (lower !== '__proto__' && lower !== 'constructor' && lower !== 'prototype') hdrObj[lower] = v;
-              });
-            } else {
-              for (const [k, v] of Object.entries(src as Record<string, string>)) {
-                const lower = k.toLowerCase();
-                if (lower !== '__proto__' && lower !== 'constructor' && lower !== 'prototype') hdrObj[lower] = String(v);
-              }
-            }
-          }
+          const hdrObj = buildHeaderObject(src, handler.headers);
           try {
             const hr: any = headersCheck(hdrObj);
             if (hr && typeof hr.then === 'function') {
@@ -635,7 +628,7 @@ export class BareJS<
             });
           }
           try {
-            const qr: any = queryCheck(qObj);
+            const qr: any = queryCheck(coerceFields(qObj, handler.query));
             if (qr && typeof qr.then === 'function') {
               return (qr as Promise<any>).then(
                 (r) => (r?.ok ? runHeaders(r.data) : { ok: false, code: 'WS_QUERY_INVALID', error: r?.error }),
@@ -692,7 +685,6 @@ export class BareJS<
     options: { maxBatchSize?: number } = {}
   ): this {
     const maxBatchSize = options.maxBatchSize ?? 100;
-    const isProd = process.env.NODE_ENV === 'production';
 
     const execCall = async (reqObj: any, ctx: Context) => {
       if (!reqObj || reqObj.jsonrpc !== '2.0' || typeof reqObj.method !== 'string') {
@@ -707,7 +699,7 @@ export class BareJS<
         if (reqObj.id === undefined) return null; // Notification
         return { jsonrpc: '2.0', result, id: reqObj.id };
       } catch (err: any) {
-        const msg = !isProd || err?.expose || (err?.status >= 400 && err?.status < 500)
+        const msg = !isProdEnv() || err?.expose || (err?.status >= 400 && err?.status < 500)
           ? (err?.message || 'Internal error')
           : 'Internal error';
         return {
@@ -1195,13 +1187,17 @@ export class BareJS<
       if (!outHeaders['content-type'] && !outHeaders['Content-Type']) {
         outHeaders['content-type'] = 'text/plain; charset=utf-8';
       }
-      return new Response(stream, { status, headers: outHeaders });
+      const streamRes = new Response(stream, { status, headers: outHeaders });
+      (streamRes as any)[Symbol.for('barejs.streaming')] = true;
+      return streamRes;
     };
 
     const buildNonResFinalize = `
       ${logStatusCode}
       let outRes;
-      if (typeof res === 'string') {
+      if (finalStatus === 204 || finalStatus === 205 || finalStatus === 304) {
+        outRes = new Response(null, ctx._headers ? { status: finalStatus, headers: ctx._headers } : { status: finalStatus });
+      } else if (typeof res === 'string') {
         if (finalStatus === 200 && !ctx._headers) {
           outRes = new Response(res, text200);
         } else {
@@ -1327,9 +1323,13 @@ export class BareJS<
         ctx._rFilter = undefined;
         let outRes: Response;
         try {
-          outRes = typeof res === 'string'
-            ? ctx.text(res, finalStatus)
-            : ctx.status(finalStatus).json(res === undefined ? null : res);
+          if (finalStatus === 204 || finalStatus === 205 || finalStatus === 304) {
+            outRes = applyCtxHeadersToRes(new Response(null, { status: finalStatus }), ctx);
+          } else {
+            outRes = typeof res === 'string'
+              ? ctx.text(res, finalStatus)
+              : ctx.status(finalStatus).json(res === undefined ? null : res);
+          }
         } finally {
           ctx._rFilter = savedFilter;
         }
@@ -1517,10 +1517,11 @@ export class BareJS<
           message: err.message || 'Bad Request'
         }, { status: err.status }), ctx);
       }
+      const dev = isDevEnv();
       return applyCtxHeaders(Response.json({
         status: 500,
-        message: process.env.NODE_ENV === 'development' ? (err?.message || "Internal Server Error") : "Internal Server Error",
-        stack: process.env.NODE_ENV === 'development' ? err?.stack : undefined
+        message: dev ? (err?.message || "Internal Server Error") : "Internal Server Error",
+        stack: dev ? err?.stack : undefined
       }, { status: 500 }), ctx);
     };
 
@@ -1558,7 +1559,7 @@ export class BareJS<
     const hasIdem = this.routes.some((r: any) => r.handlers.some((h: any) => h?.__idempotencyCommit)) ||
       this.groupMiddleware.some((m: any) => m?.__idempotencyCommit);
     const hasDerive = this._hasDerive || this.routes.some((r: any) => r.handlers.some((h: any) => h?.__isDerive));
-    const isDevUaf = process.env.NODE_ENV === 'development' || process.env.BARE_DEBUG_UAF === '1';
+    const isDevUaf = isDebugUafEnv();
     const ctxVar = isDevUaf ? 'rawCtx' : 'ctx';
     const deriveCleanup = hasDerive
       ? `if (${ctxVar}._derivedKeys) { for (let i = 0; i < ${ctxVar}._derivedKeys.length; i++) delete ${ctxVar}[${ctxVar}._derivedKeys[i]]; ${ctxVar}._derivedKeys = undefined; }`
@@ -1853,7 +1854,7 @@ export class BareJS<
 
     try {
       ${ctxVar}.req = req;
-      ${ctxVar}._peerIp = typeof peerIp === 'string' ? peerIp : undefined;
+      ${ctxVar}._peerIp = typeof peerIp === 'string' ? peerIp : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
 
       ${staticFastPathCode}
 
@@ -1878,24 +1879,43 @@ export class BareJS<
 
     const compiledFetch = canUseJit()
       ? new Function(...args, fnBody)(...values)
-      : async (req: Request, peerIp?: string): Promise<Response> => {
+      : async (req: Request, peerIp?: any): Promise<Response> => {
           const url = req.url;
           const s = url.indexOf('/', 8);
           const q = s === -1 ? -1 : url.indexOf('?', s);
           const rawPath = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
+          const ipStr = typeof peerIp === 'string'
+            ? peerIp
+            : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
           const ctx = new Context(this._trustProxyBox.val);
           ctx.req = req;
-          ctx._peerIp = typeof peerIp === 'string' ? peerIp : undefined;
+          ctx._peerIp = ipStr;
+          const start = isLog ? performance.now() : 0;
+          const doLog = isLog
+            ? emitStructuredLog
+              ? (status: number) => emitStructuredLog(req.method, url, status, performance.now() - start, ipStr)
+              : (status: number) => {
+                  const duration = (performance.now() - start).toFixed(3);
+                  console.log(
+                    ` \x1b[90m${new Date().toLocaleTimeString()}\x1b[0m ` +
+                    `\x1b[1m\x1b[38;5;117m${req.method.padEnd(7)}\x1b[0m ` +
+                    `\x1b[38;5;250m${rawPath}\x1b[0m ` +
+                    `${status >= 400 ? '\x1b[33m' : '\x1b[32m'}${status}\x1b[0m ` +
+                    `\x1b[90m(${duration}ms)\x1b[0m`
+                  );
+                }
+            : undefined;
           try {
             const matched = this.tree.lookup(req.method, rawPath, 0, ctx);
             if (matched) {
-              const out = await matched(ctx);
+              const out = await matched(ctx, doLog);
               if (ctx._defers) await ctx._runDefers();
               return out;
             }
             if (req.method === 'OPTIONS' && runGlobalOptions) {
               const optRes = await runGlobalOptions(ctx);
               if (optRes instanceof Response) {
+                if (doLog) doLog(optRes.status);
                 if (ctx._defers) await ctx._runDefers();
                 return optRes;
               }
@@ -1903,24 +1923,24 @@ export class BareJS<
             if (runStatic) {
               const stRes = await runStatic(ctx);
               if (stRes instanceof Response) {
+                if (doLog) doLog(stRes.status);
                 if (ctx._defers) await ctx._runDefers();
                 return stRes;
               }
             }
-            const errorBody = this.notFoundHandler();
+            const errorBody = hNotFound();
             const status = errorBody.status || 404;
-            const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ctx);
+            const nfRes = apply404Cors
+              ? apply404Cors(Response.json(errorBody, { status }), ctx)
+              : applyCtxHeaders(Response.json(errorBody, { status }), ctx);
+            if (doLog) doLog(status);
             if (ctx._defers) await ctx._runDefers();
             return nfRes;
           } catch (e: any) {
             if (ctx._defers) await ctx._runDefers();
-            if (this.errorHandler) {
-              const errOut = await this.errorHandler(e, ctx);
-              if (errOut instanceof Response) return applyCtxHeaders(errOut, ctx);
-              return applyCtxHeaders(Response.json(errOut, { status: ctx._status || 500 }), ctx);
-            }
-            const status = e?.status || 500;
-            return applyCtxHeaders(Response.json({ status, message: e?.message || 'Internal Server Error' }, { status }), ctx);
+            const errRes = await hError(e, ctx);
+            if (doLog) doLog(errRes.status);
+            return errRes;
           }
         };
     const denoUpgrade = (globalThis as any).Deno?.upgradeWebSocket;
@@ -1974,19 +1994,19 @@ export class BareJS<
     } else {
       this.hotFetch = compiledFetch;
     }
-    if (this.routes.some((r) => r.method === 'GET' || r.method === 'ALL')) {
+    if (this.routes.some((r) => r.method === 'GET' || r.method === 'HEAD' || r.method === 'ALL')) {
       const baseHotFetch = this.hotFetch!;
+      const strip = (r: Response) => {
+        try { r.body?.cancel?.().catch?.(() => {}); } catch {}
+        return new Response(null, { status: r.status, statusText: r.statusText, headers: r.headers });
+      };
       this.hotFetch = (req: Request, peerIp?: any) => {
         const out = baseHotFetch(req, peerIp);
         if (req.method !== 'HEAD') return out;
         const handleHead = (res: Response): Response | Promise<Response> => {
-          if (res.status !== 404) return res;
+          if (res.status !== 404) return strip(res);
           const getReq = new Request(req.url, { method: 'GET', headers: req.headers, signal: req.signal });
           const getOut = baseHotFetch(getReq, peerIp);
-          const strip = (r: Response) => {
-            try { r.body?.cancel?.().catch?.(() => {}); } catch {}
-            return new Response(null, { status: r.status, statusText: r.statusText, headers: r.headers });
-          };
           return getOut && typeof (getOut as any).then === 'function' ? (getOut as Promise<Response>).then(strip) : strip(getOut);
         };
         return out && typeof (out as any).then === 'function' ? (out as Promise<Response>).then(handleHead) : handleHead(out);
@@ -1998,11 +2018,20 @@ export class BareJS<
       const resHooks = this.responseHooks.slice();
       const hasResHooks = resHooks.length > 0;
       this.hotFetch = async (req: Request, peerIp?: any) => {
-        const ip = typeof peerIp === 'string' ? peerIp : undefined;
+        const ip = typeof peerIp === 'string'
+          ? peerIp
+          : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
         const start = hasResHooks ? performance.now() : 0;
-        for (let i = 0; i < reqHooks.length; i++) {
-          const maybeRes = await reqHooks[i]!(req, ip);
-          if (maybeRes instanceof Response) return maybeRes;
+        try {
+          for (let i = 0; i < reqHooks.length; i++) {
+            const maybeRes = await reqHooks[i]!(req, ip);
+            if (maybeRes instanceof Response) return maybeRes;
+          }
+        } catch (err) {
+          const errCtx = new Context(trustProxyBox.val);
+          errCtx.req = req;
+          errCtx._peerIp = ip;
+          return await hError(err, errCtx);
         }
         let res: Response = await innerFetch(req, ip);
         if (hasResHooks) {
@@ -2072,7 +2101,7 @@ export class BareJS<
     const pool = this.pool;
     const poolState = this._poolState;
     const maxPool = this.maxPool;
-    const isProd = process.env.NODE_ENV === 'production';
+    const isProd = isProdEnv();
     const normStatic = (p: string) => {
       const c = p.replace(/\/+/g, '/');
       return c.length > 1 && c.endsWith('/') ? c.slice(0, -1) : (c || '/');
@@ -2091,7 +2120,7 @@ export class BareJS<
         !rawH?.__idempotencyCommit &&
         !rawH?.__isDerive &&
         !rawH?.__isCors &&
-        !this.wsRoutes.has(normStatic(route.path));
+        !matchWsRoute(this.wsRoutes, normStatic(route.path));
       if (!eligible) skippedMethods.add(route.method);
     }
 
@@ -2105,7 +2134,7 @@ export class BareJS<
       if (rawHandler?.__idempotencyCommit || rawHandler?.__isDerive || rawHandler?.__isCors) continue;
 
       const normPath = normStatic(route.path);
-      if (this.wsRoutes.has(normPath)) continue;
+      if (matchWsRoute(this.wsRoutes, normPath)) continue;
       if (skippedMethods.has('ALL')) continue;
       if (normPath.includes(':') && skippedMethods.has(route.method)) continue;
 
@@ -2116,21 +2145,34 @@ export class BareJS<
       }
 
       if (isProd && isPureStaticStringFn(rawHandler)) {
-        methodMap[route.method] = new Response(rawHandler());
+        const res = new Response(rawHandler());
+        methodMap[route.method] = route.method === 'HEAD'
+          ? new Response(null, { status: res.status, headers: res.headers })
+          : res;
+        if (route.method === 'GET' && !methodMap['HEAD']) {
+          methodMap['HEAD'] = new Response(null, { status: res.status, headers: res.headers });
+        }
         count++;
         continue;
       }
 
       if (isProd && isTrulyZeroArg(rawHandler)) {
         const isAsync = rawHandler.constructor?.name === 'AsyncFunction';
+        const isHead = route.method === 'HEAD';
+        const toZeroRes = isHead
+          ? (out: any) => {
+              const r = toZeroArgResponse(out);
+              return new Response(null, { status: r.status, statusText: r.statusText, headers: r.headers });
+            }
+          : toZeroArgResponse;
         methodMap[route.method] = isAsync
           ? () => {
               try {
                 const out = rawHandler();
                 if (out && typeof out.then === 'function') {
-                  return out.then(toZeroArgResponse, zeroArgErrorRes);
+                  return out.then(toZeroRes, zeroArgErrorRes);
                 }
-                return toZeroArgResponse(out);
+                return toZeroRes(out);
               } catch (e) {
                 return zeroArgErrorRes(e);
               }
@@ -2138,12 +2180,14 @@ export class BareJS<
           : () => {
               try {
                 const out = rawHandler();
-                if (typeof out === 'string') return new Response(out);
-                if (out instanceof Response) return out;
-                if (out && typeof out.then === 'function') {
-                  return out.then(toZeroArgResponse, zeroArgErrorRes);
+                if (!isHead) {
+                  if (typeof out === 'string') return new Response(out);
+                  if (out instanceof Response) return out;
                 }
-                return Response.json(out ?? null);
+                if (out && typeof out.then === 'function') {
+                  return out.then(toZeroRes, zeroArgErrorRes);
+                }
+                return toZeroRes(out);
               } catch (e) {
                 return zeroArgErrorRes(e);
               }
@@ -2154,6 +2198,7 @@ export class BareJS<
 
       const compiledFn = this.compileHandler([rawHandler], false);
       const hasParams = normPath.includes(':');
+      const isHeadRoute = route.method === 'HEAD';
       methodMap[route.method] = (req: any) => {
         let ctx: Context;
         if (poolState.top > 0) {
@@ -2165,17 +2210,21 @@ export class BareJS<
         }
         ctx.req = req;
         if (hasParams) ctx.params = req.params;
+        const finishRes = (v: Response) => isHeadRoute
+          ? new Response(null, { status: v.status, statusText: v.statusText, headers: v.headers })
+          : v;
         try {
           const out = compiledFn(ctx);
           if (out && typeof out.then === 'function') {
             return out.then(
               (v: Response) => {
+                const finalV = finishRes(v);
                 const dp = ctx._defers ? ctx._runDefers() : undefined;
                 if (!ctx._detached && !ctx._poolDetached) {
                   ctx.reset(undefined as any);
                   if (poolState.top < maxPool) pool[poolState.top++] = ctx;
                 }
-                return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => v) : v;
+                return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => finalV) : finalV;
               },
               (e: any) => {
                 const dp = ctx._defers ? ctx._runDefers() : undefined;
@@ -2188,12 +2237,13 @@ export class BareJS<
               }
             );
           }
+          const finalOut = finishRes(out);
           const dp = ctx._defers ? ctx._runDefers() : undefined;
           if (!ctx._detached && !ctx._poolDetached) {
             ctx.reset(undefined as any);
             if (poolState.top < maxPool) pool[poolState.top++] = ctx;
           }
-          return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => out) : out;
+          return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => finalOut) : finalOut;
         } catch (e) {
           const dp = ctx._defers ? ctx._runDefers() : undefined;
           if (!ctx._detached && !ctx._poolDetached) {
@@ -2307,7 +2357,7 @@ export class BareJS<
     const maxRequestBodySize = options.maxRequestBodySize ?? 10 * 1024 * 1024;
 
     const finalPort = port ?? BARE_CONFIG.port ?? 3000;
-    const isProd = process.env.NODE_ENV === 'production';
+    const isProd = isProdEnv();
 
     if (!isProd) {
       console.log(`
@@ -2350,11 +2400,11 @@ export class BareJS<
     }
 
     const shutdown = async () => {
-      const isProd = process.env.NODE_ENV === 'production';
+      const isProdNow = isProdEnv();
       const serverName = this.name;
       const supportsEmoji = process.stdout.isTTY;
 
-      if (isProd) {
+      if (isProdNow) {
         console.log(`[${serverName}] INFO: Stopping server...`);
         await this.stop(false);
       } else {
@@ -2368,6 +2418,7 @@ export class BareJS<
     };
 
     this._draining = false;
+    this._stopped = false;
     this.shutdownHandler = shutdown;
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);

@@ -88,7 +88,7 @@ export type ExtractRouteParams<P extends string> =
       : Record<string, string>;
 
 type TypedRouterHandler<S extends RouteSchemas, Res, P extends string = string> = (
-  ctx: Context & {
+  ctx: Omit<Context, 'body' | 'query' | 'params' | 'cookies'> & {
     body: S extends { body: infer B } ? InferSchema<B> : any;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, string>;
     params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;

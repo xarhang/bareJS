@@ -233,13 +233,15 @@ export const standard = (schema: StandardSchemaV1): Middleware => {
 /**
  * Smart Dispatcher (v)
  */
-export const validate = (schema: any): Middleware => {
-  if (schema && '_def' in schema) return zod(schema);
+export const validate = (rawSchema: any): Middleware => {
+  const schema = unwrapSchema(rawSchema);
+  if (!schema || typeof schema !== 'object') return native(schema);
+  if ('_def' in schema) return zod(schema);
   if (isStandardSchema(schema)) return standard(schema);
-  if (schema && (schema.kind || schema[Symbol.for('TypeBox.Kind')])) {
+  if (schema.kind || schema[Symbol.for('TypeBox.Kind')]) {
     return typebox(schema);
   }
-  if (schema && schema.type) {
+  if (schema.type) {
     try {
       return typebox(schema);
     } catch {
@@ -537,9 +539,7 @@ const compileNativeCheck = (schema: any): ((val: any) => { ok: boolean; data?: a
   const topExpectsObj = !schema?.type || schema.type === 'object';
   return (val: any) => {
     if (!schema || typeof schema !== 'object') {
-      return (!val || typeof val !== 'object' || Array.isArray(val))
-        ? { ok: false, error: { message: 'Invalid JSON object payload' } }
-        : { ok: true, data: val };
+      return { ok: false, error: { message: 'Invalid schema definition' } };
     }
     if (topExpectsObj && (!val || typeof val !== 'object' || Array.isArray(val)) && !hasCombinators) {
       return { ok: false, error: { message: 'Invalid JSON object payload' } };
@@ -552,8 +552,15 @@ const compileNativeCheck = (schema: any): ((val: any) => { ok: boolean; data?: a
 type CheckResult = { ok: boolean; data?: any; error?: any };
 type SchemaChecker = (val: any) => CheckResult | Promise<CheckResult>;
 
-export const compileSingleSchema = (schema: any): SchemaChecker => {
-  if (schema && '_def' in schema) {
+export const unwrapSchema = (schema: any): any =>
+  typeof schema === 'function' && '__schema' in schema ? (schema as any).__schema : schema;
+
+export const compileSingleSchema = (rawSchema: any): SchemaChecker => {
+  const schema = unwrapSchema(rawSchema);
+  if (!schema || typeof schema !== 'object') {
+    return () => ({ ok: false, error: { message: 'Invalid schema definition' } });
+  }
+  if ('_def' in schema) {
     return (val: any) => {
       const r = schema.safeParse(val);
       return r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() };
@@ -572,9 +579,12 @@ export const compileSingleSchema = (schema: any): SchemaChecker => {
       return formatStandardResult(raw);
     };
   }
+  const tbOptional = Symbol.for('TypeBox.Optional');
+  const isTopOptional = schema[tbOptional] !== undefined;
   try {
     const check = Compiler.TypeCompiler.Compile(schema);
     return (val: any) => {
+      if (isTopOptional && val === undefined) return { ok: true, data: undefined };
       if (check.Check(val)) return { ok: true, data: val };
       const first = check.Errors(val).First();
       return { ok: false, error: { message: first?.message || 'Invalid input', path: first?.path } };
@@ -787,8 +797,9 @@ const projectWithSchema = (val: any, schema: any): any => {
   return val;
 };
 
-const compileProjector = (schema: any): ((val: any) => any) | null => {
-  if (!schema || '_def' in schema || isStandardSchema(schema)) return null; // Zod & Standard Schema produce validated output directly
+const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
+  const schema = unwrapSchema(rawSchema);
+  if (!schema || typeof schema !== 'object' || '_def' in schema || isStandardSchema(schema)) return null; // Zod & Standard Schema produce validated output directly
   if (schemaNeedsFallbackProjector(schema)) {
     return (val: any) => projectWithSchema(val, schema);
   }
@@ -867,7 +878,8 @@ export const isStatusResponseMap = (schema: any): boolean => {
   return true;
 };
 
-export const createResponseFilter = (schema: any): ((val: any, status?: number) => any) => {
+export const createResponseFilter = (rawSchema: any): ((val: any, status?: number) => any) => {
+  const schema = unwrapSchema(rawSchema);
   if (isStatusResponseMap(schema)) {
     const byStatus = new Map<number, (val: any, status?: number) => any>();
     for (const [codeStr, subSchema] of Object.entries(schema)) {
@@ -904,25 +916,86 @@ export const createResponseFilter = (schema: any): ((val: any, status?: number) 
   };
 };
 
-const unwrapPropType = (propSchema: any): string | undefined => {
-  let cur = propSchema;
+const collectPrimitiveTypes = (node: any, out: Set<string>): void => {
+  if (!node || typeof node !== 'object') return;
+  let cur = node;
   while (cur?._def) {
     const tn = cur._def.typeName;
     if (tn === 'ZodOptional' || tn === 'ZodDefault' || tn === 'ZodNullable') {
       cur = cur._def.innerType;
     } else if (tn === 'ZodEffects') {
       cur = cur._def.schema;
+    } else if (tn === 'ZodUnion' && Array.isArray(cur._def.options)) {
+      for (let i = 0; i < cur._def.options.length; i++) {
+        collectPrimitiveTypes(cur._def.options[i], out);
+      }
+      return;
     } else {
-      break;
+      out.add(tn);
+      return;
     }
   }
-  return cur?.type || cur?._def?.typeName;
+  const unions = cur.anyOf || cur.oneOf;
+  if (Array.isArray(unions)) {
+    for (let i = 0; i < unions.length; i++) {
+      collectPrimitiveTypes(unions[i], out);
+    }
+  }
+  if (typeof cur.type === 'string') {
+    out.add(cur.type);
+  } else if (Array.isArray(cur.type)) {
+    for (let i = 0; i < cur.type.length; i++) {
+      if (typeof cur.type[i] === 'string') out.add(cur.type[i]);
+    }
+  }
+};
+
+const HEADER_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export const buildHeaderObject = (
+  src: Headers | Record<string, string> | undefined,
+  rawSchema?: any
+): Record<string, string> => {
+  const hdrObj: Record<string, string> = {};
+  if (src) {
+    if (typeof (src as Headers).forEach === 'function') {
+      (src as Headers).forEach((v, k) => {
+        const lower = k.toLowerCase();
+        if (!HEADER_FORBIDDEN_KEYS.has(lower)) hdrObj[lower] = v;
+      });
+    } else {
+      for (const [k, v] of Object.entries(src as Record<string, string>)) {
+        const lower = k.toLowerCase();
+        if (!HEADER_FORBIDDEN_KEYS.has(lower)) hdrObj[lower] = String(v);
+      }
+    }
+  }
+  let cur = unwrapSchema(rawSchema);
+  while (cur?._def?.typeName === 'ZodEffects') {
+    cur = cur._def.schema;
+  }
+  const props = cur?.properties || (cur?._def?.shape ? (typeof cur._def.shape === 'function' ? cur._def.shape() : cur._def.shape) : null);
+  if (props && typeof props === 'object') {
+    const toDelete: string[] = [];
+    for (const dk of Object.keys(props)) {
+      if (HEADER_FORBIDDEN_KEYS.has(dk)) continue;
+      const lower = dk.toLowerCase();
+      if (dk !== lower && Object.hasOwn(hdrObj, lower)) {
+        hdrObj[dk] = hdrObj[lower]!;
+        if (!Object.hasOwn(props, lower)) toDelete.push(lower);
+      }
+    }
+    for (let i = 0; i < toDelete.length; i++) {
+      delete hdrObj[toDelete[i]!];
+    }
+  }
+  return hdrObj;
 };
 
 const NUMERIC_RE = /^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/;
 
-const coerceFields = (obj: Record<string, any>, schema: any): Record<string, any> => {
-  let cur = schema;
+export const coerceFields = (obj: Record<string, any>, rawSchema: any): Record<string, any> => {
+  let cur = unwrapSchema(rawSchema);
   while (cur?._def?.typeName === 'ZodEffects') {
     cur = cur._def.schema;
   }
@@ -933,13 +1006,16 @@ const coerceFields = (obj: Record<string, any>, schema: any): Record<string, any
     if (!Object.hasOwn(out, k)) continue;
     const val = out[k];
     if (typeof val !== 'string') continue;
-    const tType = unwrapPropType(propSchema);
-    if (tType === 'number' || tType === 'integer' || tType === 'ZodNumber') {
-      if (/^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/.test(val)) {
-        const n = Number(val);
-        if (Number.isFinite(n)) out[k] = n;
+    const types = new Set<string>();
+    collectPrimitiveTypes(propSchema, types);
+    if ((types.has('number') || types.has('integer') || types.has('ZodNumber')) && NUMERIC_RE.test(val)) {
+      const n = Number(val);
+      if (Number.isFinite(n)) {
+        out[k] = n;
+        continue;
       }
-    } else if (tType === 'boolean' || tType === 'ZodBoolean') {
+    }
+    if (types.has('boolean') || types.has('ZodBoolean')) {
       if (val === 'true') out[k] = true;
       else if (val === 'false') out[k] = false;
     }
@@ -948,21 +1024,28 @@ const coerceFields = (obj: Record<string, any>, schema: any): Record<string, any
 };
 
 export const schemaValidator = (schemas: RouteSchemas): Middleware => {
-  const bodyCheck = schemas.body ? compileSingleSchema(schemas.body) : null;
-  const queryCheck = schemas.query ? compileSingleSchema(schemas.query) : null;
-  const paramsCheck = schemas.params ? compileSingleSchema(schemas.params) : null;
-  const headersCheck = schemas.headers ? compileSingleSchema(schemas.headers) : null;
-  const cookiesCheck = schemas.cookies ? compileSingleSchema(schemas.cookies) : null;
-  const bodyProjector = schemas.stripUnknown && schemas.body ? compileProjector(schemas.body) : null;
-  const queryProjector = schemas.stripUnknown && schemas.query ? compileProjector(schemas.query) : null;
-  const paramsProjector = schemas.stripUnknown && schemas.params ? compileProjector(schemas.params) : null;
-  const cookiesProjector = schemas.stripUnknown && schemas.cookies ? compileProjector(schemas.cookies) : null;
-  const responseFilter = schemas.response ? createResponseFilter(schemas.response) : null;
+  const bodySchema = schemas.body !== undefined ? unwrapSchema(schemas.body) : undefined;
+  const querySchema = schemas.query !== undefined ? unwrapSchema(schemas.query) : undefined;
+  const paramsSchema = schemas.params !== undefined ? unwrapSchema(schemas.params) : undefined;
+  const headersSchema = schemas.headers !== undefined ? unwrapSchema(schemas.headers) : undefined;
+  const cookiesSchema = schemas.cookies !== undefined ? unwrapSchema(schemas.cookies) : undefined;
+  const responseSchema = schemas.response !== undefined ? unwrapSchema(schemas.response) : undefined;
+
+  const bodyCheck = bodySchema !== undefined ? compileSingleSchema(bodySchema) : null;
+  const queryCheck = querySchema !== undefined ? compileSingleSchema(querySchema) : null;
+  const paramsCheck = paramsSchema !== undefined ? compileSingleSchema(paramsSchema) : null;
+  const headersCheck = headersSchema !== undefined ? compileSingleSchema(headersSchema) : null;
+  const cookiesCheck = cookiesSchema !== undefined ? compileSingleSchema(cookiesSchema) : null;
+  const bodyProjector = schemas.stripUnknown && bodySchema ? compileProjector(bodySchema) : null;
+  const queryProjector = schemas.stripUnknown && querySchema ? compileProjector(querySchema) : null;
+  const paramsProjector = schemas.stripUnknown && paramsSchema ? compileProjector(paramsSchema) : null;
+  const cookiesProjector = schemas.stripUnknown && cookiesSchema ? compileProjector(cookiesSchema) : null;
+  const responseFilter = responseSchema !== undefined ? createResponseFilter(responseSchema) : null;
   const maxBodySize = schemas.maxBodySize ?? 1048576;
   const queryArrayKeys: string[] = [];
   const queryArrayNumeric = new Set<string>();
   {
-    let qs: any = schemas.query;
+    let qs: any = querySchema;
     while (qs?._def?.schema) qs = qs._def.schema;
     const qProps = qs?.properties || (qs?._def?.shape ? (typeof qs._def.shape === 'function' ? qs._def.shape() : qs._def.shape) : null);
     const unwrapZod = (node: any): any => {
@@ -992,7 +1075,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   const validateSyncParts = (ctx: Context): Response | undefined | Promise<Response | undefined> => {
     const runCookies = (): Response | undefined | Promise<Response | undefined> => {
       if (!cookiesCheck) return undefined;
-      const coerced = coerceFields(ctx.cookies, schemas.cookies);
+      const coerced = coerceFields(ctx.cookies, cookiesSchema);
       const r = cookiesCheck(coerced);
       if (r && typeof (r as any).then === 'function') {
         return (r as Promise<CheckResult>).then((res) => {
@@ -1009,13 +1092,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
 
     const runHeaders = (): Response | undefined | Promise<Response | undefined> => {
       if (!headersCheck) return runCookies();
-      const hdrObj: Record<string, string> = {};
-      ctx.req.headers.forEach((v, k) => {
-        const lower = k.toLowerCase();
-        if (lower !== '__proto__' && lower !== 'constructor' && lower !== 'prototype') {
-          hdrObj[lower] = v;
-        }
-      });
+      const hdrObj = buildHeaderObject(ctx.req.headers, headersSchema);
       const r = headersCheck(hdrObj);
       if (r && typeof (r as any).then === 'function') {
         return (r as Promise<CheckResult>).then((res) =>
@@ -1029,7 +1106,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
 
     const runQuery = (): Response | undefined | Promise<Response | undefined> => {
       if (!queryCheck) return runHeaders();
-      const coerced = coerceFields(ctx.query, schemas.query);
+      const coerced = coerceFields(ctx.query, querySchema);
       for (const k of queryArrayKeys) {
         const all = ctx.queryAll(k);
         if (all.length > 0) coerced[k] = all.map((v) => (queryArrayNumeric.has(k) && NUMERIC_RE.test(v) ? Number(v) : v));
@@ -1049,7 +1126,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
     };
 
     if (paramsCheck) {
-      const coerced = coerceFields(ctx.params, schemas.params);
+      const coerced = coerceFields(ctx.params, paramsSchema);
       const r = paramsCheck(coerced);
       if (r && typeof (r as any).then === 'function') {
         return (r as Promise<CheckResult>).then((res) => {
@@ -1083,19 +1160,29 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
     return syncMw;
   }
 
-  const isZodBody = Boolean(schemas.body && '_def' in schemas.body);
+  const isZodBody = Boolean(bodySchema && typeof bodySchema === 'object' && '_def' in bodySchema);
   const finishBodyResult = (ctx: Context, r: CheckResult, next?: Next) => {
     if (!r.ok) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: r.error });
     ctx.body = bodyProjector ? bodyProjector(r.data) : r.data;
     return next ? next() : undefined;
   };
-  const finishBodyValidation = (ctx: Context, body: any, next?: Next): any => {
+  const finishBodyValidation = (ctx: Context, rawBody: any, next?: Next): any => {
+    let body = rawBody;
+    if (body === null) {
+      const reqHdrs = ctx.req?.headers;
+      const ct = reqHdrs?.get?.('content-type');
+      const cl = reqHdrs?.get?.('content-length');
+      const te = reqHdrs?.get?.('transfer-encoding');
+      if (!ct && (!cl || cl === '0') && !te) {
+        body = undefined;
+      }
+    }
     let r: CheckResult | Promise<CheckResult>;
     try {
       r = bodyCheck(body);
     } catch {
       if (isZodBody) {
-        return schemas.body.safeParseAsync(body).then((zr: any) => {
+        return bodySchema.safeParseAsync(body).then((zr: any) => {
           if (!zr.success) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: zr.error.flatten() });
           ctx.body = bodyProjector ? bodyProjector(zr.data) : zr.data;
           return next ? next() : undefined;
@@ -1145,7 +1232,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
     }
     return runBodyStep(ctx, next);
   };
-  (mw as any).__schema = schemas.body;
+  (mw as any).__schema = bodySchema;
   (mw as any).__routeSchemas = schemas;
   if (responseFilter) (mw as any).__responseFilter = responseFilter;
   return mw;

@@ -17,10 +17,13 @@ interface FetchableEdgeApp {
  */
 export const handle = <Env = Record<string, any>>(app: FetchableEdgeApp) => {
   return (context: CloudflarePagesContext<Env>): Response | Promise<Response> => {
-    return app.fetch(context.request, context.env, {
-      waitUntil: (p: Promise<any>) => context.waitUntil(p),
-      passThroughOnException: () => {}
-    });
+    const execCtx = context?.waitUntil
+      ? {
+          waitUntil: (p: Promise<any>) => context.waitUntil(p),
+          passThroughOnException: () => {}
+        }
+      : { passThroughOnException: () => {} };
+    return app.fetch(context.request, context.env, execCtx);
   };
 };
 

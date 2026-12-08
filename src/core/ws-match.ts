@@ -25,6 +25,16 @@ export interface WsMatchResult {
   params?: Record<string, string>;
 }
 
+const WS_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const safeDecodeWs = (s: string): string => {
+  if (s.indexOf('%') === -1) return s;
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 /**
  * Matches a request URL (or path) against registered WebSocket route patterns
  * supporting exact paths, `:param` segments, and `*` catch-all wildcards.
@@ -45,25 +55,26 @@ export function matchWsRoute(
   const collapsed = path.replace(/\/+/g, '/');
   const normalized = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
 
-  const exact = wsRoutes.get(normalized);
+  const exact = wsRoutes.get(normalized) ?? wsRoutes.get(safeDecodeWs(normalized));
   if (exact) return { handler: exact };
 
   const reqParts = normalized.split('/').filter(Boolean);
   for (const [pattern, h] of wsRoutes) {
     if (!pattern.includes(':') && !pattern.includes('*')) continue;
     const patParts = pattern.split('/').filter(Boolean);
-    const matched: Record<string, string> = {};
+    const matched: Record<string, string> = Object.create(null);
     let ok = true;
     for (let i = 0; i < patParts.length; i++) {
       const pp = patParts[i]!;
       if (pp === '*') {
-        matched['*'] = reqParts.slice(i).join('/');
+        matched['*'] = reqParts.slice(i).map(safeDecodeWs).join('/');
         break;
       }
       if (i >= reqParts.length) { ok = false; break; }
       if (pp.startsWith(':')) {
-        matched[pp.slice(1)] = reqParts[i]!;
-      } else if (pp !== reqParts[i]) {
+        const key = pp.slice(1);
+        if (!WS_FORBIDDEN_KEYS.has(key)) matched[key] = safeDecodeWs(reqParts[i]!);
+      } else if (pp !== reqParts[i] && pp !== safeDecodeWs(reqParts[i]!)) {
         ok = false; break;
       }
     }

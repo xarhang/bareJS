@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
 import type { RuntimeDriver, RuntimeFileHandle, RuntimePasswordConfig, ServeOptions, ServerHandle } from './types';
 import { matchWsRoute } from '../core/ws-match';
+import { isDevEnv } from '../core/env';
 import { serveUws, tryLoadUws } from './uws';
 
 const SCRYPT_N = 16384;
@@ -74,8 +75,11 @@ const MIME_MAP: Record<string, string> = {
 };
 
 function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortSignal, isTls = false): { request?: Request; errorStatus?: number } {
+  const rawUrl = req.url || '/';
   const host = req.headers.host || 'localhost';
-  const url = `${isTls ? 'https' : 'http'}://${host}${req.url || '/'}`;
+  const url = /^https?:\/\//i.test(rawUrl)
+    ? rawUrl
+    : `${isTls ? 'https' : 'http'}://${host}${rawUrl}`;
   const method = req.method || 'GET';
 
   const clRaw = req.headers['content-length'];
@@ -88,14 +92,21 @@ function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortS
 
   const headers = new Headers();
   const raw = req.rawHeaders;
+  let hostCount = 0;
   if (raw && raw.length > 0) {
     for (let i = 0; i < raw.length; i += 2) {
-      headers.append(raw[i]!, raw[i + 1]!);
+      const hk = raw[i]!;
+      if (hk.toLowerCase() === 'host') {
+        hostCount++;
+        if (hostCount > 1) return { errorStatus: 400 };
+      }
+      headers.append(hk, raw[i + 1]!);
     }
   } else {
     for (const [k, v] of Object.entries(req.headers)) {
       if (v === undefined) continue;
       if (Array.isArray(v)) {
+        if (k.toLowerCase() === 'host' && v.length > 1) return { errorStatus: 400 };
         for (const item of v) headers.append(k, item);
       } else {
         headers.set(k, v);
@@ -260,7 +271,10 @@ export const nodeDriver: RuntimeDriver = {
           if (!res.headersSent) {
             const status = err?.status === 413 ? 413 : 500;
             res.writeHead(status, { 'content-type': 'application/json', ...(status === 413 ? { connection: 'close' } : {}) });
-            res.end(JSON.stringify({ status: 'error', message: err?.message || 'Internal Server Error' }));
+            const msg = status === 413
+              ? 'Payload Too Large'
+              : (isDevEnv() ? (err?.message || 'Internal Server Error') : 'Internal Server Error');
+            res.end(JSON.stringify({ status: 'error', message: msg }));
           } else if (!res.writableEnded) {
             res.end();
           }

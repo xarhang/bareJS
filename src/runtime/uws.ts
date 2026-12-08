@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { ServeOptions, ServerHandle } from './types';
 import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
+import { isDevEnv, isProdEnv } from '../core/env';
 
 export interface UwsRouteEntry {
   method: string;
@@ -334,7 +335,7 @@ function writeUwsError(res: any, err: any): void {
   res.writeHeader('content-type', 'application/json');
   const msg =
     code === 500
-      ? (process.env.NODE_ENV === 'development' ? (err?.message || 'Internal Server Error') : 'Internal Server Error')
+      ? (isDevEnv() ? (err?.message || 'Internal Server Error') : 'Internal Server Error')
       : (err?.message || 'Bad Request');
   res.end(JSON.stringify({ status: code, message: msg }));
 }
@@ -359,7 +360,7 @@ export function serveUws(
         ...(opts.tls.ca && typeof opts.tls.ca === 'string' ? { ca_file_name: opts.tls.ca } : {})
       })
     : uwsMod.App();
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = isProdEnv();
   const pool: UwsContext[] = [];
   const maxPool = 4096;
   let inFlight = 0;

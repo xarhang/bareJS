@@ -19,11 +19,25 @@ export interface IdempotencyOptions {
 }
 
 const REPLAY_HEADERS = ['location', 'content-location', 'etag'];
+const isNullBodyStatus = (status: number) => status === 204 || status === 205 || status === 304;
+const _idemEncoder = new TextEncoder();
+
 const pickReplayHeaders = (res: Response): Record<string, string> | undefined => {
   let out: Record<string, string> | undefined;
   for (const h of REPLAY_HEADERS) {
     const v = res.headers.get(h);
     if (v !== null) (out ??= {})[h] = v;
+  }
+  return out;
+};
+
+const pickReplayHeadersFromCtx = (ctx: Context): Record<string, string> | undefined => {
+  const hdrs = ctx._headers;
+  if (!hdrs) return undefined;
+  let out: Record<string, string> | undefined;
+  for (const h of REPLAY_HEADERS) {
+    const v = hdrs[h];
+    if (v !== undefined) (out ??= {})[h] = v;
   }
   return out;
 };
@@ -36,6 +50,15 @@ const defaultKeyScope = (ctx: Context): string => {
 };
 
 const buildReplayResponse = (existing: CachedIdempotentEntry): Response => {
+  if (isNullBodyStatus(existing.status)) {
+    return new Response(null, {
+      status: existing.status,
+      headers: {
+        ...(existing.headers || {}),
+        'X-Idempotent-Replayed': 'true'
+      }
+    });
+  }
   if (existing.rawBody !== undefined) {
     return new Response(existing.rawBody, {
       status: existing.status,
@@ -48,7 +71,10 @@ const buildReplayResponse = (existing: CachedIdempotentEntry): Response => {
   }
   return Response.json(existing.body ?? null, {
     status: existing.status,
-    headers: { 'X-Idempotent-Replayed': 'true' }
+    headers: {
+      ...(existing.headers || {}),
+      'X-Idempotent-Replayed': 'true'
+    }
   });
 };
 
@@ -155,23 +181,34 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
       if (!key) return;
       const isResp = resVal instanceof Response;
       const isStream = isResp && (resVal.headers.get('content-type') || '').includes('text/event-stream');
+      const nullBody = isNullBodyStatus(status);
       let clonedRes: any = null;
-      if (!isStream && status >= 200 && status < 300 && isResp) {
+      if (!isStream && !nullBody && status >= 200 && status < 300 && isResp) {
         try { clonedRes = resVal.clone(); } catch { clonedRes = null; }
       }
       const ct = clonedRes ? (clonedRes.headers.get('content-type') || 'application/json') : undefined;
+      const respHdrs = isResp && nullBody ? pickReplayHeaders(resVal) : undefined;
+      const ctxHdrs = !isResp ? pickReplayHeadersFromCtx(ctx) : undefined;
+      const ctxCt = !isResp ? ctx._headers?.['content-type'] : undefined;
       return (async () => {
         try {
           if (!(ctx as any)._detached && !isStream && status >= 200 && status < 300) {
             if (isResp) {
-              if (clonedRes) {
+              if (nullBody) {
+                await externalStore.set(key, { status, body: null, headers: respHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
+              } else if (clonedRes) {
                 const buf = await clonedRes.arrayBuffer();
                 if (!(ctx as any)._detached) {
                   await externalStore.set(key, { status, rawBody: buf, contentType: ct, headers: pickReplayHeaders(clonedRes), expiresAt: Date.now() + ttlMs }, ttlMs);
                 }
               }
+            } else if (nullBody) {
+              await externalStore.set(key, { status, body: null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
+            } else if (typeof resVal === 'string') {
+              const rawBuf = _idemEncoder.encode(resVal).buffer;
+              await externalStore.set(key, { status, rawBody: rawBuf, contentType: ctxCt || 'text/plain; charset=utf-8', headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
             } else {
-              await externalStore.set(key, { status, body: resVal ?? null, expiresAt: Date.now() + ttlMs }, ttlMs);
+              await externalStore.set(key, { status, body: resVal ?? null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
             }
           }
         } catch {
@@ -224,6 +261,8 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
     const existing = cache.get(key);
     if (existing) {
       if (now < existing.expiresAt) {
+        cache.delete(key);
+        cache.set(key, existing);
         (ctx as any)._idempotencyKey = undefined;
         return buildReplayResponse(existing);
       }
@@ -271,8 +310,20 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
     if (!key) return;
     const isResp = resVal instanceof Response;
     const isStream = isResp && (resVal.headers.get('content-type') || '').includes('text/event-stream');
+    const nullBody = isNullBodyStatus(status);
     if (!(ctx as any)._detached && !isStream && status >= 200 && status < 300) {
       if (isResp) {
+        if (nullBody) {
+          evictIfNeeded();
+          cache.set(key, {
+            status,
+            body: null,
+            headers: pickReplayHeaders(resVal),
+            expiresAt: Date.now() + ttlMs
+          });
+          releaseOwned(ctx, key);
+          return;
+        }
         let cloned: any = null;
         if (!resVal.bodyUsed) {
           try { cloned = resVal.clone(); } catch { cloned = null; }
@@ -296,12 +347,26 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         releaseOwned(ctx, key);
         return;
       }
+      const ctxHdrs = pickReplayHeadersFromCtx(ctx);
       evictIfNeeded();
-      cache.set(key, {
-        status,
-        body: resVal ?? null,
-        expiresAt: Date.now() + ttlMs
-      });
+      if (nullBody) {
+        cache.set(key, { status, body: null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs });
+      } else if (typeof resVal === 'string') {
+        cache.set(key, {
+          status,
+          rawBody: _idemEncoder.encode(resVal).buffer,
+          contentType: ctx._headers?.['content-type'] || 'text/plain; charset=utf-8',
+          headers: ctxHdrs,
+          expiresAt: Date.now() + ttlMs
+        });
+      } else {
+        cache.set(key, {
+          status,
+          body: resVal ?? null,
+          headers: ctxHdrs,
+          expiresAt: Date.now() + ttlMs
+        });
+      }
     }
     releaseOwned(ctx, key);
   };

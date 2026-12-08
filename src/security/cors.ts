@@ -149,6 +149,9 @@ export const cors = (options: CorsOptions = {}) => {
           if (matched) {
             r.headers.set('Access-Control-Allow-Origin', matched);
             if (credentials) r.headers.set('Access-Control-Allow-Credentials', 'true');
+          } else {
+            r.headers.delete('Access-Control-Allow-Origin');
+            r.headers.delete('Access-Control-Allow-Credentials');
           }
           if (exposeHeaders) r.headers.set('Access-Control-Expose-Headers', exposeHeaders);
         } else {
@@ -163,6 +166,9 @@ export const cors = (options: CorsOptions = {}) => {
       if (matched) {
         res.headers.set('Access-Control-Allow-Origin', matched);
         if (credentials) res.headers.set('Access-Control-Allow-Credentials', 'true');
+      } else {
+        res.headers.delete('Access-Control-Allow-Origin');
+        res.headers.delete('Access-Control-Allow-Credentials');
       }
       if (exposeHeaders) res.headers.set('Access-Control-Expose-Headers', exposeHeaders);
     } else {

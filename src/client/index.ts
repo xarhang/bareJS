@@ -1,3 +1,5 @@
+import { matchWsRoute } from '../core/ws-match';
+
 export interface BareTransformer {
   serialize(value: any): any;
   deserialize(value: any): any;
@@ -407,35 +409,12 @@ const createInMemoryWsClient = <In = any, Out = In>(
   const openListeners = new Set<() => void>();
   const closeListeners = new Set<(code: number, reason: string) => void>();
   let readyState = 1; // OPEN
+  let opened = false;
 
-  const parsed = new URL(url);
   const wsRoutes: Map<string, any> | undefined = app?.wsRoutes;
-  let matchedHandler: any = null;
-  let matchedParams: Record<string, string> = {};
-
-  if (wsRoutes && wsRoutes.size > 0) {
-    const exact = wsRoutes.get(parsed.pathname);
-    if (exact) {
-      matchedHandler = exact;
-    } else {
-      const segs = parsed.pathname.split('/').filter(Boolean);
-      for (const [pattern, handler] of wsRoutes.entries()) {
-        const pSegs = pattern.split('/').filter(Boolean);
-        if (pSegs.length !== segs.length) continue;
-        const params: Record<string, string> = {};
-        let ok = true;
-        for (let i = 0; i < pSegs.length; i++) {
-          if (pSegs[i]!.startsWith(':')) params[pSegs[i]!.slice(1)] = decodeURIComponent(segs[i]!);
-          else if (pSegs[i] !== segs[i]) { ok = false; break; }
-        }
-        if (ok) {
-          matchedHandler = handler;
-          matchedParams = params;
-          break;
-        }
-      }
-    }
-  }
+  const matched = wsRoutes && wsRoutes.size > 0 ? matchWsRoute(wsRoutes, url) : undefined;
+  const matchedHandler: any = matched ? matched.handler : null;
+  const matchedParams: Record<string, string> = matched?.params || {};
 
   const serverWs = {
     data: matchedHandler ? { ...matchedHandler, params: matchedParams } : { params: matchedParams },
@@ -447,13 +426,20 @@ const createInMemoryWsClient = <In = any, Out = In>(
     close(code = 1000, reason = '') {
       if (readyState === 3) return;
       readyState = 3;
+      if (opened) {
+        matchedHandler?.close?.(serverWs, code, reason);
+      }
       for (const cb of closeListeners) cb(code, reason);
     }
   };
 
   queueMicrotask(async () => {
     if (readyState !== 1) return;
-    if (matchedHandler?.__validateUpgrade) {
+    if (!matchedHandler) {
+      serverWs.close(1002, 'WS_NOT_FOUND');
+      return;
+    }
+    if (matchedHandler.__validateUpgrade) {
       try {
         const vr = await matchedHandler.__validateUpgrade(url, headers);
         if (!vr?.ok) {
@@ -468,8 +454,9 @@ const createInMemoryWsClient = <In = any, Out = In>(
       }
     }
     if (readyState !== 1) return;
-    matchedHandler?.open?.(serverWs);
+    opened = true;
     for (const cb of openListeners) cb();
+    matchedHandler.open?.(serverWs);
   });
 
   return {
@@ -493,7 +480,9 @@ const createInMemoryWsClient = <In = any, Out = In>(
     close(code = 1000, reason = '') {
       if (readyState === 3) return;
       readyState = 3;
-      matchedHandler?.close?.(serverWs, code, reason);
+      if (opened) {
+        matchedHandler?.close?.(serverWs, code, reason);
+      }
       for (const cb of closeListeners) cb(code, reason);
     }
   };
@@ -505,6 +494,12 @@ const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsClient<In
   const msgListeners = new Set<(data: In) => void>();
   const openListeners = new Set<() => void>();
   const closeListeners = new Set<(code: number, reason: string) => void>();
+  let closeEmitted = false;
+  const emitClose = (code: number, reason: string) => {
+    if (closeEmitted) return;
+    closeEmitted = true;
+    for (const cb of closeListeners) cb(code, reason);
+  };
 
   socket.onmessage = (ev) => {
     const decoded = parseWsPayload(ev.data);
@@ -514,7 +509,14 @@ const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsClient<In
     for (const cb of openListeners) cb();
   };
   socket.onclose = (ev) => {
-    for (const cb of closeListeners) cb(ev.code, ev.reason);
+    emitClose(ev.code, ev.reason);
+  };
+  socket.onerror = () => {
+    queueMicrotask(() => {
+      if (!closeEmitted && socket.readyState !== 1) {
+        emitClose(1006, 'WebSocket connection failed');
+      }
+    });
   };
 
   return {

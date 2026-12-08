@@ -77,23 +77,27 @@ export const awsLambda = (app: FetchableApp) => {
           if (!vals) continue;
           for (const v of vals) sp.append(k, v);
         }
-      } else if (event.queryStringParameters) {
+      }
+      if (event.queryStringParameters) {
         for (const [k, v] of Object.entries(event.queryStringParameters)) {
-          if (v !== undefined) sp.append(k, v);
+          if (v !== undefined && !sp.has(k)) sp.append(k, v);
         }
       }
       queryString = sp.toString();
     }
 
     const headers = new Headers();
+    const seenHeaders = new Set<string>();
     if (event.multiValueHeaders) {
       for (const [k, vals] of Object.entries(event.multiValueHeaders)) {
         if (!vals) continue;
+        seenHeaders.add(k.toLowerCase());
         for (const v of vals) headers.append(k, v);
       }
-    } else if (event.headers) {
+    }
+    if (event.headers) {
       for (const [k, v] of Object.entries(event.headers)) {
-        if (v !== undefined) headers.set(k, v);
+        if (v !== undefined && !seenHeaders.has(k.toLowerCase())) headers.set(k, v);
       }
     }
     if (event.cookies && event.cookies.length > 0 && !headers.has('cookie')) {
@@ -107,7 +111,20 @@ export const awsLambda = (app: FetchableApp) => {
 
     const init: RequestInit = { method, headers };
     if (event.body != null && method !== 'GET' && method !== 'HEAD') {
-      init.body = event.isBase64Encoded ? (fromBase64(event.body) as any) : event.body;
+      if (event.isBase64Encoded) {
+        const cleaned = event.body.replace(/\s+/g, '');
+        if (cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) {
+          return {
+            statusCode: 400,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ status: 'error', message: 'Invalid base64 body' }),
+            isBase64Encoded: false
+          };
+        }
+        init.body = fromBase64(cleaned) as any;
+      } else {
+        init.body = event.body;
+      }
     }
 
     const sourceIp =

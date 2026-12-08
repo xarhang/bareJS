@@ -43,11 +43,15 @@ export class EdgeContext<Env = Record<string, any>> {
   private _jsonCache: any = undefined;
   private _jsonParsed: boolean = false;
   private _requestId: string | null = null;
+  private _peerIp: string | undefined;
 
   constructor(req: Request, params: Record<string, string> = EMPTY_PARAMS, env: Env = {} as Env, executionCtx?: any) {
     this.req = req;
     this.params = params;
-    this.env = env;
+    this._peerIp = typeof (env as any) === 'string'
+      ? (env as unknown as string)
+      : (typeof (env as any)?.ip === 'string' ? (env as any).ip : undefined);
+    this.env = typeof (env as any) === 'string' ? ({} as Env) : env;
     this.executionCtx = executionCtx;
   }
 
@@ -79,6 +83,7 @@ export class EdgeContext<Env = Record<string, any>> {
       this.req.headers.get('cf-connecting-ip') ||
       this.req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
       this.req.headers.get('x-real-ip') ||
+      this._peerIp ||
       '127.0.0.1'
     );
   }
@@ -228,6 +233,19 @@ export class EdgeContext<Env = Record<string, any>> {
 
   public json(data: any, status?: number): Response {
     const code = status ?? this._status;
+    if (code === 204 || code === 205 || code === 304) {
+      const h = new Headers();
+      if (this._headers) {
+        for (const k in this._headers) h.set(k, this._headers[k]!);
+      }
+      if (this._setCookies) {
+        for (let i = 0; i < this._setCookies.length; i++) {
+          h.append('set-cookie', this._setCookies[i]!);
+        }
+        this._setCookies = undefined;
+      }
+      return new Response(null, { status: code, headers: h });
+    }
     if (!this._headers && !this._setCookies && code === 200) {
       return new Response(JSON.stringify(data), JSON_200_INIT);
     }
@@ -665,9 +683,13 @@ export class BareEdge<Env = Record<string, any>> {
 
   private normalizeResponse(ctx: EdgeContext<Env>, out: any): Response {
     if (out instanceof Response) return this.applyCtxHeaders(out, ctx);
+    if (ctx._status === 204 || ctx._status === 205 || ctx._status === 304) {
+      return this.applyCtxHeaders(new Response(null, { status: ctx._status }), ctx);
+    }
     if (typeof out === 'string') return ctx.text(out);
     if (out === null || out === undefined) {
-      return this.applyCtxHeaders(new Response(null, { status: 204 }), ctx);
+      const code = ctx._status !== 200 ? ctx._status : 204;
+      return this.applyCtxHeaders(new Response(null, { status: code }), ctx);
     }
     return ctx.json(out);
   }
@@ -682,7 +704,6 @@ export class BareEdge<Env = Record<string, any>> {
 
     let entry: EdgeRouteEntry<Env> | undefined = this.staticRoutes.get(`${method}:${pathname}`);
     let params: Record<string, string> = EMPTY_PARAMS;
-    let isHeadFallback = false;
 
     if (!entry) {
       const tree = this.dynamicTrees.get(method);
@@ -707,7 +728,6 @@ export class BareEdge<Env = Record<string, any>> {
           }
         }
       }
-      if (entry) isHeadFallback = true;
     }
 
     const ctx = new EdgeContext<Env>(req, params, env ?? ({} as Env), executionCtx);
@@ -749,7 +769,7 @@ export class BareEdge<Env = Record<string, any>> {
         raw = await dispatch(0);
       }
       let res = this.normalizeResponse(ctx, raw);
-      if (isHeadFallback) {
+      if (method === 'HEAD') {
         try { res.body?.cancel?.().catch?.(() => {}); } catch {}
         res = new Response(null, { status: res.status, statusText: res.statusText, headers: res.headers });
       }

@@ -527,6 +527,7 @@ export class Context {
 
   public json(data: any): Response {
     const status = this._status || 200;
+    const isNullBody = status === 204 || status === 205 || status === 304;
     if (this._rFilter !== undefined) {
       const filtered = this._rFilter(data, status);
       if (filtered && typeof filtered.then === 'function') {
@@ -534,8 +535,11 @@ export class Context {
         const cookiesSnap = this._setCookies;
         this._setCookies = undefined;
         return filtered.then((val: any) => {
+          if (val instanceof Response) return val;
           let r: Response;
-          if (!headersSnap) {
+          if (isNullBody) {
+            r = new Response(null, headersSnap ? { status, headers: headersSnap as any } : { status });
+          } else if (!headersSnap) {
             r = status === 200 ? Response.json(val) : Response.json(val, { status });
           } else {
             const headers = headersSnap["content-type"] === undefined
@@ -549,7 +553,11 @@ export class Context {
           return r;
         }) as any;
       }
+      if (filtered instanceof Response) return filtered;
       data = filtered;
+    }
+    if (isNullBody) {
+      return this._applyCookies(new Response(null, this._headers ? { status, headers: this._headers as any } : { status }));
     }
     let res: Response;
 
@@ -812,7 +820,9 @@ export class Context {
       'connection': 'keep-alive',
       ...(this._headers || {})
     };
-    return this._applyCookies(new Response(stream, { status: this._status || 200, headers }));
+    const sseRes = this._applyCookies(new Response(stream, { status: this._status || 200, headers }));
+    (sseRes as any)[Symbol.for('barejs.streaming')] = true;
+    return sseRes;
   }
 
   public get requestId(): string {
@@ -943,7 +953,9 @@ export class Context {
       throw Object.assign(new Error('Missing multipart boundary'), { status: 400 });
     }
 
-    if (!this.req.body) return;
+    if (!this.req.body) {
+      throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
+    }
 
     const encoder = new TextEncoder();
     const firstBoundary = encoder.encode(`--${boundary}`);

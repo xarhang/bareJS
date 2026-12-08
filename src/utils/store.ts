@@ -49,10 +49,16 @@ export const memoryStore = (options: MemoryStoreOptions = {}): BareStore => {
         map.delete(key);
         return undefined;
       }
+      map.delete(key);
+      map.set(key, entry);
       return entry.value as T;
     },
     async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
-      if (!map.has(key)) pruneIfNeeded();
+      if (map.has(key)) {
+        map.delete(key);
+      } else {
+        pruneIfNeeded();
+      }
       const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0;
       map.set(key, { value, expiresAt });
     },
@@ -63,13 +69,16 @@ export const memoryStore = (options: MemoryStoreOptions = {}): BareStore => {
       const now = Date.now();
       const existing = map.get(key);
       if (!existing || (existing.expiresAt > 0 && now >= existing.expiresAt)) {
-        if (!existing) pruneIfNeeded();
+        if (existing) map.delete(key);
+        else pruneIfNeeded();
         const resetAt = now + ttlMs;
         map.set(key, { value: 1, expiresAt: resetAt });
         return { count: 1, resetAt };
       }
       const next = (Number(existing.value) || 0) + 1;
       existing.value = next;
+      map.delete(key);
+      map.set(key, existing);
       return { count: next, resetAt: existing.expiresAt || now + ttlMs };
     },
     async keys(prefix = ''): Promise<string[]> {
@@ -157,6 +166,22 @@ export const upstashStore = (options: UpstashStoreOptions): BareStore => {
         pttl = Math.ceil(ttlMs);
       }
       return { count, resetAt: Date.now() + Math.max(0, pttl) };
+    },
+    async keys(prefixFilter = ''): Promise<string[]> {
+      const fullPrefix = `${prefix}${prefixFilter}`;
+      const escaped = fullPrefix.replace(/([*?[\]\\])/g, '\\$1');
+      const rawKeys = await exec(['KEYS', `${escaped}*`]);
+      if (!Array.isArray(rawKeys)) return [];
+      const out: string[] = [];
+      for (let i = 0; i < rawKeys.length; i++) {
+        const rk = rawKeys[i];
+        if (typeof rk !== 'string' || !rk.startsWith(prefix)) continue;
+        const stripped = rk.slice(prefix.length);
+        if (!prefixFilter || stripped.startsWith(prefixFilter)) {
+          out.push(stripped);
+        }
+      }
+      return out;
     }
   };
 };
@@ -242,7 +267,8 @@ export const sqliteStore = (
     `INSERT INTO ${table} (k, v, expires_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = excluded.expires_at`
   );
   const stmtDel = db.prepare(`DELETE FROM ${table} WHERE k = ?`);
-  const stmtKeys = db.prepare(`SELECT k, expires_at FROM ${table} WHERE k LIKE ?`);
+  const stmtKeys = db.prepare(`SELECT k, expires_at FROM ${table} WHERE k LIKE ? ESCAPE '\\'`);
+  let closed = false;
 
   return {
     async get<T = any>(key: string): Promise<T | undefined> {
@@ -277,7 +303,8 @@ export const sqliteStore = (
     async keys(prefix = ''): Promise<string[]> {
       if (!stmtKeys.all) return [];
       const now = Date.now();
-      const rows = stmtKeys.all(`${prefix}%`);
+      const escaped = prefix.replace(/[\\%_]/g, '\\$&');
+      const rows = stmtKeys.all(`${escaped}%`);
       const out: string[] = [];
       for (const r of rows) {
         if (r.expires_at > 0 && now >= r.expires_at) {
@@ -289,9 +316,24 @@ export const sqliteStore = (
       return out;
     },
     close() {
-      db.close?.();
+      if (closed) return;
+      closed = true;
+      try { db.close?.(); } catch {}
     }
   };
+};
+
+const bytesToBase64 = (bytes: Uint8Array): string => {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return btoa(bin);
+};
+
+const base64ToBytes = (b64: string): Uint8Array => {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
 };
 
 /**
@@ -300,20 +342,34 @@ export const sqliteStore = (
 export const toCacheStore = (store: BareStore, defaultTtlMs = 60_000): CacheLike => ({
   async match(request: Request | string): Promise<Response | undefined> {
     const key = typeof request === 'string' ? request : request.url;
-    const entry = await store.get<{ status: number; headers: Array<[string, string]>; body: string }>(`cache:${key}`);
+    const entry = await store.get<{ status: number; headers: Array<[string, string]>; bodyB64?: string; body?: string }>(`cache:${key}`);
     if (!entry) return undefined;
-    return new Response(entry.body, { status: entry.status, headers: entry.headers });
+    if (entry.status === 204 || entry.status === 205 || entry.status === 304) {
+      return new Response(null, { status: entry.status, headers: entry.headers });
+    }
+    const body = entry.bodyB64 !== undefined ? base64ToBytes(entry.bodyB64) : entry.body;
+    return new Response(body as any, { status: entry.status, headers: entry.headers });
   },
   async put(request: Request | string, response: Response): Promise<void> {
     const key = typeof request === 'string' ? request : request.url;
-    const body = await response.clone().text();
+    const cc = response.headers.get('cache-control');
+    const ccLower = cc ? cc.toLowerCase() : '';
+    if (ccLower.includes('no-store')) return;
+    let ttlMs = defaultTtlMs;
+    const m = cc?.match(/max-age=(\d+)/i);
+    if (m) {
+      const sec = Number(m[1]);
+      if (sec <= 0) {
+        await store.del(`cache:${key}`);
+        return;
+      }
+      ttlMs = sec * 1000;
+    }
     const headers: Array<[string, string]> = [];
     response.headers.forEach((v, k) => headers.push([k, v]));
-    let ttlMs = defaultTtlMs;
-    const cc = response.headers.get('cache-control');
-    const m = cc?.match(/max-age=(\d+)/i);
-    if (m) ttlMs = Math.max(1000, Number(m[1]) * 1000);
-    await store.set(`cache:${key}`, { status: response.status, headers, body }, ttlMs);
+    const isNullBody = response.status === 204 || response.status === 205 || response.status === 304;
+    const bodyB64 = isNullBody ? '' : bytesToBase64(new Uint8Array(await response.clone().arrayBuffer()));
+    await store.set(`cache:${key}`, { status: response.status, headers, bodyB64 }, ttlMs);
   }
 });
 
@@ -325,20 +381,14 @@ export const toIdempotencyStore = (store: BareStore): IdempotencyStore => ({
     const raw = await store.get<any>(`idem:${key}`);
     if (!raw) return undefined;
     if (typeof raw.rawBodyB64 === 'string') {
-      const bin = atob(raw.rawBodyB64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return { ...raw, rawBody: bytes.buffer };
+      return { ...raw, rawBody: base64ToBytes(raw.rawBodyB64).buffer };
     }
     return raw;
   },
   async set(key: string, entry: CachedIdempotentEntry, ttlMs: number) {
     let serialized: any = { ...entry };
     if (entry.rawBody instanceof ArrayBuffer) {
-      const bytes = new Uint8Array(entry.rawBody);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-      serialized.rawBodyB64 = btoa(bin);
+      serialized.rawBodyB64 = bytesToBase64(new Uint8Array(entry.rawBody));
       delete serialized.rawBody;
     }
     await store.set(`idem:${key}`, serialized, ttlMs);

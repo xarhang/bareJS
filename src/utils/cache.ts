@@ -107,12 +107,19 @@ export const cache = (options: CacheOptions = {}): Middleware => {
 
       if (webCache) {
         let cacheKey = keyGenerator ? keyGenerator(ctx) : ctx.req.url;
+        const ctxVary = ctx._headers?.vary;
+        const hasCtxOriginVary = Boolean(
+          ctxVary &&
+          !varyHeaders.includes('origin') &&
+          ctxVary.toLowerCase().split(',').some((v) => v.trim() === 'origin')
+        );
+        const effectiveVary = hasCtxOriginVary ? [...varyHeaders, 'origin'].sort() : varyHeaders;
         let reqHeaders: Headers | undefined;
-        if (varyHeaders.length > 0) {
+        if (effectiveVary.length > 0) {
           reqHeaders = new Headers();
           const parts: string[] = [];
-          for (let i = 0; i < varyHeaders.length; i++) {
-            const hk = varyHeaders[i]!;
+          for (let i = 0; i < effectiveVary.length; i++) {
+            const hk = effectiveVary[i]!;
             const hv = (ctx.req.headers.get(hk) ?? '').trim();
             if (hv) reqHeaders.set(hk, hv);
             parts.push(`${hk}=${hv}`);

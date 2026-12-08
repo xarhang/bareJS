@@ -111,6 +111,10 @@ export const compress = (options: CompressOptions = {}): Middleware => {
       }
 
       const headers = new Headers(res.headers);
+      const etag = headers.get('etag');
+      if (etag && !etag.startsWith('W/')) {
+        headers.set('ETag', `W/${etag}`);
+      }
       headers.set('Content-Encoding', chosen);
       const existingVary = headers.get('Vary');
       if (!existingVary) {

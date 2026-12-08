@@ -1,6 +1,7 @@
 import { resolve, sep } from 'node:path';
 import { stat, realpath } from 'node:fs/promises';
 import { runtime } from '../runtime';
+import { isProdEnv } from '../core/env';
 
 export interface StaticMetadataCacheOptions {
   /** Maximum cached file metadata entries (default: 1000) */
@@ -37,7 +38,7 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
 
   const cacheOpt = options.cacheMetadata !== undefined
     ? options.cacheMetadata
-    : process.env.NODE_ENV === 'production';
+    : isProdEnv();
   const useCache = Boolean(cacheOpt);
   const cacheMax = typeof cacheOpt === 'object' ? (cacheOpt.maxEntries ?? 1000) : 1000;
   const cacheTtl = typeof cacheOpt === 'object' ? (cacheOpt.ttlMs ?? 30_000) : 30_000;
@@ -70,7 +71,8 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
       const st = await stat(resolvedFallback);
       if (st.isDirectory()) return downstream;
       const file = runtime.openFile(resolvedFallback);
-      return new Response(method === 'HEAD' ? null : file.full(), {
+      const sz = Number(st.size);
+      return new Response(method === 'HEAD' ? null : (sz === 0 ? '' : file.full()), {
         headers: {
           'Content-Type': file.type || 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache'
@@ -120,15 +122,43 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
     let etag = '';
 
     const cached = metaCache?.get(filePath);
+    let cacheValidated = false;
     if (cached && Date.now() < cached.expiresAt) {
-      // Refresh LRU position
-      metaCache!.delete(filePath);
-      metaCache!.set(filePath, cached);
-      realFile = cached.realFile;
-      fileSize = cached.fileSize;
-      mtimeMs = cached.mtimeMs;
-      etag = cached.etag;
-    } else {
+      try {
+        const st = await stat(cached.realFile);
+        if (!st.isFile()) {
+          metaCache!.delete(filePath);
+          return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+        }
+        const liveSize = Number(st.size);
+        const liveMtime = Math.floor(Number(st.mtimeMs));
+        metaCache!.delete(filePath);
+        if (liveSize !== cached.fileSize || liveMtime !== cached.mtimeMs) {
+          realFile = cached.realFile;
+          fileSize = liveSize;
+          mtimeMs = liveMtime;
+          etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
+          metaCache!.set(filePath, {
+            realFile,
+            fileSize,
+            mtimeMs,
+            etag,
+            expiresAt: Date.now() + cacheTtl
+          });
+        } else {
+          metaCache!.set(filePath, cached);
+          realFile = cached.realFile;
+          fileSize = cached.fileSize;
+          mtimeMs = cached.mtimeMs;
+          etag = cached.etag;
+        }
+        cacheValidated = true;
+      } catch {
+        metaCache!.delete(filePath);
+        return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+      }
+    }
+    if (!cacheValidated) {
       try {
         const realRoot = await getRealRoot();
         const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
@@ -254,7 +284,7 @@ export const staticFile = (root: string = 'public', options: StaticOptions = {})
 
     if (file.type) headers['Content-Type'] = file.type;
     headers['Content-Length'] = String(fileSize);
-    return new Response(method === 'HEAD' ? null : file.full(), { status: 200, headers });
+    return new Response(method === 'HEAD' ? null : (fileSize === 0 ? '' : file.full()), { status: 200, headers });
   };
   (mw as any).__isStatic = true;
   return mw;

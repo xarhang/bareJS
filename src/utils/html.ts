@@ -27,13 +27,11 @@ const makeHtmlString = (value: string): HtmlString => ({
     return value;
   },
   toResponse(status = 200, headers?: Record<string, string>): Response {
-    return new Response(value, {
-      status,
-      headers: {
-        'content-type': 'text/html; charset=utf-8',
-        ...(headers || {})
-      }
-    });
+    const h = new Headers(headers);
+    if (!h.has('content-type')) {
+      h.set('content-type', 'text/html; charset=utf-8');
+    }
+    return new Response(value, { status, headers: h });
   }
 });
 

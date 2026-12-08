@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796716582307,
+  "lastUpdate": 1796716662298,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9046,6 +9046,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5867.37178248568,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "3a4b35d02830a42773c999f9ebbcf16216a48bc9",
+          "message": "chore: sync bun.lock for frozen-lockfile CI",
+          "timestamp": "2026-12-08T07:56:49Z",
+          "tree_id": "1df104022da57f810d10305e9e9a1407b51e3d43",
+          "url": "https://github.com/xarhang/bareJS/commit/3a4b35d02830a42773c999f9ebbcf16216a48bc9"
+        },
+        "date": 1796716661874,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 997.0596353116923,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1234.0578008198697,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4669.115356527327,
             "unit": "undefined"
           }
         ]

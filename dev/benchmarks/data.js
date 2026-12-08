@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796467120825,
+  "lastUpdate": 1796716582307,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9007,6 +9007,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5388.882358887953,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "64c7df56c8f1a153bbc480f7e5b9d1c6aa240649",
+          "message": "fix: release v0.2.18 with Round 13 security, runtime parity, and regression fixes",
+          "timestamp": "2026-12-08T07:55:29Z",
+          "tree_id": "0f770d6839562475df80a9039090d5571932c5da",
+          "url": "https://github.com/xarhang/bareJS/commit/64c7df56c8f1a153bbc480f7e5b9d1c6aa240649"
+        },
+        "date": 1796716582052,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1238.868635106556,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1683.200669549449,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5867.37178248568,
             "unit": "undefined"
           }
         ]

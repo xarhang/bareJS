@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796716662298,
+  "lastUpdate": 1796716782279,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9085,6 +9085,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4669.115356527327,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "66297b3d5f4bcebb1742b11872558f023627db32",
+          "message": "fix(client): normalize WebSocket close code 0 to 1006 on Deno",
+          "timestamp": "2026-12-08T07:58:50Z",
+          "tree_id": "903df5a1aaaae840c549e855f5a70e4de8e1c721",
+          "url": "https://github.com/xarhang/bareJS/commit/66297b3d5f4bcebb1742b11872558f023627db32"
+        },
+        "date": 1796716781999,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 927.4045302813544,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1175.2661032325836,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4470.654821166518,
             "unit": "undefined"
           }
         ]

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796808939129,
+  "lastUpdate": 1796848278101,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9202,6 +9202,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4380.834304746045,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "b6275e6eed05320b826d8d223cf8df8c4501f937",
+          "message": "release: v0.2.21 (bareRpc primary export, OWASP securityHeaders defaults, 8-phase 96.83% test coverage)",
+          "timestamp": "2026-12-09T20:30:22Z",
+          "tree_id": "0456b1fcfad5e25c106667fcbc05c246aed50ba8",
+          "url": "https://github.com/xarhang/bareJS/commit/b6275e6eed05320b826d8d223cf8df8c4501f937"
+        },
+        "date": 1796848277804,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1218.0800815217392,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1554.5165519140733,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 6063.625693257525,
             "unit": "undefined"
           }
         ]

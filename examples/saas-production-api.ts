@@ -7,7 +7,7 @@
  *  - Validation & Secret Stripping: TypeBox body + response schema (auto-strips passwordHash)
  *  - Reliability & Observability: ctx.defer() cleanup, RFC 9457 ctx.problem(), tracing, Prometheus /metrics, /health
  *  - Webhooks & OpenAPI: verifyWebhook() HMAC-SHA256 + Scalar OpenAPI 3.1 docs at /docs
- *  - Zero-network E2E verification via bareTreaty(app)
+ *  - Zero-network E2E verification via bareRpc(app)
  *
  * Run live server:   bun examples/saas-production-api.ts
  * Run E2E self-test: bun examples/saas-production-api.ts --verify
@@ -26,7 +26,7 @@ import {
   idempotency,
   tracing,
   healthcheck,
-  bareTreaty,
+  bareRpc,
   type Context
 } from '../src/index';
 import { metrics } from '../src/utils/metrics';
@@ -66,6 +66,7 @@ const UserPublicSchema = Type.Object({
 });
 
 export const app = new BareJS()
+  // Safe OWASP defaults (for pure JSON APIs without /docs UI, add { contentSecurityPolicy: 'strict-api', crossOriginResourcePolicy: 'same-origin' })
   .use(securityHeaders())
   .use(cors({
     origin: /^https:\/\/[a-z0-9-]+\.example\.com$/,
@@ -134,9 +135,9 @@ export const app = new BareJS()
 
 // Built-in zero-network E2E verification (`bun examples/saas-production-api.ts --verify`)
 async function verifyEndToEnd() {
-  const api = bareTreaty(app);
+  const api = bareRpc(app);
 
-  // 1. Login via typed bareTreaty RPC
+  // 1. Login via typed bareRpc RPC
   const login = await api.auth.login.post({
     body: { email: 'admin@example.com', password: 'SuperSecret123!' }
   });

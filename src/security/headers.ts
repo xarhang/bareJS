@@ -1,12 +1,34 @@
 import type { Middleware } from '../core/context';
 
 export interface SecurityHeadersOptions {
-  contentSecurityPolicy?: string | false;
+  /**
+   * Sets `Content-Security-Policy`. Opt-in by default so HTML/JSX pages and Scalar `/docs` are never broken.
+   * Pass `'strict-api'` for a hardened JSON API policy (`"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"`), or any custom CSP string.
+   */
+  contentSecurityPolicy?: string | 'strict-api' | false;
+  /** Sets `X-Frame-Options` (default: `'DENY'`). Pass `false` to disable. */
   frameOptions?: 'DENY' | 'SAMEORIGIN' | false;
+  /** Sets `Strict-Transport-Security` (default: `'max-age=31536000; includeSubDomains'`). Pass `false` to disable. */
   hsts?: string | false;
+  /** Sets `Referrer-Policy` (default: `'strict-origin-when-cross-origin'`). Pass `false` to disable. */
   referrerPolicy?: string | false;
+  /** Sets `X-Content-Type-Options: nosniff` (default: `true`). */
   noSniff?: boolean;
+  /** Sets `Permissions-Policy` (default: `'geolocation=(), microphone=(), camera=()'`). Pass `false` to disable. */
+  permissionsPolicy?: string | false;
+  /**
+   * Sets `Cross-Origin-Opener-Policy` (default: `'same-origin-allow-popups'` — protects against tabnabbing without breaking OAuth/payment popups).
+   * Pass `'same-origin'` for strict isolation or `false` to disable.
+   */
+  crossOriginOpenerPolicy?: 'same-origin' | 'same-origin-allow-popups' | 'unsafe-none' | false;
+  /**
+   * Sets `Cross-Origin-Resource-Policy` (opt-in; omitted by default so cross-origin images/static assets are never unexpectedly blocked).
+   * Pass `'same-origin'`, `'same-site'`, or `'cross-origin'` as needed.
+   */
+  crossOriginResourcePolicy?: 'same-origin' | 'same-site' | 'cross-origin' | false;
 }
+
+const STRICT_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 export const securityHeaders = (options: SecurityHeadersOptions = {}): Middleware => {
   const headersToSet: [string, string][] = [];
@@ -23,8 +45,20 @@ export const securityHeaders = (options: SecurityHeadersOptions = {}): Middlewar
   if (options.hsts !== false) {
     headersToSet.push(['Strict-Transport-Security', options.hsts ?? 'max-age=31536000; includeSubDomains']);
   }
+  if (options.permissionsPolicy !== false) {
+    headersToSet.push(['Permissions-Policy', options.permissionsPolicy ?? 'geolocation=(), microphone=(), camera=()']);
+  }
+  if (options.crossOriginOpenerPolicy !== false) {
+    headersToSet.push(['Cross-Origin-Opener-Policy', options.crossOriginOpenerPolicy ?? 'same-origin-allow-popups']);
+  }
+  if (options.crossOriginResourcePolicy) {
+    headersToSet.push(['Cross-Origin-Resource-Policy', options.crossOriginResourcePolicy]);
+  }
   if (options.contentSecurityPolicy) {
-    headersToSet.push(['Content-Security-Policy', options.contentSecurityPolicy]);
+    headersToSet.push([
+      'Content-Security-Policy',
+      options.contentSecurityPolicy === 'strict-api' ? STRICT_API_CSP : options.contentSecurityPolicy
+    ]);
   }
   headersToSet.push(['X-XSS-Protection', '0']);
 

@@ -485,7 +485,7 @@ const app = new BareJS()
 
 ### Client Disconnect (`ctx.signal`), Typed SSE RPC & Rich Type Transformer (`bareTransformer`)
 ```typescript
-import { BareJS, bareTreaty, bareTransformer } from 'barejs';
+import { BareJS, bareRpc, bareTransformer } from 'barejs';
 
 const app = new BareJS()
   .get('/stream', (ctx) => {
@@ -496,7 +496,7 @@ const app = new BareJS()
     })());
   });
 
-const client = bareTreaty<typeof app>(app, { transformer: bareTransformer });
+const client = bareRpc<typeof app>(app, { transformer: bareTransformer });
 const res = await client.stream.get();
 if (res.ok) {
   for await (const chunk of res.data) {
@@ -538,13 +538,13 @@ const app = new BareJS()
 
 ---
 
-## 11. Testing & Cross-Runtime Parity (`app.request`, `bareTreaty`, `BareEdge`)
+## 11. Testing & Cross-Runtime Parity (`app.request`, `bareRpc`, `BareEdge`)
 
 ### Zero-Network In-Memory Testing
-Use `app.request()` or `bareTreaty(app)` to test HTTP routes, WebSockets (including `subscribe`/`unsubscribe`/`publish`), SSE, and auth without binding a TCP port:
+Use `app.request()` or `bareRpc(app)` to test HTTP routes, WebSockets (including `subscribe`/`unsubscribe`/`publish`), SSE, and auth without binding a TCP port:
 
 ```typescript
-import { BareJS, bareTreaty } from 'barejs';
+import { BareJS, bareRpc } from 'barejs';
 
 const app = new BareJS()
   .get('/health', () => ({ ok: true }))
@@ -556,7 +556,7 @@ const app = new BareJS()
 // 1. Direct Fetch-based helper
 const res = await app.request('/health');
 // 2. End-to-end typed in-memory RPC & WebSocket client
-const api = bareTreaty(app);
+const api = bareRpc(app);
 const { data } = await api.health.get();
 ```
 
@@ -571,7 +571,7 @@ await server.stop(true);
 ```
 
 ### `BareEdge` (`barejs/edge`) vs `BareJS` (`barejs`)
-- `barejs/edge` (`20 KB gz`, zero `node:*` imports) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareTreaty`.
+- `barejs/edge` (`20 KB gz`, zero `node:*` imports) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
 - API differences on `BareEdge`: `group(prefix, cb)` takes 2 arguments (mount group middleware via `sub.use(...)`); `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun filesystem APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`) are intentionally excluded from `barejs/edge`.
 
 

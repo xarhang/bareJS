@@ -103,14 +103,17 @@ export { bareAuth, createToken, basicAuth, hasRole, revokeToken, isTokenRevoked,
 // --- 7. Hashing ---
 export { Hash as Password, Hash } from './security/hash';
 
-// --- 8. Type-Safe RPC Client & Treaty ---
+// --- 8. Type-Safe RPC Client ---
 export {
   bareClient,
+  bareRpc,
   bareTreaty,
   bareTransformer,
   type BareTransformer,
   type BareClient,
   type BareSafeClient,
+  type BareRpcNode,
+  type RpcTree,
   type BareTreatyNode,
   type TreatyTree,
   type BareClientResult,

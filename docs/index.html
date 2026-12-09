@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BareJS — TypeScript Web Framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda</title>
-  <meta name="description" content="Batteries-included TypeScript web framework for Bun, Node.js (uWebSockets.js), Deno, Edge Workers, and AWS Lambda — O(1) JIT radix routing, Standard Schema v1 &amp; TypeBox validation, bareTreaty RPC, OpenAPI 3.1, WebSockets, and built-in security." />
+  <meta name="description" content="Batteries-included TypeScript web framework for Bun, Node.js (uWebSockets.js), Deno, Edge Workers, and AWS Lambda — O(1) JIT radix routing, Standard Schema v1 &amp; TypeBox validation, bareRpc RPC, OpenAPI 3.1, WebSockets, and built-in security." />
   <meta name="keywords" content="barejs, typescript web framework, bun web framework, nodejs framework, deno framework, edge workers, cloudflare workers, aws lambda, uwebsockets, standard schema, typebox, openapi, websockets, rpc" />
   <link rel="canonical" href="https://xarhang.github.io/bareJS/" />
   <link rel="alternate" type="text/plain" href="https://xarhang.github.io/bareJS/llms.txt" title="BareJS AI Quick Reference (llms.txt)" />
@@ -12,7 +12,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="BareJS" />
   <meta property="og:title" content="BareJS — TypeScript Web Framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda" />
-  <meta property="og:description" content="O(1) JIT radix router, LIFO context pooling, Standard Schema v1 &amp; TypeBox validation, bareTreaty typed RPC + SSE, OpenAPI 3.1, WebSockets, built-in security, AI Agent Skill, and 19 modular subpaths (barejs/edge, barejs/mcp, barejs/devtools, barejs/otel, barejs/store, barejs/workflow, barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai, barejs/html, barejs/etag, barejs/cache, barejs/jsx, barejs/ssg, barejs/aws-lambda)." />
+  <meta property="og:description" content="O(1) JIT radix router, LIFO context pooling, Standard Schema v1 &amp; TypeBox validation, bareRpc typed RPC + SSE, OpenAPI 3.1, WebSockets, built-in security, AI Agent Skill, and 19 modular subpaths (barejs/edge, barejs/mcp, barejs/devtools, barejs/otel, barejs/store, barejs/workflow, barejs/queue, barejs/webhooks, barejs/metrics, barejs/ai, barejs/html, barejs/etag, barejs/cache, barejs/jsx, barejs/ssg, barejs/aws-lambda)." />
   <meta property="og:url" content="https://xarhang.github.io/bareJS/" />
   <meta property="og:image" content="https://xarhang.github.io/bareJS/og-image.png" />
   <meta property="og:image:width" content="1200" />
@@ -28,7 +28,7 @@
     "@type": "SoftwareApplication",
     "name": "BareJS",
     "alternateName": "barejs",
-    "softwareVersion": "0.2.20",
+    "softwareVersion": "0.2.21",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Cross-platform (Bun, Node.js, Deno, Cloudflare Workers, Vercel Edge, AWS Lambda)",
     "programmingLanguage": "TypeScript",
@@ -37,7 +37,7 @@
     "image": "https://xarhang.github.io/bareJS/og-image.png",
     "codeRepository": "https://github.com/xarhang/bareJS",
     "downloadUrl": "https://www.npmjs.com/package/barejs",
-    "description": "Zero-dependency TypeScript web framework featuring an O(1) JIT radix router with automatic interpreted fallback for strict CSP / --disallow-code-generation-from-strings, LIFO context pooling with ctx.detach(), optional uWebSockets.js driver, Standard Schema v1 / TypeBox / Zod validation with response secret-stripping (including ctx.json()), end-to-end bareTreaty RPC with inline middleware inference, typed SSE streaming & bareTransformer, OpenAPI 3.1, WebSockets, distributed cron locks & persistent queues via BareStore, app.shutdownSignal graceful drain, built-in security (bareAuth 16 JWS algs including EdDSA & Post-Quantum ML-DSA + PEM/JWK/JWKS, basicAuth, Argon2id/scrypt, CORS, CSRF, rateLimit, idempotency, circuitBreaker, W3C tracing), official AI Agent Skill, and 19 zero-dependency modular subpaths.",
+    "description": "Zero-dependency TypeScript web framework featuring an O(1) JIT radix router with automatic interpreted fallback for strict CSP / --disallow-code-generation-from-strings, LIFO context pooling with ctx.detach(), optional uWebSockets.js driver, Standard Schema v1 / TypeBox / Zod validation with response secret-stripping (including ctx.json()), end-to-end bareRpc RPC with inline middleware inference, typed SSE streaming & bareTransformer, OpenAPI 3.1, WebSockets, distributed cron locks & persistent queues via BareStore, app.shutdownSignal graceful drain, built-in security (bareAuth 16 JWS algs including EdDSA & Post-Quantum ML-DSA + PEM/JWK/JWKS, basicAuth, Argon2id/scrypt, CORS, CSRF, rateLimit, idempotency, circuitBreaker, W3C tracing), official AI Agent Skill, and 19 zero-dependency modular subpaths.",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -247,7 +247,7 @@
     <div class="container nav">
       <div class="brand">
         <span>BareJS</span>
-        <span class="badge">v0.2.20</span>
+        <span class="badge">v0.2.21</span>
       </div>
       <nav class="nav-links">
         <a href="#examples">Examples</a>
@@ -262,11 +262,11 @@
 
   <main class="container">
     <section class="hero">
-      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge (20 KB gz) · AWS Lambda · 593 Passing Tests</span>
+      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge (20 KB gz) · AWS Lambda · 595 Passing Tests</span>
       <h1>The <span class="hl">JIT-Specialized</span> Web Framework for Modern TypeScript</h1>
       <p>
         O(1) compiled routing, bounded context pooling, Standard Schema v1 / TypeBox / Zod validation,
-        <code>bareTreaty</code> RPC + typed SSE, 1-line MCP server, live DevTools, OpenTelemetry OTLP,
+        <code>bareRpc</code> RPC + typed SSE, 1-line MCP server, live DevTools, OpenTelemetry OTLP,
         durable workflows, OpenAPI 3.1, native TLS, and a complete zero-trust security suite.
       </p>
       <div class="actions">
@@ -381,7 +381,7 @@ const app = new BareJS()
       </div>
 
       <div id="tab-validation" class="panel">
-<pre>import { BareJS, Type, bareTreaty, bareTransformer } from 'barejs';
+<pre>import { BareJS, Type, bareRpc, bareTransformer } from 'barejs';
 
 const app = new BareJS()
   .post('/orders/:id', {
@@ -399,7 +399,7 @@ const app = new BareJS()
   .docs({ title: 'Orders API', version: '1.0.0' }); // OpenAPI 3.1 + Scalar UI
 
 // Compile-time typed RPC with Date/Map/Set/BigInt transformer &amp; typed SSE AsyncIterable&lt;T&gt;
-const api = bareTreaty&lt;typeof app&gt;(app, { transformer: bareTransformer });
+const api = bareRpc&lt;typeof app&gt;(app, { transformer: bareTransformer });
 const res = await api.events.get();
 if (res.ok) for await (const chunk of res.data) console.log(chunk.step, chunk.at);</pre>
       </div>
@@ -516,7 +516,7 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
         </a>
         <a class="doc-card" href="./docs.html#reference">
           <strong>API &amp; Config Reference &rarr;</strong>
-          <span>Complete Context methods, middleware options, defaults, bareTreaty RPC &amp; all 19 subpaths.</span>
+          <span>Complete Context methods, middleware options, defaults, bareRpc RPC &amp; all 19 subpaths.</span>
         </a>
         <a class="doc-card" href="./docs.html#cookbook">
           <strong>Production Cookbook &rarr;</strong>

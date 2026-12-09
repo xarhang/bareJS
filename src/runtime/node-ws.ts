@@ -35,10 +35,12 @@ const buildWsFrame = (opcode: number, payload: Buffer): Buffer => {
 export function attachNodeWebSocket(
   server: HttpServer | HttpsServer,
   wsCfg: NonNullable<ServeOptions['ws']>,
-  activeWsSockets: Set<any>
+  activeWsSockets: Set<any>,
+  forceNative = false
 ): void {
   let wssPromise: Promise<any> | null = null;
   const getWss = () => {
+    if (forceNative) return Promise.resolve(null);
     if (!wssPromise) {
       const wsPkg = 'ws';
       wssPromise = import(wsPkg).then(

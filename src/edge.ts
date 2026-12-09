@@ -1,4 +1,4 @@
-import { bareClient, bareTreaty, bareTransformer, type BareTransformer } from './client/index';
+import { bareClient, bareRpc, bareTreaty, bareTransformer, type BareTransformer } from './client/index';
 import { cors } from './security/cors';
 import { csrf, type CsrfOptions } from './security/csrf';
 import { securityHeaders } from './security/headers';
@@ -406,6 +406,7 @@ export { etag, type EtagOptions } from './utils/etag';
 export {
   BareEdge as BareJS,
   bareClient,
+  bareRpc,
   bareTreaty,
   bareTransformer,
   type BareTransformer,

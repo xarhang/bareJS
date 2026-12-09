@@ -280,7 +280,10 @@ export interface BareClient<Routes extends RouteSchema = RouteSchema> {
   /** Discriminated Result Union client (never throws on 4xx/5xx) */
   safe: BareSafeClient<Routes>;
 
-  /** Chained Proxy RPC client (api.users({ id: 42 }).get()) returning BareClientResult with strict compile-time inference */
+  /** Chained Proxy RPC client (`api.users({ id: 42 }).get()`) returning BareClientResult with strict compile-time inference */
+  rpc: TreatyTree<Routes>;
+
+  /** Backward-compatible alias for `rpc` */
   treaty: TreatyTree<Routes>;
 
   /** Typed WebSocket client (supports both ws:// network URLs and in-memory BareJS app testing) */
@@ -293,3 +296,6 @@ export interface BareClient<Routes extends RouteSchema = RouteSchema> {
     }
   ): BareWsClient<In, Out>;
 }
+
+export type BareRpcNode = BareTreatyNode;
+export type RpcTree<Routes extends RouteSchema> = TreatyTree<Routes>;

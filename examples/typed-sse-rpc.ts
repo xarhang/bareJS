@@ -2,7 +2,7 @@
  * BareJS Example: End-to-End Compile-Time Typed SSE Streaming + Rich Type Transformer
  * Run: bun run examples/typed-sse-rpc.ts
  */
-import { BareJS, bareTreaty, bareTransformer } from '../src/index';
+import { BareJS, bareRpc, bareTransformer } from '../src/index';
 
 const app = new BareJS()
   .get('/ticker', (ctx) => {
@@ -16,7 +16,7 @@ const app = new BareJS()
   });
 
 // Execute in-memory with full compile-time type safety (zero network sockets!)
-const client = bareTreaty<typeof app>(app, { transformer: bareTransformer });
+const client = bareRpc<typeof app>(app, { transformer: bareTransformer });
 const res = await client.ticker.get();
 if (res.ok) {
   for await (const chunk of res.data) {

@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'bun:test';
-import { BareJS, redisStore, bareAuth as coreBareAuth, createToken as coreCreateToken } from '../src/index';
+import {
+  BareJS,
+  redisStore,
+  bareAuth as coreBareAuth,
+  createToken as coreCreateToken,
+  bareRpc as coreBareRpc,
+  bareTreaty as coreBareTreaty
+} from '../src/index';
 import {
   BareEdge,
   bareAuth,
@@ -9,7 +16,10 @@ import {
   revokeToken,
   cors,
   csrf,
-  idempotency
+  idempotency,
+  securityHeaders,
+  bareRpc,
+  bareTreaty
 } from '../src/edge';
 import { verifyWebhook, signWebhookPayload } from '../src/utils/webhooks';
 import { metrics } from '../src/utils/metrics';
@@ -394,8 +404,170 @@ describe('Round 15 hardening & barejs/edge Web Crypto parity', () => {
       expect(sc).toContain('Domain=.example.com');
       expect(sc).toContain('Secure');
       expect(sc).toContain('SameSite=Strict');
+
+      // securityHeaders() safe OWASP defaults (never surprise-breaks OAuth popups / CDN / Scalar docs)
+      const defApp = new BareEdge().use(securityHeaders()).get('/h', () => ({ ok: true }));
+      const defRes = await defApp.request('/h');
+      expect(defRes.headers.get('permissions-policy')).toBe('geolocation=(), microphone=(), camera=()');
+      expect(defRes.headers.get('cross-origin-opener-policy')).toBe('same-origin-allow-popups');
+      expect(defRes.headers.get('cross-origin-resource-policy')).toBeNull();
+      expect(defRes.headers.get('content-security-policy')).toBeNull();
+
+      // securityHeaders() strict OWASP opt-in preset + false opt-outs
+      const strictApp = new BareEdge()
+        .use(securityHeaders({
+          contentSecurityPolicy: 'strict-api',
+          crossOriginOpenerPolicy: 'same-origin',
+          crossOriginResourcePolicy: 'same-origin',
+          permissionsPolicy: false
+        }))
+        .get('/h', () => ({ ok: true }));
+      const strictRes = await strictApp.request('/h');
+      expect(strictRes.headers.get('content-security-policy')).toContain("default-src 'none'");
+      expect(strictRes.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+      expect(strictRes.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+      expect(strictRes.headers.get('permissions-policy')).toBeNull();
+
+      // bareRpc primary export & bareTreaty backward-compatible alias parity on Core + Edge
+      expect(coreBareRpc).toBe(coreBareTreaty);
+      expect(bareRpc).toBe(bareTreaty);
+      const rpcApp = new BareJS().get('/hello/:name', (ctx) => ({ hi: ctx.params.name }));
+      const rpcRes = await coreBareRpc(rpcApp).hello({ name: 'barejs' }).get();
+      expect(rpcRes.ok && rpcRes.data).toEqual({ hi: 'barejs' });
+    });
+  });
+
+  describe('9. Deep Security Hardening: RFC 6455 WS frames, Edge JWKS kid rotation & JWT alg confusion', () => {
+    it('rejects RFC 6455 protocol violations (unmasked, RSV bits, reserved opcode, fragmented/oversized control, stray continuation) with 1002', async () => {
+      const { EventEmitter } = await import('node:events');
+      const { attachNodeWebSocket } = await import('../src/runtime/node-ws');
+
+      const closeCodes: number[] = [];
+      const activeSockets = new Set<any>();
+      const fakeServer: any = new EventEmitter();
+      attachNodeWebSocket(fakeServer, {
+        routes: new Map([['/ws', { open() {}, message() {}, close() {} }]]),
+        adapter: {
+          open() {},
+          message() {},
+          close(_ws: any, code: number) { closeCodes.push(code); }
+        }
+      }, activeSockets, true);
+
+      const sendRawFrameAfterUpgrade = async (frame: Buffer): Promise<{ destroyed: boolean; writes: Buffer[] }> => {
+        const sock: any = new EventEmitter();
+        const writes: Buffer[] = [];
+        sock.destroyed = false;
+        sock.write = (chunk: any) => { writes.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); return true; };
+        sock.end = (chunk?: any) => { if (chunk) sock.write(chunk); sock.destroyed = true; };
+        sock.destroy = () => { sock.destroyed = true; };
+        const fakeReq: any = {
+          url: '/ws',
+          headers: {
+            'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+            'sec-websocket-version': '13'
+          }
+        };
+        fakeServer.emit('upgrade', fakeReq, sock, Buffer.alloc(0));
+        // Allow async upgrade handler microtasks (getWss) to settle
+        await new Promise((r) => setTimeout(r, 5));
+        sock.emit('data', frame);
+        return { destroyed: sock.destroyed, writes };
+      };
+
+      const maskPayload = (b0: number, payload: Buffer): Buffer => {
+        const mask = Buffer.from([0x12, 0x34, 0x56, 0x78]);
+        const masked = Buffer.alloc(payload.length);
+        for (let i = 0; i < payload.length; i++) masked[i] = payload[i]! ^ mask[i & 3]!;
+        if (payload.length < 126) {
+          return Buffer.concat([Buffer.from([b0, 0x80 | payload.length]), mask, masked]);
+        }
+        const hdr = Buffer.alloc(4);
+        hdr[0] = b0;
+        hdr[1] = 0x80 | 126;
+        hdr.writeUInt16BE(payload.length, 2);
+        return Buffer.concat([hdr, mask, masked]);
+      };
+
+      // 1. Unmasked client text frame (RFC 6455 §5.1)
+      expect((await sendRawFrameAfterUpgrade(Buffer.from([0x81, 0x02, 0x68, 0x69]))).destroyed).toBe(true);
+      // 2. Non-zero RSV1 bit (0xC1)
+      expect((await sendRawFrameAfterUpgrade(maskPayload(0xc1, Buffer.from('hi')))).destroyed).toBe(true);
+      // 3. Reserved non-control opcode 0x3 (0x83)
+      expect((await sendRawFrameAfterUpgrade(maskPayload(0x83, Buffer.from('hi')))).destroyed).toBe(true);
+      // 4. Fragmented Ping control frame (fin=0, opcode=0x9 -> 0x09)
+      expect((await sendRawFrameAfterUpgrade(maskPayload(0x09, Buffer.from('ping')))).destroyed).toBe(true);
+      // 5. Oversized Ping control frame (payloadLen=126)
+      expect((await sendRawFrameAfterUpgrade(maskPayload(0x89, Buffer.alloc(126, 0x41)))).destroyed).toBe(true);
+      // 6. Unexpected continuation frame (fin=1, opcode=0x0 -> 0x80)
+      expect((await sendRawFrameAfterUpgrade(maskPayload(0x80, Buffer.from('stray')))).destroyed).toBe(true);
+
+      expect(closeCodes.length).toBe(6);
+      expect(closeCodes.every((c) => c === 1002)).toBe(true);
+      expect(activeSockets.size).toBe(0);
+    });
+
+    it('rotates Edge JWKS keys on unknown kid and fails closed on forged kid or alg confusion', async () => {
+      const k1 = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+      const k2 = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+      const jwk1 = { ...(await crypto.subtle.exportKey('jwk', k1.publicKey) as any), kid: 'kid-1', alg: 'ES256', use: 'sig' };
+      const jwk2 = { ...(await crypto.subtle.exportKey('jwk', k2.publicKey) as any), kid: 'kid-2', alg: 'ES256', use: 'sig' };
+
+      let activeKeys = [jwk1];
+      let fetchCount = 0;
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: any, init?: any) => {
+        if (String(input) === 'https://jwks.example.test/.well-known/jwks.json') {
+          fetchCount++;
+          return new Response(JSON.stringify({ keys: activeKeys }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          });
+        }
+        return origFetch(input, init);
+      }) as typeof fetch;
+
+      try {
+        const edgeApp = new BareEdge()
+          .get('/jwks', bareAuth({
+            jwksUri: 'https://jwks.example.test/.well-known/jwks.json',
+            algorithms: ['ES256']
+          }), (ctx) => ({ sub: ctx.user?.sub }));
+
+        const tok1 = await createToken({ sub: 'u1' }, k1.privateKey, { kid: 'kid-1', expiresIn: '5m' });
+        const r1 = await edgeApp.request('/jwks', { headers: { Authorization: `Bearer ${tok1}` } });
+        expect(r1.status).toBe(200);
+        expect(fetchCount).toBe(1);
+
+        // Rotate JWKS to kid-2 -> unknown kid triggers force-refresh
+        activeKeys = [jwk2];
+        const tok2 = await createToken({ sub: 'u2' }, k2.privateKey, { kid: 'kid-2', expiresIn: '5m' });
+        const r2 = await edgeApp.request('/jwks', { headers: { Authorization: `Bearer ${tok2}` } });
+        expect(r2.status).toBe(200);
+        expect(await r2.json()).toEqual({ sub: 'u2' });
+        expect(fetchCount).toBe(2);
+
+        // Unknown kid-3 fails closed (401) without crashing
+        const tok3 = await createToken({ sub: 'u3' }, k2.privateKey, { kid: 'kid-3', expiresIn: '5m' });
+        const r3 = await edgeApp.request('/jwks', { headers: { Authorization: `Bearer ${tok3}` } });
+        expect(r3.status).toBe(401);
+
+        // Algorithm confusion: HS256 token sent to ES256 JWKS endpoint -> 401
+        const hsTok = await createToken({ sub: 'evil' }, 'secret-key-32-chars-minimum-1234', { expiresIn: '5m' });
+        const r4 = await edgeApp.request('/jwks', { headers: { Authorization: `Bearer ${hsTok}` } });
+        expect(r4.status).toBe(401);
+
+        // alg: none attack -> 401
+        const noneHdr = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+        const noneBody = Buffer.from(JSON.stringify({ sub: 'admin' })).toString('base64url');
+        const r5 = await edgeApp.request('/jwks', { headers: { Authorization: `Bearer ${noneHdr}.${noneBody}.` } });
+        expect(r5.status).toBe(401);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
     });
   });
 });
+
 
 

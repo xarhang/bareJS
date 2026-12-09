@@ -48,7 +48,7 @@ app.listen(3000);
 | JSON response | `c.json({ ok: true }, 201)` | `ctx.status(201).json({ ok: true })` |
 | Validation | `@hono/zod-validator` | Built-in Standard Schema v1 (Zod, Valibot, ArkType), TypeBox & JSON Schema |
 | OpenAPI / Swagger | `@hono/zod-openapi` + `@scalar/hono-api-reference` | Built-in `app.docs('/docs')` |
-| Typed RPC | `hc<typeof app>(url)` | `bareTreaty<typeof app>(url)` (with typed SSE `AsyncIterable<T>` & `bareTransformer`) |
+| Typed RPC | `hc<typeof app>(url)` | `bareRpc<typeof app>(url)` (with typed SSE `AsyncIterable<T>` & `bareTransformer`) |
 | HTML templates | `hono/html` | `barejs/html` (`0.8 KB gz`) |
 | JSX SSR & Suspense | `hono/jsx` | `barejs/jsx` (`2.1 KB gz`) |
 | ETag / Cache | `hono/etag`, `hono/cache` | `barejs/etag` (`1.5 KB gz`), `barejs/cache` (`1.5 KB gz`) |
@@ -59,7 +59,7 @@ app.listen(3000);
 
 ### Hono → BareJS Example
 ```typescript
-import { BareJS, bareTreaty, bareTransformer } from 'barejs';
+import { BareJS, bareRpc, bareTransformer } from 'barejs';
 import { z } from 'zod';
 
 const app = new BareJS({ prefix: '/api' })
@@ -70,7 +70,7 @@ const app = new BareJS({ prefix: '/api' })
   .docs('/docs');
 
 // End-to-end typed client (works in-memory for tests or over HTTP)
-const client = bareTreaty<typeof app>(app, { transformer: bareTransformer });
+const client = bareRpc<typeof app>(app, { transformer: bareTransformer });
 const res = await client.api.tasks.post({ body: { title: 'Ship v1' } });
 ```
 
@@ -86,7 +86,7 @@ const res = await client.api.tasks.post({ body: { title: 'Ship v1' } });
 | Macros | `app.macro({ auth: ... })` | `app.macro({ auth: { beforeHandle, resolve } })` |
 | Plugin deduplication | `new Elysia({ name, seed })` | `new BareJS({ name, seed })` or `{ name, seed, install(app) {} }` |
 | OpenAPI UI | `@elysiajs/openapi` | Built-in `app.docs('/docs')` |
-| Typed RPC | `@elysiajs/eden` (`treaty<App>(url)`) | Built-in `bareTreaty<typeof app>(url)` |
+| Typed RPC | `@elysiajs/eden` (`treaty<App>(url)`) | Built-in `bareRpc<typeof app>(url)` |
 | Node.js acceleration | `@elysiajs/node` | Built-in `uWebSockets.js` auto-detection (`engine: 'auto'`) + `node:http` fallback |
 | Edge / Cloudflare Workers | Adapter required | Native `barejs/edge` (`19 KB gz`, zero `node:*` imports) |
 | MCP Server | Community plugin | Built-in `barejs/mcp` (`4.2 KB gz`, zero deps) |

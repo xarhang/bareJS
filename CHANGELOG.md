@@ -2,6 +2,16 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.21] - 2026-12-09
+
+### Breaking Changes & Deprecations
+- **Typed Proxy RPC Renamed (`bareTreaty` → `bareRpc`)**: Renamed the primary end-to-end typed proxy RPC client to `bareRpc` (`client.rpc`, `BareRpcNode`, `RpcTree`) across all documentation, examples, and AI skills for a clearer, framework-agnostic API. `bareTreaty` remains exported as a `@deprecated` alias during `0.2.x` and will be removed in `v0.3.0`.
+- **`securityHeaders()` Default Headers**: Added safe OWASP defaults `Permissions-Policy: geolocation=(), microphone=(), camera=()` and `Cross-Origin-Opener-Policy: same-origin-allow-popups` (pass `false` to disable either). `Cross-Origin-Resource-Policy` and `Content-Security-Policy` remain opt-in (`contentSecurityPolicy: 'strict-api'` preset added) so OAuth popups, cross-origin assets, and Scalar `/docs` are never broken by default.
+
+### Security & Tests
+- **RFC 6455 & JWT Deep Security Tests (`tests/round15-hardening.test.ts`)**: Added RFC 6455 WebSocket protocol violation tests (unmasked frames, non-zero RSV bits, reserved opcodes, fragmented/oversized control frames, stray continuation frames → `1002`), Edge JWKS `kid` rotation & unknown `kid` fail-closed tests, and JWT algorithm-confusion / `alg: none` tests.
+- **8-Phase Production-Quality Test Coverage Expansion (`tests/phase1-core-pool.test.ts` .. `tests/phase8-final-polish.test.ts`)**: Added 72 cross-runtime tests (verified on both Bun and Node 22 Vitest) covering Context object pooling & UAF detection, Radix/JIT/No-JIT `interpreted-fetch.ts` & `native-routes.ts`, TypeBox/Zod/Standard Schema validation & response projection, live HTTP lifecycle, streaming/AI/WebSockets, `edge-idempotency.ts`, `cluster.ts` IPC drain, `jwt-algs.ts`, `cors.ts`, `file.ts`, `cache.ts`, `queue.ts`, `webhooks.ts`, `devtools.ts`, `store.ts`, `jsx.ts`, `openapi.ts`, and `mcp.ts` — lifting overall `src/` coverage from **88.57% → 96.83% lines** and **86.29% → 93.48% functions** (**667 tests across 56 files**).
+
 ## [0.2.20] - 2026-12-09
 
 ### Added

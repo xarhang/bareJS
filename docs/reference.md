@@ -33,7 +33,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `ctx.html(html, status?)` | `Response` | Returns `text/html; charset=utf-8` response. |
 | `ctx.text(text, status?)` | `Response` | Returns `text/plain; charset=utf-8` response. |
 | `ctx.redirect(url, status?)` | `Response` | Returns HTTP redirect response (default `302`). |
-| `ctx.sse<T>(source)` | `SseResponse<T>` | Streams Server-Sent Events (`text/event-stream`); typed as `AsyncIterable<T>` in `bareTreaty`. |
+| `ctx.sse<T>(source)` | `SseResponse<T>` | Streams Server-Sent Events (`text/event-stream`); typed as `AsyncIterable<T>` in `bareRpc`. |
 | `ctx.set(k, v)` / `ctx.get(k)` | `void` / `any` | Per-request key-value storage (cleared automatically on pool release). |
 
 ---
@@ -88,6 +88,29 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `exposedHeaders` | `string \| string[]` | — | Headers exposed to browser JavaScript via `Access-Control-Expose-Headers`. |
 | `maxAge` | `number` | — | Optional preflight cache duration in seconds (`Access-Control-Max-Age`). |
 
+### `securityHeaders(options)`
+Sets OWASP-recommended security headers with safe defaults that **never break OAuth popups, cross-origin assets, or Scalar `/docs`**, while supporting strict opt-in hardening for security audits (OWASP ZAP / Open Suite):
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `noSniff` | `boolean` | `true` | Sets `X-Content-Type-Options: nosniff`. |
+| `frameOptions` | `'DENY' \| 'SAMEORIGIN' \| false` | `'DENY'` | Sets `X-Frame-Options` (clickjacking protection). |
+| `hsts` | `string \| false` | `'max-age=31536000; includeSubDomains'` | Sets `Strict-Transport-Security`. |
+| `referrerPolicy` | `string \| false` | `'strict-origin-when-cross-origin'` | Sets `Referrer-Policy`. |
+| `permissionsPolicy` | `string \| false` | `'geolocation=(), microphone=(), camera=()'` | Sets `Permissions-Policy` (disables unused browser sensors). |
+| `crossOriginOpenerPolicy` | `'same-origin' \| 'same-origin-allow-popups' \| 'unsafe-none' \| false` | `'same-origin-allow-popups'` | Protects against tabnabbing **without breaking OAuth/payment popups**. Pass `'same-origin'` for strict isolation. |
+| `crossOriginResourcePolicy` | `'same-origin' \| 'same-site' \| 'cross-origin' \| false` | *(opt-in)* | Omitted by default so cross-origin `<img>`/CDN assets are never unexpectedly blocked (`ERR_BLOCKED_BY_RESPONSE`). |
+| `contentSecurityPolicy` | `string \| 'strict-api' \| false` | *(opt-in)* | Omitted by default so HTML/JSX pages and `/docs` Scalar UI work out of the box. Pass `'strict-api'` for pure JSON APIs (`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`). |
+
+```typescript
+// Strict OWASP preset for pure JSON APIs (no HTML/docs on the same origin):
+app.use(securityHeaders({
+  contentSecurityPolicy: 'strict-api',
+  crossOriginOpenerPolicy: 'same-origin',
+  crossOriginResourcePolicy: 'same-origin'
+}));
+```
+
 ### `rateLimit(options)`
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -113,12 +136,12 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 
 ---
 
-## 4. `bareTreaty` & `bareClient` RPC Reference
+## 4. `bareRpc` & `bareClient` Reference
 
 ```typescript
-import { bareTreaty, bareClient, bareTransformer } from 'barejs';
+import { bareRpc, bareClient, bareTransformer } from 'barejs';
 
-const api = bareTreaty<typeof app>('https://api.example.com', {
+const api = bareRpc<typeof app>('https://api.example.com', {
   headers: { authorization: 'Bearer ...' },
   transformer: bareTransformer, // preserves Date, Map, Set, BigInt, RegExp, URL (or pass superjson)
   fetch: customFetch
@@ -131,7 +154,7 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 | **Abort / Timeout** | `await api.reports.get({ signal: AbortSignal.timeout(5000) })` |
 | **Typed SSE Streaming** | Routes returning `ctx.sse<T>(...)` unwrap to `AsyncIterable<T>` (`for await (const chunk of res.data)`). |
 | **Typed WebSockets** | `const ws = api.chat.subscribe({ query: { room: 'general' } }); ws.onMessage((m) => ...);` |
-| **In-Memory Testing** | `bareTreaty<typeof app>(app)` executes requests in-memory via `app.fetch()` with zero network sockets. |
+| **In-Memory Testing** | `bareRpc<typeof app>(app)` executes requests in-memory via `app.fetch()` with zero network sockets. |
 
 ---
 
@@ -139,7 +162,7 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 
 | Subpath | Bundle Size (gzip) | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | `20.0 KB` | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | `20.0 KB` | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/mcp` | `4.2 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, forwardHeaders?, tools? })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
 | `barejs/devtools` | `3.8 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
 | `barejs/workflow` | `3.6 KB` | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs?, suspendOnSleep? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `sendEvent()`, `status()`. |

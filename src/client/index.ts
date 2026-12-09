@@ -3,12 +3,14 @@ import type {
   BareClient,
   BareClientOptions,
   BareClientResult,
+  BareRpcNode,
   BareSafeClient,
   BareTreatyNode,
   BareWsClient,
   ClientRequestOptions,
   RouteEndpoint,
   RouteSchema,
+  RpcTree,
   TreatyTree
 } from './types';
 import { createInMemoryWsClient, createNetworkWsClient } from './ws';
@@ -18,12 +20,14 @@ export type {
   BareClient,
   BareClientOptions,
   BareClientResult,
+  BareRpcNode,
   BareSafeClient,
   BareTreatyNode,
   BareWsClient,
   ClientRequestOptions,
   RouteEndpoint,
   RouteSchema,
+  RpcTree,
   TreatyTree
 };
 
@@ -254,6 +258,7 @@ export const bareClient = <AppOrRoutes = any>(
     delete: (path: string, options?: ClientRequestOptions) => requestRaw('DELETE', path, options)
   };
 
+  const rpcProxy = makeTreatyProxy([]);
   return {
     get: (path: string, options?: ClientRequestOptions) => request('GET', path, options),
     post: (path: string, options?: ClientRequestOptions) => request('POST', path, options),
@@ -261,18 +266,22 @@ export const bareClient = <AppOrRoutes = any>(
     patch: (path: string, options?: ClientRequestOptions) => request('PATCH', path, options),
     delete: (path: string, options?: ClientRequestOptions) => request('DELETE', path, options),
     safe,
-    treaty: makeTreatyProxy([]),
+    rpc: rpcProxy,
+    treaty: rpcProxy,
     ws: openWs
   } as any;
 };
 
 /**
- * Chained Proxy RPC client (Eden Treaty-style) with strict compile-time route,
- * param, body, response, and per-status error inference (zero runtime overhead).
- * Works both in-memory (`bareTreaty(app)`) and over network (`bareTreaty<typeof app>('https://api.example.com')`).
+ * Chained Proxy RPC client with strict compile-time route,
+ * param, body, response, SSE, WebSocket, and per-status error inference (zero runtime overhead).
+ * Works both in-memory (`bareRpc(app)`) and over network (`bareRpc<typeof app>('https://api.example.com')`).
  */
-export const bareTreaty = <AppOrRoutes = any>(
+export const bareRpc = <AppOrRoutes = any>(
   baseUrlOrApp: string | ({ fetch: (req: Request) => any } & AppOrRoutes),
   clientOptions: BareClientOptions = {}
 ): TreatyTree<AppOrRoutes extends { __routes?: infer R extends RouteSchema } ? R : RouteSchema> =>
-  bareClient<AppOrRoutes>(baseUrlOrApp, clientOptions).treaty as any;
+  bareClient<AppOrRoutes>(baseUrlOrApp, clientOptions).rpc as any;
+
+/** @deprecated Renamed to `bareRpc` — will be removed in v0.3.0. */
+export const bareTreaty = bareRpc;

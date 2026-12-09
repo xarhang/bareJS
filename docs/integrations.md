@@ -177,13 +177,13 @@ export const HEAD = app.fetch;
 
 > **Edge Runtime:** If you export `export const runtime = 'edge';` in Next.js, import `BareEdge` from `'barejs/edge'` instead of `'barejs'` (`new BareEdge({ prefix: '/api' })`).
 
-Use `bareTreaty` from Client or Server Components for end-to-end type safety:
+Use `bareRpc` from Client or Server Components for end-to-end type safety:
 
 ```typescript
-import { bareTreaty } from 'barejs';
+import { bareRpc } from 'barejs';
 import type { App } from '@/app/api/[[...slug]]/route';
 
-const api = bareTreaty<App>('/api');
+const api = bareRpc<App>('/api');
 const { data } = await api.echo.post({ body: { message: 'hello' } });
 ```
 
@@ -430,7 +430,7 @@ const app = new BareJS()
 
 ## 10. Frontend SSR, SPA & Full-Stack Patterns
 
-- **Next.js / Astro / SvelteKit / Nuxt / Remix SSR:** Mount `export const GET = app.fetch` (Section 7) and call `bareTreaty(app)` in Server Components / loaders for **zero-network in-process typed RPC** during SSR, and `bareTreaty<App>('/api')` in the browser.
+- **Next.js / Astro / SvelteKit / Nuxt / Remix SSR:** Mount `export const GET = app.fetch` (Section 7) and call `bareRpc(app)` in Server Components / loaders for **zero-network in-process typed RPC** during SSR, and `bareRpc<App>('/api')` in the browser.
 - **Vite / React / Vue / Svelte SPA:** Serve the built frontend bundle with `app.use(staticFile('./dist', { spa: true, etag: true }))` alongside your `/api/*` routes.
 - **Zero-Bundle Server-Rendered HTML & Streaming SSR:**
   - Lightweight templates / HTMX: `import { html, raw } from 'barejs/html';`

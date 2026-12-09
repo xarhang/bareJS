@@ -27,15 +27,15 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
   describe('1. cluster.ts Multi-Worker Bun & Node IPC Drain (Mocked Spawn/Fork)', () => {
     it('spawns and gracefully drains Bun multi-worker cluster with SIGTERM & SIGKILL fallback', async () => {
       const bunGlobal = (globalThis as any).Bun;
-      if (!bunGlobal) {
-        // On Node Vitest, verify bun branch with temporary globalThis.Bun mock
+      const runWithMock = async (setup: (spawnFn: any) => () => void) => {
         const kills: string[] = [];
-        (globalThis as any).Bun = {
-          spawn: () => ({
-            kill: (sig: string) => { kills.push(sig); },
-            exited: new Promise(() => {}) // never exits -> triggers SIGKILL after drainTimeoutMs
+        let keepAlive: ReturnType<typeof setTimeout> | undefined;
+        const restore = setup(() => ({
+          kill: (sig: string) => { kills.push(sig); },
+          exited: new Promise<void>((resolve) => {
+            keepAlive = setTimeout(resolve, 140);
           })
-        };
+        }));
         try {
           let stopped = false;
           const handle = await startCluster(
@@ -51,33 +51,22 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
           expect(stopped).toBe(true);
           expect(kills).toEqual(['SIGTERM', 'SIGKILL']);
         } finally {
-          delete (globalThis as any).Bun;
+          if (keepAlive) clearTimeout(keepAlive);
+          restore();
         }
-        return;
-      }
+      };
 
-      const origSpawn = bunGlobal.spawn;
-      const kills: string[] = [];
-      bunGlobal.spawn = () => ({
-        kill: (sig: string) => { kills.push(sig); },
-        exited: new Promise(() => {}) // triggers SIGKILL after drainTimeoutMs (100ms)
-      });
-      try {
-        let stopped = false;
-        const handle = await startCluster(
-          { listen: () => {}, stop: async () => { stopped = true; } },
-          'bun',
-          3001,
-          2,
-          '127.0.0.1',
-          { drainTimeoutMs: 100 }
-        );
-        expect(handle.workers).toBe(2);
-        await handle.stop();
-        expect(stopped).toBe(true);
-        expect(kills).toEqual(['SIGTERM', 'SIGKILL']);
-      } finally {
-        bunGlobal.spawn = origSpawn;
+      if (!bunGlobal) {
+        await runWithMock((spawnFn) => {
+          (globalThis as any).Bun = { spawn: spawnFn };
+          return () => { delete (globalThis as any).Bun; };
+        });
+      } else {
+        const origSpawn = bunGlobal.spawn;
+        await runWithMock((spawnFn) => {
+          bunGlobal.spawn = spawnFn;
+          return () => { bunGlobal.spawn = origSpawn; };
+        });
       }
     });
 
@@ -87,6 +76,7 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
       const origFork = cluster.fork;
       const sentMsgs: any[] = [];
       const killed: string[] = [];
+      const timers: Array<ReturnType<typeof setTimeout>> = [];
 
       let forkIdx = 0;
       cluster.fork = () => {
@@ -98,14 +88,17 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
           w.isConnected = () => true;
           w.send = (msg: any) => {
             sentMsgs.push(msg);
-            setTimeout(() => w.emit('exit'), 5);
+            timers.push(setTimeout(() => w.emit('exit'), 5));
           };
           w.kill = (sig: string) => { killed.push(sig); };
         } else {
-          // Worker 2: disconnected -> gets SIGTERM, doesn't exit -> gets SIGKILL after 100ms
+          // Worker 2: disconnected -> gets SIGTERM, doesn't exit until after drainTimeoutMs -> gets SIGKILL
           w.isDead = () => false;
           w.isConnected = () => false;
-          w.kill = (sig: string) => { killed.push(sig); };
+          w.kill = (sig: string) => {
+            killed.push(sig);
+            if (sig === 'SIGTERM') timers.push(setTimeout(() => w.emit('exit'), 140));
+          };
         }
         return w;
       };
@@ -125,6 +118,7 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
         expect(killed).toContain('SIGTERM');
         expect(killed).toContain('SIGKILL');
       } finally {
+        for (const t of timers) clearTimeout(t);
         cluster.fork = origFork;
       }
     });

@@ -73,7 +73,10 @@ describe('Phase 6: Utils, Stores, Queue, Cache, File & Webhooks Coverage', () =>
 
   describe('2. cache.ts Web Cache API Resolution, HEAD Hit & executionCtx.waitUntil', () => {
     it('resolves globalThis.caches.open / caches.default, serves HEAD cache hits, and calls executionCtx.waitUntil()', async () => {
-      const prevCaches = (globalThis as any).caches;
+      const origDesc = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+      const setGlobalCaches = (val: any) => {
+        Object.defineProperty(globalThis, 'caches', { value: val, configurable: true, writable: true });
+      };
       const store = new Map<string, Response>();
       const fakeCache = {
         match: async (req: Request | string) => {
@@ -89,7 +92,7 @@ describe('Phase 6: Utils, Stores, Queue, Cache, File & Webhooks Coverage', () =>
 
       try {
         // 1. caches.open(cacheName)
-        (globalThis as any).caches = { open: async () => fakeCache };
+        setGlobalCaches({ open: async () => fakeCache });
         const mwNamed = cache({ cacheName: 'my-cache', cacheControl: 'public, max-age=60', wait: false });
         let waitUntilCalled = false;
         const ctx1 = new Context();
@@ -113,7 +116,7 @@ describe('Phase 6: Utils, Stores, Queue, Cache, File & Webhooks Coverage', () =>
         expect(await rHead.text()).toBe('');
 
         // 2. caches.default fallback (Cloudflare Workers style)
-        (globalThis as any).caches = { default: fakeCache };
+        setGlobalCaches({ default: fakeCache });
         const mwDefault = cache({ wait: true });
         const ctxDef = new Context();
         ctxDef.reset(new Request('http://localhost/cf-default'));
@@ -121,15 +124,15 @@ describe('Phase 6: Utils, Stores, Queue, Cache, File & Webhooks Coverage', () =>
         expect(await rDef.text()).toBe('cf');
 
         // 3. caches.open('barejs-default') when no cacheName and no default
-        (globalThis as any).caches = { open: async () => fakeCache };
+        setGlobalCaches({ open: async () => fakeCache });
         const mwOpenDefault = cache({ wait: true });
         const ctxOpen = new Context();
         ctxOpen.reset(new Request('http://localhost/open-default'));
         const rOpen = await mwOpenDefault(ctxOpen, () => new Response('od'));
         expect(await rOpen.text()).toBe('od');
       } finally {
-        if (prevCaches === undefined) delete (globalThis as any).caches;
-        else (globalThis as any).caches = prevCaches;
+        if (origDesc) Object.defineProperty(globalThis, 'caches', origDesc);
+        else delete (globalThis as any).caches;
       }
     });
   });

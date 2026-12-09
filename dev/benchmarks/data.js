@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796789414912,
+  "lastUpdate": 1796808939129,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9163,6 +9163,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4614.996008452688,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "b67fca124028b1dc421e174b3f7020a36606af91",
+          "message": "release: v0.2.20 — 16-alg Web Crypto JWS & Post-Quantum ML-DSA, Edge Web Crypto parity, modular refactor, security hardening & docs overhaul",
+          "timestamp": "2026-12-09T09:34:45Z",
+          "tree_id": "8dc8243cf7b55dd85d610016b5e2997ffe2ac6d5",
+          "url": "https://github.com/xarhang/bareJS/commit/b67fca124028b1dc421e174b3f7020a36606af91"
+        },
+        "date": 1796808938641,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 916.4980403267696,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1098.9382320100729,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4380.834304746045,
             "unit": "undefined"
           }
         ]

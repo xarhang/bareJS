@@ -15,8 +15,8 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `await ctx.upload(opts?)` | `{ maxFileSize?, maxFiles?, allowedTypes? }` | Safe `multipart/form-data` upload parser (default 5 MB/file, 10 files). |
 | `ctx.uploadStream(opts?)` | `AsyncGenerator<UploadStreamPart>` | Streaming `multipart/form-data` parser (`ReadableStream` per file part, $O(\text{chunk})$ memory). |
 | `ctx.cookies` | `Record<string, string>` | Lazy parsed request cookies (null-prototype object). |
-| `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }` (`secret` HMAC signing is available on `Context`, not `EdgeContext`). |
-| `await ctx.getSignedCookie(k, secret)` | `Promise<string \| null>` | Constant-time HMAC-SHA256 signed cookie verification (`Context` only; not available on `EdgeContext`). |
+| `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }` (HMAC-SHA256 `secret` signing works on both `Context` and `EdgeContext`). |
+| `await ctx.getSignedCookie(k, secret)` | `Promise<string \| null>` | Constant-time HMAC-SHA256 signed cookie verification (supported on both `Context` and `EdgeContext`). |
 | `ctx.deleteCookie(k, opts?)` | `this` | Expires a cookie immediately (`Max-Age=0`). |
 | `ctx.user` | `AuthUser \| undefined` | Authenticated user payload attached by `bareAuth` or `basicAuth`. |
 | `ctx.requestId` | `string` | Incoming `x-request-id` header or generated UUIDv4. |
@@ -42,7 +42,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 
 | Method | Options / Signature | Description |
 | :--- | :--- | :--- |
-| `new BareJS(opts?)` | `{ prefix?: string, poolSize?: number }` | Creates an app with optional base path prefix (e.g. `'/api'`) and Context pool size (`0..65536`, default `1024`). |
+| `new BareJS(opts?)` | `{ prefix?: string, poolSize?: number, name?: string, seed?: unknown }` | Creates an app with optional base path prefix (e.g. `'/api'`), Context pool size (`0..65536`, default `1024`), and plugin deduplication `name`/`seed`. |
 | `app.basePath(prefix)` | `this` | Fluent alias for setting a route prefix (also supported on `BareEdge`). |
 | `app.get / post / put / patch / delete / options / head / all` | `(path, [schemas \| ...mws], handler)` | Registers typed HTTP routes; supports static, `:param`, `:param?`, `:id{[0-9]+}`, and `*` wildcards. |
 | `app.group(prefix, ...mws, cb)` | `this` | Groups routes under a shared prefix and middleware stack (inherits macros & merges `.ws()` routes). On `BareEdge`, `group(prefix, cb)` takes 2 arguments (mount group middlewares via `sub.use(...)`). |
@@ -69,19 +69,24 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 ### `bareAuth(options)`
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `secret` | `string \| Uint8Array` | — | HMAC secret for `HS256` tokens (min 32 chars recommended). |
-| `publicKey` / `jwksUri` | `string \| CryptoKey` | — | Public key or remote JWKS endpoint for `RS256` / `ES256` verification. |
+| `secret` | `string` | — | HMAC secret for `HS256` (sync fast-path), `HS384`, or `HS512` tokens (min 32 chars recommended). |
+| `algorithms` | `JwtAlgorithm[]` | Auto-inferred (`['HS256']` or key alg or `['RS256', 'ES256']`) | Explicit algorithm allowlist: `HS256/384/512`, `RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `EdDSA` (Ed25519), or Post-Quantum `ML-DSA-44/65/87` (NIST FIPS 204 via Web Crypto on Bun `>= 1.4` & Node.js `>= 24.7`). |
+| `publicKey` / `jwksUri` | `string \| CryptoKey \| BareJwk` / `string` | — | SPKI PEM string, `CryptoKey`, JWK object (`BareJwk`), or remote JWKS endpoint (`kty: RSA \| EC \| OKP \| AKP`) with `kid` caching and 15s refresh cooldown. Rejects `alg: none`, `crit` headers (RFC 7515 §4.1.11 fail-closed), and non-canonical signatures. |
 | `issuer` / `audience` | `string \| string[]` | — | Optional `iss` and `aud` claim validation. |
 | `cookieName` | `string` | — | Also read JWT from an `HttpOnly` cookie if `Authorization` header is absent. |
 | `revocationStore` | `RevocationStore` | — | Optional store (`isRevoked(jti)`) for immediate token revocation. |
+
+> **Need JWE (encrypted JWTs) or custom RFC 7515 `crit` extensions?** Pair BareJS with [`jose`](https://github.com/panva/jose) in a 10-line middleware — see [`docs/cookbook.md`](cookbook.md#11-asymmetric-jwt-eddsa--ps256--ml-dsa-jwks--external-jose-jwe).
 
 ### `cors(options)`
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `origin` | `string \| string[] \| RegExp \| (origin: string) => boolean` | `'*'` | Allowed origin(s); automatically appends `Vary: Origin` for non-wildcard origins. |
-| `methods` | `string[]` | `['GET','POST','PUT','PATCH','DELETE','OPTIONS']` | Allowed HTTP methods. |
+| `methods` | `string \| string[]` | `'GET,POST,PUT,PATCH,DELETE,OPTIONS'` | Allowed HTTP methods (comma-separated string or array). |
 | `credentials` | `boolean` | `false` | Sets `Access-Control-Allow-Credentials: true` (blocked when `origin: '*'`). |
-| `maxAge` | `number` | `86400` | Preflight cache duration in seconds. |
+| `allowedHeaders` | `string \| string[]` | `'Content-Type, Authorization'` | Allowed request headers in preflight responses. |
+| `exposedHeaders` | `string \| string[]` | — | Headers exposed to browser JavaScript via `Access-Control-Expose-Headers`. |
+| `maxAge` | `number` | — | Optional preflight cache duration in seconds (`Access-Control-Max-Age`). |
 
 ### `rateLimit(options)`
 | Option | Type | Default | Description |
@@ -132,26 +137,26 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 
 ## 5. Optional Modular Subpaths (0 Bytes in Core When Unused)
 
-| Subpath | Bundle Size | Exports & Key Options |
+| Subpath | Bundle Size (gzip) | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | `39 KB` | `BareEdge` (`BareJS`), `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `securityHeaders`, `rateLimit`, `timeout`, `circuitBreaker`, `createSingleflight`, `redisStore`, `healthcheck`, `logger`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
-| `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, forwardHeaders? })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
-| `barejs/devtools` | `8.4 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
-| `barejs/queue` | `3.2 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter?: (job: DeadLetterJob) => void })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, optional `BareStore` persistence + `await q.restore()`, `drain()`, `stop()`. |
-| `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', format?: 'hex' \| 'sha256-prefix', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
-| `barejs/metrics` | `3.5 KB` | `const prom = metrics(pathOrOpts?: string \| { path?: '/metrics', prefix?: 'barejs_', buckets?, maxRoutes? })` — Prometheus exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`); call `prom.incCounter(name, help, labels?, value?)` and `prom.setGauge(name, help, value, labels?)` on the returned plugin instance. |
-| `barejs/ai` | `2.5 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` (yields `OpenAIStreamChunk`: `{ text?, toolCalls?, ... }`) with client-disconnect `AbortSignal`. |
-| `barejs/otel` | `3.5 KB` | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |
-| `barejs/store` | `5.4 KB` | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })`, `upstashStore({ url, token, prefix? })`, `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
-| `barejs/workflow` | `5.0 KB` | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `sendEvent()`, `status()`. |
-| `barejs/html` | `649 B` | `html\`...\``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
-| `barejs/etag` | `1.8 KB` | `etag({ weak?: true })` — Weak (`Bun.hash`/FNV-1a) or strong (SHA-256) ETag + `304 Not Modified`. |
-| `barejs/cache` | `2.2 KB` | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
-| `barejs/jsx` | `4.5 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse`. |
-| `barejs/ssg` | `2.1 KB` | `toSSG(app, { dir?, routes?, dirIndex?, fs?, origin? })` — Build-time Static Site Generator with fail-closed path-traversal guard. |
-| `barejs/aws-lambda` | `3.0 KB` | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
-| `barejs/cloudflare-pages` | `768 B` | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
-| `barejs/netlify` | `752 B` | `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter. |
+| `barejs/edge` | `20.0 KB` | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/mcp` | `4.2 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, forwardHeaders?, tools? })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
+| `barejs/devtools` | `3.8 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
+| `barejs/workflow` | `3.6 KB` | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs?, suspendOnSleep? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `sendEvent()`, `status()`. |
+| `barejs/store` | `2.9 KB` | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })`, `upstashStore({ url, token, prefix? })`, `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
+| `barejs/jsx` | `2.1 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse`. |
+| `barejs/webhooks` | `2.0 KB` | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', format?: 'timestamped' \| 'hex' \| 'sha256-prefix', toleranceSec?: 300, maxBytes?: 1_048_576 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
+| `barejs/otel` | `1.9 KB` | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |
+| `barejs/queue` | `1.7 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter?: (job: DeadLetterJob) => void })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, optional `BareStore` persistence + `await q.restore()`, `drain()`, `stop()`. |
+| `barejs/metrics` | `1.7 KB` | `const prom = metrics(pathOrOpts?: string \| { path?: '/metrics', prefix?: 'barejs_', buckets?, maxRoutes? })` — Prometheus exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`); call `prom.incCounter(name, help, labels?, value?)` and `prom.setGauge(name, help, value, labels?)` on the returned plugin instance. |
+| `barejs/aws-lambda` | `1.6 KB` | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
+| `barejs/cache` | `1.5 KB` | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
+| `barejs/etag` | `1.5 KB` | `etag({ weak?: true })` — Weak (`Bun.hash`/FNV-1a) or strong (SHA-256) ETag + `304 Not Modified`. |
+| `barejs/ai` | `1.3 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` (yields `OpenAIStreamChunk`: `{ text?, toolCalls?, ... }`) with client-disconnect `AbortSignal`. |
+| `barejs/ssg` | `1.2 KB` | `toSSG(app, { dir?, routes?, dirIndex?, fs?, origin? })` — Build-time Static Site Generator with fail-closed path-traversal guard. |
+| `barejs/html` | `0.8 KB` | `html\`...\``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
+| `barejs/cloudflare-pages` | `0.5 KB` | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
+| `barejs/netlify` | `0.5 KB` | `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter. |
 
 ---
 

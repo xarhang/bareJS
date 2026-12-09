@@ -178,16 +178,28 @@
     .code-wrap { position: relative; margin: 16px 0; }
     .code-wrap pre {
       background: #0d111a; border: 1px solid var(--border);
-      border-radius: 12px; padding: 18px; overflow-x: auto;
-      font-family: var(--mono); font-size: 0.85rem; line-height: 1.55; color: #dbe5f8;
+      border-radius: 12px; padding: 34px 18px 18px; overflow-x: auto;
+      font-family: var(--mono); font-size: 0.85rem; line-height: 1.58; color: #dbe5f8;
     }
     .code-wrap pre code { background: none; border: 0; padding: 0; color: inherit; font-size: inherit; }
+    .code-lang {
+      position: absolute; top: 10px; left: 14px;
+      font-family: var(--mono); font-size: 0.68rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+      user-select: none;
+    }
     .code-copy {
-      position: absolute; top: 10px; right: 10px;
+      position: absolute; top: 8px; right: 10px;
       background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
       border-radius: 6px; padding: 3px 9px; font-size: 0.74rem; cursor: pointer;
     }
     .code-copy:hover { color: var(--accent); border-color: var(--accent); }
+    .tok-cm { color: #64748b; font-style: italic; }
+    .tok-str { color: #34d399; }
+    .tok-kw { color: #c084fc; }
+    .tok-ty { color: #38bdf8; }
+    .tok-fn { color: #fbbf24; }
+    .tok-num { color: #fb923c; }
 
     table {
       width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.9rem;
@@ -282,6 +294,43 @@
       return s;
     }
 
+    function highlightCode(raw, lang) {
+      const l = (lang || '').toLowerCase();
+      const s = esc(raw);
+      if (l === 'bash' || l === 'sh' || l === 'shell') {
+        return s.replace(/(#[^\n]*)|(&#39;[^&#39;\n]*&#39;|'[^'\n]*'|"[^"\n]*")|\b(bun|bunx|npm|npx|pnpm|yarn|node|deno|git|curl|wrangler|docker)\b/g, (m, cm, str, kw) => {
+          if (cm) return `<span class="tok-cm">${cm}</span>`;
+          if (str) return `<span class="tok-str">${str}</span>`;
+          if (kw) return `<span class="tok-kw">${kw}</span>`;
+          return m;
+        });
+      }
+      if (l === 'json') {
+        return s.replace(/("(?:\\.|[^"\\])*")\s*:|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|\b(\d+(?:\.\d+)?)\b/g, (m, key, str, kw, num) => {
+          if (key) return `<span class="tok-ty">${key}</span>:`;
+          if (str) return `<span class="tok-str">${str}</span>`;
+          if (kw) return `<span class="tok-kw">${kw}</span>`;
+          if (num) return `<span class="tok-num">${num}</span>`;
+          return m;
+        });
+      }
+      if (l === 'ts' || l === 'tsx' || l === 'typescript' || l === 'js' || l === 'jsx' || l === 'javascript' || l === '') {
+        return s.replace(
+          /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|\b(import|export|from|default|const|let|var|function|async|await|return|if|else|for|of|in|while|try|catch|finally|throw|new|class|extends|implements|interface|type|as|typeof|keyof|true|false|null|undefined|void|readonly)\b|\b(string|number|boolean|unknown|any|never|object|Promise|Response|Request|Headers|ReadableStream|AbortSignal|CryptoKey|Date|Map|Set|URL|Buffer|Uint8Array|[A-Z][A-Za-z0-9_]*)\b|\b([a-z_$][A-Za-z0-9_$]*)(?=\s*\()|\b(\d[\d_]*(?:\.\d+)?)\b/g,
+          (m, cm, str, kw, ty, fn, num) => {
+            if (cm) return `<span class="tok-cm">${cm}</span>`;
+            if (str) return `<span class="tok-str">${str}</span>`;
+            if (kw) return `<span class="tok-kw">${kw}</span>`;
+            if (ty) return `<span class="tok-ty">${ty}</span>`;
+            if (fn) return `<span class="tok-fn">${fn}</span>`;
+            if (num) return `<span class="tok-num">${num}</span>`;
+            return m;
+          }
+        );
+      }
+      return s;
+    }
+
     function renderMarkdown(md) {
       const lines = md.replace(/\r\n/g, '\n').split('\n');
       let html = '';
@@ -293,6 +342,7 @@
         const line = lines[i];
 
         if (line.trim().startsWith('```')) {
+          const lang = line.trim().slice(3).trim().split(/\s+/)[0] || '';
           const codeLines = [];
           i++;
           while (i < lines.length && !lines[i].trim().startsWith('```')) {
@@ -300,8 +350,9 @@
             i++;
           }
           i++;
-          const codeText = esc(codeLines.join('\n'));
-          html += `<div class="code-wrap"><button class="code-copy" onclick="copyCode(this)">Copy</button><pre><code>${codeText}</code></pre></div>`;
+          const highlighted = highlightCode(codeLines.join('\n'), lang);
+          const langLabel = lang ? `<span class="code-lang">${esc(lang)}</span>` : '';
+          html += `<div class="code-wrap">${langLabel}<button class="code-copy" onclick="copyCode(this)">Copy</button><pre><code>${highlighted}</code></pre></div>`;
           continue;
         }
 

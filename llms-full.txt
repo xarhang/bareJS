@@ -1,6 +1,6 @@
 # BareJS (`barejs`) — AI Quick Reference (`llms.txt`)
 
-> BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno**, **Edge Workers** (`barejs/edge` — `39 KB`, zero `node:*` / zero external imports), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`) with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and **565 tests across 45 files verified in CI (Bun, Node.js 22/24, Deno 2)**.
+> BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno**, **Edge Workers** (`barejs/edge` — `39 KB`, zero `node:*` / zero external imports), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`) with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and **583 tests across 47 files verified in CI (Bun, Node.js 22/24, Deno 2)**.
 >
 > *Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*
 
@@ -18,8 +18,8 @@
 - `barejs/netlify` (`752 B`): `handle`, `netlify` (`export default handle(app)`)
 - `barejs/mcp`: `mcp`, `type McpOptions`, `type McpCustomTool` (Streamable HTTP JSON-RPC 2.0 MCP server)
 - `barejs/ai`: `aiStream`, `parseOpenAISSE`, `type AiStreamEmitter` (AI token streaming & SSE parser)
-- `barejs/workflow`: `createWorkflow`, `type WorkflowContext`, `type WorkflowRun` (durable memoized workflows)
-- `barejs/store`: `memoryStore`, `sqliteStore`, `redisStore`, `toCacheStore`, `type BareStore` (pluggable KV store)
+- `barejs/workflow`: `defineWorkflow`, `type WorkflowStepContext`, `type WorkflowOptions` (durable memoized workflows)
+- `barejs/store`: `memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`, `type BareStore` (pluggable KV store)
 - `barejs/webhooks`: `verifyWebhook`, `signWebhookPayload`, `sendWebhook` (HMAC-SHA256 verification & retry sender)
 - `barejs/otel`: `otel`, `createOtlpExporter`, `type OtelMiddlewareOptions` (W3C `traceparent` + OTLP/HTTP exporter)
 - `barejs/queue`: `createQueue`, `type QueueOptions` (persistent background job queue with retries & DLQ)
@@ -759,8 +759,8 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `await ctx.upload(opts?)` | `{ maxFileSize?, maxFiles?, allowedTypes? }` | Safe `multipart/form-data` upload parser (default 5 MB/file, 10 files). |
 | `ctx.uploadStream(opts?)` | `AsyncGenerator<UploadStreamPart>` | Streaming `multipart/form-data` parser (`ReadableStream` per file part, $O(\text{chunk})$ memory). |
 | `ctx.cookies` | `Record<string, string>` | Lazy parsed request cookies (null-prototype object). |
-| `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }`. |
-| `await ctx.getSignedCookie(k, secret)` | `Promise<string \| null>` | Constant-time HMAC-SHA256 signed cookie verification. |
+| `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }` (`secret` HMAC signing is available on `Context`, not `EdgeContext`). |
+| `await ctx.getSignedCookie(k, secret)` | `Promise<string \| null>` | Constant-time HMAC-SHA256 signed cookie verification (`Context` only; not available on `EdgeContext`). |
 | `ctx.deleteCookie(k, opts?)` | `this` | Expires a cookie immediately (`Max-Age=0`). |
 | `ctx.user` | `AuthUser \| undefined` | Authenticated user payload attached by `bareAuth` or `basicAuth`. |
 | `ctx.requestId` | `string` | Incoming `x-request-id` header or generated UUIDv4. |
@@ -789,7 +789,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `new BareJS(opts?)` | `{ prefix?: string, poolSize?: number }` | Creates an app with optional base path prefix (e.g. `'/api'`) and Context pool size (`0..65536`, default `1024`). |
 | `app.basePath(prefix)` | `this` | Fluent alias for setting a route prefix (also supported on `BareEdge`). |
 | `app.get / post / put / patch / delete / options / head / all` | `(path, [schemas \| ...mws], handler)` | Registers typed HTTP routes; supports static, `:param`, `:param?`, `:id{[0-9]+}`, and `*` wildcards. |
-| `app.group(prefix, ...mws, cb)` | `this` | Groups routes under a shared prefix and middleware stack (inherits macros & merges `.ws()` routes). |
+| `app.group(prefix, ...mws, cb)` | `this` | Groups routes under a shared prefix and middleware stack (inherits macros & merges `.ws()` routes). On `BareEdge`, `group(prefix, cb)` takes 2 arguments (mount group middlewares via `sub.use(...)`). |
 | `app.route(prefix, router)` / `app.use(plugin)` | `this` | Mounts sub-routers or plugins with automatic `name` + `seed` deduplication. |
 | `app.derive(fn)` | `BareJS<Derived & Out>` | Injects per-request derived properties into `ctx`; auto-disposes `Symbol.asyncDispose` / `Symbol.dispose` values after response. |
 | `app.macro({ [name]: { beforeHandle?, resolve? } })` | `BareJS<..., Macros>` | Registers declarative per-route macros inherited across plugins and groups. |
@@ -797,7 +797,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `app.docs(path?, opts?)` | `{ title?, version?, description?, jsonPath? }` | Mounts auto-generated OpenAPI 3.1 JSON + Scalar UI (auto-detects auth schemes & per-status responses). |
 | `app.rpc(path, procedures)` | `this` | Mounts a JSON-RPC 2.0 endpoint supporting single and batch calls. |
 | `app.cron(name, intervalMs, fn, opts?)` | `this` | Registers an overlap-locked scheduled task (`{ store?, lockTtlMs?, runOnStart?, onError? }`). Pass a shared `BareStore` for cluster/Kubernetes distributed locking. Auto-stopped on `app.stop()`. |
-| `app.onRequest(fn)` / `app.onResponse(fn)` | `this` | Global request/response lifecycle hooks (0 ns overhead when unused). |
+| `app.onRequest(fn)` / `app.onResponse(fn)` | `this` | Global request/response lifecycle hooks (0 ns overhead when unused). On `BareJS`: `(req, peerIp?)` / `(req, res, durationMs)`; on `BareEdge`: `(ctx)` / `(ctx, res)`. |
 | `app.onError(fn)` / `app.setNotFound(fn)` | `this` | Custom error handler and 404 handler (both chainable). |
 | `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. `app.shutdownSignal` (`AbortSignal`) aborts before `onDrain` for clean SSE/WebSocket shutdown. |
 | `app.trustProxy(val)` | `boolean \| string[]` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
@@ -878,12 +878,12 @@ const api = bareTreaty<typeof app>('https://api.example.com', {
 
 | Subpath | Bundle Size | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | `39 KB` | `BareEdge` (`BareJS`), `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `securityHeaders`, `rateLimit`, `timeout`, `circuitBreaker`, `healthcheck`, `logger`, `etag`, `cache`. Zero `node:*` imports. |
+| `barejs/edge` | `39 KB` | `BareEdge` (`BareJS`), `bareClient`, `bareTreaty`, `bareTransformer`, `cors`, `securityHeaders`, `rateLimit`, `timeout`, `circuitBreaker`, `createSingleflight`, `redisStore`, `healthcheck`, `logger`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/mcp` | `11 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, forwardHeaders? })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
 | `barejs/devtools` | `8.4 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
 | `barejs/queue` | `3.2 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter?: (job: DeadLetterJob) => void })` — Compile-time typed `.process(name, fn)` / `.enqueue(name, payload)`, delayed jobs, DLQ, optional `BareStore` persistence + `await q.restore()`, `drain()`, `stop()`. |
-| `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
-| `barejs/metrics` | `3.5 KB` | `metrics(pathOrOpts?: string \| { path?: '/metrics', prefix?: 'barejs_', buckets?, maxRoutes? })` — Prometheus exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`) + `incCounter(name, help, labels?, value?)`, `setGauge(name, help, value, labels?)`. |
+| `barejs/webhooks` | `3.7 KB` | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', format?: 'hex' \| 'sha256-prefix', toleranceSec?: 300 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
+| `barejs/metrics` | `3.5 KB` | `const prom = metrics(pathOrOpts?: string \| { path?: '/metrics', prefix?: 'barejs_', buckets?, maxRoutes? })` — Prometheus exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`); call `prom.incCounter(name, help, labels?, value?)` and `prom.setGauge(name, help, value, labels?)` on the returned plugin instance. |
 | `barejs/ai` | `2.5 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` (yields `OpenAIStreamChunk`: `{ text?, toolCalls?, ... }`) with client-disconnect `AbortSignal`. |
 | `barejs/otel` | `3.5 KB` | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |
 | `barejs/store` | `5.4 KB` | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })`, `upstashStore({ url, token, prefix? })`, `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |

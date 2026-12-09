@@ -2,6 +2,17 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.19] - 2026-12-08
+
+### Fixed
+- **WebSocket Pub/Sub Parity Across Runtimes (`src/core/ws-match.ts`, `src/runtime/node.ts`, `src/client/index.ts`, `src/core/bare.ts`)**: Implemented shared `attachWsPubSub()` (`ws.subscribe()`, `ws.unsubscribe()`, `ws.publish()`) across Node.js native RFC 6455 WebSockets, Node.js `ws` package upgrades, Deno `upgradeWebSocket`, and `bareTreaty(app)` in-memory WebSockets, matching Bun's native topic pub/sub semantics (broadcasting to subscribed peers excluding sender and cleaning up on close).
+- **Single-Route `file()` on 0-Byte Files (`src/utils/file.ts`)**: Returned `''` instead of `Bun.file(...)` for 0-byte files so live Bun servers return HTTP `200 OK` with `Content-Length: 0` instead of `204 No Content`.
+- **`BareEdge` `onResponse` Hooks on Thrown Errors (`src/edge.ts`)**: Executed registered `onResponse(ctx, res)` hooks on error responses (both custom `onError` and default `500` fallback) so response instrumentation and headers run consistently.
+- **`securityHeaders()` on Unmatched `404` Responses (`src/security/headers.ts`, `src/core/bare.ts`)**: Tagged `securityHeaders()` middleware (`__isSecurityHeaders`) and applied it in the `404` finalizer (both JIT and No-JIT modes) so default `404`, custom `setNotFound()`, and `staticFile()` miss responses all include configured security headers.
+
+### Documentation
+- **AI Quick Reference & Reference Docs (`llms.txt`, `docs/reference.md`)**: Corrected `barejs/workflow` and `barejs/store` export listings in `llms.txt`; removed `cache` from the `barejs/edge` row in `docs/reference.md` (noting `barejs/cache`), added `format?: 'hex' | 'sha256-prefix'` to `verifyWebhook`, clarified `prom.incCounter`/`prom.setGauge` instance methods on `metrics()`, and documented `BareEdge`/`EdgeContext` API differences (`group`, `onRequest`/`onResponse`, cookie signing).
+
 ## [0.2.18] - 2026-12-08
 
 ### Security & Fixed

@@ -38,7 +38,7 @@ export const securityHeaders = (options: SecurityHeadersOptions = {}): Middlewar
     return o;
   })());
 
-  return (ctx, next) => {
+  const mw: Middleware = (ctx, next) => {
     if (!ctx._headers) {
       ctx._headers = headersObj;
     } else {
@@ -65,4 +65,6 @@ export const securityHeaders = (options: SecurityHeadersOptions = {}): Middlewar
     }
     return res;
   };
+  (mw as any).__isSecurityHeaders = true;
+  return mw;
 };

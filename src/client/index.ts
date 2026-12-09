@@ -1,4 +1,4 @@
-import { matchWsRoute } from '../core/ws-match';
+import { matchWsRoute, attachWsPubSub } from '../core/ws-match';
 
 export interface BareTransformer {
   serialize(value: any): any;
@@ -400,6 +400,18 @@ const serializeWsPayload = (data: any): any => {
   return JSON.stringify(data);
 };
 
+const _inMemoryWsTopics = new WeakMap<object, Map<string, Set<any>>>();
+
+const getAppWsTopics = (app: any): Map<string, Set<any>> => {
+  if (!app || typeof app !== 'object') return new Map();
+  let topics = _inMemoryWsTopics.get(app);
+  if (!topics) {
+    topics = new Map();
+    _inMemoryWsTopics.set(app, topics);
+  }
+  return topics;
+};
+
 const createInMemoryWsClient = <In = any, Out = In>(
   app: any,
   url: string,
@@ -416,7 +428,8 @@ const createInMemoryWsClient = <In = any, Out = In>(
   const matchedHandler: any = matched ? matched.handler : null;
   const matchedParams: Record<string, string> = matched?.params || {};
 
-  const serverWs = {
+  let cleanupTopics: () => void = () => {};
+  const serverWs: any = {
     data: matchedHandler ? { ...matchedHandler, params: matchedParams } : { params: matchedParams },
     send(payload: any) {
       if (readyState !== 1) return;
@@ -426,12 +439,14 @@ const createInMemoryWsClient = <In = any, Out = In>(
     close(code = 1000, reason = '') {
       if (readyState === 3) return;
       readyState = 3;
+      cleanupTopics();
       if (opened) {
         matchedHandler?.close?.(serverWs, code, reason);
       }
       for (const cb of closeListeners) cb(code, reason);
     }
   };
+  cleanupTopics = attachWsPubSub(getAppWsTopics(app), serverWs);
 
   queueMicrotask(async () => {
     if (readyState !== 1) return;
@@ -480,6 +495,7 @@ const createInMemoryWsClient = <In = any, Out = In>(
     close(code = 1000, reason = '') {
       if (readyState === 3) return;
       readyState = 3;
+      cleanupTopics();
       if (opened) {
         matchedHandler?.close?.(serverWs, code, reason);
       }

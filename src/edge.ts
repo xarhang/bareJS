@@ -779,18 +779,27 @@ export class BareEdge<Env = Record<string, any>> {
       }
       return res;
     } catch (err: any) {
+      let errFinal: Response | undefined;
       if (this.errorHandler) {
         try {
           const errRes = await this.errorHandler(err, ctx);
-          return this.applyCtxHeaders(errRes, ctx);
+          errFinal = this.applyCtxHeaders(errRes, ctx);
         } catch {}
       }
-      const status = err?.status >= 400 && err?.status < 600 ? err.status : 500;
-      const fallback = new Response(
-        JSON.stringify({ status, message: status < 500 ? (err?.message || 'Bad Request') : 'Internal Server Error' }),
-        { status, headers: { 'content-type': 'application/json; charset=utf-8' } }
-      );
-      return this.applyCtxHeaders(fallback, ctx);
+      if (!errFinal) {
+        const status = err?.status >= 400 && err?.status < 600 ? err.status : 500;
+        const fallback = new Response(
+          JSON.stringify({ status, message: status < 500 ? (err?.message || 'Bad Request') : 'Internal Server Error' }),
+          { status, headers: { 'content-type': 'application/json; charset=utf-8' } }
+        );
+        errFinal = this.applyCtxHeaders(fallback, ctx);
+      }
+      for (let i = 0; i < this.responseHooks.length; i++) {
+        try {
+          await this.responseHooks[i]!(ctx, errFinal);
+        } catch {}
+      }
+      return errFinal;
     } finally {
       if (ctx._defers) {
         const dp = ctx._runDefers();

@@ -11,7 +11,7 @@ import { compileSingleSchema, coerceFields, buildHeaderObject, type RouteSchemas
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
-import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
+import { matchWsRoute, attachWsPubSub, type WebSocketRouteHandler } from "./ws-match";
 import { isDevEnv, isProdEnv, isDebugUafEnv } from "./env";
 
 export type { WebSocketRouteHandler, ServeTlsOptions };
@@ -1771,7 +1771,7 @@ export class BareJS<
         }`
       : '';
 
-    const globalCorsMws = this.groupMiddleware.filter((m: any) => m?.__isCors);
+    const globalCorsMws = this.groupMiddleware.filter((m: any) => m?.__isCors || m?.__isSecurityHeaders);
     const apply404Cors = globalCorsMws.length > 0
       ? (res: Response, ctx: Context): Response => {
           for (let i = 0; i < globalCorsMws.length; i++) {
@@ -1946,6 +1946,7 @@ export class BareJS<
     const denoUpgrade = (globalThis as any).Deno?.upgradeWebSocket;
     if (this.wsRoutes.size > 0 && typeof denoUpgrade === 'function') {
       const wsRoutes = this.wsRoutes;
+      const denoWsTopics = new Map<string, Set<any>>();
       this.hotFetch = (req: Request, peerIp?: string) => {
         if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
           const matched = matchWsRoute(wsRoutes, req.url);
@@ -1956,6 +1957,7 @@ export class BareJS<
                 matched.params || extra
                   ? { ...matched.handler, ...(matched.params ? { params: matched.params } : {}), ...(extra || {}) }
                   : matched.handler;
+              const cleanupTopics = attachWsPubSub(denoWsTopics, socket);
               if (matched.handler.open) socket.onopen = () => matched.handler.open!(socket);
               if (matched.handler.message) {
                 socket.onmessage = (ev: MessageEvent) => {
@@ -1963,9 +1965,10 @@ export class BareJS<
                   matched.handler.message!(socket, payload as any);
                 };
               }
-              if (matched.handler.close) {
-                socket.onclose = (ev: CloseEvent) => matched.handler.close!(socket, ev.code, ev.reason);
-              }
+              socket.onclose = (ev: CloseEvent) => {
+                cleanupTopics();
+                matched.handler.close?.(socket, ev.code, ev.reason);
+              };
               return response;
             };
             const validate = matched.handler.__validateUpgrade;

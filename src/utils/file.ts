@@ -140,7 +140,7 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
     }
   }
 
-  return new Response(handle.full(), {
+  return new Response(st.size === 0 ? '' : handle.full(), {
     status: options.status ?? 200,
     headers
   });

@@ -6,7 +6,7 @@ import { extname } from 'node:path';
 import { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
 import type { RuntimeDriver, RuntimeFileHandle, RuntimePasswordConfig, ServeOptions, ServerHandle } from './types';
-import { matchWsRoute } from '../core/ws-match';
+import { matchWsRoute, attachWsPubSub } from '../core/ws-match';
 import { isDevEnv } from '../core/env';
 import { serveUws, tryLoadUws } from './uws';
 
@@ -343,6 +343,7 @@ export const nodeDriver: RuntimeDriver = {
         return Buffer.concat([header, payload]);
       };
 
+      const wsTopics = new Map<string, Set<any>>();
       const handleNativeWsUpgrade = (req: IncomingMessage, socket: any, head: Buffer, data: any) => {
         const key = req.headers['sec-websocket-key'];
         if (!key || Array.isArray(key)) {
@@ -360,8 +361,10 @@ export const nodeDriver: RuntimeDriver = {
 
         let closed = false;
         activeWsSockets.add(socket);
+        let cleanupTopics: () => void = () => {};
         const cleanupSocket = () => {
           activeWsSockets.delete(socket);
+          cleanupTopics();
         };
         const wsWrapper: any = {
           data,
@@ -386,6 +389,7 @@ export const nodeDriver: RuntimeDriver = {
             wsCfg.adapter.close(wsWrapper, code, reason);
           }
         };
+        cleanupTopics = attachWsPubSub(wsTopics, wsWrapper);
 
         wsCfg.adapter.open(wsWrapper);
 
@@ -542,12 +546,14 @@ export const nodeDriver: RuntimeDriver = {
           }
           wss.handleUpgrade(req, socket, head, (rawWs: any) => {
             rawWs.data = data;
+            const cleanupRawTopics = attachWsPubSub(wsTopics, rawWs);
             wsCfg.adapter.open(rawWs);
             rawWs.on('message', (msg: any, isBinary: boolean) => {
               const payload = isBinary ? (Buffer.isBuffer(msg) ? msg : Buffer.from(msg)) : msg.toString();
               wsCfg.adapter.message(rawWs, payload);
             });
             rawWs.on('close', (code: number, reason: Buffer) => {
+              cleanupRawTopics();
               wsCfg.adapter.close(rawWs, code, reason?.toString?.() ?? '');
             });
           });

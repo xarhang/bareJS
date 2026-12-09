@@ -84,3 +84,55 @@ export function matchWsRoute(
   }
   return undefined;
 }
+
+/**
+ * Attaches Bun-compatible `subscribe(topic)`, `unsubscribe(topic)`, and `publish(topic, msg)`
+ * pub/sub methods to a WebSocket wrapper (Node.js native/ws, Deno, and in-memory `bareTreaty`).
+ * Returns a cleanup callback that removes the socket from all subscribed topics on close.
+ */
+export function attachWsPubSub(
+  topics: Map<string, Set<any>>,
+  ws: any
+): () => void {
+  const joined = new Set<string>();
+  ws.subscribe = (topic: string) => {
+    let set = topics.get(topic);
+    if (!set) {
+      set = new Set();
+      topics.set(topic, set);
+    }
+    set.add(ws);
+    joined.add(topic);
+  };
+  ws.unsubscribe = (topic: string) => {
+    const set = topics.get(topic);
+    if (set) {
+      set.delete(ws);
+      if (set.size === 0) topics.delete(topic);
+    }
+    joined.delete(topic);
+  };
+  ws.publish = (topic: string, msg: any) => {
+    const set = topics.get(topic);
+    if (!set || set.size === 0) return 0;
+    let count = 0;
+    for (const peer of set) {
+      if (peer === ws) continue;
+      try {
+        peer.send(msg);
+        count++;
+      } catch {}
+    }
+    return count;
+  };
+  return () => {
+    for (const topic of joined) {
+      const set = topics.get(topic);
+      if (set) {
+        set.delete(ws);
+        if (set.size === 0) topics.delete(topic);
+      }
+    }
+    joined.clear();
+  };
+}

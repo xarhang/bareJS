@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796716782279,
+  "lastUpdate": 1796789414912,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9124,6 +9124,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4470.654821166518,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "b718231e5af1f23861e26d222b58ef9b67743c89",
+          "message": "fix: release v0.2.19 with Round 14 WS pub/sub, file(), BareEdge, securityHeaders, and doc fixes",
+          "timestamp": "2026-12-09T04:09:22Z",
+          "tree_id": "0cd71f2bccf5faae33c623ba66939266336fded1",
+          "url": "https://github.com/xarhang/bareJS/commit/b718231e5af1f23861e26d222b58ef9b67743c89"
+        },
+        "date": 1796789414595,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 932.5712007130627,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1132.4975981645675,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4614.996008452688,
             "unit": "undefined"
           }
         ]

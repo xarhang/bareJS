@@ -103,6 +103,7 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
         headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify(payload)
       });
+      try { await res.body?.cancel(); } catch {}
       if (!res.ok) {
         onError?.(new Error(`[BareJS OTLP] Export failed with HTTP ${res.status}`));
         return false;

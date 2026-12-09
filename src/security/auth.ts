@@ -1,6 +1,28 @@
 import type { Next } from '../core/context';
 import type { RevocationStore } from './store';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import {
+  type AsymmetricJwtAlgorithm,
+  type BareAuthOptions,
+  type BareJwk,
+  type CreateTokenOptions,
+  type HmacJwtAlgorithm,
+  type JwtAlgorithm,
+  getAsymmetricAlgParams,
+  getExpectedKty,
+  getHmacHash,
+  getNodeHmacHash,
+  getVerifyParams,
+  inferAlgFromCryptoKey,
+  inferDefaultAlgsFromKey,
+  isHmacAlg,
+  isJsonWebKey,
+  isMlDsaAlg,
+  parseDurationSeconds,
+  stripProtoKeys
+} from './jwt-algs';
+
+export type { BareAuthOptions, BareJwk, CreateTokenOptions, HmacJwtAlgorithm, JwtAlgorithm };
 
 /**
  * UTILS: Internal Crypto Helpers using Native Web Crypto & Node Crypto
@@ -20,13 +42,14 @@ const fromBase64Url = (str: string): string => {
 // PERF: Cache CryptoKeys to avoid repeated async importKey calls for createToken
 const keyCache = new Map<string, CryptoKey>();
 
-const importKey = async (secret: string): Promise<CryptoKey> => {
-  if (keyCache.has(secret)) return keyCache.get(secret)!;
+const importKey = async (secret: string, alg: HmacJwtAlgorithm = 'HS256'): Promise<CryptoKey> => {
+  const cacheId = `${alg}:${secret}`;
+  if (keyCache.has(cacheId)) return keyCache.get(cacheId)!;
 
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
+    { name: "HMAC", hash: getHmacHash(alg) },
     false,
     ["sign", "verify"]
   );
@@ -35,58 +58,25 @@ const importKey = async (secret: string): Promise<CryptoKey> => {
     const oldest = keyCache.keys().next().value;
     if (oldest !== undefined) keyCache.delete(oldest);
   }
-  keyCache.set(secret, key);
+  keyCache.set(cacheId, key);
   return key;
-};
-
-const stripProtoKeys = (root: unknown): void => {
-  if (!root || typeof root !== 'object') return;
-  const stack: unknown[] = [root];
-  while (stack.length > 0) {
-    const cur = stack.pop();
-    if (!cur || typeof cur !== 'object') continue;
-    if (Array.isArray(cur)) {
-      for (let i = 0; i < cur.length; i++) {
-        if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
-      }
-    } else {
-      if (Object.hasOwn(cur, '__proto__')) {
-        delete (cur as Record<string, unknown>).__proto__;
-      }
-      const vals = Object.values(cur);
-      for (let i = 0; i < vals.length; i++) {
-        if (vals[i] && typeof vals[i] === 'object') stack.push(vals[i]);
-      }
-    }
-  }
 };
 
 /**
  * 4. TOKEN GENERATOR (Standard JWT)
  */
-export interface CreateTokenOptions {
-  /** Expiration duration in seconds (number) or shorthand string like `'30s'`, `'15m'`, `'2h'`, `'7d'`. Sets `exp` claim if not already present. */
-  expiresIn?: number | string;
-}
-
-const parseDurationSeconds = (val: number | string): number => {
-  if (typeof val === 'number') return val;
-  const m = /^(\d+(?:\.\d+)?)\s*(s|m|h|d)?$/i.exec(val.trim());
-  if (!m) throw new Error(`[BareJS Auth] Invalid expiresIn duration: "${val}"`);
-  const num = Number(m[1]);
-  const unit = (m[2] || 's').toLowerCase();
-  if (unit === 'm') return Math.floor(num * 60);
-  if (unit === 'h') return Math.floor(num * 3600);
-  if (unit === 'd') return Math.floor(num * 86400);
-  return Math.floor(num);
-};
-
 export const createToken = async (
   payload: object,
-  secret: string,
+  secretOrKey: string | CryptoKey,
   options?: CreateTokenOptions
 ): Promise<string> => {
-  const header = JSON.stringify({ alg: "HS256", typ: "JWT" });
+  let alg: JwtAlgorithm = options?.algorithm ?? 'HS256';
+  if (typeof secretOrKey !== 'string' && !options?.algorithm) {
+    alg = inferAlgFromCryptoKey(secretOrKey) ?? 'HS256';
+  }
+  const hdrObj: Record<string, any> = { alg, typ: "JWT" };
+  if (options?.kid) hdrObj.kid = options.kid;
+  const header = JSON.stringify(hdrObj);
   const finalPayload: Record<string, any> =
     options?.expiresIn !== undefined && (payload as any).exp === undefined
       ? { ...payload, exp: Math.floor(Date.now() / 1000) + parseDurationSeconds(options.expiresIn) }
@@ -97,8 +87,24 @@ export const createToken = async (
   const encodedBody = base64Url(body);
   const data = `${encodedHeader}.${encodedBody}`;
 
-  const key = await importKey(secret);
-  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(data));
+  let signature: ArrayBuffer;
+  if (typeof secretOrKey === 'string') {
+    if (!isHmacAlg(alg)) {
+      throw new Error(`[BareJS Auth] Algorithm "${alg}" requires a CryptoKey private key, not a string secret`);
+    }
+    const key = await importKey(secretOrKey, alg);
+    signature = await crypto.subtle.sign("HMAC", key, encoder.encode(data));
+  } else {
+    const signParams = isHmacAlg(alg) ? 'HMAC' : getVerifyParams(alg);
+    try {
+      signature = await crypto.subtle.sign(signParams as any, secretOrKey, encoder.encode(data));
+    } catch (err: any) {
+      if (isMlDsaAlg(alg)) {
+        throw new Error(`[BareJS Auth] ${alg} requires Bun >= 1.4 or Node.js >= 24.7 (Web Crypto FIPS 204): ${err?.message || err}`);
+      }
+      throw err;
+    }
+  }
   const encodedSig = base64Url(new Uint8Array(signature));
 
   return `${data}.${encodedSig}`;
@@ -177,33 +183,7 @@ export function isTokenRevoked(tokenOrJti: string, store?: RevocationStore): boo
   return true;
 }
 
-export type JwtAlgorithm = 'HS256' | 'RS256' | 'ES256';
-
-export interface BareAuthOptions {
-  secret?: string;
-  algorithms?: JwtAlgorithm[];
-  publicKey?: string | CryptoKey;
-  jwksUri?: string;
-  jwksCacheTtlMs?: number;
-  issuer?: string | string[];
-  audience?: string | string[];
-  /** Optional cookie name to read JWT from when `Authorization: Bearer` header is absent. */
-  cookieName?: string;
-  revocationStore?: RevocationStore;
-  isRevoked?: (payload: any, token: string) => boolean | Promise<boolean>;
-}
-
 const pemKeyCache = new Map<string, CryptoKey>();
-
-const getAsymmetricAlgParams = (alg: 'RS256' | 'ES256') =>
-  alg === 'RS256'
-    ? ({ name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const)
-    : ({ name: 'ECDSA', namedCurve: 'P-256' } as const);
-
-const getVerifyParams = (alg: 'RS256' | 'ES256') =>
-  alg === 'RS256'
-    ? ({ name: 'RSASSA-PKCS1-v1_5' } as const)
-    : ({ name: 'ECDSA', hash: 'SHA-256' } as const);
 
 const pemToDer = (pem: string): ArrayBuffer => {
   const b64 = pem
@@ -214,18 +194,14 @@ const pemToDer = (pem: string): ArrayBuffer => {
   return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 };
 
-const importPublicKey = async (keyOrPem: string | CryptoKey, alg: 'RS256' | 'ES256'): Promise<CryptoKey> => {
-  if (typeof keyOrPem !== 'string') return keyOrPem;
-  const cacheKey = `${alg}:${keyOrPem}`;
+const importPublicKey = async (keyOrPem: string | CryptoKey | BareJwk, alg: AsymmetricJwtAlgorithm): Promise<CryptoKey> => {
+  if (typeof keyOrPem !== 'string' && !isJsonWebKey(keyOrPem)) return keyOrPem;
+  const cacheKey = typeof keyOrPem === 'string' ? `${alg}:${keyOrPem}` : `${alg}:jwk:${JSON.stringify(keyOrPem)}`;
   const cached = pemKeyCache.get(cacheKey);
   if (cached) return cached;
-  const imported = await crypto.subtle.importKey(
-    'spki',
-    pemToDer(keyOrPem),
-    getAsymmetricAlgParams(alg),
-    false,
-    ['verify']
-  );
+  const imported = typeof keyOrPem === 'string'
+    ? await crypto.subtle.importKey('spki', pemToDer(keyOrPem), getAsymmetricAlgParams(alg) as any, false, ['verify'])
+    : await crypto.subtle.importKey('jwk', keyOrPem as any, getAsymmetricAlgParams(alg) as any, false, ['verify']);
   if (pemKeyCache.size >= 1000) {
     const oldest = pemKeyCache.keys().next().value;
     if (oldest !== undefined) pemKeyCache.delete(oldest);
@@ -237,7 +213,8 @@ const importPublicKey = async (keyOrPem: string | CryptoKey, alg: 'RS256' | 'ES2
 /**
  * 1. BARE TOKEN AUTH (Standard JWT Middleware)
  * High-performance, constant-time JWT middleware for BareJS.
- * Supports HS256 (sync fast-path), RS256, ES256, and JWKS with kid caching.
+ * Supports HS256/384/512, RS256/384/512, PS256/384/512, ES256/384/512, EdDSA (Ed25519),
+ * Post-Quantum ML-DSA-44/65/87 (NIST FIPS 204 via Web Crypto), PEM/JWK/CryptoKey, and JWKS with kid caching.
  */
 export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
   const opts: BareAuthOptions = typeof secretOrOpts === 'string' ? { secret: secretOrOpts } : secretOrOpts;
@@ -247,7 +224,10 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
   const publicKey = opts.publicKey;
   const jwksUri = opts.jwksUri;
   const jwksCacheTtlMs = opts.jwksCacheTtlMs ?? 300_000;
-  const allowedAlgs: JwtAlgorithm[] = opts.algorithms ?? (publicKey || jwksUri ? ['RS256', 'ES256'] : ['HS256']);
+  const inferredAlgs = inferDefaultAlgsFromKey(publicKey);
+  const defaultAlgs: JwtAlgorithm[] = inferredAlgs
+    ?? (publicKey || jwksUri ? ['RS256', 'ES256'] : ['HS256']);
+  const allowedAlgs: JwtAlgorithm[] = opts.algorithms ?? defaultAlgs;
   const expectedIss = opts.issuer === undefined ? null : (Array.isArray(opts.issuer) ? opts.issuer : [opts.issuer]);
   const expectedAud = opts.audience === undefined ? null : (Array.isArray(opts.audience) ? opts.audience : [opts.audience]);
   const cookieName = opts.cookieName;
@@ -376,6 +356,10 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
         if (!headerObj || headerObj.alg !== 'HS256') {
           return ctx.status(401).send("Unsupported token algorithm");
         }
+        // RFC 7515 §4.1.11: fail closed on critical header extensions
+        if (headerObj.crit !== undefined) {
+          return ctx.status(401).send("Unsupported critical header");
+        }
 
         const payloadStr = fromBase64Url(payloadB64);
         decoded = JSON.parse(payloadStr);
@@ -395,7 +379,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
     return mw;
   }
 
-  // Asymmetric (RS256 / ES256) and/or JWKS verification path
+  // Multi-algorithm (HS384/512, RS/PS/ES256-512, EdDSA, ML-DSA) and/or JWKS verification path
   let jwksFetchedAt = 0;
   let lastForceRefreshAt = 0;
   let jwksKeys: any[] = [];
@@ -428,19 +412,20 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
     return inFlightJwks;
   };
 
-  const matchJwk = (keys: any[], kid: string | undefined, alg: 'RS256' | 'ES256') => {
-    const expectedKty = alg === 'RS256' ? 'RSA' : 'EC';
+  const matchJwk = (keys: any[], kid: string | undefined, alg: AsymmetricJwtAlgorithm) => {
+    const expectedKty = getExpectedKty(alg);
     const isUsable = (k: any) =>
       k &&
       k.use !== 'enc' &&
       (!k.kty || k.kty === expectedKty) &&
-      (!k.alg || k.alg === alg);
+      (!k.alg || k.alg === alg) &&
+      (alg !== 'EdDSA' || !k.crv || k.crv === 'Ed25519');
     return kid
       ? keys.find((k) => k.kid === kid && isUsable(k))
       : keys.find((k) => isUsable(k));
   };
 
-  const resolveJwksKey = async (kid: string | undefined, alg: 'RS256' | 'ES256'): Promise<CryptoKey | null> => {
+  const resolveJwksKey = async (kid: string | undefined, alg: AsymmetricJwtAlgorithm): Promise<CryptoKey | null> => {
     const cacheId = `${alg}:${kid ?? '__default__'}`;
     const cached = jwkKeyCache.get(cacheId);
     if (cached && Date.now() - jwksFetchedAt < jwksCacheTtlMs) return cached;
@@ -456,7 +441,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
     const imported = await crypto.subtle.importKey(
       'jwk',
       match,
-      getAsymmetricAlgParams(alg),
+      getAsymmetricAlgParams(alg) as any,
       false,
       ['verify']
     );
@@ -487,15 +472,22 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
     let isEs256 = false;
     try {
       const headerObj = JSON.parse(fromBase64Url(headerB64));
+      if (!headerObj || typeof headerObj !== 'object') {
+        return ctx.status(401).send("Malformed JWT token");
+      }
+      // RFC 7515 §4.1.11: fail closed on critical header extensions
+      if (headerObj.crit !== undefined) {
+        return ctx.status(401).send("Unsupported critical header");
+      }
       const alg = headerObj?.alg as JwtAlgorithm | undefined;
       if (!alg || !allowedAlgs.includes(alg)) {
         return ctx.status(401).send("Unsupported token algorithm");
       }
       isEs256 = alg === 'ES256';
 
-      if (alg === 'HS256') {
+      if (isHmacAlg(alg)) {
         if (!secret) return ctx.status(401).send("Unsupported token algorithm");
-        const expectedSig = createHmac('sha256', secret).update(data).digest();
+        const expectedSig = createHmac(getNodeHmacHash(alg), secret).update(data).digest();
         const actualSig = Buffer.from(sigB64, 'base64url');
         if (actualSig.length !== expectedSig.length || actualSig.toString('base64url') !== sigB64 || !timingSafeEqual(actualSig, expectedSig)) {
           return ctx.status(401).send("Invalid signature");
@@ -516,7 +508,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
         }
         const sigBytes = sigBuf.buffer.slice(sigBuf.byteOffset, sigBuf.byteOffset + sigBuf.byteLength);
         const valid = await crypto.subtle.verify(
-          getVerifyParams(alg),
+          getVerifyParams(alg) as any,
           verifyKey,
           sigBytes,
           encoder.encode(data)

@@ -325,7 +325,9 @@ export const sqliteStore = (
 
 const bytesToBase64 = (bytes: Uint8Array): string => {
   let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
   return btoa(bin);
 };
 
@@ -376,29 +378,53 @@ export const toCacheStore = (store: BareStore, defaultTtlMs = 60_000): CacheLike
 /**
  * Bridges any `BareStore` directly into BareJS `idempotency({ store: toIdempotencyStore(store) })`.
  */
-export const toIdempotencyStore = (store: BareStore): IdempotencyStore => ({
-  async get(key: string) {
-    const raw = await store.get<any>(`idem:${key}`);
-    if (!raw) return undefined;
-    if (typeof raw.rawBodyB64 === 'string') {
-      return { ...raw, rawBody: base64ToBytes(raw.rawBodyB64).buffer };
+export const toIdempotencyStore = (store: BareStore): IdempotencyStore => {
+  const localTokens = new Map<string, string[]>();
+  return {
+    async get(key: string) {
+      const raw = await store.get<any>(`idem:${key}`);
+      if (!raw) return undefined;
+      if (typeof raw.rawBodyB64 === 'string') {
+        return { ...raw, rawBody: base64ToBytes(raw.rawBodyB64).buffer };
+      }
+      return raw;
+    },
+    async set(key: string, entry: CachedIdempotentEntry, ttlMs: number) {
+      let serialized: any = { ...entry };
+      if (entry.rawBody instanceof ArrayBuffer) {
+        serialized.rawBodyB64 = bytesToBase64(new Uint8Array(entry.rawBody));
+        delete serialized.rawBody;
+      }
+      await store.set(`idem:${key}`, serialized, ttlMs);
+    },
+    async acquireToken(key: string, ttlMs = 30_000) {
+      const lockKey = `idem:lock:${key}`;
+      const { count } = await store.incr(lockKey, ttlMs);
+      if (count !== 1) return null;
+      const token = crypto.randomUUID();
+      await store.set(`idem:owner:${key}`, token, ttlMs);
+      return token;
+    },
+    async acquire(key: string, ttlMs = 30_000) {
+      const token = await this.acquireToken!(key, ttlMs);
+      if (!token) return false;
+      let q = localTokens.get(key);
+      if (!q) { q = []; localTokens.set(key, q); }
+      q.push(token);
+      return true;
+    },
+    async release(key: string, tokenOverride?: string) {
+      let token = tokenOverride;
+      if (token === undefined) {
+        const q = localTokens.get(key);
+        token = q?.pop();
+        if (q && q.length === 0) localTokens.delete(key);
+      }
+      if (!token) return;
+      const owner = await store.get<string>(`idem:owner:${key}`);
+      if (owner === token) {
+        await Promise.all([store.del(`idem:lock:${key}`), store.del(`idem:owner:${key}`)]);
+      }
     }
-    return raw;
-  },
-  async set(key: string, entry: CachedIdempotentEntry, ttlMs: number) {
-    let serialized: any = { ...entry };
-    if (entry.rawBody instanceof ArrayBuffer) {
-      serialized.rawBodyB64 = bytesToBase64(new Uint8Array(entry.rawBody));
-      delete serialized.rawBody;
-    }
-    await store.set(`idem:${key}`, serialized, ttlMs);
-  },
-  async acquire(key: string, ttlMs = 30_000) {
-    const lockKey = `idem:lock:${key}`;
-    const { count } = await store.incr(lockKey, ttlMs);
-    return count === 1;
-  },
-  async release(key: string) {
-    await store.del(`idem:lock:${key}`);
-  }
-});
+  };
+};

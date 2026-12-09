@@ -1,0 +1,566 @@
+import { Context } from "./context";
+import { RadixNode } from "./radix";
+import { isDevEnv, isDebugUafEnv } from "./env";
+import type { WebSocketRouteHandler } from "./ws-match";
+import { wrapDenoWsFetch } from "./ws-adapter";
+import { createInterpretedFetch } from "./interpreted-fetch";
+import type { UseLogEntry, NotFoundResponse } from "./bare";
+
+export interface BareCompilerHost {
+  tree: RadixNode;
+  routes: Array<{ method: string; path: string; handlers: any[] }>;
+  groupMiddleware: any[];
+  wsRoutes: Map<string, WebSocketRouteHandler>;
+  requestHooks: Array<(...args: any[]) => any>;
+  responseHooks: Array<(...args: any[]) => any>;
+  _useLog: boolean;
+  _logFormat: "pretty" | "json";
+  _logSink?: (entry: UseLogEntry) => void;
+  _hasDerive: boolean;
+  notFoundHandler: () => NotFoundResponse;
+  errorHandler: ((err: any, ctx: Context) => any) | null;
+  pool: Array<Context | undefined>;
+  _poolState: { top: number };
+  maxPool: number;
+  _trustProxyBox: { val: boolean | string[] };
+  hotFetch: ((req: Request, peerIp?: any) => any) | null;
+  compiled: boolean;
+  fetch: (req: Request, peerIp?: any) => any;
+  compileHandler(handlers: any[], ...args: any[]): any;
+}
+
+let _canUseJit: boolean | undefined;
+export function canUseJit(): boolean {
+  if (_canUseJit !== undefined) return _canUseJit;
+  try {
+    new Function('');
+    _canUseJit = true;
+  } catch {
+    _canUseJit = false;
+  }
+  return _canUseJit;
+}
+
+export function compileBareApp(host: BareCompilerHost): void {
+
+    const isLog = host._useLog;
+    host.tree = new RadixNode();
+    const explicitOptionsPaths = new Set<string>();
+    const staticRoutesList: Array<{ path: string; method: string; fn: Function }> = [];
+    const normStatic = (p: string) => {
+      const c = p.replace(/\/+/g, '/');
+      return c.length > 1 && c.endsWith('/') ? c.slice(0, -1) : (c || '/');
+    };
+    for (const route of host.routes) {
+      if (route.method === 'OPTIONS') explicitOptionsPaths.add(route.path);
+      const compiledFn = host.compileHandler(route.handlers, isLog);
+      host.tree.insert(route.path, route.method, compiledFn);
+      if (!route.path.includes(':') && !route.path.includes('*')) {
+        staticRoutesList.push({ path: normStatic(route.path), method: route.method, fn: compiledFn });
+      }
+    }
+    for (const route of host.routes) {
+      if (route.method === 'OPTIONS' || explicitOptionsPaths.has(route.path)) continue;
+      let lastCorsIdx = -1;
+      for (let i = route.handlers.length - 1; i >= 0; i--) {
+        if ((route.handlers[i] as any)?.__isCors && !host.groupMiddleware.includes(route.handlers[i])) {
+          lastCorsIdx = i;
+          break;
+        }
+      }
+      if (lastCorsIdx !== -1) {
+        explicitOptionsPaths.add(route.path);
+        const preflightPipeline = [
+          ...route.handlers.slice(0, lastCorsIdx + 1).filter((h: any, idx: number) => idx === lastCorsIdx || !h?.__isCors),
+          () => new Response(null, { status: 204 })
+        ];
+        const preflightFn = host.compileHandler(preflightPipeline, isLog);
+        host.tree.insert(route.path, 'OPTIONS', preflightFn);
+        if (!route.path.includes(':') && !route.path.includes('*')) {
+          staticRoutesList.push({ path: normStatic(route.path), method: 'OPTIONS', fn: preflightFn });
+        }
+      }
+    }
+
+    const tree = host.tree;
+    const pool = host.pool;
+    const maxPool = host.maxPool;
+    const hNotFound = host.notFoundHandler;
+    const customError = host.errorHandler;
+    const applyCtxHeaders = (res: Response, ctx: Context): Response => {
+      if (ctx._headers) {
+        for (const k in ctx._headers) {
+          const val = ctx._headers[k];
+          if (val === undefined) continue;
+          if (!res.headers.has(k)) {
+            try { res.headers.set(k, val); } catch { /* ignore invalid header values on error path */ }
+          } else if (k.toLowerCase() === 'vary') {
+            const existing = res.headers.get('vary') || '';
+            const parts = existing.toLowerCase().split(',').map((v) => v.trim());
+            const toAdd = val.split(',').map((v) => v.trim()).filter((v) => v && !parts.includes(v.toLowerCase()));
+            if (toAdd.length > 0) {
+              try { res.headers.set('vary', existing ? `${existing}, ${toAdd.join(', ')}` : toAdd.join(', ')); } catch { /* ignore */ }
+            }
+          }
+        }
+      }
+      if (ctx._setCookies) {
+        for (let i = 0; i < ctx._setCookies.length; i++) {
+          try { res.headers.append('Set-Cookie', ctx._setCookies[i]!); } catch { /* ignore */ }
+        }
+      }
+      return res;
+    };
+
+    const formatCustomError = (res: any, ctx: Context): Response => {
+      if (res instanceof Response) return applyCtxHeaders(res, ctx);
+      const status = ctx._status >= 400 ? ctx._status : 500;
+      if (typeof res === 'string') return applyCtxHeaders(new Response(res, { status }), ctx);
+      return applyCtxHeaders(Response.json(res ?? null, { status }), ctx);
+    };
+
+    const defaultErrorRes = (err: any, ctx: Context): Response => {
+      if (err?.status >= 400 && err?.status < 500) {
+        return applyCtxHeaders(Response.json({
+          status: err.status,
+          message: err.message || 'Bad Request'
+        }, { status: err.status }), ctx);
+      }
+      const dev = isDevEnv();
+      return applyCtxHeaders(Response.json({
+        status: 500,
+        message: dev ? (err?.message || "Internal Server Error") : "Internal Server Error",
+        stack: dev ? err?.stack : undefined
+      }, { status: 500 }), ctx);
+    };
+
+    const hError = (err: any, ctx: Context): Response | Promise<Response> => {
+      if (customError) {
+        try {
+          const res = customError(err, ctx);
+          if (res && typeof res.then === 'function') {
+            return res.then(
+              (resolved: any) => formatCustomError(resolved, ctx),
+              (handlerErr: any) => defaultErrorRes(handlerErr, ctx)
+            );
+          }
+          return formatCustomError(res, ctx);
+        } catch (handlerErr) {
+          return defaultErrorRes(handlerErr, ctx);
+        }
+      }
+      return defaultErrorRes(err, ctx);
+    };
+
+    const hoistedHandlers: Function[] = [];
+    const handlerToName = new Map<Function, string>();
+    const register = (h: Function) => {
+      const existing = handlerToName.get(h);
+      if (existing) return existing;
+      const name = `h${hoistedHandlers.length}`;
+      hoistedHandlers.push(h);
+      handlerToName.set(h, name);
+      return name;
+    };
+
+    const EMPTY_PARAMS = Object.freeze({});
+
+    const hasIdem = host.routes.some((r: any) => r.handlers.some((h: any) => h?.__idempotencyCommit)) ||
+      host.groupMiddleware.some((m: any) => m?.__idempotencyCommit);
+    const hasDerive = host._hasDerive || host.routes.some((r: any) => r.handlers.some((h: any) => h?.__isDerive));
+    const isDevUaf = isDebugUafEnv();
+    const ctxVar = isDevUaf ? 'rawCtx' : 'ctx';
+    const deriveCleanup = hasDerive
+      ? `if (${ctxVar}._derivedKeys) { for (let i = 0; i < ${ctxVar}._derivedKeys.length; i++) delete ${ctxVar}[${ctxVar}._derivedKeys[i]]; ${ctxVar}._derivedKeys = undefined; }`
+      : '';
+    const idemCleanup = hasIdem
+      ? `if (${ctxVar}._idempotencyKey) { if (${ctxVar}._idemInFlight) ${ctxVar}._idemInFlight.delete(${ctxVar}._idempotencyKey); ${ctxVar}._idempotencyKey = undefined; ${ctxVar}._idemInFlight = undefined; }`
+      : '';
+    const wrapUaf = isDevUaf
+      ? (rawCtx: Context, state: { released: boolean }): Context => {
+          const warn = (prop: string | symbol) => {
+            console.warn(
+              `[BareJS] Use-after-free detected: Context.${String(prop)} accessed after response was sent and Context was released to pool.`
+            );
+          };
+          const proxy: any = new Proxy(rawCtx, {
+            get(target: any, prop) {
+              if (state.released && prop !== Symbol.toStringTag && prop !== 'then') {
+                warn(prop);
+              }
+              const val = target[prop];
+              if (typeof val === 'function') {
+                return function (this: any, ...args: any[]) {
+                  const ret = val.apply(target, args);
+                  return ret === target ? proxy : ret;
+                };
+              }
+              return val;
+            },
+            set(target: any, prop, value) {
+              if (state.released) warn(prop);
+              target[prop] = value;
+              return true;
+            }
+          });
+          return proxy;
+        }
+      : undefined;
+
+    const releaseCode = `
+      var _dp = ${ctxVar}._defers ? ${ctxVar}._runDefers() : undefined;
+      if (!${ctxVar}._detached && !${ctxVar}._poolDetached) {
+        ${isDevUaf ? '_uaf.released = true;' : ''}
+        if (${ctxVar}.store.size > 0) ${ctxVar}.store.clear();
+        ${deriveCleanup}
+        ${idemCleanup}
+        ${ctxVar}.req = undefined;
+        ${ctxVar}._status = 200;
+        ${ctxVar}.body = undefined;
+        ${ctxVar}._query = undefined;
+        ${ctxVar}._cookies = undefined;
+        ${ctxVar}._setCookies = undefined;
+        ${ctxVar}._headers = undefined;
+        ${ctxVar}._requestId = undefined;
+        ${ctxVar}._peerIp = undefined;
+        ${ctxVar}._rFilter = undefined;
+        ${ctxVar}._abortController = undefined;
+        ${ctxVar}._aborted = false;
+        ${ctxVar}.params = EMPTY_PARAMS;
+        if (poolState.top < maxPool) pool[poolState.top++] = ${ctxVar};
+      }
+    `;
+
+    const handleErrCode = `const errRes = hError(e, ${ctxVar});
+      if (errRes && errRes.then) return errRes.then((r) => { ${isLog ? 'doLog(r.status || 500);' : ''} ${releaseCode} return _dp && _dp.then ? _dp.then(() => r) : r; });
+      ${isLog ? 'doLog(errRes.status || 500);' : ''}
+      ${releaseCode}
+      return _dp && _dp.then ? _dp.then(() => errRes) : errRes;`;
+
+    const callSuffix = isLog ? '(ctx, doLog)' : '(ctx)';
+    const useCompactEmit = host.routes.length > 16;
+    const relArgs = isDevUaf ? 'rawCtx, _uaf' : 'ctx';
+    const errArgs = isDevUaf ? `e, rawCtx, _uaf${isLog ? ', doLog' : ''}` : `e, ctx${isLog ? ', doLog' : ''}`;
+    const emitInvoke = (hName: string) =>
+      useCompactEmit
+        ? `out = ${hName}${callSuffix};
+       if (out && out.then) return out.then((v) => { var _d = _rel(${relArgs}); return _d && _d.then ? _d.then(() => v) : v; }, (e) => _onErr(${errArgs}));
+       var _d = _rel(${relArgs});
+       return _d && _d.then ? _d.then(() => out) : out;`
+        : `out = ${hName}${callSuffix};
+       if (out && out.then) return out.then((v) => { ${releaseCode} return _dp && _dp.then ? _dp.then(() => v) : v; }, (e) => { ${handleErrCode} });
+       ${releaseCode}
+       return _dp && _dp.then ? _dp.then(() => out) : out;`;
+
+    const routerCode = tree.jitCompile(register, 0, 'url', 's', [], emitInvoke);
+
+    let staticFastPathCode = '';
+    if (staticRoutesList.length > 0) {
+      const grouped = new Map<string, Map<string, string>>();
+      for (const entry of staticRoutesList) {
+        const hName = handlerToName.get(entry.fn);
+        if (!hName) continue;
+        let mMap = grouped.get(entry.path);
+        if (!mMap) {
+          mMap = new Map<string, string>();
+          grouped.set(entry.path, mMap);
+        }
+        mMap.set(entry.method, hName);
+      }
+      if (grouped.size > 0) {
+        let cases = '';
+        for (const [p, mMap] of grouped) {
+          let mCases = '';
+          let allHandler: string | undefined;
+          for (const [m, hName] of mMap) {
+            if (m === 'ALL') {
+              allHandler = hName;
+            } else {
+              mCases += `case ${JSON.stringify(m)}: ${emitInvoke(hName)}\n`;
+            }
+          }
+          if (allHandler) {
+            mCases += `default: ${emitInvoke(allHandler)}\n`;
+          }
+          cases += `case ${JSON.stringify(p)}:\n  switch (method) {\n  ${mCases}  }\n  break;\n`;
+        }
+        staticFastPathCode = `switch (rawPath) {\n${cases}}`;
+      }
+    }
+
+    const hNames = hoistedHandlers.map((_, i) => `h${i}`);
+
+    const hasGlobalMw = host.groupMiddleware.length > 0;
+    const runGlobalOptions = hasGlobalMw
+      ? async (ctx: Context) => {
+          const mws = host.groupMiddleware;
+          const dispatch = async (idx: number): Promise<Response | undefined> => {
+            if (idx >= mws.length) return undefined;
+            let nextCalled = false;
+            let downstreamRes: Response | undefined;
+            const r = await mws[idx](ctx, () => {
+              nextCalled = true;
+              return dispatch(idx + 1).then((res) => {
+                downstreamRes = res;
+                return res;
+              });
+            });
+            if (r instanceof Response) return applyCtxHeaders(r, ctx);
+            if (downstreamRes instanceof Response) return downstreamRes;
+            if (!nextCalled) return dispatch(idx + 1);
+            return undefined;
+          };
+          return dispatch(0);
+        }
+      : undefined;
+    const optionsFallback = hasGlobalMw
+      ? `if (method === 'OPTIONS') {
+          out = runGlobalOptions(ctx);
+          if (out && out.then) {
+            return out.then((v) => {
+              if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${releaseCode} return v; }
+              const errorBody = hNotFound();
+              const status = errorBody.status || 404;
+              const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ctx);
+              ${isLog ? 'doLog(status);' : ''}
+              ${releaseCode}
+              return nfRes;
+            }, (e) => {
+              ${handleErrCode}
+            });
+          }
+        }`
+      : '';
+
+    const hasStaticMw = host.groupMiddleware.some((m: any) => m.__isStatic);
+    const runStatic = hasStaticMw
+      ? async (ctx: Context) => {
+          (ctx as any)._isStaticFallback = true;
+          const mws = host.groupMiddleware;
+          const dispatch = async (idx: number): Promise<Response | undefined> => {
+            if (idx >= mws.length) return undefined;
+            let nextCalled = false;
+            let downstreamRes: Response | undefined;
+            const r = await mws[idx](ctx, () => {
+              nextCalled = true;
+              return dispatch(idx + 1).then((res) => {
+                downstreamRes = res;
+                return res;
+              });
+            });
+            if (r instanceof Response) return applyCtxHeaders(r, ctx);
+            if (downstreamRes instanceof Response) return downstreamRes;
+            if (!nextCalled) return dispatch(idx + 1);
+            return undefined;
+          };
+          try {
+            return await dispatch(0);
+          } finally {
+            (ctx as any)._isStaticFallback = false;
+          }
+        }
+      : undefined;
+
+    const staticFallback = hasStaticMw
+      ? `if (method === 'GET' || method === 'HEAD') {
+          out = runStatic(ctx);
+          if (out && out.then) {
+            return out.then((v) => {
+              if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${releaseCode} return v; }
+              const errorBody = hNotFound();
+              const status = errorBody.status || 404;
+              const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ctx);
+              ${isLog ? 'doLog(status);' : ''}
+              ${releaseCode}
+              return nfRes;
+            }, (e) => {
+              ${handleErrCode}
+            });
+          }
+        }`
+      : '';
+
+    const globalCorsMws = host.groupMiddleware.filter((m: any) => m?.__isCors || m?.__isSecurityHeaders);
+    const apply404Cors = globalCorsMws.length > 0
+      ? (res: Response, ctx: Context): Response => {
+          for (let i = 0; i < globalCorsMws.length; i++) {
+            try { globalCorsMws[i](ctx, () => res); } catch {}
+          }
+          return applyCtxHeaders(res, ctx);
+        }
+      : undefined;
+
+    const poolState = host._poolState;
+    const trustProxyBox = host._trustProxyBox;
+    const emitStructuredLog = isLog && (host._logFormat === 'json' || host._logSink !== undefined)
+      ? (method: string, rawUrl: string, status: number, durationMs: number, peerIp?: unknown) => {
+          const idx = rawUrl.indexOf('/', 8);
+          const qIdx = idx === -1 ? -1 : rawUrl.indexOf('?', idx);
+          const path = idx === -1 ? '/' : (qIdx === -1 ? rawUrl.slice(idx) : rawUrl.slice(idx, qIdx));
+          const ip = typeof peerIp === 'string' && peerIp ? peerIp : undefined;
+          const entry: UseLogEntry = {
+            level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
+            timestamp: new Date().toISOString(),
+            method,
+            path,
+            status,
+            durationMs: Number(durationMs.toFixed(3)),
+            ...(ip ? { ip } : {})
+          };
+          if (host._logSink) host._logSink(entry);
+          else console.log(JSON.stringify(entry));
+        }
+      : undefined;
+    const args = ['pool', 'poolState', 'maxPool', 'Context', 'hNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', ...(emitStructuredLog ? ['emitStructuredLog'] : []), ...(isDevUaf ? ['wrapUaf'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
+    const values = [pool, poolState, maxPool, Context, hNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, ...(emitStructuredLog ? [emitStructuredLog] : []), ...(isDevUaf ? [wrapUaf] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
+
+    const logInit = isLog
+      ? emitStructuredLog
+        ? `
+    const start = performance.now();
+    const doLog = (status) => emitStructuredLog(method, url, status, performance.now() - start, peerIp);`
+        : `
+    const start = performance.now();
+    const doLog = (status) => {
+      const duration = (performance.now() - start).toFixed(3);
+      console.log(
+        \` \\x1b[90m\${new Date().toLocaleTimeString()}\\x1b[0m \` +
+        \`\\x1b[1m\\x1b[38;5;117m\${method.padEnd(7)}\\x1b[0m \` +
+        \`\\x1b[38;5;250m\${url.substring(url.indexOf('/', 8))}\\x1b[0m \` +
+        \`\${status >= 400 ? '\\x1b[33m' : '\\x1b[32m'}\${status}\\x1b[0m \` +
+        \`\\x1b[90m(\${duration}ms)\\x1b[0m\`
+      );
+    };`
+      : '';
+
+    const compactHelpers = useCompactEmit
+      ? `
+  const _rel = (${relArgs}) => { ${releaseCode} return _dp; };
+  const _onErr = (${errArgs}) => { ${handleErrCode} };`
+      : '';
+    const fnBody = `${compactHelpers}
+  return function(req, peerIp) {
+    const url = req.url;
+    let s = url.indexOf('/', 8);
+    const q = s === -1 ? -1 : url.indexOf('?', s);
+    const urlLen = q === -1 ? url.length : q;
+    ${staticFastPathCode ? "const rawPath = s === -1 ? '/' : url.slice(s, urlLen);" : ''}
+    if (s !== -1) s++;
+    else s = urlLen;
+
+    const method = req.method;
+    let ${ctxVar};
+    if (poolState.top > 0) {
+      const slot = --poolState.top;
+      ${ctxVar} = pool[slot];
+      pool[slot] = undefined;
+    } else {
+      ${ctxVar} = new Context(trustProxyBox.val);
+    }
+    ${isDevUaf ? 'const _uaf = { released: false }; const ctx = wrapUaf(rawCtx, _uaf);' : ''}
+    let out;
+    ${logInit}
+
+    try {
+      ${ctxVar}.req = req;
+      ${ctxVar}._peerIp = typeof peerIp === 'string' ? peerIp : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
+
+      ${staticFastPathCode}
+
+      ${routerCode}
+
+      ${optionsFallback}
+
+      ${staticFallback}
+
+      const errorBody = hNotFound();
+      const status = errorBody.status || 404;
+      const nfRes = ${apply404Cors ? `apply404Cors(Response.json(errorBody, { status }), ${ctxVar})` : `applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar})`};
+      ${isLog ? 'doLog(status);' : ''}
+      ${releaseCode}
+      return nfRes;
+
+    } catch (e) {
+      ${handleErrCode}
+    }
+  };
+`;
+
+    const compiledFetch = canUseJit()
+      ? new Function(...args, fnBody)(...values)
+      : createInterpretedFetch({
+          tree: host.tree,
+          trustProxyBox: host._trustProxyBox,
+          isLog,
+          emitStructuredLog,
+          runGlobalOptions,
+          runStatic,
+          hNotFound,
+          hError,
+          applyCtxHeaders,
+          apply404Cors
+        });
+    const denoUpgrade = (globalThis as any).Deno?.upgradeWebSocket;
+    host.hotFetch = host.wsRoutes.size > 0 && typeof denoUpgrade === 'function'
+      ? wrapDenoWsFetch(host.wsRoutes, denoUpgrade, compiledFetch)
+      : compiledFetch;
+    if (host.routes.some((r) => r.method === 'GET' || r.method === 'HEAD' || r.method === 'ALL')) {
+      const baseHotFetch = host.hotFetch!;
+      const strip = (r: Response) => {
+        try { r.body?.cancel?.().catch?.(() => {}); } catch {}
+        return new Response(null, { status: r.status, statusText: r.statusText, headers: r.headers });
+      };
+      host.hotFetch = (req: Request, peerIp?: any) => {
+        const out = baseHotFetch(req, peerIp);
+        if (req.method !== 'HEAD') return out;
+        const handleHead = (res: Response): Response | Promise<Response> => {
+          if (res.status !== 404) return strip(res);
+          const getReq = new Request(req.url, { method: 'GET', headers: req.headers, signal: req.signal });
+          const getOut = baseHotFetch(getReq, peerIp);
+          return getOut && typeof (getOut as any).then === 'function' ? (getOut as Promise<Response>).then(strip) : strip(getOut);
+        };
+        return out && typeof (out as any).then === 'function' ? (out as Promise<Response>).then(handleHead) : handleHead(out);
+      };
+    }
+    if (host.requestHooks.length > 0 || host.responseHooks.length > 0) {
+      const innerFetch = host.hotFetch!;
+      const reqHooks = host.requestHooks.slice();
+      const resHooks = host.responseHooks.slice();
+      const hasResHooks = resHooks.length > 0;
+      const runResponseHooks = async (req: Request, res: Response, start: number): Promise<Response> => {
+        if (!hasResHooks) return res;
+        const durationMs = performance.now() - start;
+        let cur = res;
+        for (let i = 0; i < resHooks.length; i++) {
+          const updated = await resHooks[i]!(req, cur, durationMs);
+          if (updated instanceof Response) cur = updated;
+        }
+        return cur;
+      };
+      host.hotFetch = async (req: Request, peerIp?: any) => {
+        const ip = typeof peerIp === 'string'
+          ? peerIp
+          : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
+        const start = hasResHooks ? performance.now() : 0;
+        let res: Response | undefined;
+        try {
+          for (let i = 0; i < reqHooks.length; i++) {
+            const maybeRes = await reqHooks[i]!(req, ip);
+            if (maybeRes instanceof Response) {
+              res = maybeRes;
+              break;
+            }
+          }
+        } catch (err) {
+          const errCtx = new Context(trustProxyBox.val);
+          errCtx.req = req;
+          errCtx._peerIp = ip;
+          res = await hError(err, errCtx);
+        }
+        const finalRes: Response = res ?? await innerFetch(req, ip);
+        return runResponseHooks(req, finalRes, start);
+      };
+    }
+    host.compiled = true;
+    host.fetch = host.hotFetch!;
+}

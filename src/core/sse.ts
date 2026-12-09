@@ -1,0 +1,120 @@
+import type { SseResponse } from "./context";
+
+const _sharedTextEncoder = new TextEncoder();
+
+export interface SseContextHost {
+  req: Request;
+  _status: number;
+  _headers?: Record<string, string>;
+  _peerIp?: string;
+  _requestId?: string;
+  _trustProxy: boolean | string[];
+  detach(): any;
+  _applyCookies(res: Response): Response;
+}
+
+/**
+ * Server-Sent Events (SSE) Response builder with typed payload inference,
+ * pull-based AsyncIterable support, and automatic Context detachment.
+ */
+export function createSseResponse<T = any>(
+  ctx: SseContextHost,
+  source:
+    | ((send: (data: T, event?: string, id?: string) => void, close: () => void) => void | Promise<void>)
+    | AsyncIterable<T>,
+  init?: { status?: number; headers?: Record<string, string> }
+): SseResponse<T> {
+
+    // Auto-detach pooled Context so long-lived SSE streams can safely read ctx.signal / ctx.params
+    ctx.detach();
+    const encoder = _sharedTextEncoder;
+    const formatDataLines = (raw: string): string =>
+      raw.split(/\r\n|\r|\n/).map((line) => `data: ${line}`).join('\n') + '\n\n';
+    const formatChunk = (chunk: any): Uint8Array => {
+      if (typeof chunk === 'string') {
+        return encoder.encode(formatDataLines(chunk));
+      }
+      if (
+        chunk !== null &&
+        typeof chunk === 'object' &&
+        !Array.isArray(chunk) &&
+        ('data' in chunk || 'event' in chunk || 'id' in chunk || 'retry' in chunk)
+      ) {
+        let out = '';
+        if (chunk.id !== undefined) out += `id: ${String(chunk.id).replace(/[\r\n]/g, '')}\n`;
+        if (chunk.event !== undefined) out += `event: ${String(chunk.event).replace(/[\r\n]/g, '')}\n`;
+        if (chunk.retry !== undefined && Number.isFinite(chunk.retry)) out += `retry: ${Math.max(0, Math.floor(chunk.retry))}\n`;
+        const payload = chunk.data === undefined
+          ? ''
+          : (typeof chunk.data === 'string' ? chunk.data : JSON.stringify(chunk.data));
+        out += formatDataLines(payload);
+        return encoder.encode(out);
+      }
+      const rawPayload = chunk === undefined ? '' : JSON.stringify(chunk);
+      return encoder.encode(formatDataLines(rawPayload));
+    };
+
+    let closed = false;
+    let activeIter: AsyncIterator<any> | null = null;
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const safeClose = () => {
+          if (!closed) {
+            closed = true;
+            try { controller.close(); } catch { /* already closed */ }
+          }
+        };
+        try {
+          if (typeof source === 'function') {
+            const send = (data: any, event?: string, id?: string) => {
+              if (!closed) {
+                try { controller.enqueue(formatChunk({ data, event, id })); } catch { closed = true; }
+              }
+            };
+            const maybePromise = source(send, safeClose);
+            if (maybePromise && typeof (maybePromise as any).then === 'function') {
+              await maybePromise;
+              safeClose();
+            }
+          } else {
+            activeIter = source[Symbol.asyncIterator]();
+            while (!closed) {
+              const step = await activeIter.next();
+              if (step.done || closed) break;
+              try { controller.enqueue(formatChunk(step.value)); } catch { closed = true; break; }
+            }
+            safeClose();
+          }
+        } catch (err) {
+          if (!closed) {
+            closed = true;
+            try { controller.error(err); } catch { /* already closed */ }
+          }
+        } finally {
+          if (activeIter) {
+            const it = activeIter;
+            activeIter = null;
+            try { await it.return?.(); } catch {}
+          }
+        }
+      },
+      cancel() {
+        closed = true;
+        if (activeIter) {
+          const it = activeIter;
+          activeIter = null;
+          try { Promise.resolve(it.return?.()).catch(() => {}); } catch {}
+        }
+      }
+    });
+
+    const headers: Record<string, string> = {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      'connection': 'keep-alive',
+      ...(ctx._headers || {})
+    };
+    const sseRes = ctx._applyCookies(new Response(stream, { status: ctx._status || 200, headers }));
+    (sseRes as any)[Symbol.for('barejs.streaming')] = true;
+    return sseRes;
+}

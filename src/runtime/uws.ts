@@ -112,12 +112,7 @@ class UwsContext {
         const sp = new URLSearchParams(this._queryStr);
         for (const [k, v] of sp) {
           if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-          if (k in q) {
-            if (Array.isArray(q[k])) q[k].push(v);
-            else q[k] = [q[k], v];
-          } else {
-            q[k] = v;
-          }
+          if (!(k in q)) q[k] = v;
         }
       }
       this._query = q;
@@ -135,8 +130,13 @@ class UwsContext {
   }
 
   public setHeader(key: string, val: string): this {
+    const k = String(key);
+    const v = String(val);
+    if (/[\r\n\0]/.test(k) || /[\r\n\0]/.test(v)) {
+      throw new Error('[BareJS] Invalid header containing CR/LF/NUL characters');
+    }
     if (!this._headers) this._headers = {};
-    this._headers[key.toLowerCase()] = val;
+    this._headers[k.toLowerCase()] = v;
     return this;
   }
 
@@ -218,6 +218,9 @@ class UwsContext {
   }
 
   public redirect(url: string, status: number = 302): undefined {
+    if (/[\r\n\0]/.test(url)) {
+      throw new Error('[BareJS] Invalid redirect URL containing CR/LF/NUL characters');
+    }
     this.setHeader('location', url);
     return this.text('', status);
   }

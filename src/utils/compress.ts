@@ -124,7 +124,7 @@ export const compress = (options: CompressOptions = {}): Middleware => {
       }
       headers.delete('Content-Length');
 
-      return new Response(compressed, { status: res.status, headers });
+      return new Response(compressed as any, { status: res.status, headers });
     })();
   };
 

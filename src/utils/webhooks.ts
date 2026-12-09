@@ -106,9 +106,39 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
       }
     }
 
-    const rawBody = await ctx.req.text();
-    if (_enc.encode(rawBody).byteLength > maxBytes) {
-      return ctx.status(413).json({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' });
+    let rawBody = '';
+    if (ctx.req.body) {
+      const reader = ctx.req.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            total += value.byteLength;
+            if (total > maxBytes) {
+              await reader.cancel().catch(() => {});
+              return ctx.status(413).json({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' });
+            }
+            chunks.push(value);
+          }
+        }
+      } finally {
+        try { reader.releaseLock(); } catch {}
+      }
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        merged.set(chunks[i]!, off);
+        off += chunks[i]!.byteLength;
+      }
+      rawBody = new TextDecoder().decode(merged);
+    } else {
+      rawBody = await ctx.req.text();
+      if (_enc.encode(rawBody).byteLength > maxBytes) {
+        return ctx.status(413).json({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' });
+      }
     }
 
     let valid = false;
@@ -168,7 +198,7 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
     ctx.set('rawBody', rawBody);
     if (parseJson && rawBody.length > 0) {
       try {
-        ctx.body = JSON.parse(rawBody);
+        ctx.body = JSON.parse(rawBody, (k, v) => (k === '__proto__' ? undefined : v));
       } catch {
         return ctx.status(400).json({ status: 'error', code: 'INVALID_JSON', message: 'Malformed JSON webhook body' });
       }
@@ -210,6 +240,7 @@ export const sendWebhook = async (
         signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(timeoutMs) : undefined
       });
       lastStatus = res.status;
+      try { await res.body?.cancel(); } catch {}
       if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
         return { ok: res.ok, status: res.status, attempts: attempt };
       }

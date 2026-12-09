@@ -13,9 +13,18 @@ Never install redundant third-party packages for features BareJS already ships:
 
 | Import Path | Use For | Key Exports |
 | :--- | :--- | :--- |
-| `barejs` | Bun & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
-| `barejs/node` | Node.js `>= 20` | Same exports + `node:http`, native RFC 6455 WS, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
-| `barejs/edge` | Edge Workers (`39 KB`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, Web Crypto auth/cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
+| `barejs` | Bun, Node.js & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T`, `Z`/`z`, `native`, `bareClient`, `bareTreaty`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
+| `barejs/node` | Node.js `>= 20` (auto-selected on Node) | Same exports + `node:http`, native RFC 6455 WS with pub/sub, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
+| `barejs/edge` | Edge Workers (`20 KB gz`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, Web Crypto `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, signed cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
+| `barejs/mcp` | Streamable HTTP MCP server | `mcp({ path?, name?, version?, include?, exclude?, forwardHeaders?, tools? })` |
+| `barejs/devtools` | Live profiler & replay UI (`/__bare`) | `devtools({ path?, maxEntries?, redactHeaders?, enabled? })` |
+| `barejs/queue` | Background job queue + DLQ | `createQueue({ concurrency?, retries?, backoffMs?, store?, storeKey?, onDeadLetter? })` |
+| `barejs/webhooks` | HMAC-SHA256 webhooks | `verifyWebhook`, `signWebhookPayload`, `sendWebhook` |
+| `barejs/metrics` | Prometheus `/metrics` | `metrics(pathOrOpts?)` (`.incCounter()`, `.setGauge()`) |
+| `barejs/ai` | AI/LLM SSE streaming | `aiStream`, `parseOpenAISSE` |
+| `barejs/otel` | OpenTelemetry OTLP/HTTP | `otel`, `createOtlpExporter` |
+| `barejs/store` | Pluggable KV `BareStore` | `memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore` |
+| `barejs/workflow` | Durable crash-resumable workflows | `defineWorkflow` (`step.run`, `step.sleep`, `step.waitForEvent`) |
 | `barejs/html` | XSS-safe HTML templates | `html`, `raw`, `escapeHtml` (`.toResponse()`) |
 | `barejs/etag` | Dynamic API ETag + `304` | `etag({ weak?: boolean })` |
 | `barejs/cache` | `Cache-Control` + Web Cache API | `cache({ cacheControl?, vary?, cacheName?, cache? })` |
@@ -202,7 +211,7 @@ const app = new BareJS()
 | `app.use(bareAuth(...))` globally when `/docs` is public | Mount `bareAuth(...)` on protected groups/routes so `/docs` & public routes stay open |
 | `await ctx.req.json()` when `body` schema is set | Read `ctx.body` directly (already validated, coerced & stripped) |
 | `app.get('/a', h1); app.get('/b', h2);` (unchained) | Chain `const app = new BareJS().get('/a', h1).get('/b', h2)` for `bareTreaty` types |
-| `import { BareJS } from 'barejs'` on Node.js / Edge | Use `'barejs/node'` on Node.js `>= 20`, `'barejs/edge'` on Workers/Edge |
+| `import { BareJS } from 'barejs'` on Cloudflare Workers / Edge | Use `'barejs/edge'` on Workers/Edge (on Node.js `>= 20`, `'barejs'` auto-resolves to `'barejs/node'`) |
 | `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning (`ctx` is LIFO-pooled) |
 | `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()`, `timeout(ms)` from `'barejs'` |
 

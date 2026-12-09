@@ -2,6 +2,23 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.20] - 2026-12-09
+
+### Added
+- **Full 16-Algorithm Web Crypto JWS & Post-Quantum JWT (`src/security/jwt-algs.ts`, `auth.ts`, `edge-auth.ts`)**: Added native zero-dependency support for `HS256/384/512`, `RS256/384/512`, `PS256/384/512` (RFC 7518 saltLength 32/48/64), `ES256/384/512`, `EdDSA` (Ed25519), and NIST FIPS 204 Post-Quantum `ML-DSA-44/65/87` (Bun `>= 1.4` / Node `>= 24.7`), with SPKI PEM, `BareJwk` objects, `CryptoKey`, and remote JWKS (`kty: RSA | EC | OKP | AKP`), plus RFC 7515 §4.1.11 fail-closed `crit` header rejection.
+- **`barejs/edge` Full Web Crypto Security Parity (`src/edge.ts`, `src/edge/context.ts`, `src/security/edge-auth.ts`, `edge-idempotency.ts`, `src/core/web-crypto.ts`)**: Exported zero-Node `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `csrf`, `idempotency`, `type SecurityStore`, and Web Crypto signed cookies (`setCookie({ secret })` / `getSignedCookie()`) + `deleteCookie(options)` parity in `dist/edge.js` (`20.0 KB gz`, 0 `node:*` imports).
+- **Enhanced `cors()` Middleware (`src/security/cors.ts`)**: Added `RegExp` origin matching (with `lastIndex` reset), `methods: string | string[]`, and `maxAge?: number` (`Access-Control-Max-Age` preflight header).
+- **Real-World SaaS API Example (`examples/saas-production-api.ts`)**: Added a complete runnable production SaaS example (`EdDSA` JWT, Argon2id `Hash`, RBAC, `idempotency()`, `verifyWebhook()`, `ctx.defer()`, `ctx.problem()`, `/metrics`, `/health`, `/docs`, and `bareTreaty` E2E self-test).
+- **Syntax Highlighting on Docs Site (`docs/docs.html`, `docs/index.html`)**: Added a zero-dependency single-pass syntax highlighter (TypeScript/JS, Bash, JSON) and language badges to all code blocks on GitHub Pages.
+
+### Fixed & Hardened
+- **Security & Protocol Hardening**: Enforced RFC 6455 §5.1–§5.5 client masking, continuation frame, RSV bits, reserved opcode, and control frame checks in `src/runtime/node-ws.ts`; added streaming `maxBytes` & `__proto__` stripping in `verifyWebhook()`; canceled response bodies in `sendWebhook()` and `createOtlpExporter()`; added CRLF/NUL guards & query parity in `UwsContext`; prevented `metrics()` `inFlight` leaks when `onRequest` short-circuits or throws; added CAS token-verified locking to `toIdempotencyStore()`; added UUID `runId`, per-run concurrency lock, and `suspendOnSleep` to `defineWorkflow()`; preserved `headers` in `redisStore().set()`; guarded `createToken()` against string secrets with asymmetric algorithms; added 5s timeout, 15s cooldown `kid`-rotation refresh, and canonical base64url checks to Edge JWKS; fixed TS 5.7+ DOM lib `Uint8Array` compatibility in `multipart.ts` and `compress.ts`.
+
+### Refactored & Packaging
+- **Modular Acyclic Architecture**: Split `bare.ts`, `context.ts`, `validators.ts`, `edge.ts`, `client/index.ts`, `runtime/node.ts`, and deduplicated `auth.ts`/`edge-auth.ts` via `jwt-algs.ts` (72 source files, 0 runtime circular dependencies).
+- **46% Smaller npm Tarball**: Enabled `minify: true` in `scripts/build.ts` and excluded raw `src/` from published `files` (`252.3 KB` compressed / `864.2 KB` unpacked).
+- **CI & Docs Verification**: Added `--frozen-lockfile` to `ci.yml`, scoped `bench.yml` to code paths + release + manual dispatch (no schedule), and upgraded `scripts/verify-docs.ts` to verify all 8 doc/skill files, `docs/index.html`, and all 19 runtime export maps (**593 tests across 48 files**).
+
 ## [0.2.19] - 2026-12-08
 
 ### Fixed

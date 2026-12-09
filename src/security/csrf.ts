@@ -1,5 +1,6 @@
-import { isTrustedProxyIp, type Context, type Middleware, type Next } from '../core/context';
-import { timingSafeEqual } from 'node:crypto';
+import type { Context, Middleware, Next } from '../core/context';
+import { isTrustedProxyIp } from '../core/proxy-ip';
+import { timingSafeEqualStr } from '../core/web-crypto';
 
 export interface CsrfOptions {
   /** Allowed origins for state-changing requests (defaults to same-origin matching request Host) */
@@ -97,12 +98,7 @@ export const csrf = (options: CsrfOptions = {}): Middleware => {
     if (requireToken) {
       const cookieToken = ctx.cookies[cookieName];
       const headerToken = ctx.req.headers.get(headerName);
-      let tokensMatch = false;
-      if (cookieToken && headerToken) {
-        const a = Buffer.from(cookieToken);
-        const b = Buffer.from(headerToken);
-        tokensMatch = a.length === b.length && timingSafeEqual(a, b);
-      }
+      const tokensMatch = Boolean(cookieToken && headerToken && timingSafeEqualStr(cookieToken, headerToken));
       if (!tokensMatch) {
         return Response.json(
           { status: 'error', code: 'CSRF_TOKEN_INVALID', message: 'Invalid or missing CSRF token' },

@@ -37,11 +37,11 @@ export type {
   UploadStreamPart
 } from './core/context';
 
-// --- 3. The Validation Suite (Builders - สำหรับสร้าง Schema) ---
+// --- 3. The Validation Suite (Builders) ---
 import { Type } from "@sinclair/typebox";
 export { Type, Type as T, Type as TypeBox };
 
-// --- 4. The Validation Suite (Engines - สำหรับเป็น Middleware) ---
+// --- 4. The Validation Suite (Engines / Middleware) ---
 import { typebox, zod, native, standard, validate, schemaValidator, createResponseFilter, isStatusResponseMap, Z, type RouteSchemas, type RouteDetail, type StandardSchemaV1 } from './security/validators';
 export { 
   // TypeBox Engine
@@ -79,6 +79,7 @@ export { rateLimit, type RateLimitOptions } from './security/rateLimit';
 export { idempotency, createSingleflight, type IdempotencyOptions, type Singleflight } from './security/idempotency';
 export {
   redisStore,
+  type SecurityStore,
   type BareStore,
   type RateLimitStore,
   type IdempotencyStore,

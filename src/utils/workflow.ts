@@ -39,6 +39,8 @@ export interface WorkflowOptions {
   store?: BareStore;
   /** Optional key TTL in ms for persisted workflow state (default: 7 days). */
   ttlMs?: number;
+  /** When `true`, `step.sleep()` suspends the run (`status: 'waiting'`) instead of holding an in-memory timer; call `resume(runId)` after `wakeAt`. */
+  suspendOnSleep?: boolean;
 }
 
 export interface BareWorkflow<In = any, Out = any> {
@@ -75,7 +77,18 @@ export const defineWorkflow = <In = any, Out = any>(
 ): BareWorkflow<In, Out> => {
   const store = options.store ?? memoryStore();
   const ttlMs = options.ttlMs ?? 7 * 24 * 60 * 60 * 1000;
-  let seq = 0;
+  const suspendOnSleep = options.suspendOnSleep === true;
+  const runLocks = new Map<string, Promise<any>>();
+
+  const withRunLock = <T>(runId: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = runLocks.get(runId) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    const tracked = next.finally(() => {
+      if (runLocks.get(runId) === tracked) runLocks.delete(runId);
+    });
+    runLocks.set(runId, tracked);
+    return next;
+  };
 
   const stateKey = (runId: string) => `wf:${name}:${runId}`;
 
@@ -114,6 +127,11 @@ export const defineWorkflow = <In = any, Out = any>(
         }
         const remaining = wakeAt - Date.now();
         if (remaining > 0) {
+          if (suspendOnSleep) {
+            state.status = 'waiting';
+            await saveState(state);
+            throw new WorkflowSuspendSignal('sleep', stepId);
+          }
           await new Promise<void>((resolve) => setTimeout(resolve, remaining));
         }
         state.steps[stepId] = { status: 'completed', value: null };
@@ -158,38 +176,44 @@ export const defineWorkflow = <In = any, Out = any>(
 
   return {
     name,
-    async start(input: In, opts?: { runId?: string }): Promise<WorkflowRunState<Out>> {
-      const runId = opts?.runId ?? `wf_${Date.now().toString(36)}_${++seq}`;
-      const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
-      if (existing) {
+    start(input: In, opts?: { runId?: string }): Promise<WorkflowRunState<Out>> {
+      const runId = opts?.runId ?? `wf_${crypto.randomUUID()}`;
+      return withRunLock(runId, async () => {
+        const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
+        if (existing) {
+          return execute(existing);
+        }
+        const initial: WorkflowRunState<Out> = {
+          runId,
+          name,
+          status: 'running',
+          input,
+          steps: {},
+          events: {},
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        await saveState(initial);
+        return execute(initial);
+      });
+    },
+
+    resume(runId: string): Promise<WorkflowRunState<Out>> {
+      return withRunLock(runId, async () => {
+        const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
+        if (!existing) throw new Error(`[BareJS Workflow] Run "${runId}" not found`);
         return execute(existing);
-      }
-      const initial: WorkflowRunState<Out> = {
-        runId,
-        name,
-        status: 'running',
-        input,
-        steps: {},
-        events: {},
-        createdAt: Date.now(),
-        updatedAt: Date.now()
-      };
-      await saveState(initial);
-      return execute(initial);
+      });
     },
 
-    async resume(runId: string): Promise<WorkflowRunState<Out>> {
-      const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
-      if (!existing) throw new Error(`[BareJS Workflow] Run "${runId}" not found`);
-      return execute(existing);
-    },
-
-    async sendEvent<T = any>(runId: string, eventName: string, payload: T): Promise<WorkflowRunState<Out>> {
-      const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
-      if (!existing) throw new Error(`[BareJS Workflow] Run "${runId}" not found`);
-      existing.events[eventName] = payload;
-      await saveState(existing);
-      return execute(existing);
+    sendEvent<T = any>(runId: string, eventName: string, payload: T): Promise<WorkflowRunState<Out>> {
+      return withRunLock(runId, async () => {
+        const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
+        if (!existing) throw new Error(`[BareJS Workflow] Run "${runId}" not found`);
+        existing.events[eventName] = payload;
+        await saveState(existing);
+        return execute(existing);
+      });
     },
 
     async status(runId: string): Promise<WorkflowRunState<Out> | undefined> {

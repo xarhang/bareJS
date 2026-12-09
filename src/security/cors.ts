@@ -1,11 +1,13 @@
 import type { Middleware } from '../core/context';
 
 export interface CorsOptions {
-  origin?: string | string[] | ((origin: string) => boolean);
-  methods?: string;
+  origin?: string | string[] | RegExp | ((origin: string) => boolean);
+  methods?: string | string[];
   credentials?: boolean;
   allowedHeaders?: string | string[];
   exposedHeaders?: string | string[];
+  /** Preflight cache duration in seconds (`Access-Control-Max-Age`). */
+  maxAge?: number;
 }
 
 const appendVaryOrigin = (headers: Headers) => {
@@ -19,13 +21,18 @@ const appendVaryOrigin = (headers: Headers) => {
 
 export const cors = (options: CorsOptions = {}) => {
   const originOpt = options.origin ?? '*';
-  const methods = options.methods || 'GET,POST,PUT,PATCH,DELETE,OPTIONS';
+  const methods = Array.isArray(options.methods)
+    ? options.methods.join(',')
+    : (options.methods || 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
   const allowHeaders = Array.isArray(options.allowedHeaders)
     ? options.allowedHeaders.join(', ')
     : (options.allowedHeaders || 'Content-Type, Authorization');
   const exposeHeaders = Array.isArray(options.exposedHeaders)
     ? options.exposedHeaders.join(', ')
     : options.exposedHeaders;
+  const maxAgeStr = typeof options.maxAge === 'number' && Number.isFinite(options.maxAge) && options.maxAge >= 0
+    ? String(Math.floor(options.maxAge))
+    : undefined;
   const credentials = options.credentials === true;
 
   const ensureCtxVaryOrigin = (ctx: any) => {
@@ -69,6 +76,7 @@ export const cors = (options: CorsOptions = {}) => {
     };
     if (originOpt !== '*') preflightHeaders['Vary'] = 'Origin';
     if (allowCreds) preflightHeaders['Access-Control-Allow-Credentials'] = 'true';
+    if (maxAgeStr !== undefined) preflightHeaders['Access-Control-Max-Age'] = maxAgeStr;
     const preflightInit = { status: 204, headers: preflightHeaders };
 
     const mw: Middleware = (ctx, next) => {
@@ -111,11 +119,16 @@ export const cors = (options: CorsOptions = {}) => {
     return mw;
   }
 
-  // Dynamic origin (array or function)
+  // Dynamic origin (array, RegExp, or function)
   const allowedSet = Array.isArray(originOpt) ? new Set(originOpt) : null;
+  const originRegex = originOpt instanceof RegExp ? originOpt : null;
   const resolveOrigin = (reqOrigin: string | null): string | null => {
     if (!reqOrigin) return null;
     if (allowedSet) return allowedSet.has(reqOrigin) ? reqOrigin : null;
+    if (originRegex) {
+      originRegex.lastIndex = 0;
+      return originRegex.test(reqOrigin) ? reqOrigin : null;
+    }
     return (originOpt as (o: string) => boolean)(reqOrigin) ? reqOrigin : null;
   };
 
@@ -129,6 +142,7 @@ export const cors = (options: CorsOptions = {}) => {
       };
       if (matched) h['Access-Control-Allow-Origin'] = matched;
       if (credentials && matched) h['Access-Control-Allow-Credentials'] = 'true';
+      if (maxAgeStr !== undefined) h['Access-Control-Max-Age'] = maxAgeStr;
       return new Response(null, { status: 204, headers: h });
     }
 

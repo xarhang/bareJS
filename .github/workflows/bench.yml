@@ -3,6 +3,16 @@ name: Performance Benchmark
 on:
   push:
     branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'benchmarks/**'
+      - 'package.json'
+      - 'bun.lock'
+      - 'scripts/build.ts'
+      - '.github/workflows/bench.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write

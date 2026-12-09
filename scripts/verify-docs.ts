@@ -1,9 +1,9 @@
 /**
- * Automated Documentation & Skill Integrity Checker.
- * Scans README.md, llms.txt, skills/barejs/SKILL.md, and docs/*.md to prevent
- * outdated/incorrect API snippets from ever drifting back into docs.
+ * Automated Documentation, Export Parity & Skill Integrity Gate.
+ * Scans README.md, llms.txt, skills/barejs/SKILL.md, docs/*.md, docs/index.html,
+ * examples/*.ts, and built dist/*.js exports to prevent API drift.
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 const DOC_FILES = [
@@ -12,6 +12,8 @@ const DOC_FILES = [
   'skills/barejs/SKILL.md',
   'docs/guide.md',
   'docs/reference.md',
+  'docs/cookbook.md',
+  'docs/migration.md',
   'docs/integrations.md'
 ];
 
@@ -51,6 +53,7 @@ const BANNED_SNIPPET_PATTERNS: Rule[] = [
 
 let errors = 0;
 
+// 1. Scan all markdown docs & skill files for banned snippet patterns
 for (const relPath of DOC_FILES) {
   const content = readFileSync(join(process.cwd(), relPath), 'utf8');
   const lines = content.split('\n');
@@ -70,7 +73,6 @@ for (const relPath of DOC_FILES) {
       continue;
     }
 
-    // Check inside TS/JS fenced blocks (skipping Do/Don't markdown tables which intentionally show wrong patterns)
     if (inCodeFence && (fenceLang === 'ts' || fenceLang === 'typescript' || fenceLang === 'tsx' || fenceLang === 'js')) {
       for (const rule of BANNED_SNIPPET_PATTERNS) {
         if (rule.regex.test(line)) {
@@ -82,7 +84,65 @@ for (const relPath of DOC_FILES) {
   }
 }
 
-// Verify examples/*.ts parse cleanly with Bun.Transpiler
+// 2. Verify docs/index.html version matches package.json
+const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8'));
+const indexHtml = readFileSync(join(process.cwd(), 'docs/index.html'), 'utf8');
+if (!indexHtml.includes(`"softwareVersion": "${pkg.version}"`) || !indexHtml.includes(`v${pkg.version}`)) {
+  console.error(`❌ docs/index.html version is out of sync with package.json (${pkg.version})`);
+  errors++;
+}
+
+// 3. Verify all documented runtime exports exist on built dist/*.js bundles
+const EXPECTED_EXPORTS: Record<string, string[]> = {
+  'dist/index.js': [
+    'BareJS', 'BareRouter', 'Context', 'Type', 'Z', 'native', 'bareClient', 'bareTreaty', 'bareTransformer',
+    'bareAuth', 'createToken', 'basicAuth', 'hasRole', 'revokeToken', 'isTokenRevoked', 'Hash',
+    'cors', 'csrf', 'securityHeaders', 'rateLimit', 'timeout', 'idempotency', 'createSingleflight',
+    'circuitBreaker', 'redisStore', 'compress', 'staticFile', 'file', 'etag', 'html', 'raw', 'escapeHtml',
+    'tracing', 'serverTiming', 'logger', 'healthcheck', 'generateOpenAPISpec', 'renderDocsHTML'
+  ],
+  'dist/edge.js': [
+    'BareEdge', 'BareJS', 'EdgeContext', 'bareAuth', 'createToken', 'basicAuth', 'hasRole',
+    'revokeToken', 'isTokenRevoked', 'cors', 'csrf', 'securityHeaders', 'rateLimit', 'timeout',
+    'idempotency', 'circuitBreaker', 'createSingleflight', 'redisStore', 'healthcheck', 'logger',
+    'tracing', 'serverTiming', 'html', 'raw', 'escapeHtml', 'etag', 'bareClient', 'bareTreaty', 'bareTransformer'
+  ],
+  'dist/store.js': ['memoryStore', 'sqliteStore', 'upstashStore', 'kvStore', 'toRateLimitStore', 'toCacheStore', 'toIdempotencyStore'],
+  'dist/workflow.js': ['defineWorkflow'],
+  'dist/webhooks.js': ['verifyWebhook', 'signWebhookPayload', 'sendWebhook'],
+  'dist/otel.js': ['otel', 'createOtlpExporter'],
+  'dist/queue.js': ['createQueue'],
+  'dist/metrics.js': ['metrics'],
+  'dist/devtools.js': ['devtools'],
+  'dist/mcp.js': ['mcp'],
+  'dist/ai.js': ['aiStream', 'parseOpenAISSE'],
+  'dist/cache.js': ['cache'],
+  'dist/etag.js': ['etag'],
+  'dist/html.js': ['html', 'raw', 'escapeHtml'],
+  'dist/jsx.js': ['jsx', 'jsxs', 'Fragment', 'Suspense', 'renderToString', 'renderToReadableStream', 'htmlResponse', 'streamResponse'],
+  'dist/ssg.js': ['toSSG'],
+  'dist/aws-lambda.js': ['awsLambda', 'handle'],
+  'dist/cloudflare-pages.js': ['cloudflarePages', 'handle'],
+  'dist/netlify.js': ['netlify', 'handle']
+};
+
+for (const [relDist, syms] of Object.entries(EXPECTED_EXPORTS)) {
+  const absPath = join(process.cwd(), relDist);
+  if (!existsSync(absPath)) {
+    console.error(`❌ Missing built bundle ${relDist} — run \`bun run build\` first`);
+    errors++;
+    continue;
+  }
+  const mod = await import(absPath);
+  for (const sym of syms) {
+    if (!(sym in mod)) {
+      console.error(`❌ Export drift: "${sym}" is documented for ${relDist} but not exported at runtime`);
+      errors++;
+    }
+  }
+}
+
+// 4. Verify examples/*.ts parse cleanly with Bun.Transpiler
 const transpiler = new Bun.Transpiler({ loader: 'tsx' });
 for (const file of readdirSync(join(process.cwd(), 'examples')).filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))) {
   const src = readFileSync(join(process.cwd(), 'examples', file), 'utf8');
@@ -99,4 +159,4 @@ if (errors > 0) {
   process.exit(1);
 }
 
-console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + examples/ (0 API drift issues)!`);
+console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ (0 API drift issues)!`);

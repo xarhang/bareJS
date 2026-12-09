@@ -1,0 +1,184 @@
+/**
+ * WebSocket Client Implementations (in-memory BareJS app testing + standard network WebSocket).
+ */
+import { matchWsRoute, attachWsPubSub } from '../core/ws-match';
+import type { BareWsClient } from './types';
+
+const parseWsPayload = (raw: any): any => {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        return raw;
+      }
+    }
+  }
+  return raw;
+};
+
+const serializeWsPayload = (data: any): any => {
+  if (typeof data === 'string' || data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+    return data;
+  }
+  return JSON.stringify(data);
+};
+
+const _inMemoryWsTopics = new WeakMap<object, Map<string, Set<any>>>();
+
+const getAppWsTopics = (app: any): Map<string, Set<any>> => {
+  if (!app || typeof app !== 'object') return new Map();
+  let topics = _inMemoryWsTopics.get(app);
+  if (!topics) {
+    topics = new Map();
+    _inMemoryWsTopics.set(app, topics);
+  }
+  return topics;
+};
+
+export const createInMemoryWsClient = <In = any, Out = In>(
+  app: any,
+  url: string,
+  headers?: Record<string, string>
+): BareWsClient<In, Out> => {
+  const msgListeners = new Set<(data: In) => void>();
+  const openListeners = new Set<() => void>();
+  const closeListeners = new Set<(code: number, reason: string) => void>();
+  let readyState = 1; // OPEN
+  let opened = false;
+
+  const wsRoutes: Map<string, any> | undefined = app?.wsRoutes;
+  const matched = wsRoutes && wsRoutes.size > 0 ? matchWsRoute(wsRoutes, url) : undefined;
+  const matchedHandler: any = matched ? matched.handler : null;
+  const matchedParams: Record<string, string> = matched?.params || {};
+
+  let cleanupTopics: () => void = () => {};
+  const serverWs: any = {
+    data: matchedHandler ? { ...matchedHandler, params: matchedParams } : { params: matchedParams },
+    send(payload: any) {
+      if (readyState !== 1) return;
+      const decoded = parseWsPayload(payload);
+      for (const cb of msgListeners) cb(decoded);
+    },
+    close(code = 1000, reason = '') {
+      if (readyState === 3) return;
+      readyState = 3;
+      cleanupTopics();
+      if (opened) {
+        matchedHandler?.close?.(serverWs, code, reason);
+      }
+      for (const cb of closeListeners) cb(code, reason);
+    }
+  };
+  cleanupTopics = attachWsPubSub(getAppWsTopics(app), serverWs);
+
+  queueMicrotask(async () => {
+    if (readyState !== 1) return;
+    if (!matchedHandler) {
+      serverWs.close(1002, 'WS_NOT_FOUND');
+      return;
+    }
+    if (matchedHandler.__validateUpgrade) {
+      try {
+        const vr = await matchedHandler.__validateUpgrade(url, headers);
+        if (!vr?.ok) {
+          serverWs.close(1008, vr?.code || 'WS_UPGRADE_INVALID');
+          return;
+        }
+        if (vr.query !== undefined) serverWs.data.query = vr.query;
+        if (vr.headers !== undefined) serverWs.data.headers = vr.headers;
+      } catch {
+        serverWs.close(1008, 'WS_UPGRADE_INVALID');
+        return;
+      }
+    }
+    if (readyState !== 1) return;
+    opened = true;
+    for (const cb of openListeners) cb();
+    matchedHandler.open?.(serverWs);
+  });
+
+  return {
+    get readyState() { return readyState; },
+    send(data: Out) {
+      if (readyState !== 1) throw new Error('WebSocket is closed');
+      matchedHandler?.message?.(serverWs, serializeWsPayload(data));
+    },
+    onMessage(cb) {
+      msgListeners.add(cb);
+      return () => msgListeners.delete(cb);
+    },
+    onOpen(cb) {
+      openListeners.add(cb);
+      return () => openListeners.delete(cb);
+    },
+    onClose(cb) {
+      closeListeners.add(cb);
+      return () => closeListeners.delete(cb);
+    },
+    close(code = 1000, reason = '') {
+      if (readyState === 3) return;
+      readyState = 3;
+      cleanupTopics();
+      if (opened) {
+        matchedHandler?.close?.(serverWs, code, reason);
+      }
+      for (const cb of closeListeners) cb(code, reason);
+    }
+  };
+};
+
+export const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsClient<In, Out> => {
+  const wsUrl = url.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  const socket = new WebSocket(wsUrl);
+  const msgListeners = new Set<(data: In) => void>();
+  const openListeners = new Set<() => void>();
+  const closeListeners = new Set<(code: number, reason: string) => void>();
+  let closeEmitted = false;
+  const emitClose = (code: number, reason: string) => {
+    if (closeEmitted) return;
+    closeEmitted = true;
+    for (const cb of closeListeners) cb(code, reason);
+  };
+
+  socket.onmessage = (ev) => {
+    const decoded = parseWsPayload(ev.data);
+    for (const cb of msgListeners) cb(decoded);
+  };
+  socket.onopen = () => {
+    for (const cb of openListeners) cb();
+  };
+  socket.onclose = (ev) => {
+    emitClose(ev.code || 1006, ev.reason);
+  };
+  socket.onerror = () => {
+    queueMicrotask(() => {
+      if (!closeEmitted && socket.readyState !== 1) {
+        emitClose(1006, 'WebSocket connection failed');
+      }
+    });
+  };
+
+  return {
+    get readyState() { return socket.readyState; },
+    send(data: Out) {
+      socket.send(serializeWsPayload(data));
+    },
+    onMessage(cb) {
+      msgListeners.add(cb);
+      return () => msgListeners.delete(cb);
+    },
+    onOpen(cb) {
+      openListeners.add(cb);
+      return () => openListeners.delete(cb);
+    },
+    onClose(cb) {
+      closeListeners.add(cb);
+      return () => closeListeners.delete(cb);
+    },
+    close(code?: number, reason?: string) {
+      socket.close(code, reason);
+    }
+  };
+};

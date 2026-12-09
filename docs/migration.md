@@ -43,16 +43,16 @@ app.listen(3000);
 | Concept | Hono | BareJS |
 | :--- | :--- | :--- |
 | Node / Bun / Deno app | `new Hono()` | `new BareJS()` |
-| Edge Worker app | `new Hono()` | `import { BareJS } from 'barejs/edge'; new BareJS()` (`39 KB`, zero deps) |
+| Edge Worker app | `new Hono()` | `import { BareJS } from 'barejs/edge'; new BareJS()` (`19 KB gz`, zero deps) |
 | Base path | `app.basePath('/api')` | `app.basePath('/api')` or `new BareJS({ prefix: '/api' })` |
 | JSON response | `c.json({ ok: true }, 201)` | `ctx.status(201).json({ ok: true })` |
 | Validation | `@hono/zod-validator` | Built-in Standard Schema v1 (Zod, Valibot, ArkType), TypeBox & JSON Schema |
 | OpenAPI / Swagger | `@hono/zod-openapi` + `@scalar/hono-api-reference` | Built-in `app.docs('/docs')` |
 | Typed RPC | `hc<typeof app>(url)` | `bareTreaty<typeof app>(url)` (with typed SSE `AsyncIterable<T>` & `bareTransformer`) |
-| HTML templates | `hono/html` | `barejs/html` (`649 B`) |
-| JSX SSR & Suspense | `hono/jsx` | `barejs/jsx` (`4.5 KB`) |
-| ETag / Cache | `hono/etag`, `hono/cache` | `barejs/etag` (`1.8 KB`), `barejs/cache` (`2.2 KB`) |
-| SSG | `hono/ssg` | `barejs/ssg` (`2.1 KB`) |
+| HTML templates | `hono/html` | `barejs/html` (`0.8 KB gz`) |
+| JSX SSR & Suspense | `hono/jsx` | `barejs/jsx` (`2.1 KB gz`) |
+| ETag / Cache | `hono/etag`, `hono/cache` | `barejs/etag` (`1.5 KB gz`), `barejs/cache` (`1.5 KB gz`) |
+| SSG | `hono/ssg` | `barejs/ssg` (`1.2 KB gz`) |
 | AWS Lambda / CF Pages / Netlify | `hono/aws-lambda`, etc. | `barejs/aws-lambda`, `barejs/cloudflare-pages`, `barejs/netlify` |
 | Client disconnect | Manual `c.req.raw.signal` | `ctx.signal` / `ctx.onAbort(cb)` |
 | Response validation & secret stripping | Not built-in | Built-in `response` schema strips unknown/secret fields automatically |
@@ -84,13 +84,13 @@ const res = await client.api.tasks.post({ body: { title: 'Ship v1' } });
 | Handler argument | `({ params, body, query, status }) => ...` | `(ctx) => ...` (`ctx.params`, `ctx.body`, `ctx.query`, `ctx.status()`) |
 | Derive / Resolve | `app.derive(...)` | `app.derive(...)` (plus automatic `Symbol.asyncDispose` cleanup!) |
 | Macros | `app.macro({ auth: ... })` | `app.macro({ auth: { beforeHandle, resolve } })` |
-| Plugin deduplication | `new Elysia({ name, seed })` | `plugin = { name, seed, install(app) {} }` or `router.pluginName` |
+| Plugin deduplication | `new Elysia({ name, seed })` | `new BareJS({ name, seed })` or `{ name, seed, install(app) {} }` |
 | OpenAPI UI | `@elysiajs/openapi` | Built-in `app.docs('/docs')` |
 | Typed RPC | `@elysiajs/eden` (`treaty<App>(url)`) | Built-in `bareTreaty<typeof app>(url)` |
 | Node.js acceleration | `@elysiajs/node` | Built-in `uWebSockets.js` auto-detection (`engine: 'auto'`) + `node:http` fallback |
-| Edge / Cloudflare Workers | Adapter required | Native `barejs/edge` (`39 KB`, zero `node:*` imports) |
-| MCP Server | Community plugin | Built-in `barejs/mcp` (`11 KB`, zero deps) |
-| OpenTelemetry | `@elysiajs/opentelemetry` | Built-in `barejs/otel` (`3.5 KB`, zero deps) |
+| Edge / Cloudflare Workers | Adapter required | Native `barejs/edge` (`19 KB gz`, zero `node:*` imports) |
+| MCP Server | Community plugin | Built-in `barejs/mcp` (`4.2 KB gz`, zero deps) |
+| OpenTelemetry | `@elysiajs/opentelemetry` | Built-in `barejs/otel` (`1.9 KB gz`, zero deps) |
 | Request cleanup | Manual `try/finally` | `ctx.defer(fn)` + `Symbol.asyncDispose` |
 
 ### ElysiaJS → BareJS Example

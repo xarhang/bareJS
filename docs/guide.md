@@ -223,10 +223,10 @@ const usersRouter = new BareRouter().get('/users/:id', {
 
 const app = new BareJS().route('/api', usersRouter);
 
-// Native Bun WebSocket (or `ws` peer dep on Node.js)
+// Native WebSocket with cross-runtime pub/sub (Bun, Node.js built-in RFC 6455 / uWS / ws, Deno)
 app.ws('/ws/chat', {
-  open: (ws) => ws.send('connected'),
-  message: (ws, msg) => ws.send(`echo: ${msg}`)
+  open: (ws) => { ws.subscribe('lobby'); ws.send('connected'); },
+  message: (ws, msg) => { ws.publish('lobby', msg); ws.send(`echo: ${msg}`); }
 });
 
 // Server-Sent Events (SSE)
@@ -350,7 +350,7 @@ export default app;
 
 Import standalone subpaths individually:
 
-### XSS-Safe HTML Templates (`barejs/html` — `649 B`)
+### XSS-Safe HTML Templates (`barejs/html` — `0.8 KB gz`)
 ```typescript
 import { BareJS } from 'barejs';
 import { html, raw } from 'barejs/html';
@@ -362,7 +362,7 @@ const app = new BareJS().get('/profile', (ctx) => {
 });
 ```
 
-### Dynamic API ETag Middleware (`barejs/etag` — `1.8 KB`)
+### Dynamic API ETag Middleware (`barejs/etag` — `1.5 KB gz`)
 ```typescript
 import { BareJS } from 'barejs';
 import { etag } from 'barejs/etag';
@@ -419,7 +419,7 @@ await toSSG(app, { dir: './static', routes: ['/'] });
 
 ---
 
-## 9. Production Kit Subpaths (`mcp`, `devtools`, `queue`, `webhooks`, `metrics`, `ai`) & Request Cleanup
+## 10. Production Kit Subpaths (`mcp`, `devtools`, `queue`, `webhooks`, `metrics`, `ai`) & Request Cleanup
 
 All modules below are standalone zero-dependency subpaths (0 bytes in core/edge when unused):
 
@@ -531,9 +531,48 @@ const app = new BareJS()
   .use(rateLimit({ max: 100, windowMs: 60_000, store: toRateLimitStore(store) }))
   .get('/catalog', cache({ cache: toCacheStore(store, 60_000), cacheControl: 'public, max-age=60' }), () => ({ items: [] }))
   .post('/orders', idempotency({ store: toIdempotencyStore(store) }), async (ctx) => {
-    return orderFlow.start({ id: ctx.body.id });
+    const body = await ctx.jsonBody();
+    return orderFlow.start({ id: String(body?.id ?? '') });
   });
 ```
+
+---
+
+## 11. Testing & Cross-Runtime Parity (`app.request`, `bareTreaty`, `BareEdge`)
+
+### Zero-Network In-Memory Testing
+Use `app.request()` or `bareTreaty(app)` to test HTTP routes, WebSockets (including `subscribe`/`unsubscribe`/`publish`), SSE, and auth without binding a TCP port:
+
+```typescript
+import { BareJS, bareTreaty } from 'barejs';
+
+const app = new BareJS()
+  .get('/health', () => ({ ok: true }))
+  .ws('/ws/room', {
+    open(ws) { ws.subscribe('lobby'); },
+    message(ws, msg) { ws.publish('lobby', msg); }
+  });
+
+// 1. Direct Fetch-based helper
+const res = await app.request('/health');
+// 2. End-to-end typed in-memory RPC & WebSocket client
+const api = bareTreaty(app);
+const { data } = await api.health.get();
+```
+
+### Live Ephemeral-Port Testing on Node.js
+When binding port `0` in tests on Node.js, always `await server.ready` before reading `server.port`:
+
+```typescript
+const server: any = await app.listen(0);
+if (server.ready) await server.ready;
+const res = await fetch(`http://127.0.0.1:${server.port}/health`);
+await server.stop(true);
+```
+
+### `BareEdge` (`barejs/edge`) vs `BareJS` (`barejs`)
+- `barejs/edge` (`20 KB gz`, zero `node:*` imports) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareTreaty`.
+- API differences on `BareEdge`: `group(prefix, cb)` takes 2 arguments (mount group middleware via `sub.use(...)`); `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun filesystem APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`) are intentionally excluded from `barejs/edge`.
 
 
 

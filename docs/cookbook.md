@@ -44,6 +44,61 @@ const app = new BareJS()
   });
 ```
 
+### 1.1 Asymmetric JWT (`EdDSA`, `PS256`, `ML-DSA`), JWKS & External `jose` (JWE)
+
+`bareAuth()` and `createToken()` natively support all 16 standard Web Crypto JWS algorithms (`HS256/384/512`, `RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `EdDSA`, and Post-Quantum `ML-DSA-44/65/87`) with **SPKI PEM**, **JWK (`BareJwk`)**, **`CryptoKey`**, or remote **JWKS** — on both `barejs` and `barejs/edge`:
+
+```typescript
+import { BareJS, bareAuth, createToken } from 'barejs';
+
+// A) EdDSA (Ed25519) or RSA-PSS (PS256) or Post-Quantum (ML-DSA-65 on Bun >= 1.4 / Node >= 24.7)
+const { publicKey, privateKey } = await crypto.subtle.generateKey(
+  { name: 'Ed25519' }, // or { name: 'ML-DSA-65' } / { name: 'RSA-PSS', modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]), hash: 'SHA-256' }
+  true,
+  ['sign', 'verify']
+) as CryptoKeyPair;
+
+const token = await createToken({ sub: 'u_1', role: 'admin' }, privateKey, { expiresIn: '15m' });
+// Algorithm is auto-inferred from CryptoKey or JWK (or pass `algorithms: ['EdDSA']` explicitly)
+app.get('/ed', bareAuth({ publicKey }), (ctx) => ({ user: ctx.user }));
+
+// B) Remote JWKS (Auth0, Clerk, Keycloak, Supabase, Cognito)
+app.get('/sso', bareAuth({
+  jwksUri: 'https://your-tenant.auth0.com/.well-known/jwks.json',
+  algorithms: ['RS256', 'ES256', 'EdDSA'],
+  issuer: 'https://your-tenant.auth0.com/',
+  audience: 'https://api.myapp.com'
+}), (ctx) => ({ user: ctx.user }));
+```
+
+**Integrating external libraries (e.g. `jose` for JWE Encrypted JWTs or custom `crit` extensions):**
+
+Because BareJS middleware is a plain `(ctx, next) => ...` function, plugging in `jose`, Better Auth, or Clerk takes ~10 lines and populates the exact same `ctx.user`:
+
+```typescript
+import { jwtDecrypt } from 'jose';
+import type { Context, Next } from 'barejs';
+
+const jweSecret = new TextEncoder().encode(process.env.JWE_KEY_32_BYTES!);
+
+const jweAuth = async (ctx: Context, next: Next) => {
+  const token = ctx.req.headers.get('Authorization')?.replace(/^Bearer\s+/, '');
+  if (!token) return ctx.status(401).json({ error: 'Bearer JWE required' });
+  try {
+    const { payload } = await jwtDecrypt(token, jweSecret, {
+      issuer: 'urn:myapp:issuer',
+      audience: 'urn:myapp:api'
+    });
+    ctx.set('user', payload);
+    return next();
+  } catch {
+    return ctx.status(401).json({ error: 'Invalid or expired JWE token' });
+  }
+};
+
+app.get('/vault', jweAuth, (ctx) => ({ secretData: true, user: ctx.user }));
+```
+
 ---
 
 ## 2. Database Connection Scoping with `ctx.defer()` & `Symbol.asyncDispose`
@@ -87,7 +142,7 @@ Expose your existing REST routes to Claude / Cursor via MCP and inspect live lat
 import { BareJS, Type } from 'barejs';
 import { mcp } from 'barejs/mcp';
 import { devtools } from 'barejs/devtools';
-import { aiStream } from 'barejs/ai';
+import { aiStream, parseOpenAISSE } from 'barejs/ai';
 
 const app = new BareJS()
   .use(devtools({ path: '/__bare' })) // auto-disabled when NODE_ENV=production
@@ -105,7 +160,11 @@ const app = new BareJS()
         headers: { authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
         body: JSON.stringify({ model: 'gpt-4o-mini', stream: true, messages: [{ role: 'user', content: ctx.body.prompt }] })
       });
-      emit.text('Streaming response...');
+      if (res.body) {
+        for await (const chunk of parseOpenAISSE(res.body)) {
+          if (chunk.text) emit.text(chunk.text);
+        }
+      }
       emit.done();
     })
   )
@@ -238,7 +297,7 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 - **Why did `barejs/devtools` return `404` in production?**
   `devtools()` automatically disables itself when `NODE_ENV=production` for security. Pass `devtools({ enabled: true })` only if you explicitly protect `/__bare` behind auth/VPN.
 - **Why did `barejs/edge` fail to import `node:fs`?**
-  `barejs/edge` is intentionally zero-Node (`39 KB`) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
+  `barejs/edge` is intentionally zero-Node (`20 KB gz`) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
 - **How do I avoid `Context` Use-After-Free in background tasks?**
   `Context` instances are pooled and reset after the response is sent. Either call `ctx.detach()` before handing `ctx` to a background task (`setTimeout`, queue, etc.) so that instance is never recycled, or copy the needed primitives (`const ip = ctx.ip; const body = ctx.body;`) beforehand.
 - **How do I keep TypeScript fast with 100–300+ routes?**

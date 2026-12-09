@@ -25,7 +25,10 @@ export interface RevocationStore {
   isRevoked(tokenOrJti: string): Promise<boolean> | boolean;
 }
 
-export type BareStore = RateLimitStore & IdempotencyStore & RevocationStore;
+export type SecurityStore = RateLimitStore & IdempotencyStore & RevocationStore;
+
+/** @deprecated Use `SecurityStore` from `'barejs'` (or `BareStore` from `'barejs/store'` for the generic KV store interface). */
+export type BareStore = SecurityStore;
 
 export interface RedisStoreOptions {
   /** Key prefix for all entries (default: 'barejs:') */
@@ -144,6 +147,7 @@ export const redisStore = (client: any, options: RedisStoreOptions = {}): BareSt
         if (entry.headers) serializable.headers = entry.headers;
       } else {
         serializable.body = entry.body;
+        if (entry.headers) serializable.headers = entry.headers;
       }
       await setWithTtl(`${prefix}idem:${key}`, JSON.stringify(serializable), ttlMs);
     },

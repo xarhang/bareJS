@@ -1,0 +1,96 @@
+import { Context } from './context';
+import type { RadixNode } from './radix';
+
+export interface InterpretedFetchDeps {
+  tree: RadixNode;
+  trustProxyBox: { val: boolean | string[] };
+  isLog: boolean;
+  emitStructuredLog?: (method: string, rawUrl: string, status: number, durationMs: number, peerIp?: unknown) => void;
+  runGlobalOptions?: (ctx: Context) => Promise<Response | undefined>;
+  runStatic?: (ctx: Context) => Promise<Response | undefined>;
+  hNotFound: () => { status?: number; [key: string]: any };
+  hError: (err: any, ctx: Context) => Response | Promise<Response>;
+  applyCtxHeaders: (res: Response, ctx: Context) => Response;
+  apply404Cors?: (res: Response, ctx: Context) => Response;
+}
+
+/**
+ * Interpreted (No-JIT) request dispatcher used automatically when dynamic code evaluation
+ * (`new Function`) is disallowed by CSP or V8 flags (`--disallow-code-generation-from-strings`).
+ */
+export function createInterpretedFetch(deps: InterpretedFetchDeps): (req: Request, peerIp?: any) => Promise<Response> {
+  const {
+    tree,
+    trustProxyBox,
+    isLog,
+    emitStructuredLog,
+    runGlobalOptions,
+    runStatic,
+    hNotFound,
+    hError,
+    applyCtxHeaders,
+    apply404Cors
+  } = deps;
+
+  return async (req: Request, peerIp?: any): Promise<Response> => {
+    const url = req.url;
+    const s = url.indexOf('/', 8);
+    const q = s === -1 ? -1 : url.indexOf('?', s);
+    const rawPath = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
+    const ipStr = typeof peerIp === 'string'
+      ? peerIp
+      : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
+    const ctx = new Context(trustProxyBox.val);
+    ctx.req = req;
+    ctx._peerIp = ipStr;
+    const start = isLog ? performance.now() : 0;
+    const doLog = isLog
+      ? emitStructuredLog
+        ? (status: number) => emitStructuredLog(req.method, url, status, performance.now() - start, ipStr)
+        : (status: number) => {
+            const duration = (performance.now() - start).toFixed(3);
+            console.log(
+              ` \x1b[90m${new Date().toLocaleTimeString()}\x1b[0m ` +
+              `\x1b[1m\x1b[38;5;117m${req.method.padEnd(7)}\x1b[0m ` +
+              `\x1b[38;5;250m${rawPath}\x1b[0m ` +
+              `${status >= 400 ? '\x1b[33m' : '\x1b[32m'}${status}\x1b[0m ` +
+              `\x1b[90m(${duration}ms)\x1b[0m`
+            );
+          }
+      : undefined;
+
+    try {
+      const matched = tree.lookup(req.method, rawPath, 0, ctx);
+      if (matched) {
+        return await matched(ctx, doLog);
+      }
+      if (req.method === 'OPTIONS' && runGlobalOptions) {
+        const optRes = await runGlobalOptions(ctx);
+        if (optRes instanceof Response) {
+          if (doLog) doLog(optRes.status);
+          return optRes;
+        }
+      }
+      if ((req.method === 'GET' || req.method === 'HEAD') && runStatic) {
+        const stRes = await runStatic(ctx);
+        if (stRes instanceof Response) {
+          if (doLog) doLog(stRes.status);
+          return stRes;
+        }
+      }
+      const errorBody = hNotFound();
+      const status = errorBody.status || 404;
+      const nfRes = apply404Cors
+        ? apply404Cors(Response.json(errorBody, { status }), ctx)
+        : applyCtxHeaders(Response.json(errorBody, { status }), ctx);
+      if (doLog) doLog(status);
+      return nfRes;
+    } catch (e: any) {
+      const errRes = await hError(e, ctx);
+      if (doLog) doLog(errRes.status);
+      return errRes;
+    } finally {
+      if (ctx._defers) await ctx._runDefers();
+    }
+  };
+}

@@ -8,7 +8,7 @@ const bunBuild = await Bun.build({
   entrypoints: ['./src/index.ts'],
   outdir: './dist',
   target: 'bun',
-  minify: false,
+  minify: true,
   naming: "[name].[ext]",
   external: ['ws', '@node-rs/argon2', 'bcryptjs', 'uWebSockets.js']
 });
@@ -23,7 +23,7 @@ const nodeBuild = await Bun.build({
   entrypoints: ['./src/node.ts'],
   outdir: './dist',
   target: 'node',
-  minify: false,
+  minify: true,
   naming: "[name].[ext]",
   external: ['ws', '@node-rs/argon2', 'bcryptjs', 'uWebSockets.js']
 });
@@ -38,7 +38,7 @@ const edgeBuild = await Bun.build({
   entrypoints: ['./src/edge.ts'],
   outdir: './dist',
   target: 'browser',
-  minify: false,
+  minify: true,
   naming: "[name].[ext]",
   external: ['@sinclair/typebox', '@sinclair/typebox/compiler', 'zod']
 });
@@ -71,7 +71,7 @@ const optionalBuild = await Bun.build({
   ],
   outdir: './dist',
   target: 'browser',
-  minify: false,
+  minify: true,
   naming: "[name].[ext]",
   external: ['node:fs/promises']
 });

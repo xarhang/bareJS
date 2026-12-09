@@ -1,483 +1,39 @@
 import { bareClient, bareTreaty, bareTransformer, type BareTransformer } from './client/index';
 import { cors } from './security/cors';
+import { csrf, type CsrfOptions } from './security/csrf';
 import { securityHeaders } from './security/headers';
 import { rateLimit } from './security/rateLimit';
 import { timeout } from './security/timeout';
 import { circuitBreaker } from './security/resilience';
-import { redisStore } from './security/store';
+import { redisStore, type SecurityStore } from './security/store';
+import {
+  bareAuth,
+  createToken,
+  basicAuth,
+  hasRole,
+  revokeToken,
+  isTokenRevoked,
+  type BareAuthOptions,
+  type BareJwk,
+  type CreateTokenOptions,
+  type JwtAlgorithm
+} from './security/edge-auth';
+import { idempotency, type EdgeIdempotencyOptions } from './security/edge-idempotency';
 import { healthcheck } from './utils/health';
 import { logger } from './utils/logger';
 import { generateOpenAPISpec, renderDocsHTML } from './utils/openapi';
+import {
+  EMPTY_PARAMS,
+  EdgeContext,
+  type EdgeCompatMiddleware,
+  type EdgeHandler,
+  type EdgeMiddleware,
+  type EdgeNext
+} from './edge/context';
+import { EdgeRadixNode, type EdgeRouteEntry } from './edge/radix';
 
-export type EdgeNext = () => Promise<any> | any;
-export type EdgeMiddleware<Env = Record<string, any>> = (ctx: EdgeContext<Env>, next: EdgeNext) => Promise<any> | any;
-export type EdgeCompatMiddleware = (ctx: any, next?: any) => any;
-export type EdgeHandler<Env = Record<string, any>> = (ctx: EdgeContext<Env>) => Promise<any> | any;
-
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const EMPTY_PARAMS: Record<string, string> = Object.freeze(Object.create(null));
-const _edgeEncoder = new TextEncoder();
-const JSON_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } };
-const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } };
-const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
-const safeJsonReviver = (key: string, value: any) => (FORBIDDEN_KEYS.has(key) ? undefined : value);
-
-/**
- * Pure Web-Standard request/response Context for Edge runtimes
- * (Cloudflare Workers, Vercel Edge, Deno Deploy, Fastly Compute, Bun).
- * Zero `node:*` imports.
- */
-export class EdgeContext<Env = Record<string, any>> {
-  public req: Request;
-  public params: Record<string, string>;
-  public env: Env;
-  public executionCtx: any;
-  private _store: Map<string, any> | null = null;
-  public body: any = undefined;
-
-  public _status: number = 200;
-  public _headers: Record<string, string> | undefined = undefined;
-  public _setCookies: string[] | undefined = undefined;
-  private _query: Record<string, string> | null = null;
-  private _cookies: Record<string, string> | null = null;
-  private _jsonCache: any = undefined;
-  private _jsonParsed: boolean = false;
-  private _requestId: string | null = null;
-  private _peerIp: string | undefined;
-
-  constructor(req: Request, params: Record<string, string> = EMPTY_PARAMS, env: Env = {} as Env, executionCtx?: any) {
-    this.req = req;
-    this.params = params;
-    this._peerIp = typeof (env as any) === 'string'
-      ? (env as unknown as string)
-      : (typeof (env as any)?.ip === 'string' ? (env as any).ip : undefined);
-    this.env = typeof (env as any) === 'string' ? ({} as Env) : env;
-    this.executionCtx = executionCtx;
-  }
-
-  public get store(): Map<string, any> {
-    if (!this._store) this._store = new Map();
-    return this._store;
-  }
-
-  public get user(): any {
-    return this._store ? this._store.get('user') : undefined;
-  }
-
-  public set user(value: any) {
-    if (value === undefined) this._store?.delete('user');
-    else this.store.set('user', value);
-  }
-
-  public get requestId(): string {
-    if (!this._requestId) {
-      const incoming = this.req.headers.get('x-request-id');
-      const cleaned = incoming ? incoming.replace(/[\r\n\x00-\x1f\x7f]+/g, '').slice(0, 128) : '';
-      this._requestId = cleaned || crypto.randomUUID();
-    }
-    return this._requestId;
-  }
-
-  public get ip(): string {
-    return (
-      this.req.headers.get('cf-connecting-ip') ||
-      this.req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-      this.req.headers.get('x-real-ip') ||
-      this._peerIp ||
-      '127.0.0.1'
-    );
-  }
-
-  public get query(): Record<string, string> {
-    if (this._query) return this._query;
-    const out: Record<string, string> = Object.create(null);
-    const qIdx = this.req.url.indexOf('?');
-    if (qIdx !== -1) {
-      const sp = new URLSearchParams(this.req.url.slice(qIdx + 1));
-      for (const [k, v] of sp) {
-        if (!FORBIDDEN_KEYS.has(k)) out[k] = v;
-      }
-    }
-    this._query = out;
-    return out;
-  }
-
-  public get cookies(): Record<string, string> {
-    if (this._cookies) return this._cookies;
-    const out: Record<string, string> = Object.create(null);
-    const header = this.req.headers.get('cookie');
-    if (header) {
-      for (const pair of header.split(';')) {
-        const eq = pair.indexOf('=');
-        if (eq === -1) continue;
-        const k = pair.slice(0, eq).trim();
-        if (!k || FORBIDDEN_KEYS.has(k)) continue;
-        const rawV = pair.slice(eq + 1).trim();
-        if (rawV.indexOf('%') !== -1) {
-          try {
-            out[k] = decodeURIComponent(rawV);
-          } catch {
-            out[k] = rawV;
-          }
-        } else {
-          out[k] = rawV;
-        }
-      }
-    }
-    this._cookies = out;
-    return out;
-  }
-
-  public get(key: string): any {
-    return this._store ? this._store.get(key) : undefined;
-  }
-
-  public set(key: string, value: any): this {
-    this.store.set(key, value);
-    return this;
-  }
-
-  public status(code: number): this {
-    this._status = code;
-    return this;
-  }
-
-  public setHeader(name: string, value: string): this {
-    if (!this._headers) this._headers = Object.create(null);
-    else if (Object.getPrototypeOf(this._headers) === Object.prototype) {
-      this._headers = { ...this._headers };
-    }
-    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
-    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
-    this._headers![safeName.toLowerCase()] = safeVal;
-    return this;
-  }
-
-  public appendHeader(name: string, value: string): this {
-    if (name.toLowerCase() === 'set-cookie') {
-      if (!this._setCookies) this._setCookies = [];
-      this._setCookies.push(value);
-      return this;
-    }
-    return this.setHeader(name, value);
-  }
-
-  public setCookie(
-    name: string,
-    value: string,
-    opts: { maxAge?: number; path?: string; domain?: string; httpOnly?: boolean; secure?: boolean; sameSite?: 'Strict' | 'Lax' | 'None' } = {}
-  ): this {
-    const cleanName = name.replace(/[\r\n;= ]+/g, '');
-    const parts = [`${cleanName}=${encodeURIComponent(value)}`];
-    parts.push(`Path=${(opts.path ?? '/').replace(/[\r\n;]+/g, '')}`);
-    if (opts.maxAge !== undefined) parts.push(`Max-Age=${Math.floor(opts.maxAge)}`);
-    if (opts.domain) parts.push(`Domain=${opts.domain.replace(/[\r\n;]+/g, '')}`);
-    if (opts.httpOnly !== false) parts.push('HttpOnly');
-    if (opts.secure) parts.push('Secure');
-    parts.push(`SameSite=${opts.sameSite ?? 'Lax'}`);
-    return this.appendHeader('Set-Cookie', parts.join('; '));
-  }
-
-  public deleteCookie(name: string, path: string = '/'): this {
-    return this.setCookie(name, '', { maxAge: 0, path });
-  }
-
-  public async jsonBody(maxBytes: number = 1024 * 1024): Promise<any> {
-    if (this._jsonParsed) return this._jsonCache;
-    const clHeader = this.req.headers.get('content-length');
-    if (clHeader !== null) {
-      const cl = Number(clHeader);
-      if (Number.isFinite(cl) && cl > maxBytes) {
-        const err: any = new Error('Payload Too Large');
-        err.status = 413;
-        throw err;
-      }
-    }
-    const raw = await this.req.text();
-    if (raw.length > maxBytes || (raw.length * 3 > maxBytes && _edgeEncoder.encode(raw).byteLength > maxBytes)) {
-      const err: any = new Error('Payload Too Large');
-      err.status = 413;
-      throw err;
-    }
-    try {
-      this._jsonCache = raw ? JSON.parse(raw, safeJsonReviver) : null;
-    } catch {
-      const err: any = new Error('Malformed JSON payload');
-      err.status = 400;
-      throw err;
-    }
-    this._jsonParsed = true;
-    return this._jsonCache;
-  }
-
-  public async textBody(): Promise<string> {
-    return this.req.text();
-  }
-
-  private buildHeaders(defaultContentType: string): Headers {
-    const h = new Headers();
-    if (this._headers) {
-      for (const k in this._headers) {
-        h.set(k, this._headers[k]!);
-      }
-    }
-    if (this._setCookies) {
-      for (let i = 0; i < this._setCookies.length; i++) {
-        h.append('set-cookie', this._setCookies[i]!);
-      }
-      this._setCookies = undefined;
-    }
-    if (!h.has('content-type')) h.set('content-type', defaultContentType);
-    return h;
-  }
-
-  public json(data: any, status?: number): Response {
-    const code = status ?? this._status;
-    if (code === 204 || code === 205 || code === 304) {
-      const h = new Headers();
-      if (this._headers) {
-        for (const k in this._headers) h.set(k, this._headers[k]!);
-      }
-      if (this._setCookies) {
-        for (let i = 0; i < this._setCookies.length; i++) {
-          h.append('set-cookie', this._setCookies[i]!);
-        }
-        this._setCookies = undefined;
-      }
-      return new Response(null, { status: code, headers: h });
-    }
-    if (!this._headers && !this._setCookies && code === 200) {
-      return new Response(JSON.stringify(data), JSON_200_INIT);
-    }
-    return new Response(JSON.stringify(data), {
-      status: code,
-      headers: this.buildHeaders('application/json; charset=utf-8')
-    });
-  }
-
-  public text(data: string, status?: number): Response {
-    const code = status ?? this._status;
-    if (!this._headers && !this._setCookies && code === 200) {
-      return new Response(data, TEXT_200_INIT);
-    }
-    const body = code === 204 || code === 205 || code === 304 ? null : data;
-    return new Response(body, {
-      status: code,
-      headers: this.buildHeaders('text/plain; charset=utf-8')
-    });
-  }
-
-  public html(data: string, status?: number): Response {
-    const code = status ?? this._status;
-    if (!this._headers && !this._setCookies && code === 200) {
-      return new Response(data, HTML_200_INIT);
-    }
-    const body = code === 204 || code === 205 || code === 304 ? null : data;
-    return new Response(body, {
-      status: code,
-      headers: this.buildHeaders('text/html; charset=utf-8')
-    });
-  }
-
-  public send(msg: string, extra?: Record<string, any>): Response {
-    return this.json({ status: this._status, msg, ...extra });
-  }
-
-  public _defers: Array<() => any> | undefined = undefined;
-
-  public redirect(url: string, status: number = 302): Response {
-    const h = new Headers();
-    if (this._headers) {
-      for (const k in this._headers) h.set(k, this._headers[k]!);
-    }
-    if (this._setCookies) {
-      for (let i = 0; i < this._setCookies.length; i++) {
-        h.append('set-cookie', this._setCookies[i]!);
-      }
-      this._setCookies = undefined;
-    }
-    h.set('location', url.replace(/[\r\n]+/g, ''));
-    return new Response(null, { status, headers: h });
-  }
-
-  /** RFC 9457 Problem Details JSON response (`application/problem+json`). */
-  public problem(status: number, detailOrOpts?: string | Record<string, any>): Response {
-    const opts: Record<string, any> = typeof detailOrOpts === 'string'
-      ? { detail: detailOrOpts }
-      : (detailOrOpts ?? {});
-    const url = this.req?.url;
-    let instance = opts.instance;
-    if (instance === undefined && url) {
-      const pathStart = url.indexOf('/', 8);
-      if (pathStart !== -1) {
-        const qStart = url.indexOf('?', pathStart);
-        instance = qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart);
-      }
-    }
-    const payload: Record<string, any> = {
-      type: opts.type ?? 'about:blank',
-      title: opts.title ?? (status === 404 ? 'Not Found' : status === 401 ? 'Unauthorized' : status === 403 ? 'Forbidden' : status === 400 ? 'Bad Request' : status === 422 ? 'Unprocessable Entity' : status === 429 ? 'Too Many Requests' : status === 503 ? 'Service Unavailable' : status >= 500 ? 'Internal Server Error' : 'Error'),
-      status,
-      ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
-      ...(instance !== undefined ? { instance } : {}),
-      ...opts
-    };
-    payload.status = status;
-    const h = this.buildHeaders('application/problem+json; charset=utf-8');
-    h.set('content-type', 'application/problem+json; charset=utf-8');
-    return new Response(JSON.stringify(payload), { status, headers: h });
-  }
-
-  /** Registers a request-scoped cleanup callback executed in LIFO order after the handler completes. */
-  public defer(fn: () => Promise<void> | void): this {
-    if (typeof fn === 'function') {
-      if (!this._defers) this._defers = [];
-      this._defers.push(fn);
-    }
-    return this;
-  }
-
-  /** AbortSignal that fires when the client disconnects or aborts the request. */
-  public get signal(): AbortSignal {
-    if (this.req && this.req.signal) return this.req.signal;
-    return new AbortController().signal;
-  }
-
-  /** Registers a callback invoked if the client disconnects. Returns an unsubscribe function. */
-  public onAbort(cb: () => void): () => void {
-    const sig = this.signal;
-    if (sig.aborted) {
-      try { cb(); } catch { /* ignore */ }
-      return () => {};
-    }
-    sig.addEventListener('abort', cb, { once: true });
-    return () => sig.removeEventListener('abort', cb);
-  }
-
-  /** @internal Runs registered `defer()` callbacks in LIFO order with error isolation. */
-  public _runDefers(): Promise<void> | void {
-    const fns = this._defers;
-    if (!fns || fns.length === 0) return;
-    this._defers = undefined;
-    for (let i = fns.length - 1; i >= 0; i--) {
-      try {
-        const ret = fns[i]!();
-        if (ret && typeof ret.then === 'function') {
-          return (async () => {
-            try { await ret; } catch {}
-            for (let j = i - 1; j >= 0; j--) {
-              try { await fns[j]!(); } catch {}
-            }
-          })();
-        }
-      } catch {}
-    }
-  }
-}
-
-interface EdgeRouteEntry<Env> {
-  middlewares: EdgeMiddleware<Env>[];
-  handler: EdgeHandler<Env>;
-}
-
-class EdgeRadixNode<Env> {
-  children: Record<string, EdgeRadixNode<Env>> = Object.create(null);
-  regexNodes: Array<{ pattern: string; regex: RegExp; target: EdgeRadixNode<Env> }> = [];
-  paramNode: EdgeRadixNode<Env> | null = null;
-  wildcardNode: EdgeRadixNode<Env> | null = null;
-  entry: EdgeRouteEntry<Env> | null = null;
-  paramNames: string[] = [];
-
-  insert(path: string, entry: EdgeRouteEntry<Env>): void {
-    let node: EdgeRadixNode<Env> = this;
-    const parts = path.split('/').filter(Boolean);
-    const paramNames: string[] = [];
-    for (const part of parts) {
-      if (part === '*') {
-        if (!node.wildcardNode) node.wildcardNode = new EdgeRadixNode<Env>();
-        node = node.wildcardNode;
-        break;
-      } else if (part.startsWith(':')) {
-        const braceStart = part.indexOf('{');
-        if (braceStart > 1 && part.endsWith('}')) {
-          const paramName = part.slice(1, braceStart);
-          const pattern = part.slice(braceStart + 1, -1);
-          let rNode = node.regexNodes.find((r) => r.pattern === pattern);
-          if (!rNode) {
-            rNode = { pattern, regex: new RegExp(`^(?:${pattern})$`), target: new EdgeRadixNode<Env>() };
-            node.regexNodes.push(rNode);
-          }
-          paramNames.push(paramName);
-          node = rNode.target;
-        } else {
-          if (!node.paramNode) node.paramNode = new EdgeRadixNode<Env>();
-          paramNames.push(part.slice(1));
-          node = node.paramNode;
-        }
-      } else {
-        if (!node.children[part]) node.children[part] = new EdgeRadixNode<Env>();
-        node = node.children[part]!;
-      }
-    }
-    node.entry = entry;
-    node.paramNames = paramNames;
-  }
-
-  search(pathname: string): { entry: EdgeRouteEntry<Env>; params: Record<string, string> } | null {
-    const safeDecode = (v: string): string => {
-      if (v.indexOf('%') === -1) return v;
-      try { return decodeURIComponent(v); } catch { return v; }
-    };
-    const parts = pathname.split('/').filter(Boolean);
-    const match = (
-      node: EdgeRadixNode<Env>,
-      idx: number,
-      vals: string[]
-    ): { entry: EdgeRouteEntry<Env>; params: Record<string, string> } | null => {
-      if (idx === parts.length) {
-        if (!node.entry) return null;
-        const params: Record<string, string> = Object.create(null);
-        for (let i = 0; i < node.paramNames.length; i++) {
-          const name = node.paramNames[i]!;
-          if (!FORBIDDEN_KEYS.has(name)) params[name] = safeDecode(vals[i]!);
-        }
-        return { entry: node.entry, params };
-      }
-      const seg = parts[idx]!;
-      const child = node.children[seg];
-      if (child) {
-        const res = match(child, idx + 1, vals);
-        if (res) return res;
-      }
-      for (let i = 0; i < node.regexNodes.length; i++) {
-        const rn = node.regexNodes[i]!;
-        if (rn.regex.test(seg)) {
-          vals.push(seg);
-          const res = match(rn.target, idx + 1, vals);
-          if (res) return res;
-          vals.pop();
-        }
-      }
-      if (node.paramNode) {
-        vals.push(seg);
-        const res = match(node.paramNode, idx + 1, vals);
-        if (res) return res;
-        vals.pop();
-      }
-      if (node.wildcardNode && node.wildcardNode.entry) {
-        const params: Record<string, string> = Object.create(null);
-        for (let i = 0; i < node.wildcardNode.paramNames.length; i++) {
-          const name = node.wildcardNode.paramNames[i]!;
-          if (!FORBIDDEN_KEYS.has(name)) params[name] = safeDecode(vals[i]!);
-        }
-        params['*'] = safeDecode(parts.slice(idx).join('/'));
-        return { entry: node.wildcardNode.entry, params };
-      }
-      return null;
-    };
-    return match(this, 0, []);
-  }
-}
+export { EdgeContext, type EdgeCompatMiddleware, type EdgeHandler, type EdgeMiddleware, type EdgeNext };
+export type { BareJwk };
 
 export interface BareEdgeOptions {
   /** Base path prefix applied to all registered routes (e.g. '/api'). */
@@ -853,12 +409,26 @@ export {
   bareTreaty,
   bareTransformer,
   type BareTransformer,
+  bareAuth,
+  createToken,
+  basicAuth,
+  hasRole,
+  revokeToken,
+  isTokenRevoked,
+  type BareAuthOptions,
+  type CreateTokenOptions,
+  type JwtAlgorithm,
   cors,
+  csrf,
+  type CsrfOptions,
   securityHeaders,
   rateLimit,
   timeout,
+  idempotency,
+  type EdgeIdempotencyOptions,
   circuitBreaker,
   redisStore,
+  type SecurityStore,
   healthcheck,
   logger,
   generateOpenAPISpec,

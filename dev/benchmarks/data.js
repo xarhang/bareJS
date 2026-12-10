@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796896275327,
+  "lastUpdate": 1796921690868,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9436,6 +9436,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 6095.77654961615,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "4ea0bbf672f4525c024d8dea6c92439abdbe57b4",
+          "message": "ci: add concurrency group to bench.yml to prevent README.md rebase conflicts",
+          "timestamp": "2026-12-10T16:53:54Z",
+          "tree_id": "adc87dc8bdbba34d412058ec654ba02d468b52e7",
+          "url": "https://github.com/xarhang/bareJS/commit/4ea0bbf672f4525c024d8dea6c92439abdbe57b4"
+        },
+        "date": 1796921690372,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1268.0559213222236,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1672.7415274666062,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5840.7776470995195,
             "unit": "undefined"
           }
         ]

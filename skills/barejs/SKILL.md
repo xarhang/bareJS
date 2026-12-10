@@ -139,6 +139,7 @@ const store = redisStore(Bun.redis, { prefix: 'app:' }); // optional shared Redi
 const sf = createSingleflight();
 
 const app = new BareJS()
+  // securityHeaders() includes OWASP defaults (Permissions-Policy, COOP: same-origin-allow-popups; pass false to disable) & opt-in contentSecurityPolicy: 'strict-api'
   .use(securityHeaders(), cors({ origin: ['https://app.example.com'], credentials: true }))
   .use(tracing(), compress(), etag())
   .use(rateLimit({ windowMs: 60_000, max: 100, store }))

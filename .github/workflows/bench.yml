@@ -18,6 +18,10 @@ permissions:
   contents: write
   deployments: write
 
+concurrency:
+  group: performance-benchmark
+  cancel-in-progress: true
+
 jobs:
   benchmark:
     name: Run and Document Benchmark

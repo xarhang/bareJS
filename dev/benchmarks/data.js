@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796848278101,
+  "lastUpdate": 1796876906981,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9241,6 +9241,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 6063.625693257525,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "ce3ccad9752f872de922128d0b963bfa026259d5",
+          "message": "ci: checkout ref main and push HEAD:main in bench.yml to fix release trigger",
+          "timestamp": "2026-12-10T04:27:33Z",
+          "tree_id": "43ef39e45d7edd5d4837d571106ecb222294b6df",
+          "url": "https://github.com/xarhang/bareJS/commit/ce3ccad9752f872de922128d0b963bfa026259d5"
+        },
+        "date": 1796876906564,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 634.2965455959124,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 689.6929420956681,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3014.447527802433,
             "unit": "undefined"
           }
         ]

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796876906981,
+  "lastUpdate": 1796883325614,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9280,6 +9280,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3014.447527802433,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "67a575740eaada6a7b51b8516bda3c6fa4ca86e6",
+          "message": "feat: release v0.2.22 (barejs/client, aiDataStream, MCP resources/prompts, Standard Schema jsonSchema.output, JSR)",
+          "timestamp": "2026-12-10T06:14:30Z",
+          "tree_id": "fb8b63caaef2bf3d66726c53b2528451013998c3",
+          "url": "https://github.com/xarhang/bareJS/commit/67a575740eaada6a7b51b8516bda3c6fa4ca86e6"
+        },
+        "date": 1796883324945,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 946.5399056603774,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1098.3329137374121,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4621.276911008455,
             "unit": "undefined"
           }
         ]

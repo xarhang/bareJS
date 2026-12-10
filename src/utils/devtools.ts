@@ -138,7 +138,7 @@ es.onmessage = () => refresh();
  * Auto-disabled when `NODE_ENV === 'production'` unless `enabled: true` is explicitly passed.
  * Zero bytes in core/edge bundles when not imported.
  */
-export const devtools = (options: DevtoolsOptions = {}) => {
+export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: string; install(app: any): void } => {
   const basePath = ('/' + (options.path ?? '/__bare')).replace(/\/+/g, '/').replace(/\/$/, '') || '/__bare';
   const maxEntries = Math.max(10, options.maxEntries ?? 200);
   const allowReplay = options.allowReplay ?? true;

@@ -54,7 +54,7 @@ const buildReplayResponse = (existing: CachedIdempotentEntry): Response => {
   });
 };
 
-export const idempotency = (options: EdgeIdempotencyOptions = {}) => {
+export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, next: any) => Promise<any>) => {
   const headerName = (options.headerName || 'idempotency-key').toLowerCase();
   const ttlMs = options.ttlMs ?? 300_000;
   const maxKeys = options.maxKeys ?? 10_000;

@@ -183,7 +183,7 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     return Array.from(new Set(paths));
   }
 
-  protected _add(method: string, path: string, handlers: HandlersChain) {
+  protected _add(method: string, path: string, handlers: HandlersChain): this {
     let fullPath = (this.prefix + "/" + path)
         .replace(/\/+/g, "/");
 

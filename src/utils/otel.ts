@@ -153,7 +153,9 @@ export interface OtelMiddlewareOptions extends OtlpExporterOptions {
  * Automatically propagates W3C `traceparent` and exports spans to your OTLP collector.
  * Exposes `.exporter` (`flush()`, `stop()`) on the returned middleware function.
  */
-export const otel = (options: OtelMiddlewareOptions) => {
+export const otel = (
+  options: OtelMiddlewareOptions
+): ((ctx: any, next: any) => Promise<any>) & { exporter: ReturnType<typeof createOtlpExporter> } => {
   const exporter = createOtlpExporter(options);
   const mw = tracing({
     exposeTraceparent: options.setResponseHeader ?? true,

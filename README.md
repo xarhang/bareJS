@@ -81,10 +81,11 @@ Import only what you need — optional modules ship as standalone tree-shakeable
 | :--- | :---: | :--- |
 | `barejs` | Full | Bun & Deno core + all built-in security, resilience, OpenAPI, WebSockets, SSE, RPC, Cron |
 | `barejs/node` | Full | Node.js `>= 20` driver (`node:http`, native RFC 6455 WS, `scrypt`, optional `uWebSockets.js` + `uWS.SSLApp`) |
-| `barejs/edge` | `20.0 KB` | Zero-`node:*`, zero-external-dep Edge runtime with full Web Crypto auth/cookies/CSRF/idempotency |
-| `barejs/mcp` | `4.2 KB` | 1-line **MCP (Model Context Protocol 2025-03-26)** Streamable HTTP server auto-generated from BareJS routes & schemas |
+| `barejs/edge` | `20.4 KB` | Zero-`node:*`, zero-external-dep Edge runtime with full Web Crypto auth/cookies/CSRF/idempotency |
+| `barejs/mcp` | `4.9 KB` | 1-line **MCP (Model Context Protocol 2025-03-26)** Streamable HTTP server (Tools, Resources & Prompts) |
 | `barejs/devtools` | `3.8 KB` | Live dark-mode **DevTools UI** (`/__bare`), SSE waterfall, per-route p50/p95/p99 latency, redacted headers, SSRF-safe replay |
 | `barejs/workflow` | `3.6 KB` | **Durable multi-step workflows** (`defineWorkflow`, `step.run`, `step.sleep`, `step.waitForEvent`) with crash-resumable replay |
+| `barejs/client` | `3.5 KB` | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code |
 | `barejs/store` | `2.9 KB` | Unified **`BareStore`** (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`) |
 | `barejs/jsx` | `2.1 KB` | Zero-dep JSX/TSX SSR (`jsx-runtime`, async components, streaming `<Suspense>`, `renderToReadableStream`) |
 | `barejs/webhooks` | `2.0 KB` | Web Crypto HMAC-SHA256 `verifyWebhook()` (replay window + key rotation) & retrying `sendWebhook()` dispatcher |
@@ -94,7 +95,7 @@ Import only what you need — optional modules ship as standalone tree-shakeable
 | `barejs/aws-lambda` | `1.6 KB` | AWS Lambda adapter (`awsLambda` / `handle`) for API Gateway v1, v2 & ALB |
 | `barejs/cache` | `1.5 KB` | Edge-safe `cache()` middleware (`Cache-Control`, `Vary`, Web Cache API `caches.default`) |
 | `barejs/etag` | `1.5 KB` | Edge-safe dynamic `etag()` middleware (`304 Not Modified`, weak `Bun.hash`/FNV-1a default / strong SHA-256) |
-| `barejs/ai` | `1.3 KB` | Typed **AI/LLM SSE streaming** (`aiStream`) with client-disconnect `AbortSignal` + `parseOpenAISSE()` |
+| `barejs/ai` | `1.5 KB` | Typed **AI/LLM SSE (`aiStream`) & Vercel Data Stream v1 (`aiDataStream`)** with `AbortSignal` + `parseOpenAISSE()` |
 | `barejs/ssg` | `1.2 KB` | Build-time Static Site Generator (`toSSG(app, { dir, routes })`) |
 | `barejs/html` | `0.8 KB` | XSS-safe `html` tagged template literal + `raw()` + `escapeHtml()` + `.toResponse()` |
 | `barejs/cloudflare-pages` | `0.5 KB` | Cloudflare Pages Functions adapter (`export const onRequest = handle(app)`) |

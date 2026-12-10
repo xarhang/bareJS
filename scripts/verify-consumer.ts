@@ -80,6 +80,8 @@ import {
   createSingleflight, circuitBreaker, healthcheck, file, type Context
 } from 'barejs';
 import { BareEdge } from 'barejs/edge';
+import { bareRpc, bareClient as bareBrowserClient, bareTransformer as bareBrowserTransformer } from 'barejs/client';
+import { aiDataStream } from 'barejs/ai';
 import { html, raw } from 'barejs/html';
 import { etag } from 'barejs/etag';
 import { cache } from 'barejs/cache';
@@ -198,12 +200,24 @@ const metaApp = new BareJS({ prefix: '/api' }).get('/hello', () => ({ hi: true }
 const server = multiApp.listen(0);
 const baseUrl = \`http://127.0.0.1:\${server.port}\`;
 try {
-  // bareTreaty strict regex param type check ({ id: 1 } NOT "id{[0-9]+}"!)
+  // bareRpc (barejs/client) + bareTreaty strict regex param type check ({ id: 1 } NOT "id{[0-9]+}"!)
+  const rpc = bareRpc<typeof baseApp>(baseUrl);
+  const rpcItemRes = await rpc.items({ id: 1 }).get();
+  assert.equal(rpcItemRes.status, 200);
+  assert.equal((rpcItemRes.data as any).name, 'Widget');
+  assert.equal((rpcItemRes.data as any).internal_cost, undefined, 'internal_cost must be stripped');
+  assert.equal(typeof bareBrowserClient, 'function');
+  assert.equal(typeof bareBrowserTransformer, 'object');
+
   const treaty = bareTreaty<typeof baseApp>(baseUrl);
   const itemRes = await treaty.items({ id: 1 }).get();
   assert.equal(itemRes.status, 200);
   assert.equal((itemRes.data as any).name, 'Widget');
   assert.equal((itemRes.data as any).internal_cost, undefined, 'internal_cost must be stripped');
+
+  const aiRes = aiDataStream((emit) => { emit.text('hi'); emit.finish({ finishReason: 'stop' }); });
+  assert.equal(aiRes.headers.get('x-vercel-ai-data-stream'), 'v1');
+  assert.ok((await aiRes.text()).includes('0:"hi"\\n'));
 
   // Regex fall-through & optional param & 20-route derive()
   assert.deepEqual(await (await fetch(\`\${baseUrl}/items/featured\`)).json(), { slug: 'featured' });

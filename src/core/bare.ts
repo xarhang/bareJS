@@ -651,7 +651,7 @@ export class BareJS<
     }
   }
 
-  protected override _add(method: string, path: string, handlers: any[]) {
+  protected override _add(method: string, path: string, handlers: any[]): this {
     const macroKeys = Object.keys(this.macros);
     if (macroKeys.length === 0) {
       return super._add(method, path, handlers);
@@ -1318,7 +1318,7 @@ export class BareJS<
     hostname: string = '0.0.0.0',
     reusePort: boolean = true,
     options: { maxRequestBodySize?: number; trustProxy?: boolean | string[]; engine?: 'auto' | 'http' | 'uws'; tls?: ServeTlsOptions } = {}
-  ) {
+  ): any {
     if (options.trustProxy !== undefined) {
       this.trustProxy(options.trustProxy);
     }

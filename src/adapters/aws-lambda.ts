@@ -63,7 +63,7 @@ const fromBase64 = (b64: string): Uint8Array => {
  * Supports API Gateway HTTP API (v2), REST API (v1), and Application Load Balancer (ALB) events
  * with zero dependencies and zero impact on core bundle size.
  */
-export const awsLambda = (app: FetchableApp) => {
+export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<LambdaResult>) => {
   return async (event: LambdaEvent): Promise<LambdaResult> => {
     const isV2 = event.version === '2.0' || Boolean(event.requestContext?.http);
     const method = (event.requestContext?.http?.method || event.httpMethod || 'GET').toUpperCase();

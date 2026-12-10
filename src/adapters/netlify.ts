@@ -16,7 +16,9 @@ interface FetchableApp {
  * Netlify Functions v2 adapter.
  * Usage: `export default handle(app);`
  */
-export const handle = (app: FetchableApp) => {
+export const handle = (
+  app: FetchableApp
+): ((req: Request, context?: NetlifyContext) => Response | Promise<Response>) => {
   return (req: Request, context?: NetlifyContext): Response | Promise<Response> => {
     const execCtx = context?.waitUntil
       ? { waitUntil: (p: Promise<any>) => context.waitUntil!(p) }

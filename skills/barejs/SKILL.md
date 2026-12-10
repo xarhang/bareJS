@@ -15,13 +15,14 @@ Never install redundant third-party packages for features BareJS already ships:
 | :--- | :--- | :--- |
 | `barejs` | Bun, Node.js & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T` & `Z`/`Zod` (builders), `native`, `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
 | `barejs/node` | Node.js `>= 20` (auto-selected on Node) | Same exports + `node:http`, native RFC 6455 WS with pub/sub, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
-| `barejs/edge` | Edge Workers (`20 KB gz`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, `EdgeContext` (Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML` |
-| `barejs/mcp` | Streamable HTTP MCP server | `mcp({ path?, name?, version?, include?, exclude?, forwardHeaders?, tools? })` |
+| `barejs/edge` | Edge Workers (`20.4 KB gz`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, `EdgeContext` (Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML` |
+| `barejs/client` | Browser-only RPC client (`3.5 KB gz`, zero `node:*`, zero server code) | `bareRpc`, `bareClient`, `bareTransformer` |
+| `barejs/mcp` | Streamable HTTP MCP server (`2025-03-26`) | `mcp({ path?, name?, version?, include?, exclude?, forwardHeaders?, tools?, resources?, prompts? })` |
 | `barejs/devtools` | Live profiler & replay UI (`/__bare`) | `devtools({ path?, maxEntries?, redactHeaders?, enabled? })` |
 | `barejs/queue` | Background job queue + DLQ | `createQueue({ concurrency?, retries?, backoffMs?, store?, storeKey?, onDeadLetter? })` |
 | `barejs/webhooks` | HMAC-SHA256 webhooks | `verifyWebhook`, `signWebhookPayload`, `sendWebhook` |
 | `barejs/metrics` | Prometheus `/metrics` | `metrics(pathOrOpts?)` (`.incCounter()`, `.setGauge()`) |
-| `barejs/ai` | AI/LLM SSE streaming | `aiStream`, `parseOpenAISSE` |
+| `barejs/ai` | AI/LLM SSE & Vercel Data Stream v1 | `aiStream`, `aiDataStream`, `parseOpenAISSE` |
 | `barejs/otel` | OpenTelemetry OTLP/HTTP | `otel`, `createOtlpExporter` |
 | `barejs/store` | Pluggable KV `BareStore` | `memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore` |
 | `barejs/workflow` | Durable crash-resumable workflows | `defineWorkflow` (`step.run`, `step.sleep`, `step.waitForEvent`) |

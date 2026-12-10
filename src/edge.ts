@@ -372,7 +372,10 @@ export class BareEdge<Env = Record<string, any>> {
   }
 }
 
-export function createSingleflight() {
+export function createSingleflight(): (<T>(key: string, fn: () => Promise<T>) => Promise<{ data: T; shared: boolean }>) & {
+  do<T>(key: string, fn: () => Promise<T>): Promise<T>;
+  size(): number;
+} {
   const inflight = new Map<string, Promise<any>>();
   const run = async <T>(key: string, fn: () => Promise<T>): Promise<{ data: T; shared: boolean }> => {
     const existing = inflight.get(key);

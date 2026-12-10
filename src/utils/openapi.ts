@@ -107,7 +107,7 @@ const extractSchema = (schema: any): Record<string, any> => {
   return serialized ? JSON.parse(serialized) : { type: 'object' };
 };
 
-export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {}) => {
+export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {}): Record<string, any> => {
   const paths: Record<string, Record<string, any>> = {};
   const excluded = new Set<string>(['/docs', '/docs/json', ...(options.excludePaths || [])]);
   let usesBearer = false;

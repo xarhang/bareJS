@@ -1,6 +1,6 @@
 {
   "name": "barejs",
-  "version": "0.2.21",
+  "version": "0.2.22",
   "author": "xarhang",
   "description": "Batteries-included TypeScript web framework for Bun, Node.js (uWebSockets.js), Deno, Edge & AWS Lambda — O(1) JIT routing, Standard Schema/TypeBox/Zod, bareRpc typed RPC, OpenAPI 3.1, WebSockets, JSX SSR, and built-in security.",
   "main": "./dist/index.js",
@@ -21,6 +21,10 @@
     "./edge": {
       "types": "./dist/types/edge.d.ts",
       "import": "./dist/edge.js"
+    },
+    "./client": {
+      "types": "./dist/types/client/index.d.ts",
+      "import": "./dist/client.js"
     },
     "./html": {
       "types": "./dist/types/utils/html.d.ts",

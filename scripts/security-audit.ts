@@ -9,6 +9,7 @@
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 const root = resolve(import.meta.dir, '..');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -47,6 +48,23 @@ if (!existsSync(distDir)) {
     }
     if (/from\s*["'](?:zod|@sinclair\/typebox)["']/.test(edgeSrc)) {
       failures.push('dist/edge.js contains forbidden static zod/@sinclair/typebox import');
+    }
+  }
+
+  const clientPath = join(distDir, 'client.js');
+  if (!existsSync(clientPath)) {
+    failures.push('dist/client.js is missing — barejs/client bundle must be built');
+  } else {
+    const clientSrc = readFileSync(clientPath, 'utf8');
+    if (/from\s*["']node:/.test(clientSrc)) {
+      failures.push('dist/client.js contains forbidden node:* import');
+    }
+    if (/from\s*["'](?:zod|@sinclair\/typebox)["']/.test(clientSrc)) {
+      failures.push('dist/client.js contains forbidden static zod/@sinclair/typebox import');
+    }
+    const clientGzBytes = gzipSync(Buffer.from(clientSrc, 'utf8')).byteLength;
+    if (clientGzBytes > 8192) {
+      failures.push(`dist/client.js gzip size (${clientGzBytes} B) exceeds 8 KB frontend budget`);
     }
   }
 

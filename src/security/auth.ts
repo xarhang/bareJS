@@ -216,7 +216,7 @@ const importPublicKey = async (keyOrPem: string | CryptoKey | BareJwk, alg: Asym
  * Supports HS256/384/512, RS256/384/512, PS256/384/512, ES256/384/512, EdDSA (Ed25519),
  * Post-Quantum ML-DSA-44/65/87 (NIST FIPS 204 via Web Crypto), PEM/JWK/CryptoKey, and JWKS with kid caching.
  */
-export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
+export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, next: Next) => Promise<any>) => {
   const opts: BareAuthOptions = typeof secretOrOpts === 'string' ? { secret: secretOrOpts } : secretOrOpts;
   const secret = opts.secret ?? '';
   const customRevoked = opts.isRevoked;
@@ -538,7 +538,7 @@ const sha256 = (value: string): Buffer => createHash('sha256').update(value).dig
  * 2. BASIC AUTH
  * Useful for internal tools and simple admin panels
  */
-export const basicAuth = (credentials: { user: string; pass: string }) => {
+export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: any, next: Next) => Promise<any>) => {
   const expectedUserHash = sha256(credentials.user);
   const expectedPassHash = sha256(credentials.pass);
 
@@ -580,7 +580,7 @@ export const basicAuth = (credentials: { user: string; pass: string }) => {
  * 5. ROLE AUTHORIZATION (Bonus Max Function)
  * Ensures user has specific permissions after bareAuth
  */
-export const hasRole = (role: string) => {
+export const hasRole = (role: string): ((ctx: any, next: Next) => Promise<any>) => {
   return async (ctx: any, next: Next) => {
     const user = ctx.get('user') ?? ctx.user;
     if (!user || user.role !== role) {

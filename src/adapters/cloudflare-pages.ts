@@ -15,7 +15,9 @@ interface FetchableEdgeApp {
  * Cloudflare Pages Functions adapter (`onRequest`).
  * Usage: `export const onRequest = handle(app);`
  */
-export const handle = <Env = Record<string, any>>(app: FetchableEdgeApp) => {
+export const handle = <Env = Record<string, any>>(
+  app: FetchableEdgeApp
+): ((context: CloudflarePagesContext<Env>) => Response | Promise<Response>) => {
   return (context: CloudflarePagesContext<Env>): Response | Promise<Response> => {
     const execCtx = context?.waitUntil
       ? {

@@ -135,7 +135,7 @@ const importPublicKey = async (keyOrPem: string | CryptoKey | BareJwk, alg: Asym
   return imported;
 };
 
-export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
+export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, next?: any) => Promise<any>) => {
   const opts: BareAuthOptions = typeof secretOrOpts === 'string' ? { secret: secretOrOpts } : secretOrOpts;
   const secret = opts.secret ?? '';
   const publicKey = opts.publicKey;
@@ -301,7 +301,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions) => {
   };
 };
 
-export const basicAuth = (credentials: { user: string; pass: string }) => {
+export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: any, next?: any) => any) => {
   return (ctx: any, next?: any) => {
     const authHeader = ctx.req.headers.get('Authorization');
     if (!authHeader?.startsWith('Basic ')) {
@@ -335,7 +335,7 @@ export const basicAuth = (credentials: { user: string; pass: string }) => {
   };
 };
 
-export const hasRole = (role: string) => {
+export const hasRole = (role: string): ((ctx: any, next?: any) => any) => {
   return (ctx: any, next?: any) => {
     const user = ctx.user ?? ctx.get?.('user');
     if (!user || user.role !== role) {

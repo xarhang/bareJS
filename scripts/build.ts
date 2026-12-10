@@ -49,6 +49,21 @@ if (!edgeBuild.success) {
 }
 console.log("✅ Build edge (zero-node) target success!");
 
+const clientBuild = await Bun.build({
+  entrypoints: ['./src/client/index.ts'],
+  outdir: './dist',
+  target: 'browser',
+  minify: true,
+  naming: "client.[ext]",
+  external: []
+});
+
+if (!clientBuild.success) {
+  console.error("❌ Client build failed", clientBuild.logs);
+  process.exit(1);
+}
+console.log("✅ Build client (browser-only barejs/client) target success!");
+
 const optionalBuild = await Bun.build({
   entrypoints: [
     './src/utils/html.ts',

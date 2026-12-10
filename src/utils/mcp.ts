@@ -8,6 +8,45 @@ export interface McpCustomTool {
   handler: (args: Record<string, any>, ctx: Context) => Promise<any> | any;
 }
 
+export interface McpResourceContent {
+  uri?: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+export interface McpResource {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+  read: (ctx: Context) => Promise<string | McpResourceContent> | string | McpResourceContent;
+}
+
+export interface McpPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+export interface McpPromptMessage {
+  role: 'user' | 'assistant';
+  content: { type: 'text'; text: string } | Record<string, any>;
+}
+
+export interface McpPrompt {
+  name: string;
+  description?: string;
+  arguments?: McpPromptArgument[];
+  get: (
+    args: Record<string, string>,
+    ctx: Context
+  ) =>
+    | Promise<{ description?: string; messages: McpPromptMessage[] } | McpPromptMessage[]>
+    | { description?: string; messages: McpPromptMessage[] }
+    | McpPromptMessage[];
+}
+
 export interface McpOptions {
   /** HTTP endpoint path for the MCP Streamable HTTP server (default: `'/mcp'`). */
   path?: string;
@@ -23,6 +62,10 @@ export interface McpOptions {
   forwardHeaders?: string[];
   /** Optional custom standalone MCP tools exposed alongside auto-discovered BareJS routes. */
   tools?: McpCustomTool[];
+  /** Optional MCP Resources exposed via `resources/list` and `resources/read`. */
+  resources?: McpResource[];
+  /** Optional MCP Prompts exposed via `prompts/list` and `prompts/get`. */
+  prompts?: McpPrompt[];
 }
 
 interface DiscoveredTool {
@@ -63,17 +106,45 @@ const jsonRpcOk = (id: any, result: any): Response =>
 const jsonRpcErr = (id: any, code: number, message: string, status = 200): Response =>
   Response.json({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }, { status });
 
+const isProdEnv = (): boolean => {
+  const proc = (globalThis as any).process;
+  return Boolean(proc && proc.env && proc.env['NODE_ENV'] === 'production');
+};
+
+const sanitizePromptArgs = (raw: unknown): Record<string, string> => {
+  const safe: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return safe;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (v !== undefined && v !== null) safe[k] = String(v);
+  }
+  return safe;
+};
+
 /**
  * Zero-dependency Model Context Protocol (MCP 2025-03-26 Streamable HTTP) plugin for BareJS.
- * Automatically exposes BareJS routes & schemas (TypeBox, Zod, Standard Schema, Native) as MCP Tools
+ * Automatically exposes BareJS routes & schemas (TypeBox, Zod, Standard Schema, Native) as MCP Tools,
+ * plus optional Resources (`resources/list`, `resources/read`) and Prompts (`prompts/list`, `prompts/get`),
  * and executes `tools/call` in-memory through `app.fetch()` so all auth, validation, and middleware apply.
  */
-export const mcp = (options: McpOptions = {}) => {
+export const mcp = (options: McpOptions = {}): { name: string; seed: string; install(app: any): void } => {
   const endpoint = ('/' + (options.path ?? '/mcp')).replace(/\/+/g, '/').replace(/\/$/, '') || '/mcp';
   const serverName = options.name ?? 'barejs-mcp';
   const serverVersion = options.version ?? '1.0.0';
   const forwardHeaders = (options.forwardHeaders ?? DEFAULT_FORWARD_HEADERS).map((h) => h.toLowerCase());
   const customTools = options.tools ?? [];
+  const resourceMap = new Map<string, McpResource>();
+  for (let i = 0; i < (options.resources?.length ?? 0); i++) {
+    const r = options.resources![i]!;
+    resourceMap.set(r.uri, r);
+  }
+  const promptMap = new Map<string, McpPrompt>();
+  for (let i = 0; i < (options.prompts?.length ?? 0); i++) {
+    const p = options.prompts![i]!;
+    promptMap.set(p.name, p);
+  }
+  const resourceList = Array.from(resourceMap.values());
+  const promptList = Array.from(promptMap.values());
 
   return {
     name: 'barejs-mcp',
@@ -222,7 +293,11 @@ export const mcp = (options: McpOptions = {}) => {
           protocolVersion: '2025-03-26',
           serverInfo: { name: serverName, version: serverVersion },
           toolCount: tools.length,
-          tools: tools.map((t) => ({ name: t.name, description: t.description }))
+          tools: tools.map((t) => ({ name: t.name, description: t.description })),
+          resourceCount: resourceList.length,
+          resources: resourceList.map((r) => ({ uri: r.uri, name: r.name, ...(r.description ? { description: r.description } : {}) })),
+          promptCount: promptList.length,
+          prompts: promptList.map((p) => ({ name: p.name, ...(p.description ? { description: p.description } : {}) }))
         });
       });
 
@@ -253,7 +328,11 @@ export const mcp = (options: McpOptions = {}) => {
         if (rpcMethod === 'initialize') {
           return jsonRpcOk(id, {
             protocolVersion: '2025-03-26',
-            capabilities: { tools: {} },
+            capabilities: {
+              tools: {},
+              ...(resourceList.length > 0 ? { resources: {} } : {}),
+              ...(promptList.length > 0 ? { prompts: {} } : {})
+            },
             serverInfo: { name: serverName, version: serverVersion }
           });
         }
@@ -336,6 +415,103 @@ export const mcp = (options: McpOptions = {}) => {
             content: [{ type: 'text', text }],
             isError: !res.ok
           });
+        }
+
+        if (rpcMethod === 'resources/list') {
+          return jsonRpcOk(id, {
+            resources: resourceList.map((r) => ({
+              uri: r.uri,
+              name: r.name,
+              ...(r.description ? { description: r.description } : {}),
+              ...(r.mimeType ? { mimeType: r.mimeType } : {})
+            }))
+          });
+        }
+
+        if (rpcMethod === 'resources/read') {
+          const uri = rpc.params?.uri;
+          if (typeof uri !== 'string' || uri.length === 0) {
+            return jsonRpcErr(id, -32602, 'Invalid resource URI');
+          }
+          const resource = resourceMap.get(uri);
+          if (!resource) {
+            return jsonRpcErr(id, -32602, `Unknown MCP resource: ${uri}`);
+          }
+          try {
+            const val = await resource.read(ctx);
+            if (typeof val === 'string') {
+              return jsonRpcOk(id, {
+                contents: [
+                  {
+                    uri: resource.uri,
+                    ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
+                    text: val
+                  }
+                ]
+              });
+            }
+            const resolvedMime = val?.mimeType ?? resource.mimeType;
+            return jsonRpcOk(id, {
+              contents: [
+                {
+                  uri: val?.uri ?? resource.uri,
+                  ...(resolvedMime ? { mimeType: resolvedMime } : {}),
+                  ...(val?.text !== undefined ? { text: val.text } : {}),
+                  ...(val?.blob !== undefined ? { blob: val.blob } : {})
+                }
+              ]
+            });
+          } catch (err: any) {
+            const msg = isProdEnv() ? 'Resource read failed' : (err?.message || 'Resource read failed');
+            return jsonRpcErr(id, -32603, msg);
+          }
+        }
+
+        if (rpcMethod === 'prompts/list') {
+          return jsonRpcOk(id, {
+            prompts: promptList.map((p) => ({
+              name: p.name,
+              ...(p.description ? { description: p.description } : {}),
+              ...(p.arguments ? { arguments: p.arguments } : {})
+            }))
+          });
+        }
+
+        if (rpcMethod === 'prompts/get') {
+          const name = rpc.params?.name;
+          if (typeof name !== 'string' || name.length === 0) {
+            return jsonRpcErr(id, -32602, 'Invalid prompt name');
+          }
+          const prompt = promptMap.get(name);
+          if (!prompt) {
+            return jsonRpcErr(id, -32602, `Unknown MCP prompt: ${name}`);
+          }
+          const safeArgs = sanitizePromptArgs(rpc.params?.arguments);
+          if (Array.isArray(prompt.arguments)) {
+            for (let i = 0; i < prompt.arguments.length; i++) {
+              const argDef = prompt.arguments[i]!;
+              if (argDef.required && !Object.hasOwn(safeArgs, argDef.name)) {
+                return jsonRpcErr(id, -32602, `Missing required prompt argument: ${argDef.name}`);
+              }
+            }
+          }
+          try {
+            const out = await prompt.get(safeArgs, ctx);
+            if (Array.isArray(out)) {
+              return jsonRpcOk(id, {
+                ...(prompt.description ? { description: prompt.description } : {}),
+                messages: out
+              });
+            }
+            const desc = out?.description ?? prompt.description;
+            return jsonRpcOk(id, {
+              ...(desc ? { description: desc } : {}),
+              messages: out?.messages ?? []
+            });
+          } catch (err: any) {
+            const msg = isProdEnv() ? 'Prompt execution failed' : (err?.message || 'Prompt execution failed');
+            return jsonRpcErr(id, -32603, msg);
+          }
         }
 
         return jsonRpcErr(id, -32601, `Method not found: ${rpcMethod}`);

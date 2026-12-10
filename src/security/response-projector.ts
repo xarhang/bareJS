@@ -86,6 +86,7 @@ const buildArrayProjectorStmts = (
 };
 
 const buildProjectorStatements = (schema: any, srcVar: string, dstVar: string, depth = 0): string | null => {
+  if (depth > 20) return null;
   const props = schema?.properties;
   if (!props || typeof props !== 'object') return null;
   let stmts = '';
@@ -118,16 +119,16 @@ const buildProjectorStatements = (schema: any, srcVar: string, dstVar: string, d
   return stmts;
 };
 
-const schemaNeedsFallbackProjector = (schema: any): boolean => {
-  if (!schema || typeof schema !== 'object') return false;
+const schemaNeedsFallbackProjector = (schema: any, depth = 0): boolean => {
+  if (!schema || typeof schema !== 'object' || depth > 20) return false;
   if (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf) || Array.isArray(schema.allOf)) return true;
   if (schema.additionalProperties && typeof schema.additionalProperties === 'object') return true;
   if (schema.patternProperties && typeof schema.patternProperties === 'object') return true;
   if (Array.isArray(schema.items)) return true;
-  if (schema.type === 'array' && schema.items) return schemaNeedsFallbackProjector(schema.items);
+  if (schema.type === 'array' && schema.items) return schemaNeedsFallbackProjector(schema.items, depth + 1);
   if (schema.properties && typeof schema.properties === 'object') {
     for (const sub of Object.values<any>(schema.properties)) {
-      if (schemaNeedsFallbackProjector(sub)) return true;
+      if (schemaNeedsFallbackProjector(sub, depth + 1)) return true;
     }
   }
   return false;
@@ -251,8 +252,19 @@ const projectWithSchema = (val: any, schema: any): any => {
 };
 
 const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
-  const schema = unwrapSchema(rawSchema);
-  if (!schema || typeof schema !== 'object' || '_def' in schema || isStandardSchema(schema)) return null; // Zod & Standard Schema produce validated output directly
+  let schema = unwrapSchema(rawSchema);
+  if (!schema || typeof schema !== 'object' || '_def' in schema) return null; // Zod produces stripped output directly
+  if (isStandardSchema(schema)) {
+    const outputFn = schema['~standard']?.jsonSchema?.output;
+    if (typeof outputFn !== 'function') return null;
+    try {
+      const jsonSchema = outputFn({ target: 'draft-2020-12' });
+      if (!jsonSchema || typeof jsonSchema !== 'object' || Array.isArray(jsonSchema)) return null;
+      schema = jsonSchema;
+    } catch {
+      return null;
+    }
+  }
   if (schemaNeedsFallbackProjector(schema)) {
     return (val: any) => projectWithSchema(val, schema);
   }

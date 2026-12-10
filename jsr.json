@@ -1,0 +1,46 @@
+{
+  "name": "@xarhang/barejs",
+  "version": "0.2.22",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts",
+    "./edge": "./src/edge.ts",
+    "./client": "./src/client/index.ts",
+    "./html": "./src/utils/html.ts",
+    "./etag": "./src/utils/etag.ts",
+    "./cache": "./src/utils/cache.ts",
+    "./jsx": "./src/utils/jsx.ts",
+    "./jsx-runtime": "./src/utils/jsx.ts",
+    "./jsx-dev-runtime": "./src/utils/jsx.ts",
+    "./ssg": "./src/utils/ssg.ts",
+    "./mcp": "./src/utils/mcp.ts",
+    "./devtools": "./src/utils/devtools.ts",
+    "./queue": "./src/utils/queue.ts",
+    "./webhooks": "./src/utils/webhooks.ts",
+    "./metrics": "./src/utils/metrics.ts",
+    "./ai": "./src/utils/ai.ts",
+    "./otel": "./src/utils/otel.ts",
+    "./store": "./src/utils/store.ts",
+    "./workflow": "./src/utils/workflow.ts",
+    "./aws-lambda": "./src/adapters/aws-lambda.ts",
+    "./cloudflare-pages": "./src/adapters/cloudflare-pages.ts",
+    "./netlify": "./src/adapters/netlify.ts"
+  },
+  "publish": {
+    "include": [
+      "jsr.json",
+      "LICENSE",
+      "README.md",
+      "llms.txt",
+      "src/**/*.ts"
+    ],
+    "exclude": [
+      "tests/**",
+      "benchmarks/**",
+      "examples/**",
+      "docs/**",
+      "scripts/**"
+    ]
+  }
+}

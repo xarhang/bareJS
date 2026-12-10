@@ -92,6 +92,25 @@ if (!indexHtml.includes(`"softwareVersion": "${pkg.version}"`) || !indexHtml.inc
   errors++;
 }
 
+// 2b. Verify jsr.json version & export keys match package.json
+const jsrPath = join(process.cwd(), 'jsr.json');
+if (!existsSync(jsrPath)) {
+  console.error('❌ Missing jsr.json manifest');
+  errors++;
+} else {
+  const jsr = JSON.parse(readFileSync(jsrPath, 'utf8'));
+  if (jsr.version !== pkg.version) {
+    console.error(`❌ jsr.json version (${jsr.version}) is out of sync with package.json (${pkg.version})`);
+    errors++;
+  }
+  const pkgKeys = Object.keys(pkg.exports || {}).sort().join(',');
+  const jsrKeys = Object.keys(jsr.exports || {}).sort().join(',');
+  if (pkgKeys !== jsrKeys) {
+    console.error(`❌ jsr.json exports keys do not match package.json exports`);
+    errors++;
+  }
+}
+
 // 3. Verify all documented runtime exports exist on built dist/*.js bundles
 const EXPECTED_EXPORTS: Record<string, string[]> = {
   'dist/index.js': [
@@ -107,6 +126,7 @@ const EXPECTED_EXPORTS: Record<string, string[]> = {
     'idempotency', 'circuitBreaker', 'createSingleflight', 'redisStore', 'healthcheck', 'logger',
     'tracing', 'serverTiming', 'html', 'raw', 'escapeHtml', 'etag', 'bareClient', 'bareTreaty', 'bareTransformer'
   ],
+  'dist/client.js': ['bareRpc', 'bareClient', 'bareTreaty', 'bareTransformer'],
   'dist/store.js': ['memoryStore', 'sqliteStore', 'upstashStore', 'kvStore', 'toRateLimitStore', 'toCacheStore', 'toIdempotencyStore'],
   'dist/workflow.js': ['defineWorkflow'],
   'dist/webhooks.js': ['verifyWebhook', 'signWebhookPayload', 'sendWebhook'],
@@ -115,7 +135,7 @@ const EXPECTED_EXPORTS: Record<string, string[]> = {
   'dist/metrics.js': ['metrics'],
   'dist/devtools.js': ['devtools'],
   'dist/mcp.js': ['mcp'],
-  'dist/ai.js': ['aiStream', 'parseOpenAISSE'],
+  'dist/ai.js': ['aiStream', 'aiDataStream', 'parseOpenAISSE'],
   'dist/cache.js': ['cache'],
   'dist/etag.js': ['etag'],
   'dist/html.js': ['html', 'raw', 'escapeHtml'],

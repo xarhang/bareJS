@@ -29,7 +29,13 @@ const normalizePath = (url: string): string => {
  * Tracks `http_requests_total`, `http_requests_in_flight`, and `http_request_duration_seconds` histograms
  * with automatic ID/UUID path normalization to prevent label cardinality explosions.
  */
-export const metrics = (pathOrOptions: string | MetricsOptions = {}) => {
+export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
+  name: string;
+  seed: string;
+  incCounter(name: string, help: string, labels?: Record<string, string | number>, value?: number): void;
+  setGauge(name: string, help: string, value: number, labels?: Record<string, string | number>): void;
+  install(app: any): void;
+} => {
   const options: MetricsOptions = typeof pathOrOptions === 'string' ? { path: pathOrOptions } : pathOrOptions;
   const endpoint = ('/' + (options.path ?? '/metrics')).replace(/\/+/g, '/').replace(/\/$/, '') || '/metrics';
   const explicitPrefix = options.prefix;

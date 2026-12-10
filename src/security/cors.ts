@@ -19,7 +19,7 @@ const appendVaryOrigin = (headers: Headers) => {
   }
 };
 
-export const cors = (options: CorsOptions = {}) => {
+export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promise<any> | any) => {
   const originOpt = options.origin ?? '*';
   const methods = Array.isArray(options.methods)
     ? options.methods.join(',')

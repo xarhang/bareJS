@@ -118,7 +118,7 @@ export class Context {
   public params: Params = {};
   public _status = 200;
   public _headers?: Record<string, string> | undefined = undefined;
-  public store = new Map<string, any>();
+  public store: Map<string, any> = new Map<string, any>();
   public body: any = undefined;
   public _query: Record<string, string> | undefined = undefined;
   public _cookies: Record<string, string> | undefined = undefined;

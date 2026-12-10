@@ -2,6 +2,18 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.22] - 2026-12-09
+
+### Added
+- **Browser-Only Typed RPC Subpath (`barejs/client`, `3.5 KB gz`)**: Dedicated frontend subpath exporting `bareRpc`, `bareClient`, and `bareTransformer` with zero `node:*` imports, zero validator imports, and zero server code (enforced in `scripts/security-audit.ts` with an `< 8 KB gz` budget).
+- **Vercel AI SDK Data Stream Protocol v1 (`barejs/ai` — `aiDataStream()`)**: Added `aiDataStream()` emitting `x-vercel-ai-data-stream: v1` frames (`0:` text, `2:` data, `3:` error, `9:` toolCall, `a:` toolResult, `d:` finish) with `AbortSignal` on client cancel, JSON-escaped frame injection protection, clean stream close on serialization error, and `NODE_ENV=production` error masking.
+- **MCP 2025-03-26 Resources & Prompts (`barejs/mcp`)**: Extended `mcp()` with `resources` (`resources/list`, `resources/read`) and `prompts` (`prompts/list`, `prompts/get`) using exact-match `Map` lookups (preventing URI traversal & prototype lookup), deduplicated listing, `params.arguments` prototype-key sanitization, required-argument validation, and production `-32603` error masking.
+- **Standard Schema v1 `jsonSchema.output` Response Projection (`src/security/response-projector.ts`)**: `compileProjector()` now extracts `~standard.jsonSchema.output({ target: 'draft-2020-12' })` when available to automatically strip undeclared secret fields for Standard Schema v1 libraries (with cyclic-schema depth guard and safe fallback).
+- **JSR Package Support (`jsr.json` — `@xarhang/barejs`)**: Added `jsr.json` mapping all 23 subpaths directly to TypeScript sources, resolved all 22 JSR Fast Types annotations (`0 slow-type errors`), added `jsr.json` version/export parity checks to `scripts/verify-docs.ts`, and enabled automatic JSR OIDC Trusted Publishing alongside npm in `.github/workflows/publish.yml`.
+
+### Tests & Verification
+- **Phase 9 Future Features & Hardening Suite (`tests/phase9-v0222-future-features.test.ts`)**: Added 16 tests covering `barejs/client`, `aiDataStream`, MCP Resources/Prompts, Standard Schema `jsonSchema.output` projection, `jsr.json` parity, and adversarial regressions (**683 tests across 57 files on Bun**, **680 tests across 56 files on Node 22 Vitest**, plus live Chromium 159 cross-origin Enterprise Full-Stack CRUD E2E).
+
 ## [0.2.21] - 2026-12-09
 
 ### Breaking Changes & Deprecations

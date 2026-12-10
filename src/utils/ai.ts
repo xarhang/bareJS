@@ -115,6 +115,106 @@ export const aiStream = (
   });
 };
 
+export interface AiDataStreamEmitter {
+  /** AbortSignal triggered automatically when the client disconnects. */
+  readonly signal: AbortSignal;
+  /** Emit a text delta frame (`0:"..."\n`). */
+  text(delta: string): void;
+  /** Emit a custom structured data frame (`2:[...]\n`). */
+  data(item: unknown): void;
+  /** Emit a protocol error frame (`3:"..."\n`). */
+  error(message: string): void;
+  /** Emit a tool call frame (`9:{...}\n`). */
+  toolCall(call: { toolCallId: string; toolName: string; args: unknown }): void;
+  /** Emit a tool result frame (`a:{...}\n`). */
+  toolResult(res: { toolCallId: string; result: unknown }): void;
+  /** Emit the finish frame (`d:{...}\n`) and close the stream. */
+  finish(meta?: { finishReason?: string; usage?: AiUsage }): void;
+}
+
+const isProdEnv = (): boolean => {
+  const proc = (globalThis as any).process;
+  return Boolean(proc && proc.env && proc.env['NODE_ENV'] === 'production');
+};
+
+/**
+ * Zero-dependency Vercel AI SDK Data Stream Protocol v1 helper (`x-vercel-ai-data-stream: v1`).
+ * Compatible with `@ai-sdk/react` `useChat` / `useCompletion` on the frontend.
+ * Links client disconnect (`ReadableStream.cancel`) to `emit.signal` and JSON-escapes every frame.
+ */
+export const aiDataStream = (
+  producer: (emit: AiDataStreamEmitter) => Promise<void> | void,
+  options: AiStreamOptions = {}
+): Response => {
+  const abortController = new AbortController();
+  let closed = false;
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const sendFrame = (prefix: string, payload: unknown) => {
+        if (closed) return;
+        try {
+          controller.enqueue(_enc.encode(`${prefix}:${JSON.stringify(payload)}\n`));
+        } catch {
+          closed = true;
+          abortController.abort();
+          try { controller.close(); } catch {}
+        }
+      };
+
+      const closeStream = () => {
+        if (closed) return;
+        closed = true;
+        try { controller.close(); } catch {}
+      };
+
+      const emit: AiDataStreamEmitter = {
+        signal: abortController.signal,
+        text: (delta) => sendFrame('0', String(delta)),
+        data: (item) => sendFrame('2', [item]),
+        error: (message) => sendFrame('3', String(message)),
+        toolCall: (call) => sendFrame('9', { toolCallId: call.toolCallId, toolName: call.toolName, args: call.args }),
+        toolResult: (res) => sendFrame('a', { toolCallId: res.toolCallId, result: res.result }),
+        finish: (meta) => {
+          sendFrame('d', {
+            finishReason: meta?.finishReason ?? 'stop',
+            ...(meta?.usage ? { usage: meta.usage } : {})
+          });
+          closeStream();
+        }
+      };
+
+      try {
+        await producer(emit);
+        if (!closed) {
+          sendFrame('d', { finishReason: 'stop' });
+          closeStream();
+        }
+      } catch (err: any) {
+        if (!closed && !abortController.signal.aborted) {
+          const msg = isProdEnv() ? 'AI stream failed' : (err?.message || 'AI stream failed');
+          sendFrame('3', msg);
+          closeStream();
+        }
+      }
+    },
+    cancel() {
+      closed = true;
+      abortController.abort();
+    }
+  });
+
+  return new Response(stream, {
+    status: options.status ?? 200,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'x-vercel-ai-data-stream': 'v1',
+      'cache-control': 'no-cache, no-transform',
+      ...(options.headers ?? {})
+    }
+  });
+};
+
 /**
  * Zero-dependency async generator that parses OpenAI / OpenAI-compatible SSE streams
  * (`data: {...}\n\n` / `data: [DONE]`) into clean `{ text, toolCalls, finishReason, usage }` chunks.

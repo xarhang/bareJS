@@ -29,7 +29,10 @@ interface StaticMetaEntry {
   expiresAt: number;
 }
 
-export const staticFile = (root: string = 'public', options: StaticOptions = {}) => {
+export const staticFile = (
+  root: string = 'public',
+  options: StaticOptions = {}
+): ((ctx: any, next?: any) => Promise<any>) => {
   const rootDir = resolve(process.cwd(), root);
   const rootPrefix = rootDir.endsWith(sep) ? rootDir : rootDir + sep;
   let realRootPromise: Promise<string> | null = null;

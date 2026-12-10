@@ -1,11 +1,26 @@
+# BareJS (`barejs`) — Complete AI Documentation (`llms-full.txt`)
+
+> Single-file documentation bundle for LLMs and AI coding agents.
+> Contents:
+> 1. Quick Reference (`llms.txt`)
+> 2. Comprehensive Guide (`docs/guide.md`)
+> 3. API & Config Reference (`docs/reference.md`)
+> 4. Production Cookbook (`docs/cookbook.md`)
+> 5. Migration Guide (`docs/migration.md`)
+> 6. Ecosystem Integrations (`docs/integrations.md`)
+> 7. Official AI Agent Skill (`skills/barejs/SKILL.md`)
+> 8. Runnable Examples (`examples/*.ts`)
+
+---
+
 # BareJS (`barejs`) — AI Quick Reference (`llms.txt`)
 
-> BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs` / `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno**, **Edge Workers** (`barejs/edge` — `20 KB gz`, zero `node:*` / zero external imports), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`) with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and **595 tests across 48 files verified in CI (Bun, Node.js 22/24, Deno 2)**.
+> BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs` / `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno**, **Edge Workers** (`barejs/edge` — `20 KB gz`, zero `node:*` / zero external imports), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`) with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and **667 tests across 56 files (96.83% line coverage) verified in CI (Bun, Node.js 22/24, Deno 2)**.
 >
 > *Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*
 
 ## 0. Complete Export & Subpath Index (Check Here First!)
-- `barejs` (core): `BareJS`, `BareRouter`, `Context`, `Type`/`T`/`TypeBox`, `Z`/`z`, `native`, `bareClient`, `bareRpc`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `type SecurityStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards)
+- `barejs` (core): `BareJS`, `BareRouter`, `Context`, schema builders (`Type`/`T`/`TypeBox`, `Z`/`Zod`, `native`), validator middlewares (`typebox`/`t`, `zod`/`z`, `standard`, `validate`/`v`), `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `type SecurityStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards)
 - `barejs/node`: Node.js `>= 20` build (same exports + native RFC 6455 WS with pub/sub, `scrypt`, optional `uWebSockets.js` / `ws` / `@node-rs/argon2`; auto-selected when importing `'barejs'` on Node.js)
 - `barejs/edge` (`20 KB gz`): Zero-`node:*`, zero-external-dep Edge build (`BareEdge`/`BareJS`, `EdgeContext` with Web Crypto signed cookies, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`)
 - `barejs/html` (`0.8 KB gz`): `html`, `raw`, `escapeHtml`, `type HtmlString`
@@ -70,21 +85,18 @@ app.post('/users/:id', {
   password_hash: 'secret'   // automatically stripped before sending to client!
 }));
 ```
-Supports **Standard Schema v1** (`~standard` — Valibot, ArkType, Zod 4, Effect; sync & async fail-closed), **TypeBox** (`Type`, `t`), **Zod** (`Z`, `z`), or **Native** (`native({ properties: { a: { type: 'string' }, b: { type: 'number' } }, required: ['a'] })`).
+Supports **Standard Schema v1** (`~standard` — Valibot, ArkType, Zod 4, Effect; sync & async fail-closed), **TypeBox** (`Type` / `T`), **Zod** (`Z` / `Zod` from `'barejs'` or `z` from `'zod'` — note: lowercase `t`/`z` from `'barejs'` are validator middlewares, not schema builders), or **Native** (`native({ properties: { a: { type: 'string' }, b: { type: 'number' } }, required: ['a'] })`).
 
 ### Modular Routers & Plugins
 ```ts
-// Sub-router
-const api = new BareRouter();
-api.get('/items', () => []);
-// Modular sub-routers preserve full bareClient() type inference across prefixes:
+// Modular sub-routers preserve full bareRpc() / bareClient() type inference across prefixes:
 const api = new BareRouter().get('/items', () => []);
 const typedApp = app.route('/api/v1', api); // or app.use('/api/v1', api)
 ```
 
 ## 3. Context (`ctx`) & Testing (`app.request`)
 - `await app.request('/items', { method: 'POST', body: JSON.stringify({ name: 'a' }) })`: Ergonomic in-memory helper (normalizes relative paths to `http://localhost` and delegates to `app.fetch`).
-- `ctx.req`: Raw incoming Bun `Request`.
+- `ctx.req`: Raw incoming Web Standard `Request`.
 - `ctx.params`: Route params (`Record<string, any>`, including `ctx.params['*']` for wildcards).
 - `ctx.query` / `ctx.getQuery(key)` / `ctx.queryAll(key)`: Lazy, prototype-pollution-safe query parser (fast-path when no `%` or `+`) with repeated query key support.
 - `await ctx.jsonBody(maxBytes = 1048576)`: Cached JSON body parser with native fast-path and `413` DoS limit.
@@ -117,7 +129,7 @@ const derivedApp = app.derive((ctx) => ({
   tenant: ctx.req.headers.get('x-tenant') || 'public'
 }));
 ```
-Derived properties are attached directly onto `ctx` with TypeScript inference (`Bare<Derived>`), automatically dispose values implementing `Symbol.asyncDispose` / `Symbol.dispose` after the handler finishes, and clean up when `Context` returns to the pool. Named plugins (`{ name, seed?, install }`) and sub-apps (`new BareJS({ name, seed })`) are automatically deduplicated when mounted via `.use()` or `.route()`.
+Derived properties are attached directly onto `ctx` with TypeScript inference (`BareJS<Derived>`), automatically dispose values implementing `Symbol.asyncDispose` / `Symbol.dispose` after the handler finishes, and clean up when `Context` returns to the pool. Named plugins (`{ name, seed?, install }`) and sub-apps (`new BareJS({ name, seed })`) are automatically deduplicated when mounted via `.use()` or `.route()`.
 
 ## 5. Built-in Security Middlewares, Pluggable Redis Store, Compression & Static Cache
 ```ts
@@ -1847,10 +1859,6 @@ const app = new BareJS()
 
 ---
 
----
-name: barejs
-description: Build fast, type-safe backend APIs, WebSockets, SSR, Edge Workers, and serverless apps with BareJS across Bun, Node.js (uWebSockets.js), Deno 2, Edge, AWS Lambda, Cloudflare Pages, and Netlify. Use when creating, editing, testing, or debugging BareJS applications.
----
 
 # BareJS Agent Skill
 
@@ -1862,7 +1870,7 @@ Never install redundant third-party packages for features BareJS already ships:
 
 | Import Path | Use For | Key Exports |
 | :--- | :--- | :--- |
-| `barejs` | Bun, Node.js & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T`, `Z`/`z`, `native`, `bareClient`, `bareRpc`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
+| `barejs` | Bun, Node.js & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T` & `Z`/`Zod` (builders), `native`, `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
 | `barejs/node` | Node.js `>= 20` (auto-selected on Node) | Same exports + `node:http`, native RFC 6455 WS with pub/sub, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
 | `barejs/edge` | Edge Workers (`20 KB gz`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, Web Crypto `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, signed cookies, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag` |
 | `barejs/mcp` | Streamable HTTP MCP server | `mcp({ path?, name?, version?, include?, exclude?, forwardHeaders?, tools? })` |
@@ -1894,7 +1902,7 @@ bun create barejs my-app --bun        # --bun | --node | --node-uws | --deno
 
 - Always chain route methods (`.get()`, `.post()`, `.use()`, `.derive()`, `.macro()`, `.route()`) on `new BareJS()` when you want end-to-end `bareRpc` / `bareClient` type inference.
 - Supported path patterns: static (`/users`), named params (`/users/:id`), optional params (`/animals/:type?`, `/posts/:year?/:month?`), regex-constrained params (`/users/:id{[0-9]+}` with automatic fall-through to `/users/:slug`), and wildcards (`/files/*` → `ctx.params['*']`).
-- Pass a `RouteSchemas` object directly before the handler. Supports **Standard Schema v1** (Valibot, ArkType, Zod 4, Effect), **TypeBox** (`Type`/`t`), **Zod**, or **Native JSON Schema** (`native()`):
+- Pass a `RouteSchemas` object directly before the handler. Supports **Standard Schema v1** (Valibot, ArkType, Zod 4, Effect), **TypeBox** (`Type`/`T`), **Zod** (`Z` from `'barejs'` or `z` from `'zod'`), or **Native JSON Schema** (`native()`):
 
 ```ts
 import { BareJS, Type, type Context } from 'barejs';
@@ -1978,7 +1986,7 @@ import {
 } from 'barejs';
 import { etag } from 'barejs/etag';
 
-// Sign HS256 JWT (async):
+// Sign JWT (async; supports HS/RS/PS/ES256-512, EdDSA, Post-Quantum ML-DSA-44/65/87, PEM/JWK/JWKS, fail-closed RFC 7515 crit):
 const token = await createToken(
   { id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 },
   process.env.JWT_SECRET!
@@ -1989,7 +1997,8 @@ const sf = createSingleflight();
 
 const app = new BareJS()
   // securityHeaders() includes OWASP defaults (Permissions-Policy, COOP: same-origin-allow-popups; pass false to disable) & opt-in contentSecurityPolicy: 'strict-api'
-  .use(securityHeaders(), cors({ origin: ['https://app.example.com'], credentials: true }))
+  // cors() supports string | string[] | RegExp | fn origin, methods: string | string[], and maxAge
+  .use(securityHeaders(), cors({ origin: ['https://app.example.com'], credentials: true, maxAge: 600 }))
   .use(tracing(), compress(), etag())
   .use(rateLimit({ windowMs: 60_000, max: 100, store }))
   .use(healthcheck()) // healthcheck() returns a BarePlugin -> mount via .use(), NOT .get()
@@ -2044,13 +2053,14 @@ const app = new BareJS()
   - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
   - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
-  - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports); `await app.stop()` cleans up server & cron timers. Automatically falls back to interpreted mode if `new Function` is disallowed by CSP/V8 flags.
+  - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports; on Node.js, `await server.ready` before reading `server.port`); `await app.stop()` cleans up server & cron timers. Automatically falls back to interpreted mode if `new Function` is disallowed by CSP/V8 flags.
   - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`
 
 ## 9. Testing, Common Mistakes (Do / Don't) & Production Rules
 
 | Don't (Express / Hono / Elysia habit) | Do (Correct BareJS) |
 | :--- | :--- |
+| `import { z } from 'barejs'; z.object(...)` | `import { Z } from 'barejs'; Z.object(...)` or `import { z } from 'zod'` (lowercase `z`/`t` from `'barejs'` are validator middlewares!) |
 | `app.macro('auth', { beforeHandle })` (2 args) | `app.macro({ auth: { beforeHandle } })` (single object map) |
 | `basicAuth({ username, password })` | `basicAuth({ user, pass })` |
 | `app.get('/health', healthcheck())` | `app.use(healthcheck())` (`healthcheck()` is a `BarePlugin`) |
@@ -2062,7 +2072,7 @@ const app = new BareJS()
 | `await ctx.req.json()` when `body` schema is set | Read `ctx.body` directly (already validated, coerced & stripped) |
 | `app.get('/a', h1); app.get('/b', h2);` (unchained) | Chain `const app = new BareJS().get('/a', h1).get('/b', h2)` for `bareRpc` types |
 | `import { BareJS } from 'barejs'` on Cloudflare Workers / Edge | Use `'barejs/edge'` on Workers/Edge (on Node.js `>= 20`, `'barejs'` auto-resolves to `'barejs/node'`) |
-| `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning (`ctx` is LIFO-pooled) |
+| `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning, or call `ctx.detach()` (`ctx` is LIFO-pooled) |
 | `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()`, `timeout(ms)` from `'barejs'` |
 
 - **TSX with `barejs/jsx`:** Set `"jsx": "react-jsx", "jsxImportSource": "barejs"` in `tsconfig.json` for `.tsx` files (`<Suspense>` and `async` components are supported).

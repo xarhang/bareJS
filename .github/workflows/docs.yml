@@ -35,23 +35,17 @@ jobs:
           cp docs/*.md /tmp/site/docs/
           cp llms.txt /tmp/site/llms.txt
           {
-            cat <<'EOF'
-# BareJS (`barejs`) — Complete AI Documentation (`llms-full.txt`)
-
-> Single-file documentation bundle for LLMs and AI coding agents.
-> Contents:
-> 1. Quick Reference (`llms.txt`)
-> 2. Comprehensive Guide (`docs/guide.md`)
-> 3. API & Config Reference (`docs/reference.md`)
-> 4. Production Cookbook (`docs/cookbook.md`)
-> 5. Migration Guide (`docs/migration.md`)
-> 6. Ecosystem Integrations (`docs/integrations.md`)
-> 7. Official AI Agent Skill (`skills/barejs/SKILL.md`)
-> 8. Runnable Examples (`examples/*.ts`)
-
----
-
-EOF
+            printf "# BareJS (\`barejs\`) — Complete AI Documentation (\`llms-full.txt\`)\n\n"
+            printf "> Single-file documentation bundle for LLMs and AI coding agents.\n"
+            printf "> Contents:\n"
+            printf "> 1. Quick Reference (\`llms.txt\`)\n"
+            printf "> 2. Comprehensive Guide (\`docs/guide.md\`)\n"
+            printf "> 3. API & Config Reference (\`docs/reference.md\`)\n"
+            printf "> 4. Production Cookbook (\`docs/cookbook.md\`)\n"
+            printf "> 5. Migration Guide (\`docs/migration.md\`)\n"
+            printf "> 6. Ecosystem Integrations (\`docs/integrations.md\`)\n"
+            printf "> 7. Official AI Agent Skill (\`skills/barejs/SKILL.md\`)\n"
+            printf "> 8. Runnable Examples (\`examples/*.ts\`)\n\n---\n\n"
             cat llms.txt
             printf "\n\n---\n\n"
             cat docs/guide.md

@@ -226,6 +226,7 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
   }
 }
 
+/** BareJS exported `nodeDriver`. */
 export const nodeDriver: RuntimeDriver = {
   name: 'node',
 

@@ -1,5 +1,6 @@
 import type { WebSocketRouteHandler } from '../core/ws-match';
 
+/** Configuration and type contract for `ServeTlsOptions`. */
 export interface ServeTlsOptions {
   /** Path to TLS private key file, or PEM string/bytes (Bun & Node https) */
   key?: string | Uint8Array;
@@ -15,6 +16,7 @@ export interface ServeTlsOptions {
   ca?: string | Uint8Array;
 }
 
+/** Configuration and type contract for `ServeOptions`. */
 export interface ServeOptions {
   port: number;
   hostname: string;
@@ -36,6 +38,7 @@ export interface ServeOptions {
   };
 }
 
+/** Configuration and type contract for `ServerHandle`. */
 export interface ServerHandle {
   stop(closeActiveConnections?: boolean): void | Promise<void>;
   port: number;
@@ -43,18 +46,21 @@ export interface ServerHandle {
   raw: any;
 }
 
+/** Configuration and type contract for `RuntimeFileHandle`. */
 export interface RuntimeFileHandle {
   readonly type: string;
   full(): any;
   slice(start: number, endExclusive: number): any;
 }
 
+/** Configuration and type contract for `RuntimePasswordConfig`. */
 export interface RuntimePasswordConfig {
   algorithm: 'argon2id' | 'bcrypt';
   memoryCost: number;
   timeCost: number;
 }
 
+/** Configuration and type contract for `RuntimeDriver`. */
 export interface RuntimeDriver {
   readonly name: 'bun' | 'node';
   serve(opts: ServeOptions): ServerHandle;

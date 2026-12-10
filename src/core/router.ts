@@ -9,6 +9,7 @@ import type { RouteEndpoint, RouteSchema } from '../client/index';
 
 type HandlersChain = (Middleware | Handler | RouteSchemas)[];
 
+/** Type definition for `InferSchema`. */
 export type InferSchema<S> =
   S extends { '~standard': { types?: { output: infer T } } } ? T
   : S extends { static: infer T } ? T
@@ -28,6 +29,7 @@ type IsSingleSchema<S> =
   : S extends { properties: Record<string, any> } ? true
   : false;
 
+/** Type definition for `InferResponseSuccess`. */
 export type InferResponseSuccess<R> =
   IsSingleSchema<R> extends true
     ? InferSchema<R>
@@ -37,6 +39,7 @@ export type InferResponseSuccess<R> =
           : InferSchema<R[Extract<keyof R, SuccessStatusKey>]>)
       : InferSchema<R>;
 
+/** Type definition for `InferResponseError`. */
 export type InferResponseError<R> =
   IsSingleSchema<R> extends true
     ? any
@@ -59,6 +62,7 @@ type JoinPath<P extends string, Sub extends string> =
         ? NormalizePrefix<P>
         : `${NormalizePrefix<P>}/${StripLeadingSlash<Sub>}`);
 
+/** Type definition for `PrefixRoutes`. */
 export type PrefixRoutes<P extends string, R extends RouteSchema> = {
   [K in keyof R as K extends `${infer M} ${infer Sub}`
     ? `${M} ${JoinPath<P, Sub>}`
@@ -76,6 +80,7 @@ type CleanParam<S extends string> =
   : S extends `${infer Name}?` ? Name
   : S;
 
+/** Type definition for `ExtractRouteParams`. */
 export type ExtractRouteParams<P extends string> =
   P extends `${string}:${infer Param}/${infer Rest}`
     ? (Param extends `${string}?`
@@ -147,6 +152,7 @@ type AddRouterRoute<Routes extends RouteSchema, M extends string> = {
   ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res>; error: any }>>;
 };
 
+/** BareJS `BareRouter` class. */
 export class BareRouter<Routes extends RouteSchema = {}> {
   declare readonly __routes: Routes;
   public routes: any[] = [];

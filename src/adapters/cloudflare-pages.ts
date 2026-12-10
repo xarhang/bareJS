@@ -1,3 +1,10 @@
+/**
+ * Cloudflare Pages Functions `onRequest` adapter (`cloudflarePages` / `handle`).
+ *
+ * @module
+ */
+
+/** Configuration and type contract for `CloudflarePagesContext`. */
 export interface CloudflarePagesContext<Env = Record<string, any>> {
   request: Request;
   env: Env;
@@ -29,4 +36,5 @@ export const handle = <Env = Record<string, any>>(
   };
 };
 
+/** BareJS exported `cloudflarePages`. */
 export const cloudflarePages = handle;

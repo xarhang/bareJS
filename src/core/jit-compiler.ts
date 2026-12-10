@@ -4,8 +4,10 @@ import { isDevEnv, isDebugUafEnv } from "./env";
 import type { WebSocketRouteHandler } from "./ws-match";
 import { wrapDenoWsFetch } from "./ws-adapter";
 import { createInterpretedFetch } from "./interpreted-fetch";
+import { extractPeerIp } from "./proxy-ip";
 import type { UseLogEntry, NotFoundResponse } from "./bare";
 
+/** Configuration and type contract for `BareCompilerHost`. */
 export interface BareCompilerHost {
   tree: RadixNode;
   routes: Array<{ method: string; path: string; handlers: any[] }>;
@@ -30,6 +32,7 @@ export interface BareCompilerHost {
 }
 
 let _canUseJit: boolean | undefined;
+/** BareJS `canUseJit` helper function. */
 export function canUseJit(): boolean {
   if (_canUseJit !== undefined) return _canUseJit;
   try {
@@ -41,6 +44,7 @@ export function canUseJit(): boolean {
   return _canUseJit;
 }
 
+/** BareJS `compileBareApp` helper function. */
 export function compileBareApp(host: BareCompilerHost): void {
 
     const isLog = host._useLog;
@@ -411,14 +415,14 @@ export function compileBareApp(host: BareCompilerHost): void {
           else console.log(JSON.stringify(entry));
         }
       : undefined;
-    const args = ['pool', 'poolState', 'maxPool', 'Context', 'hNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', ...(emitStructuredLog ? ['emitStructuredLog'] : []), ...(isDevUaf ? ['wrapUaf'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
-    const values = [pool, poolState, maxPool, Context, hNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, ...(emitStructuredLog ? [emitStructuredLog] : []), ...(isDevUaf ? [wrapUaf] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
+    const args = ['pool', 'poolState', 'maxPool', 'Context', 'hNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', 'extractPeerIp', ...(emitStructuredLog ? ['emitStructuredLog'] : []), ...(isDevUaf ? ['wrapUaf'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
+    const values = [pool, poolState, maxPool, Context, hNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, extractPeerIp, ...(emitStructuredLog ? [emitStructuredLog] : []), ...(isDevUaf ? [wrapUaf] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
 
     const logInit = isLog
       ? emitStructuredLog
         ? `
     const start = performance.now();
-    const doLog = (status) => emitStructuredLog(method, url, status, performance.now() - start, peerIp);`
+    const doLog = (status) => emitStructuredLog(method, url, status, performance.now() - start, extractPeerIp(req, peerIp));`
         : `
     const start = performance.now();
     const doLog = (status) => {
@@ -463,7 +467,7 @@ export function compileBareApp(host: BareCompilerHost): void {
 
     try {
       ${ctxVar}.req = req;
-      ${ctxVar}._peerIp = typeof peerIp === 'string' ? peerIp : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
+      ${ctxVar}._peerIp = extractPeerIp(req, peerIp);
 
       ${staticFastPathCode}
 
@@ -538,9 +542,7 @@ export function compileBareApp(host: BareCompilerHost): void {
         return cur;
       };
       host.hotFetch = async (req: Request, peerIp?: any) => {
-        const ip = typeof peerIp === 'string'
-          ? peerIp
-          : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
+        const ip = extractPeerIp(req, peerIp);
         const start = hasResHooks ? performance.now() : 0;
         let res: Response | undefined;
         try {

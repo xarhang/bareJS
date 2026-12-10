@@ -1,3 +1,10 @@
+/**
+ * Netlify Functions v2 adapter (`netlify` / `handle`).
+ *
+ * @module
+ */
+
+/** Configuration and type contract for `NetlifyContext`. */
 export interface NetlifyContext {
   ip?: string;
   requestId?: string;
@@ -27,4 +34,5 @@ export const handle = (
   };
 };
 
+/** BareJS exported `netlify`. */
 export const netlify = handle;

@@ -4,7 +4,9 @@
  */
 import { hmacSha256Base64Url, hmacSha256VerifyBase64Url } from '../core/web-crypto';
 
+/** BareJS exported `FORBIDDEN_KEYS`. */
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** BareJS exported `EMPTY_PARAMS`. */
 export const EMPTY_PARAMS: Record<string, string> = Object.freeze(Object.create(null));
 const _edgeEncoder = new TextEncoder();
 const JSON_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } };
@@ -12,9 +14,13 @@ const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 't
 const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
 const safeJsonReviver = (key: string, value: any) => (FORBIDDEN_KEYS.has(key) ? undefined : value);
 
+/** Type definition for `EdgeNext`. */
 export type EdgeNext = () => Promise<any> | any;
+/** Type definition for `EdgeMiddleware`. */
 export type EdgeMiddleware<Env = Record<string, any>> = (ctx: EdgeContext<Env>, next: EdgeNext) => Promise<any> | any;
+/** Type definition for `EdgeCompatMiddleware`. */
 export type EdgeCompatMiddleware = (ctx: any, next?: any) => any;
+/** Type definition for `EdgeHandler`. */
 export type EdgeHandler<Env = Record<string, any>> = (ctx: EdgeContext<Env>) => Promise<any> | any;
 
 /**

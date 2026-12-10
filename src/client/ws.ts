@@ -37,6 +37,7 @@ const getAppWsTopics = (app: any): Map<string, Set<any>> => {
   return topics;
 };
 
+/** BareJS exported `createInMemoryWsClient`. */
 export const createInMemoryWsClient = <In = any, Out = In>(
   app: any,
   url: string,
@@ -129,6 +130,7 @@ export const createInMemoryWsClient = <In = any, Out = In>(
   };
 };
 
+/** BareJS exported `createNetworkWsClient`. */
 export const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsClient<In, Out> => {
   const wsUrl = url.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
   const socket = new WebSocket(wsUrl);

@@ -2,6 +2,7 @@
 import { BARE_CONFIG } from '../core/config';
 import { runtime } from '../runtime';
 
+/** BareJS exported `Hash`. */
 export const Hash = {
   make: (data: string): Promise<string> => {
     if (!data) return Promise.reject(new Error('Password cannot be empty'));

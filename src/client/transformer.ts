@@ -58,6 +58,7 @@ function _deserializeValue(val: any): any {
   return out;
 }
 
+/** BareJS exported `bareTransformer`. */
 export const bareTransformer: BareTransformer = {
   serialize: _serializeValue,
   deserialize: _deserializeValue

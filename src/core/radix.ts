@@ -1,5 +1,6 @@
 import { Context } from "./context";
 
+/** BareJS `RadixNode` class. */
 export class RadixNode {
   public children: Record<string, RadixNode> = Object.create(null);
   public staticKeys: string[] = [];

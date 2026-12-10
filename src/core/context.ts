@@ -8,14 +8,22 @@ const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 't
 const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
 
 
+/** Type definition for `Params`. */
 export type Params = Record<string, string>;
+/** Type definition for `Next`. */
 export type Next = () => Promise<any> | any;
+/** Type definition for `Middleware`. */
 export type Middleware = (ctx: Context, next: Next) => Promise<any> | any;
+/** Type definition for `Handler`. */
 export type Handler = (ctx: Context) => Promise<any> | any;
+/** Type definition for `GroupCallback`. */
 export type GroupCallback = (router: any) => void;
+/** Type definition for `AuthUser`. */
 export type AuthUser = Record<string, any>;
+/** Type definition for `SseResponse`. */
 export type SseResponse<T = any> = Response & { readonly __bareSse?: T };
 
+/** Configuration and type contract for `ProblemDetails`. */
 export interface ProblemDetails {
   /** URI reference identifying the problem type (default: `'about:blank'`) */
   type?: string;
@@ -53,6 +61,7 @@ const HTTP_STATUS_TITLES: Record<number, string> = {
   504: 'Gateway Timeout'
 };
 
+/** Configuration and type contract for `CookieOptions`. */
 export interface CookieOptions {
   httpOnly?: boolean;
   secure?: boolean;
@@ -64,6 +73,7 @@ export interface CookieOptions {
   secret?: string;
 }
 
+/** Configuration and type contract for `UploadOptions`. */
 export interface UploadOptions {
   /** Max size per file in bytes (default: 5MB) */
   maxFileSize?: number;
@@ -73,6 +83,7 @@ export interface UploadOptions {
   allowedTypes?: string[];
 }
 
+/** Configuration and type contract for `UploadedFile`. */
 export interface UploadedFile {
   fieldName: string;
   filename: string;
@@ -82,11 +93,13 @@ export interface UploadedFile {
   file: File;
 }
 
+/** Configuration and type contract for `UploadResult`. */
 export interface UploadResult {
   fields: Record<string, string>;
   files: UploadedFile[];
 }
 
+/** Configuration and type contract for `UploadStreamOptions`. */
 export interface UploadStreamOptions {
   /** Max size per file in bytes (default: 100MB) */
   maxFileSize?: number;
@@ -98,6 +111,7 @@ export interface UploadStreamOptions {
   allowedTypes?: string[];
 }
 
+/** Configuration and type contract for `UploadStreamPart`. */
 export interface UploadStreamPart {
   type: 'file' | 'field';
   fieldName: string;
@@ -113,6 +127,7 @@ import { createSseResponse } from './sse';
 import { parseMultipartUpload, streamMultipartUpload } from './multipart';
 export { isTrustedProxyIp };
 
+/** BareJS `Context` class. */
 export class Context {
   public req!: Request;
   public params: Params = {};

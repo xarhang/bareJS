@@ -1,3 +1,9 @@
+/**
+ * Unified pluggable KV store (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`) and middleware adapters.
+ *
+ * @module
+ */
+
 import type { CachedIdempotentEntry, IdempotencyStore, RateLimitStore } from '../security/store';
 import type { CacheLike } from './cache';
 
@@ -15,6 +21,7 @@ export interface BareStore {
   close?(): Promise<void> | void;
 }
 
+/** Configuration and type contract for `MemoryStoreOptions`. */
 export interface MemoryStoreOptions {
   /** Maximum number of keys kept in memory (LRU eviction, default: `10_000`). */
   maxEntries?: number;
@@ -99,6 +106,7 @@ export const memoryStore = (options: MemoryStoreOptions = {}): BareStore => {
   };
 };
 
+/** Configuration and type contract for `UpstashStoreOptions`. */
 export interface UpstashStoreOptions {
   /** Upstash Redis REST URL (e.g. `process.env.UPSTASH_REDIS_REST_URL`). */
   url: string;
@@ -186,6 +194,7 @@ export const upstashStore = (options: UpstashStoreOptions): BareStore => {
   };
 };
 
+/** Configuration and type contract for `KvNamespaceLike`. */
 export interface KvNamespaceLike {
   get(key: string, type?: 'text' | 'json'): Promise<any>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
@@ -236,6 +245,7 @@ export const toRateLimitStore = (store: BareStore): RateLimitStore => ({
   }
 });
 
+/** Configuration and type contract for `SqliteDatabaseLike`. */
 export interface SqliteDatabaseLike {
   exec(sql: string): any;
   prepare(sql: string): {

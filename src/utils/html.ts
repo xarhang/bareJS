@@ -1,5 +1,13 @@
+/**
+ * XSS-safe HTML tagged template literals (`html`, `raw`, `escapeHtml`).
+ *
+ * @module
+ */
+
+/** BareJS exported `RAW_BRAND`. */
 export const RAW_BRAND = Symbol.for('BareRawHtml');
 
+/** Configuration and type contract for `HtmlString`. */
 export interface HtmlString {
   readonly [RAW_BRAND]: true;
   readonly value: string;
@@ -17,6 +25,7 @@ const ESC_MAP: Record<string, string> = {
 
 const ESC_RE = /[&<>"']/g;
 
+/** BareJS exported `escapeHtml`. */
 export const escapeHtml = (input: string): string =>
   input.replace(ESC_RE, (ch) => ESC_MAP[ch]!);
 

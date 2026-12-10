@@ -11,10 +11,13 @@ export const getNodeEnv = (): string | undefined => {
   return env ? env[NODE_ENV_KEY] : undefined;
 };
 
+/** BareJS exported `isDevEnv`. */
 export const isDevEnv = (): boolean => getNodeEnv() === 'development';
 
+/** BareJS exported `isProdEnv`. */
 export const isProdEnv = (): boolean => getNodeEnv() === 'production';
 
+/** BareJS exported `isDebugUafEnv`. */
 export const isDebugUafEnv = (): boolean => {
   const proc = (globalThis as any).process;
   const env = proc && proc.env;

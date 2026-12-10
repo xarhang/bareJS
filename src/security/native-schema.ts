@@ -4,6 +4,7 @@
  */
 import { FormatRegistry } from '@sinclair/typebox';
 
+/** BareJS exported `DEFAULT_FORMATS`. */
 export const DEFAULT_FORMATS: Record<string, (v: string) => boolean> = {
   email: (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
   uuid: (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v),
@@ -278,6 +279,7 @@ const validateJsonSchemaNode = (
   return { ok: true };
 };
 
+/** BareJS exported `compileNativeCheck`. */
 export const compileNativeCheck = (schema: any): ((val: any) => { ok: boolean; data?: any; error?: any }) => {
   const hasCombinators = Boolean(schema?.anyOf || schema?.oneOf || schema?.allOf);
   const topRequireAll = !hasCombinators && !Array.isArray(schema?.required) && Boolean(schema?.properties);

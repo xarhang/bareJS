@@ -1,6 +1,7 @@
 import type { Context, Middleware } from '../core/context';
 import type { RateLimitStore } from './store';
 
+/** Configuration and type contract for `RateLimitOptions`. */
 export interface RateLimitOptions {
   windowMs?: number;
   max?: number;
@@ -16,6 +17,7 @@ interface RateBucket {
   resetAt: number;
 }
 
+/** BareJS exported `rateLimit`. */
 export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
   const windowMs = options.windowMs ?? 60_000;
   const max = options.max ?? 100;

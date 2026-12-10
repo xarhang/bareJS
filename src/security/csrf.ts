@@ -2,6 +2,7 @@ import type { Context, Middleware, Next } from '../core/context';
 import { isTrustedProxyIp } from '../core/proxy-ip';
 import { timingSafeEqualStr } from '../core/web-crypto';
 
+/** Configuration and type contract for `CsrfOptions`. */
 export interface CsrfOptions {
   /** Allowed origins for state-changing requests (defaults to same-origin matching request Host) */
   allowedOrigins?: string[];
@@ -39,6 +40,7 @@ const resolveRequestOrigin = (ctx: Context): string => {
   }
 };
 
+/** BareJS exported `csrf`. */
 export const csrf = (options: CsrfOptions = {}): Middleware => {
   const ignore = options.ignoreMethods ? new Set(options.ignoreMethods.map((m) => m.toUpperCase())) : DEFAULT_IGNORE;
   const allowed = options.allowedOrigins ? new Set(options.allowedOrigins) : null;

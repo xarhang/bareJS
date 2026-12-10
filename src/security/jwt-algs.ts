@@ -5,7 +5,9 @@
  */
 import type { RevocationStore } from './store';
 
+/** Type definition for `HmacJwtAlgorithm`. */
 export type HmacJwtAlgorithm = 'HS256' | 'HS384' | 'HS512';
+/** Type definition for `JwtAlgorithm`. */
 export type JwtAlgorithm =
   | HmacJwtAlgorithm
   | 'RS256' | 'RS384' | 'RS512'
@@ -13,10 +15,13 @@ export type JwtAlgorithm =
   | 'ES256' | 'ES384' | 'ES512'
   | 'EdDSA'
   | 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87';
+/** Type definition for `AsymmetricJwtAlgorithm`. */
 export type AsymmetricJwtAlgorithm = Exclude<JwtAlgorithm, HmacJwtAlgorithm>;
 
+/** Type definition for `BareJwk`. */
 export type BareJwk = { kty: string; alg?: string; kid?: string; use?: string; crv?: string; [key: string]: any };
 
+/** Configuration and type contract for `CreateTokenOptions`. */
 export interface CreateTokenOptions {
   /** Expiration duration in seconds (number) or shorthand string like `'30s'`, `'15m'`, `'2h'`, `'7d'`. Sets `exp` claim if not already present. */
   expiresIn?: number | string;
@@ -26,6 +31,7 @@ export interface CreateTokenOptions {
   kid?: string;
 }
 
+/** Configuration and type contract for `BareAuthOptions`. */
 export interface BareAuthOptions {
   secret?: string;
   algorithms?: JwtAlgorithm[];
@@ -40,12 +46,15 @@ export interface BareAuthOptions {
   isRevoked?: (payload: any, token: string) => boolean | Promise<boolean>;
 }
 
+/** BareJS exported `isHmacAlg`. */
 export const isHmacAlg = (alg: string): alg is HmacJwtAlgorithm =>
   alg === 'HS256' || alg === 'HS384' || alg === 'HS512';
 
+/** BareJS exported `isMlDsaAlg`. */
 export const isMlDsaAlg = (alg: string): alg is 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87' =>
   alg === 'ML-DSA-44' || alg === 'ML-DSA-65' || alg === 'ML-DSA-87';
 
+/** BareJS exported `isSupportedAsymmetricAlg`. */
 export const isSupportedAsymmetricAlg = (alg: unknown): alg is AsymmetricJwtAlgorithm =>
   typeof alg === 'string' && (
     alg === 'RS256' || alg === 'RS384' || alg === 'RS512' ||
@@ -54,12 +63,15 @@ export const isSupportedAsymmetricAlg = (alg: unknown): alg is AsymmetricJwtAlgo
     alg === 'EdDSA' || isMlDsaAlg(alg)
   );
 
+/** BareJS exported `getHmacHash`. */
 export const getHmacHash = (alg: HmacJwtAlgorithm): 'SHA-256' | 'SHA-384' | 'SHA-512' =>
   alg === 'HS384' ? 'SHA-384' : alg === 'HS512' ? 'SHA-512' : 'SHA-256';
 
+/** BareJS exported `getNodeHmacHash`. */
 export const getNodeHmacHash = (alg: HmacJwtAlgorithm): 'sha256' | 'sha384' | 'sha512' =>
   alg === 'HS384' ? 'sha384' : alg === 'HS512' ? 'sha512' : 'sha256';
 
+/** BareJS exported `getAsymmetricAlgParams`. */
 export const getAsymmetricAlgParams = (alg: AsymmetricJwtAlgorithm) => {
   switch (alg) {
     case 'RS256': return { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
@@ -76,6 +88,7 @@ export const getAsymmetricAlgParams = (alg: AsymmetricJwtAlgorithm) => {
   }
 };
 
+/** BareJS exported `getVerifyParams`. */
 export const getVerifyParams = (alg: AsymmetricJwtAlgorithm) => {
   switch (alg) {
     case 'RS256':
@@ -92,6 +105,7 @@ export const getVerifyParams = (alg: AsymmetricJwtAlgorithm) => {
   }
 };
 
+/** BareJS exported `getExpectedKty`. */
 export const getExpectedKty = (alg: AsymmetricJwtAlgorithm): string => {
   if (alg.startsWith('RS') || alg.startsWith('PS')) return 'RSA';
   if (alg.startsWith('ES')) return 'EC';
@@ -99,9 +113,11 @@ export const getExpectedKty = (alg: AsymmetricJwtAlgorithm): string => {
   return 'AKP';
 };
 
+/** BareJS exported `isJsonWebKey`. */
 export const isJsonWebKey = (val: unknown): val is BareJwk =>
   Boolean(val && typeof val === 'object' && 'kty' in val && typeof (val as any).kty === 'string');
 
+/** BareJS exported `inferAlgFromCryptoKey`. */
 export const inferAlgFromCryptoKey = (key: CryptoKey): JwtAlgorithm | undefined => {
   const a = key?.algorithm as any;
   const name = a?.name;
@@ -124,6 +140,7 @@ export const inferAlgFromCryptoKey = (key: CryptoKey): JwtAlgorithm | undefined 
   return undefined;
 };
 
+/** BareJS exported `inferDefaultAlgsFromKey`. */
 export const inferDefaultAlgsFromKey = (key: string | CryptoKey | BareJwk | undefined): JwtAlgorithm[] | null => {
   if (!key || typeof key === 'string') return null;
   if (isJsonWebKey(key)) {
@@ -138,6 +155,7 @@ export const inferDefaultAlgsFromKey = (key: string | CryptoKey | BareJwk | unde
   return inferred ? [inferred] : null;
 };
 
+/** BareJS exported `inferJwkAlg`. */
 export const inferJwkAlg = (jwk: any): AsymmetricJwtAlgorithm => {
   if (isSupportedAsymmetricAlg(jwk?.alg)) return jwk.alg;
   if (jwk?.kty === 'OKP') return 'EdDSA';
@@ -147,6 +165,7 @@ export const inferJwkAlg = (jwk: any): AsymmetricJwtAlgorithm => {
   return 'RS256';
 };
 
+/** BareJS exported `parseDurationSeconds`. */
 export const parseDurationSeconds = (val: number | string): number => {
   if (typeof val === 'number') return val;
   const m = /^(\d+(?:\.\d+)?)\s*(s|m|h|d)?$/i.exec(val.trim());
@@ -159,6 +178,7 @@ export const parseDurationSeconds = (val: number | string): number => {
   return Math.floor(num);
 };
 
+/** BareJS exported `stripProtoKeys`. */
 export const stripProtoKeys = (root: unknown): void => {
   if (!root || typeof root !== 'object') return;
   const stack: unknown[] = [root];
@@ -181,6 +201,7 @@ export const stripProtoKeys = (root: unknown): void => {
   }
 };
 
+/** BareJS exported `pemToDerWeb`. */
 export const pemToDerWeb = (pem: string): ArrayBuffer => {
   const b64 = pem
     .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '')

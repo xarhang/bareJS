@@ -1,10 +1,18 @@
+/**
+ * Edge-safe GET/HEAD HTTP response caching middleware (`Cache-Control`, Web Cache API, LRU, `BareStore`).
+ *
+ * @module
+ */
+
 import type { Context, Middleware, Next } from '../core/context';
 
+/** Configuration and type contract for `CacheLike`. */
 export interface CacheLike {
   match(request: Request | string): Promise<Response | undefined>;
   put(request: Request | string, response: Response): Promise<void>;
 }
 
+/** Configuration and type contract for `CacheOptions`. */
 export interface CacheOptions {
   /** Cache name for Web Cache API (`caches.open(cacheName)`). Falls back to `caches.default` on Cloudflare Workers. */
   cacheName?: string;

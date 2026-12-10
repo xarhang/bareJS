@@ -23,6 +23,7 @@ const isStatusResponseMap = (schema: any): boolean => {
   return true;
 };
 
+/** Configuration and type contract for `OpenAPIOptions`. */
 export interface OpenAPIOptions {
   title?: string;
   version?: string;
@@ -107,6 +108,7 @@ const extractSchema = (schema: any): Record<string, any> => {
   return serialized ? JSON.parse(serialized) : { type: 'object' };
 };
 
+/** BareJS exported `generateOpenAPISpec`. */
 export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {}): Record<string, any> => {
   const paths: Record<string, Record<string, any>> = {};
   const excluded = new Set<string>(['/docs', '/docs/json', ...(options.excludePaths || [])]);
@@ -274,6 +276,7 @@ const escapeHtmlAttr = (s: string): string =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 
+/** BareJS exported `renderDocsHTML`. */
 export const renderDocsHTML = (specUrl: string, title: string = 'BareJS API Docs'): string => {
   const safeTitle = title.replace(/[<>&"]/g, '');
   const safeSpecUrl = escapeHtmlAttr(specUrl);

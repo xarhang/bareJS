@@ -1,10 +1,12 @@
 import type { Context, Middleware, Next } from '../core/context';
 
+/** Configuration and type contract for `TimeoutOptions`. */
 export interface TimeoutOptions {
   status?: number;
   message?: string;
 }
 
+/** BareJS exported `timeout`. */
 export const timeout = (ms = 10000, options: TimeoutOptions = {}): Middleware => {
   const status = options.status ?? 408;
   const message = options.message ?? 'Request Timeout';

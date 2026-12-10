@@ -1,7 +1,9 @@
 import type { Context, Middleware, Next } from '../core/context';
 
+/** Type definition for `CircuitState`. */
 export type CircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
 
+/** Configuration and type contract for `CircuitBreakerOptions`. */
 export interface CircuitBreakerOptions {
   /** Number of consecutive failures before opening the circuit (default: 5) */
   failureThreshold?: number;

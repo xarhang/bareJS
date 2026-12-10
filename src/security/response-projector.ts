@@ -4,8 +4,10 @@
  */
 
 export type ProjectorCheckResult = { ok: boolean; data?: any; error?: any };
+/** Type definition for `ProjectorSchemaChecker`. */
 export type ProjectorSchemaChecker = (val: any) => ProjectorCheckResult | Promise<ProjectorCheckResult>;
 
+/** Configuration and type contract for `ProjectorDeps`. */
 export interface ProjectorDeps {
   compileSingleSchema: (rawSchema: any) => ProjectorSchemaChecker;
   unwrapSchema: (schema: any) => any;
@@ -43,6 +45,7 @@ export const isStatusResponseMap = (schema: any): boolean => {
   return true;
 };
 
+/** BareJS `createProjectorEngine` helper function. */
 export function createProjectorEngine(deps: ProjectorDeps) {
   const { compileSingleSchema, unwrapSchema } = deps;
   type CheckResult = ProjectorCheckResult;

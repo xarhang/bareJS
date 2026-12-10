@@ -1,5 +1,12 @@
+/**
+ * Web Crypto HMAC-SHA256 webhook verification (`verifyWebhook`) and retrying dispatcher (`sendWebhook`).
+ *
+ * @module
+ */
+
 import type { Context, Middleware, Next } from '../core/context';
 
+/** Configuration and type contract for `VerifyWebhookOptions`. */
 export interface VerifyWebhookOptions {
   /** Shared HMAC-SHA256 signing secret (or array of secrets for zero-downtime key rotation). */
   secret: string | string[];
@@ -15,6 +22,7 @@ export interface VerifyWebhookOptions {
   parseJson?: boolean;
 }
 
+/** Configuration and type contract for `SendWebhookOptions`. */
 export interface SendWebhookOptions {
   /** Shared HMAC-SHA256 signing secret. */
   secret: string;

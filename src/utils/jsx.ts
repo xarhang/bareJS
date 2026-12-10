@@ -1,7 +1,14 @@
+/**
+ * Zero-dependency JSX/TSX server-side rendering and streaming `<Suspense>` runtime.
+ *
+ * @module
+ */
+
 import { escapeHtml, raw, type HtmlString } from './html';
 
 export { escapeHtml, raw, type HtmlString };
 
+/** Type definition for `JSXChild`. */
 export type JSXChild =
   | JSXNode
   | Promise<JSXNode>
@@ -13,20 +20,24 @@ export type JSXChild =
   | undefined
   | JSXChild[];
 
+/** Type definition for `Component`. */
 export type Component<P = any> = (props: P) => JSXChild | Promise<JSXChild>;
 
+/** Configuration and type contract for `JSXNode`. */
 export interface JSXNode {
   readonly $$bareJsx: true;
   type: string | typeof Fragment | typeof Suspense | Component<any>;
   props: Record<string, any>;
 }
 
+/** BareJS exported `Fragment`. */
 export const Fragment = (props: { children?: JSXChild }): JSXNode => ({
   $$bareJsx: true,
   type: Fragment,
   props: props ?? {}
 });
 
+/** BareJS exported `Suspense`. */
 export const Suspense = (props: { fallback?: JSXChild; children?: JSXChild }): JSXNode => ({
   $$bareJsx: true,
   type: Suspense,
@@ -45,6 +56,7 @@ const BOOLEAN_ATTRS = new Set([
   'readonly', 'required', 'reversed', 'selected'
 ]);
 
+/** BareJS exported `jsx`. */
 export const jsx = (
   type: JSXNode['type'],
   props: Record<string, any> | null
@@ -54,7 +66,9 @@ export const jsx = (
   props: props ?? {}
 });
 
+/** BareJS exported `jsxs`. */
 export const jsxs = jsx;
+/** BareJS exported `jsxDEV`. */
 export const jsxDEV = jsx;
 
 const isJsxNode = (v: unknown): v is JSXNode =>
@@ -79,11 +93,17 @@ const SAFE_ATTR_NAME_RE = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/;
 
 const renderAttrs = (props: Record<string, any>): string => {
   let out = '';
+  let mergedClass = '';
   for (const [rawKey, val] of Object.entries(props)) {
     if (rawKey === 'children' || rawKey === 'key' || rawKey === 'dangerouslySetInnerHTML') continue;
     if (val === null || val === undefined || val === false) continue;
     const key = rawKey === 'className' ? 'class' : rawKey === 'htmlFor' ? 'for' : rawKey;
     if (!SAFE_ATTR_NAME_RE.test(key)) continue;
+    if (key === 'class') {
+      const cls = String(val).trim();
+      if (cls) mergedClass = mergedClass ? `${mergedClass} ${cls}` : cls;
+      continue;
+    }
     if (key === 'style' && typeof val === 'object') {
       const css = styleToString(val);
       if (css) out += ` style="${escapeHtml(css)}"`;
@@ -95,6 +115,7 @@ const renderAttrs = (props: Record<string, any>): string => {
     }
     out += ` ${key}="${escapeHtml(String(val))}"`;
   }
+  if (mergedClass) out = ` class="${escapeHtml(mergedClass)}"` + out;
   return out;
 };
 
@@ -226,6 +247,7 @@ export const streamResponse = (
   return new Response(renderToReadableStream(node), { status, headers: h });
 };
 
+/** BareJS public export. */
 export namespace JSX {
   export type Element = JSXNode | Promise<JSXNode>;
   export type ElementType = string | ((props: any) => JSXChild | Promise<JSXChild>);

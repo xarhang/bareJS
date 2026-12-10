@@ -1,5 +1,6 @@
 import type { Middleware } from '../core/context';
 
+/** Configuration and type contract for `SecurityHeadersOptions`. */
 export interface SecurityHeadersOptions {
   /**
    * Sets `Content-Security-Policy`. Opt-in by default so HTML/JSX pages and Scalar `/docs` are never broken.
@@ -30,6 +31,7 @@ export interface SecurityHeadersOptions {
 
 const STRICT_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
+/** BareJS exported `securityHeaders`. */
 export const securityHeaders = (options: SecurityHeadersOptions = {}): Middleware => {
   const headersToSet: [string, string][] = [];
 

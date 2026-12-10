@@ -1,3 +1,4 @@
+/** Configuration and type contract for `WebSocketRouteHandler`. */
 export interface WebSocketRouteHandler<Body = string | Buffer, Query = any, Headers = any, Res = any> {
   /** Optional schema (Standard Schema v1 / TypeBox / Zod / Native) for incoming JSON messages */
   body?: any;
@@ -20,6 +21,7 @@ export interface WebSocketRouteHandler<Body = string | Buffer, Query = any, Head
     | Promise<{ ok: true; query?: Query; headers?: Headers } | { ok: false; code: string; error: any }>;
 }
 
+/** Configuration and type contract for `WsMatchResult`. */
 export interface WsMatchResult {
   handler: WebSocketRouteHandler;
   params?: Record<string, string>;

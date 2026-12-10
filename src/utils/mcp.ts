@@ -1,6 +1,13 @@
+/**
+ * Zero-dependency Model Context Protocol (MCP 2025-03-26 Streamable HTTP) server plugin with Tools, Resources, and Prompts.
+ *
+ * @module
+ */
+
 import type { Context } from '../core/context';
 import { generateOpenAPISpec } from './openapi';
 
+/** Configuration and type contract for `McpCustomTool`. */
 export interface McpCustomTool {
   name: string;
   description: string;
@@ -8,6 +15,7 @@ export interface McpCustomTool {
   handler: (args: Record<string, any>, ctx: Context) => Promise<any> | any;
 }
 
+/** Configuration and type contract for `McpResourceContent`. */
 export interface McpResourceContent {
   uri?: string;
   mimeType?: string;
@@ -15,6 +23,7 @@ export interface McpResourceContent {
   blob?: string;
 }
 
+/** Configuration and type contract for `McpResource`. */
 export interface McpResource {
   uri: string;
   name: string;
@@ -23,17 +32,20 @@ export interface McpResource {
   read: (ctx: Context) => Promise<string | McpResourceContent> | string | McpResourceContent;
 }
 
+/** Configuration and type contract for `McpPromptArgument`. */
 export interface McpPromptArgument {
   name: string;
   description?: string;
   required?: boolean;
 }
 
+/** Configuration and type contract for `McpPromptMessage`. */
 export interface McpPromptMessage {
   role: 'user' | 'assistant';
   content: { type: 'text'; text: string } | Record<string, any>;
 }
 
+/** Configuration and type contract for `McpPrompt`. */
 export interface McpPrompt {
   name: string;
   description?: string;
@@ -47,6 +59,7 @@ export interface McpPrompt {
     | McpPromptMessage[];
 }
 
+/** Configuration and type contract for `McpOptions`. */
 export interface McpOptions {
   /** HTTP endpoint path for the MCP Streamable HTTP server (default: `'/mcp'`). */
   path?: string;

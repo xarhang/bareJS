@@ -1,9 +1,17 @@
+/**
+ * AI/LLM streaming helpers: structured SSE (`aiStream`), Vercel AI SDK Data Stream Protocol v1 (`aiDataStream`), and `parseOpenAISSE`.
+ *
+ * @module
+ */
+
+/** Configuration and type contract for `AiUsage`. */
 export interface AiUsage {
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
 }
 
+/** Configuration and type contract for `AiStreamEmitter`. */
 export interface AiStreamEmitter {
   /** AbortSignal triggered automatically when the client disconnects. */
   readonly signal: AbortSignal;
@@ -23,6 +31,7 @@ export interface AiStreamEmitter {
   done(): void;
 }
 
+/** Configuration and type contract for `AiStreamOptions`. */
 export interface AiStreamOptions {
   /** Additional response headers. */
   headers?: Record<string, string>;
@@ -30,6 +39,7 @@ export interface AiStreamOptions {
   status?: number;
 }
 
+/** Configuration and type contract for `OpenAIStreamChunk`. */
 export interface OpenAIStreamChunk {
   text?: string;
   toolCalls?: Array<{ index?: number; id?: string; name?: string; arguments?: string }>;
@@ -115,6 +125,7 @@ export const aiStream = (
   });
 };
 
+/** Configuration and type contract for `AiDataStreamEmitter`. */
 export interface AiDataStreamEmitter {
   /** AbortSignal triggered automatically when the client disconnects. */
   readonly signal: AbortSignal;

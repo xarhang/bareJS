@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Context, Middleware } from '../core/context';
 import type { CachedIdempotentEntry, IdempotencyStore } from './store';
 
+/** Configuration and type contract for `IdempotencyOptions`. */
 export interface IdempotencyOptions {
   /** Header name (default: 'idempotency-key') */
   headerName?: string;
@@ -391,6 +392,7 @@ export interface Singleflight {
   size(): number;
 }
 
+/** BareJS exported `createSingleflight`. */
 export const createSingleflight = (): Singleflight => {
   const inFlight = new Map<string, Promise<any>>();
 

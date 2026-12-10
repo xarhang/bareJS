@@ -1,3 +1,9 @@
+/**
+ * Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) with zero Node.js or server imports.
+ *
+ * @module
+ */
+
 import { bareTransformer, type BareTransformer } from './transformer';
 import type {
   BareClient,
@@ -56,6 +62,7 @@ const buildUrl = (baseUrl: string, path: string, options?: ClientRequestOptions)
 
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete']);
 
+/** BareJS exported `bareClient`. */
 export const bareClient = <AppOrRoutes = any>(
   baseUrlOrApp: string | ({ fetch: (req: Request) => any } & AppOrRoutes),
   clientOptions: BareClientOptions = {}
@@ -235,10 +242,26 @@ export const bareClient = <AppOrRoutes = any>(
       get(_t, prop: string | symbol) {
         if (typeof prop === 'symbol') return undefined;
         if (prop === 'then' || prop === 'catch' || prop === 'finally') return undefined;
+        if (prop === '$') {
+          return (segment: string | number) => makeTreatyProxy([...segments, encodeURIComponent(String(segment))]);
+        }
         if (HTTP_METHODS.has(prop)) {
           const method = prop.toUpperCase();
           const path = '/' + segments.join('/');
-          return (options?: ClientRequestOptions) => requestRaw(method, path, options);
+          const methodFn = ((arg?: any) => {
+            if (typeof arg === 'string' || typeof arg === 'number') {
+              return makeTreatyProxy([...segments, prop, encodeURIComponent(String(arg))]);
+            }
+            return requestRaw(method, path, arg);
+          }) as any;
+          return new Proxy(methodFn, {
+            get(_m, subProp: string | symbol) {
+              if (typeof subProp === 'symbol') return undefined;
+              if (subProp === 'then' || subProp === 'catch' || subProp === 'finally') return undefined;
+              if (subProp in Function.prototype) return methodFn[subProp];
+              return (makeTreatyProxy([...segments, prop]) as any)[subProp];
+            }
+          });
         }
         if (prop === 'subscribe') {
           const path = '/' + segments.join('/');

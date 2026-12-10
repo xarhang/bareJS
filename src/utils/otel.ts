@@ -1,5 +1,12 @@
+/**
+ * Zero-dependency OpenTelemetry OTLP/HTTP JSON (`v1/traces`) batch exporter and tracing middleware.
+ *
+ * @module
+ */
+
 import { tracing, type TracingSpan } from './tracing';
 
+/** Configuration and type contract for `OtlpExporterOptions`. */
 export interface OtlpExporterOptions {
   /** OTLP/HTTP JSON traces endpoint (e.g. `'https://otlp-gateway.grafana.net/otlp/v1/traces'`). */
   url: string;
@@ -19,6 +26,7 @@ export interface OtlpExporterOptions {
   onError?: (err: unknown) => void;
 }
 
+/** Configuration and type contract for `OtlpExporter`. */
 export interface OtlpExporter {
   /** Push a BareJS `TracingSpan` into the OTLP batch buffer. */
   record(span: TracingSpan): void;
@@ -143,6 +151,7 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
   };
 };
 
+/** Configuration and type contract for `OtelMiddlewareOptions`. */
 export interface OtelMiddlewareOptions extends OtlpExporterOptions {
   /** Also add `traceparent` response header (default: `true`). */
   setResponseHeader?: boolean;

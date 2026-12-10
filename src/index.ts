@@ -1,4 +1,10 @@
 /**
+ * BareJS core web framework entrypoint for Bun, Node.js, and Deno.
+ *
+ * @module
+ */
+
+/**
  * BareJS: The Metal of Web Frameworks
  * All comments must be in English [2026-01-06]
  * Built for Bun with Mechanical Sympathy

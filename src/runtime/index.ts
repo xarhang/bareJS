@@ -19,6 +19,7 @@ export { nodeDriver } from './node';
 export let runtime: RuntimeDriver =
   typeof (globalThis as any).Bun !== 'undefined' ? bunDriver : nodeDriver;
 
+/** BareJS `setRuntime` helper function. */
 export function setRuntime(driver: RuntimeDriver): void {
   runtime = driver;
 }

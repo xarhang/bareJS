@@ -2,6 +2,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, resolve, sep } from 'node:path';
 import { runtime } from '../runtime';
 
+/** Configuration and type contract for `FileResponseOptions`. */
 export interface FileResponseOptions {
   /** Optional root directory jail — blocks path traversal and symlinks escaping `root` (403) */
   root?: string;

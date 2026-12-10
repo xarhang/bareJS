@@ -1,5 +1,6 @@
 import type { Context, Middleware, Next } from '../core/context';
 
+/** Configuration and type contract for `TracingSpan`. */
 export interface TracingSpan {
   traceId: string;
   spanId: string;
@@ -11,6 +12,7 @@ export interface TracingSpan {
   durationMs: number;
 }
 
+/** Configuration and type contract for `TracingOptions`. */
 export interface TracingOptions {
   /** Metric name emitted in `Server-Timing` header (default: `'app'`). Set `false` to omit. */
   serverTiming?: string | false;
@@ -94,5 +96,6 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
   return wrapTracing;
 };
 
+/** BareJS exported `serverTiming`. */
 export const serverTiming = (metricName = 'app'): Middleware =>
   tracing({ serverTiming: metricName, exposeTraceparent: false });

@@ -1,3 +1,10 @@
+/**
+ * AWS Lambda adapter (`awsLambda` / `handle`) for API Gateway v1, HTTP API v2, and ALB.
+ *
+ * @module
+ */
+
+/** Configuration and type contract for `LambdaEvent`. */
 export interface LambdaEvent {
   // API Gateway HTTP API v2
   version?: string;
@@ -20,6 +27,7 @@ export interface LambdaEvent {
   isBase64Encoded?: boolean;
 }
 
+/** Configuration and type contract for `LambdaResult`. */
 export interface LambdaResult {
   statusCode: number;
   headers: Record<string, string>;
@@ -29,6 +37,7 @@ export interface LambdaResult {
   isBase64Encoded: boolean;
 }
 
+/** Configuration and type contract for `FetchableApp`. */
 export interface FetchableApp {
   fetch(req: Request, ...args: any[]): Response | Promise<Response>;
 }
@@ -192,4 +201,5 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
   };
 };
 
+/** BareJS exported `handle`. */
 export const handle = awsLambda;

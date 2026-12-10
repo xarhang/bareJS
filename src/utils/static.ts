@@ -3,6 +3,7 @@ import { stat, realpath } from 'node:fs/promises';
 import { runtime } from '../runtime';
 import { isProdEnv } from '../core/env';
 
+/** Configuration and type contract for `StaticMetadataCacheOptions`. */
 export interface StaticMetadataCacheOptions {
   /** Maximum cached file metadata entries (default: 1000) */
   maxEntries?: number;
@@ -10,6 +11,7 @@ export interface StaticMetadataCacheOptions {
   ttlMs?: number;
 }
 
+/** Configuration and type contract for `StaticOptions`. */
 export interface StaticOptions {
   maxAge?: number;
   etag?: boolean;
@@ -29,6 +31,7 @@ interface StaticMetaEntry {
   expiresAt: number;
 }
 
+/** BareJS exported `staticFile`. */
 export const staticFile = (
   root: string = 'public',
   options: StaticOptions = {}

@@ -3,11 +3,13 @@
  */
 import { FORBIDDEN_KEYS, type EdgeHandler, type EdgeMiddleware } from './context';
 
+/** Configuration and type contract for `EdgeRouteEntry`. */
 export interface EdgeRouteEntry<Env> {
   middlewares: EdgeMiddleware<Env>[];
   handler: EdgeHandler<Env>;
 }
 
+/** BareJS `EdgeRadixNode` class. */
 export class EdgeRadixNode<Env> {
   children: Record<string, EdgeRadixNode<Env>> = Object.create(null);
   regexNodes: Array<{ pattern: string; regex: RegExp; target: EdgeRadixNode<Env> }> = [];

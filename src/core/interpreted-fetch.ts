@@ -1,6 +1,8 @@
 import { Context } from './context';
 import type { RadixNode } from './radix';
+import { extractPeerIp } from './proxy-ip';
 
+/** Configuration and type contract for `InterpretedFetchDeps`. */
 export interface InterpretedFetchDeps {
   tree: RadixNode;
   trustProxyBox: { val: boolean | string[] };
@@ -37,9 +39,7 @@ export function createInterpretedFetch(deps: InterpretedFetchDeps): (req: Reques
     const s = url.indexOf('/', 8);
     const q = s === -1 ? -1 : url.indexOf('?', s);
     const rawPath = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
-    const ipStr = typeof peerIp === 'string'
-      ? peerIp
-      : (typeof peerIp?.ip === 'string' ? peerIp.ip : undefined);
+    const ipStr = extractPeerIp(req, peerIp);
     const ctx = new Context(trustProxyBox.val);
     ctx.req = req;
     ctx._peerIp = ipStr;

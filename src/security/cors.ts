@@ -1,5 +1,6 @@
 import type { Middleware } from '../core/context';
 
+/** Configuration and type contract for `CorsOptions`. */
 export interface CorsOptions {
   origin?: string | string[] | RegExp | ((origin: string) => boolean);
   methods?: string | string[];
@@ -19,6 +20,7 @@ const appendVaryOrigin = (headers: Headers) => {
   }
 };
 
+/** BareJS exported `cors`. */
 export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promise<any> | any) => {
   const originOpt = options.origin ?? '*';
   const methods = Array.isArray(options.methods)

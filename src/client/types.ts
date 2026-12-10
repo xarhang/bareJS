@@ -3,6 +3,7 @@
  */
 import type { BareTransformer } from './transformer';
 
+/** Configuration and type contract for `ClientRequestOptions`. */
 export interface ClientRequestOptions {
   params?: Record<string, string | number>;
   query?: Record<string, string | number | boolean | undefined>;
@@ -12,6 +13,7 @@ export interface ClientRequestOptions {
   signal?: AbortSignal;
 }
 
+/** Configuration and type contract for `BareClientOptions`. */
 export interface BareClientOptions {
   headers?: Record<string, string>;
   fetch?: typeof fetch;
@@ -19,10 +21,12 @@ export interface BareClientOptions {
   transformer?: BareTransformer;
 }
 
+/** Type definition for `BareClientResult`. */
 export type BareClientResult<T = any, E = any> =
   | { ok: true; data: T; error: null; status: number; headers: Headers }
   | { ok: false; data: null; error: E; status: number; headers: Headers };
 
+/** Configuration and type contract for `BareWsClient`. */
 export interface BareWsClient<In = any, Out = In> {
   send(data: Out): void;
   onMessage(cb: (data: In) => void): () => void;
@@ -48,6 +52,7 @@ type ExtractParams<Path extends string> =
       ? { [K in StripParamModifier<Param>]: string | number }
       : Record<string, never>;
 
+/** Configuration and type contract for `RouteEndpoint`. */
 export interface RouteEndpoint {
   method: string;
   path?: string;
@@ -59,6 +64,7 @@ export interface RouteEndpoint {
   error?: any;
 }
 
+/** Type definition for `RouteSchema`. */
 export type RouteSchema = Record<string, RouteEndpoint>;
 
 type RouteKey<M extends string, P extends string> = `${M} ${P}`;
@@ -91,6 +97,7 @@ type TreatyMethodOptions<R extends RouteEndpoint, WithBody extends boolean> =
 
 type EndpointError<R extends RouteEndpoint> = 'error' extends keyof R ? R['error'] : any;
 
+/** Configuration and type contract for `BareSafeClient`. */
 export interface BareSafeClient<Routes extends RouteSchema = RouteSchema> {
   get<P extends PathsForMethod<Routes, 'GET'> | (string & {})>(
     path: P,
@@ -144,6 +151,7 @@ export interface BareSafeClient<Routes extends RouteSchema = RouteSchema> {
 }
 
 // Chained Proxy RPC fallback type (for untyped remote URLs)
+/** Type definition for `BareTreatyNode`. */
 export type BareTreatyNode = {
   get<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
   post<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
@@ -223,6 +231,7 @@ type CollapseTreatyTree<T> =
           })
     : T;
 
+/** Type definition for `TreatyTree`. */
 export type TreatyTree<Routes extends RouteSchema> =
   string extends keyof Routes
     ? BareTreatyNode
@@ -241,6 +250,7 @@ export type TreatyTree<Routes extends RouteSchema> =
           >
         >;
 
+/** Configuration and type contract for `BareClient`. */
 export interface BareClient<Routes extends RouteSchema = RouteSchema> {
   get<P extends PathsForMethod<Routes, 'GET'> | (string & {})>(
     path: P,
@@ -297,5 +307,7 @@ export interface BareClient<Routes extends RouteSchema = RouteSchema> {
   ): BareWsClient<In, Out>;
 }
 
+/** Type definition for `BareRpcNode`. */
 export type BareRpcNode = BareTreatyNode;
+/** Type definition for `RpcTree`. */
 export type RpcTree<Routes extends RouteSchema> = TreatyTree<Routes>;

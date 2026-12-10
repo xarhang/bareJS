@@ -48,6 +48,7 @@ const hmacVerifyEdge = async (secret: string, alg: HmacJwtAlgorithm, data: strin
   return timingSafeEqualStr(expected, sigPart);
 };
 
+/** BareJS exported `createToken`. */
 export const createToken = async (
   payload: object,
   secretOrKey: string | CryptoKey,
@@ -87,8 +88,11 @@ export const createToken = async (
 
 const revokedTokens = new Map<string, number>();
 
+/** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs?: number): void;
+/** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs: number, store: RevocationStore): Promise<void>;
+/** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs: number = 3600_000, store?: RevocationStore): void | Promise<void> {
   if (store) return store.revoke(tokenOrJti, ttlMs);
   if (revokedTokens.size >= 10_000) {
@@ -104,8 +108,11 @@ export function revokeToken(tokenOrJti: string, ttlMs: number = 3600_000, store?
   revokedTokens.set(tokenOrJti, Date.now() + ttlMs);
 }
 
+/** BareJS `isTokenRevoked` helper function. */
 export function isTokenRevoked(tokenOrJti: string): boolean;
+/** BareJS `isTokenRevoked` helper function. */
 export function isTokenRevoked(tokenOrJti: string, store: RevocationStore): Promise<boolean>;
+/** BareJS `isTokenRevoked` helper function. */
 export function isTokenRevoked(tokenOrJti: string, store?: RevocationStore): boolean | Promise<boolean> {
   if (store) return store.isRevoked(tokenOrJti);
   const exp = revokedTokens.get(tokenOrJti);
@@ -135,6 +142,7 @@ const importPublicKey = async (keyOrPem: string | CryptoKey | BareJwk, alg: Asym
   return imported;
 };
 
+/** BareJS exported `bareAuth`. */
 export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, next?: any) => Promise<any>) => {
   const opts: BareAuthOptions = typeof secretOrOpts === 'string' ? { secret: secretOrOpts } : secretOrOpts;
   const secret = opts.secret ?? '';
@@ -301,6 +309,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
   };
 };
 
+/** BareJS exported `basicAuth`. */
 export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: any, next?: any) => any) => {
   return (ctx: any, next?: any) => {
     const authHeader = ctx.req.headers.get('Authorization');
@@ -335,6 +344,7 @@ export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: a
   };
 };
 
+/** BareJS exported `hasRole`. */
 export const hasRole = (role: string): ((ctx: any, next?: any) => any) => {
   return (ctx: any, next?: any) => {
     const user = ctx.user ?? ctx.get?.('user');

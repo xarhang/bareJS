@@ -1,9 +1,17 @@
+/**
+ * Typed background job queue with concurrency control, exponential backoff, Dead-Letter Queue, and `BareStore` persistence.
+ *
+ * @module
+ */
+
+/** Configuration and type contract for `QueuePersistStore`. */
 export interface QueuePersistStore {
   get<T = any>(key: string): Promise<T | undefined>;
   set<T = any>(key: string, value: T, ttlMs?: number): Promise<void>;
   del(key: string): Promise<void>;
 }
 
+/** Configuration and type contract for `QueueOptions`. */
 export interface QueueOptions {
   /** Max concurrent jobs processed simultaneously (default: `4`). */
   concurrency?: number;
@@ -23,6 +31,7 @@ export interface QueueOptions {
   storeKey?: string;
 }
 
+/** Configuration and type contract for `EnqueueOptions`. */
 export interface EnqueueOptions {
   /** Delay execution by `delayMs` milliseconds. */
   delayMs?: number;
@@ -32,6 +41,7 @@ export interface EnqueueOptions {
   id?: string;
 }
 
+/** Configuration and type contract for `QueueJob`. */
 export interface QueueJob<T = any> {
   id: string;
   name: string;
@@ -41,11 +51,13 @@ export interface QueueJob<T = any> {
   createdAt: number;
 }
 
+/** Configuration and type contract for `DeadLetterJob`. */
 export interface DeadLetterJob<T = any> extends QueueJob<T> {
   error: string;
   failedAt: number;
 }
 
+/** Configuration and type contract for `QueueStats`. */
 export interface QueueStats {
   pending: number;
   delayed: number;
@@ -55,6 +67,7 @@ export interface QueueStats {
   deadLetter: number;
 }
 
+/** Configuration and type contract for `BareQueue`. */
 export interface BareQueue<Jobs extends Record<string, any> = {}> {
   /**
    * Register a job handler. Chaining `.process(name, handler)` automatically narrows

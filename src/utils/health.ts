@@ -1,7 +1,9 @@
 import type { BarePlugin } from '../index';
 
+/** Type definition for `HealthCheckFn`. */
 export type HealthCheckFn = () => boolean | Promise<boolean>;
 
+/** Configuration and type contract for `HealthcheckOptions`. */
 export interface HealthcheckOptions {
   /** Liveness endpoint path (default: '/health') */
   path?: string;

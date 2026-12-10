@@ -13,6 +13,7 @@ function ipv4ToInt(ip: string): number | null {
   return n >>> 0;
 }
 
+/** BareJS `isTrustedProxyIp` helper function. */
 export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean | string[]): boolean {
   if (trustProxy === true) return true;
   if (!trustProxy || !Array.isArray(trustProxy) || trustProxy.length === 0 || typeof peerIp !== 'string' || !peerIp) return false;
@@ -32,4 +33,20 @@ export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean
     }
   }
   return false;
+}
+
+/**
+ * Extracts a client peer IP string from a raw IP string, `{ ip }` wrapper,
+ * Deno `ServeHandlerInfo` (`remoteAddr.hostname`), or Bun `Server` (`requestIP(req)`).
+ */
+export function extractPeerIp(req: Request, peerIp?: any): string | undefined {
+  if (!peerIp) return undefined;
+  if (typeof peerIp === 'string') return peerIp;
+  if (typeof peerIp.ip === 'string') return peerIp.ip;
+  if (typeof peerIp.remoteAddr?.hostname === 'string') return peerIp.remoteAddr.hostname;
+  if (typeof peerIp.requestIP === 'function') {
+    const addr = peerIp.requestIP(req)?.address;
+    if (typeof addr === 'string') return addr;
+  }
+  return undefined;
 }

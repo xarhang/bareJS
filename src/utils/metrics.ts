@@ -1,3 +1,10 @@
+/**
+ * Zero-dependency Prometheus `/metrics` exposition plugin with latency histograms and custom counters/gauges.
+ *
+ * @module
+ */
+
+/** Configuration and type contract for `MetricsOptions`. */
 export interface MetricsOptions {
   /** Endpoint path for Prometheus exposition format (default: `'/metrics'`). */
   path?: string;

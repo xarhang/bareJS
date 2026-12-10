@@ -6,6 +6,7 @@
 const _enc = new TextEncoder();
 const _dec = new TextDecoder();
 
+/** BareJS exported `base64UrlEncode`. */
 export const base64UrlEncode = (input: Uint8Array | string): string => {
   const bytes = typeof input === 'string' ? _enc.encode(input) : input;
   let bin = '';
@@ -15,6 +16,7 @@ export const base64UrlEncode = (input: Uint8Array | string): string => {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
+/** BareJS exported `base64UrlDecode`. */
 export const base64UrlDecode = (b64url: string): Uint8Array => {
   const pad = b64url.length % 4 === 0 ? '' : '='.repeat(4 - (b64url.length % 4));
   const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/') + pad;
@@ -24,8 +26,10 @@ export const base64UrlDecode = (b64url: string): Uint8Array => {
   return out;
 };
 
+/** BareJS exported `base64UrlDecodeText`. */
 export const base64UrlDecodeText = (b64url: string): string => _dec.decode(base64UrlDecode(b64url));
 
+/** BareJS exported `timingSafeEqualBytes`. */
 export const timingSafeEqualBytes = (a: Uint8Array, b: Uint8Array): boolean => {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -35,12 +39,14 @@ export const timingSafeEqualBytes = (a: Uint8Array, b: Uint8Array): boolean => {
   return diff === 0;
 };
 
+/** BareJS exported `timingSafeEqualStr`. */
 export const timingSafeEqualStr = (a: string, b: string): boolean => {
   const ab = _enc.encode(a);
   const bb = _enc.encode(b);
   return timingSafeEqualBytes(ab, bb);
 };
 
+/** BareJS exported `sha256Hex`. */
 export const sha256Hex = async (input: string): Promise<string> => {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', _enc.encode(input)));
   let hex = '';
@@ -52,6 +58,7 @@ export const sha256Hex = async (input: string): Promise<string> => {
 
 const _hmacKeyCache = new Map<string, CryptoKey>();
 
+/** BareJS exported `importHmacKey`. */
 export const importHmacKey = async (secret: string): Promise<CryptoKey> => {
   const cached = _hmacKeyCache.get(secret);
   if (cached) return cached;
@@ -70,12 +77,14 @@ export const importHmacKey = async (secret: string): Promise<CryptoKey> => {
   return key;
 };
 
+/** BareJS exported `hmacSha256Base64Url`. */
 export const hmacSha256Base64Url = async (secret: string, data: string): Promise<string> => {
   const key = await importHmacKey(secret);
   const sig = await crypto.subtle.sign('HMAC', key, _enc.encode(data));
   return base64UrlEncode(new Uint8Array(sig));
 };
 
+/** BareJS exported `hmacSha256VerifyBase64Url`. */
 export const hmacSha256VerifyBase64Url = async (
   secret: string,
   data: string,

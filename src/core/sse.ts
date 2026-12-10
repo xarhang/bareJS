@@ -2,6 +2,7 @@ import type { SseResponse } from "./context";
 
 const _sharedTextEncoder = new TextEncoder();
 
+/** Configuration and type contract for `SseContextHost`. */
 export interface SseContextHost {
   req: Request;
   _status: number;

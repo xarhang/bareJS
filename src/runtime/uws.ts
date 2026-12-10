@@ -4,6 +4,7 @@ import type { ServeOptions, ServerHandle } from './types';
 import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
 import { isDevEnv, isProdEnv } from '../core/env';
 
+/** Configuration and type contract for `UwsRouteEntry`. */
 export interface UwsRouteEntry {
   method: string;
   path: string;
@@ -41,6 +42,7 @@ function statusLine(code: number): string {
   return HTTP_STATUS_TEXT[code] || `${code}`;
 }
 
+/** BareJS `tryLoadUws` helper function. */
 export function tryLoadUws(): any | null {
   if (typeof (globalThis as any).Bun !== 'undefined' || typeof (globalThis as any).Deno !== 'undefined') {
     return null;
@@ -350,6 +352,7 @@ const UWS_METHOD_MAP: Record<string, string> = {
   OPTIONS: 'options'
 };
 
+/** BareJS `serveUws` helper function. */
 export function serveUws(
   opts: ServeOptions & { uwsRoutes?: UwsRouteEntry[] },
   uwsMod: any

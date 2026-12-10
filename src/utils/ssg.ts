@@ -1,8 +1,16 @@
+/**
+ * Build-time Static Site Generator (`toSSG`) with fail-closed path-traversal protection.
+ *
+ * @module
+ */
+
+/** Configuration and type contract for `SSGFileWriter`. */
 export interface SSGFileWriter {
   mkdir(path: string, opts?: { recursive?: boolean }): Promise<any>;
   writeFile(path: string, data: Uint8Array | string): Promise<any>;
 }
 
+/** Configuration and type contract for `ToSSGOptions`. */
 export interface ToSSGOptions {
   /** Output directory on disk (default: `'./static'`). */
   dir?: string;
@@ -16,6 +24,7 @@ export interface ToSSGOptions {
   origin?: string;
 }
 
+/** Configuration and type contract for `ToSSGResult`. */
 export interface ToSSGResult {
   success: boolean;
   files: string[];

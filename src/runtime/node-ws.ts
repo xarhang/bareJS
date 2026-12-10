@@ -32,6 +32,7 @@ const buildWsFrame = (opcode: number, payload: Buffer): Buffer => {
   return Buffer.concat([header, payload]);
 };
 
+/** BareJS `attachNodeWebSocket` helper function. */
 export function attachNodeWebSocket(
   server: HttpServer | HttpsServer,
   wsCfg: NonNullable<ServeOptions['ws']>,

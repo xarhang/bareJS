@@ -1,7 +1,9 @@
+/** Configuration and type contract for `RateLimitStore`. */
 export interface RateLimitStore {
   increment(key: string, windowMs: number): Promise<{ count: number; resetAt: number }> | { count: number; resetAt: number };
 }
 
+/** Configuration and type contract for `CachedIdempotentEntry`. */
 export interface CachedIdempotentEntry {
   status: number;
   body?: any;
@@ -12,6 +14,7 @@ export interface CachedIdempotentEntry {
   expiresAt: number;
 }
 
+/** Configuration and type contract for `IdempotencyStore`. */
 export interface IdempotencyStore {
   get(key: string): Promise<CachedIdempotentEntry | undefined> | CachedIdempotentEntry | undefined;
   set(key: string, entry: CachedIdempotentEntry, ttlMs: number): Promise<void> | void;
@@ -20,16 +23,19 @@ export interface IdempotencyStore {
   release(key: string, tokenOverride?: string): Promise<void> | void;
 }
 
+/** Configuration and type contract for `RevocationStore`. */
 export interface RevocationStore {
   revoke(tokenOrJti: string, ttlMs: number): Promise<void> | void;
   isRevoked(tokenOrJti: string): Promise<boolean> | boolean;
 }
 
+/** Type definition for `SecurityStore`. */
 export type SecurityStore = RateLimitStore & IdempotencyStore & RevocationStore;
 
 /** @deprecated Use `SecurityStore` from `'barejs'` (or `BareStore` from `'barejs/store'` for the generic KV store interface). */
 export type BareStore = SecurityStore;
 
+/** Configuration and type contract for `RedisStoreOptions`. */
 export interface RedisStoreOptions {
   /** Key prefix for all entries (default: 'barejs:') */
   prefix?: string;

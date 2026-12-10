@@ -2,10 +2,12 @@ import type { Context, Middleware, Next } from '../core/context';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { runtime } from '../runtime';
 
+/** Type definition for `CompressionEncoding`. */
 export type CompressionEncoding = 'zstd' | 'br' | 'gzip';
 
 const COMPRESSIBLE_RE = /^(?:text\/|application\/(?:json|javascript|ecmascript|xml|xhtml\+xml|x-javascript|wasm)|image\/svg\+xml)|\+(?:json|xml)(?:;|$)/i;
 
+/** Configuration and type contract for `CompressOptions`. */
 export interface CompressOptions {
   /** Minimum response size in bytes before compression is applied (default: 1024) */
   minSize?: number;

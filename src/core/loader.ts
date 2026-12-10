@@ -6,6 +6,7 @@ import { initConfig } from "./config";
 
 const req = createRequire(import.meta.url);
 
+/** BareJS `bootstrapConfig` helper function. */
 export async function bootstrapConfig() {
   const cwd = process.cwd();
   const candidates = ["bare.config.ts", "bare.config.js", "bare.config.mjs"];

@@ -1,3 +1,9 @@
+/**
+ * Zero-Node, zero-dependency BareJS Edge runtime for Cloudflare Workers, Vercel Edge, and Deno Deploy.
+ *
+ * @module
+ */
+
 import { bareClient, bareRpc, bareTreaty, bareTransformer, type BareTransformer } from './client/index';
 import { cors } from './security/cors';
 import { csrf, type CsrfOptions } from './security/csrf';
@@ -35,6 +41,7 @@ import { EdgeRadixNode, type EdgeRouteEntry } from './edge/radix';
 export { EdgeContext, type EdgeCompatMiddleware, type EdgeHandler, type EdgeMiddleware, type EdgeNext };
 export type { BareJwk };
 
+/** Configuration and type contract for `BareEdgeOptions`. */
 export interface BareEdgeOptions {
   /** Base path prefix applied to all registered routes (e.g. '/api'). */
   prefix?: string;
@@ -372,6 +379,7 @@ export class BareEdge<Env = Record<string, any>> {
   }
 }
 
+/** BareJS `createSingleflight` helper function. */
 export function createSingleflight(): (<T>(key: string, fn: () => Promise<T>) => Promise<{ data: T; shared: boolean }>) & {
   do<T>(key: string, fn: () => Promise<T>): Promise<T>;
   size(): number;

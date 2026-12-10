@@ -4,6 +4,7 @@
 import type { CachedIdempotentEntry, IdempotencyStore } from './store';
 import { sha256Hex } from '../core/web-crypto';
 
+/** Configuration and type contract for `EdgeIdempotencyOptions`. */
 export interface EdgeIdempotencyOptions {
   headerName?: string;
   ttlMs?: number;
@@ -54,6 +55,7 @@ const buildReplayResponse = (existing: CachedIdempotentEntry): Response => {
   });
 };
 
+/** BareJS exported `idempotency`. */
 export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, next: any) => Promise<any>) => {
   const headerName = (options.headerName || 'idempotency-key').toLowerCase();
   const ttlMs = options.ttlMs ?? 300_000;

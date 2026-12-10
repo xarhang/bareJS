@@ -1,5 +1,12 @@
+/**
+ * Crash-resumable durable multi-step workflows (`defineWorkflow`, `step.run`, `step.sleep`, `step.waitForEvent`).
+ *
+ * @module
+ */
+
 import { memoryStore, type BareStore } from './store';
 
+/** Configuration and type contract for `WorkflowStepContext`. */
 export interface WorkflowStepContext {
   /**
    * Executes `fn` once and persists its JSON-serializable result under `stepId`.
@@ -18,8 +25,10 @@ export interface WorkflowStepContext {
   waitForEvent<T = any>(stepId: string, eventName: string): Promise<T>;
 }
 
+/** Type definition for `WorkflowStatus`. */
 export type WorkflowStatus = 'running' | 'waiting' | 'completed' | 'failed';
 
+/** Configuration and type contract for `WorkflowRunState`. */
 export interface WorkflowRunState<Out = any> {
   runId: string;
   name: string;
@@ -34,6 +43,7 @@ export interface WorkflowRunState<Out = any> {
   updatedAt: number;
 }
 
+/** Configuration and type contract for `WorkflowOptions`. */
 export interface WorkflowOptions {
   /** Durable backing store (defaults to in-memory `memoryStore()`; pass `upstashStore()` / `kvStore()` / SQLite for crash durability). */
   store?: BareStore;
@@ -43,6 +53,7 @@ export interface WorkflowOptions {
   suspendOnSleep?: boolean;
 }
 
+/** Configuration and type contract for `BareWorkflow`. */
 export interface BareWorkflow<In = any, Out = any> {
   readonly name: string;
   /** Starts a new workflow run (or resumes if `runId` already exists). */

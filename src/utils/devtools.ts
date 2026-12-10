@@ -1,6 +1,13 @@
+/**
+ * Live visual profiler, SSE request waterfall, and SSRF-safe replay DevTools plugin (`/__bare`).
+ *
+ * @module
+ */
+
 import type { Context } from '../core/context';
 import { isProdEnv } from '../core/env';
 
+/** Configuration and type contract for `DevtoolsOptions`. */
 export interface DevtoolsOptions {
   /** Mount path for the DevTools dashboard & API (default: `'/__bare'`). */
   path?: string;
@@ -14,6 +21,7 @@ export interface DevtoolsOptions {
   allowReplay?: boolean;
 }
 
+/** Configuration and type contract for `DevtoolsEntry`. */
 export interface DevtoolsEntry {
   id: number;
   timestamp: string;

@@ -20,6 +20,7 @@ import { isProdEnv } from "./env";
 
 export type { WebSocketRouteHandler, ServeTlsOptions, ClusterListenOptions };
 
+/** BareJS `normalizePoolSize` helper function. */
 export function normalizePoolSize(
   poolSize: number,
   defaultSize = 1024,
@@ -29,6 +30,7 @@ export function normalizePoolSize(
   return Math.min(maximumSize, Math.max(0, requested));
 }
 
+/** Configuration and type contract for `CronOptions`. */
 export interface CronOptions {
   /** Execute the cron job immediately upon registration (default: false) */
   runOnStart?: boolean;
@@ -40,12 +42,14 @@ export interface CronOptions {
   lockTtlMs?: number;
 }
 
+/** Configuration and type contract for `NotFoundResponse`. */
 export interface NotFoundResponse {
   status: number;
   message: string;
   [key: string]: any;
 }
 
+/** Configuration and type contract for `UseLogEntry`. */
 export interface UseLogEntry {
   level: 'info' | 'warn' | 'error';
   timestamp: string;
@@ -56,12 +60,14 @@ export interface UseLogEntry {
   ip?: string;
 }
 
+/** Configuration and type contract for `UseLogOptions`. */
 export interface UseLogOptions {
   enabled?: boolean;
   format?: 'pretty' | 'json';
   onLog?: (entry: UseLogEntry) => void;
 }
 
+/** Configuration and type contract for `MacroDefinition`. */
 export interface MacroDefinition<
   OptVal = any,
   Derived extends Record<string, any> = {},
@@ -169,6 +175,7 @@ type AddRoute<
   ): BareJS<Derived, Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res>; error: any }>, Macros>;
 };
 
+/** Configuration and type contract for `BareJSOptions`. */
 export interface BareJSOptions {
   /** Context object pool size (default: 1024, max: 65536). */
   poolSize?: number;
@@ -180,6 +187,7 @@ export interface BareJSOptions {
   seed?: unknown;
 }
 
+/** BareJS `BareJS` class. */
 export class BareJS<
   Derived extends Record<string, any> = {},
   Routes extends RouteSchema = {},

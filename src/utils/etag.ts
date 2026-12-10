@@ -1,5 +1,12 @@
+/**
+ * Dynamic weak/strong ETag middleware with `304 Not Modified` support.
+ *
+ * @module
+ */
+
 import type { Context, Middleware, Next } from '../core/context';
 
+/** Configuration and type contract for `EtagOptions`. */
 export interface EtagOptions {
   /** Emit weak ETags `W/"..."` (default: `true`, fast zero-async FNV-1a 64-bit) */
   weak?: boolean;

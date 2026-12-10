@@ -1,5 +1,6 @@
 import type { ServeTlsOptions } from '../runtime/types';
 
+/** Configuration and type contract for `ClusterListenOptions`. */
 export interface ClusterListenOptions {
   maxRequestBodySize?: number;
   trustProxy?: boolean | string[];
@@ -9,6 +10,7 @@ export interface ClusterListenOptions {
   drainTimeoutMs?: number;
 }
 
+/** Configuration and type contract for `ClusterAppLike`. */
 export interface ClusterAppLike {
   listen(
     port?: number,

@@ -18,6 +18,7 @@ for (const [name, fn] of Object.entries(DEFAULT_FORMATS)) {
 }
 
 // --- Types & Constants ---
+/** BareJS exported `Z`. */
 export const Z = z;
 
 /**
@@ -135,11 +136,13 @@ export const zod = (schema: z.ZodSchema): Middleware => {
   return mw;
 };
 
+/** Configuration and type contract for `StandardSchemaV1Issue`. */
 export interface StandardSchemaV1Issue {
   readonly message: string;
   readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>;
 }
 
+/** Type definition for `StandardSchemaV1Result`. */
 export type StandardSchemaV1Result<Output = unknown> =
   | { readonly value: Output; readonly issues?: undefined }
   | { readonly issues: ReadonlyArray<StandardSchemaV1Issue> };
@@ -162,6 +165,7 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
   };
 }
 
+/** BareJS exported `isStandardSchema`. */
 export const isStandardSchema = (schema: any): schema is StandardSchemaV1 =>
   Boolean(
     schema &&
@@ -244,12 +248,14 @@ export const validate = (rawSchema: any): Middleware => {
 
 export { typebox as t, zod as z, native as n, validate as v };
 
+/** Configuration and type contract for `RouteDetail`. */
 export interface RouteDetail {
   summary?: string;
   description?: string;
   tags?: string[];
 }
 
+/** Configuration and type contract for `RouteSchemas`. */
 export interface RouteSchemas {
   body?: any;
   query?: any;
@@ -266,9 +272,11 @@ export interface RouteSchemas {
 type CheckResult = { ok: boolean; data?: any; error?: any };
 type SchemaChecker = (val: any) => CheckResult | Promise<CheckResult>;
 
+/** BareJS exported `unwrapSchema`. */
 export const unwrapSchema = (schema: any): any =>
   typeof schema === 'function' && '__schema' in schema ? (schema as any).__schema : schema;
 
+/** BareJS exported `compileSingleSchema`. */
 export const compileSingleSchema = (rawSchema: any): SchemaChecker => {
   const schema = unwrapSchema(rawSchema);
   if (!schema || typeof schema !== 'object') {
@@ -310,6 +318,7 @@ export const compileSingleSchema = (rawSchema: any): SchemaChecker => {
 
 const { compileProjector } = createProjectorEngine({ compileSingleSchema, unwrapSchema });
 
+/** BareJS exported `createResponseFilter`. */
 export const createResponseFilter = (rawSchema: any): ((val: any, status?: number) => any) => {
   const schema = unwrapSchema(rawSchema);
   if (isStatusResponseMap(schema)) {
@@ -384,6 +393,7 @@ const collectPrimitiveTypes = (node: any, out: Set<string>): void => {
 
 const HEADER_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+/** BareJS exported `buildHeaderObject`. */
 export const buildHeaderObject = (
   src: Headers | Record<string, string> | undefined,
   rawSchema?: any
@@ -426,6 +436,7 @@ export const buildHeaderObject = (
 
 const NUMERIC_RE = /^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/;
 
+/** BareJS exported `coerceFields`. */
 export const coerceFields = (obj: Record<string, any>, rawSchema: any): Record<string, any> => {
   let cur = unwrapSchema(rawSchema);
   while (cur?._def?.typeName === 'ZodEffects') {
@@ -455,6 +466,7 @@ export const coerceFields = (obj: Record<string, any>, rawSchema: any): Record<s
   return out;
 };
 
+/** BareJS exported `schemaValidator`. */
 export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   const bodySchema = schemas.body !== undefined ? unwrapSchema(schemas.body) : undefined;
   const querySchema = schemas.query !== undefined ? unwrapSchema(schemas.query) : undefined;

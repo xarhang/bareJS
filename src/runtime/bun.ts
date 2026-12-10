@@ -5,6 +5,7 @@ const _zstd = typeof (globalThis as any).Bun?.zstdCompressSync === 'function'
   ? (data: Uint8Array): Uint8Array => (globalThis as any).Bun.zstdCompressSync(data)
   : undefined;
 
+/** BareJS exported `bunDriver`. */
 export const bunDriver: RuntimeDriver = {
   name: 'bun',
 

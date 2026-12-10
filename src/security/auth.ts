@@ -144,7 +144,9 @@ const revokedTokens = new Map<string, number>();
  * Optionally delegates to an external RevocationStore (e.g. redisStore).
  */
 export function revokeToken(tokenOrJti: string, ttlMs?: number): void;
+/** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs: number, store: RevocationStore): Promise<void>;
+/** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs: number = 3600_000, store?: RevocationStore): void | Promise<void> {
   const twin = getEs256TwinToken(tokenOrJti);
   if (store) {
@@ -168,8 +170,11 @@ export function revokeToken(tokenOrJti: string, ttlMs: number = 3600_000, store?
   if (twin) revokedTokens.set(twin, exp);
 }
 
+/** BareJS `isTokenRevoked` helper function. */
 export function isTokenRevoked(tokenOrJti: string): boolean;
+/** BareJS `isTokenRevoked` helper function. */
 export function isTokenRevoked(tokenOrJti: string, store: RevocationStore): Promise<boolean>;
+/** BareJS `isTokenRevoked` helper function. */
 export function isTokenRevoked(tokenOrJti: string, store?: RevocationStore): boolean | Promise<boolean> {
   if (store) {
     return store.isRevoked(tokenOrJti);

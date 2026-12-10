@@ -2,6 +2,7 @@ import { Context } from "./context";
 import { isDevEnv, isProdEnv, isDebugUafEnv } from "./env";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
 
+/** Configuration and type contract for `NativeRouteHost`. */
 export interface NativeRouteHost {
   routes: Array<{ method: string; path: string; handlers: any[] }>;
   groupMiddleware: any[];
@@ -52,6 +53,7 @@ function zeroArgErrorRes(err: any): Response {
   }, { status: 500 });
 }
 
+/** BareJS `buildBunRoutes` helper function. */
 export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | undefined {
 
     if (
@@ -230,6 +232,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
     return count > 0 ? routes : undefined;
 }
 
+/** BareJS `buildUwsRoutes` helper function. */
 export function buildUwsRoutes(host: NativeRouteHost): Array<{
   method: string;
   path: string;

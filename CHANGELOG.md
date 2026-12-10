@@ -2,6 +2,17 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.23] - 2026-12-09
+
+### Fixed & Hardened
+- **`bareRpc` HTTP-Method Path Segments (`src/client/index.ts`)**: Resolved proxy collision on routes whose path segments match HTTP method names (e.g. `GET /api/post/:id`, `GET /api/post/comments`, `GET /api/delete/logs`). `rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, and `rpc.api.$('post')({ id: 42 }).get()` all work seamlessly while keeping `rpc.api.post({ body })` 100% backward compatible.
+- **Native Peer IP Extraction for `Deno.serve(app.fetch)` & `Bun.serve({ fetch: app.fetch })` (`src/core/proxy-ip.ts`, `jit-compiler.ts`, `interpreted-fetch.ts`)**: Added `extractPeerIp(req, peerIp)` supporting raw strings, `{ ip }`, Deno `ServeHandlerInfo` (`remoteAddr.hostname`), and Bun `Server` (`requestIP(req)`), ensuring accurate `ctx.ip`, `rateLimit()`, and `trustProxy` CIDR allowlists across all runtimes.
+- **`barejs/jsx` Duplicate `class` + `className` Merging (`src/utils/jsx.ts`)**: Merged simultaneous `class` and `className` props into a single escaped `class="..."` attribute instead of emitting duplicate attributes.
+
+### Documentation & JSR
+- **JSR 100% Package Score Readiness (`@xarhang/barejs`)**: Added `@module` JSDoc headers to all 21 JSR entrypoint modules and JSDoc comments across all 253 previously undocumented exported symbols in `src/` (100% exported symbol documentation, 0 slow-type errors).
+- **Phase 10 Issue-Hardening Tests (`tests/phase10-issue-hardening.test.ts`)**: Added regression tests verified on both Bun and Node.js 22 Vitest (**686 tests across 58 files**).
+
 ## [0.2.22] - 2026-12-09
 
 ### Added

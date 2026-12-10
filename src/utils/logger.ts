@@ -1,5 +1,6 @@
 import type { Context, Middleware } from '../core/context';
 
+/** Configuration and type contract for `LogEntry`. */
 export interface LogEntry {
   timestamp: string;
   method: string;
@@ -8,6 +9,7 @@ export interface LogEntry {
   ip?: string;
 }
 
+/** Configuration and type contract for `LoggerOptions`. */
 export interface LoggerOptions {
   /** Output format: 'pretty' (default) or 'json' */
   format?: 'pretty' | 'json';

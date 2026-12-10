@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796887956027,
+  "lastUpdate": 1796896275327,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9397,6 +9397,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3659.4337537311426,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "70777ee123ff182994b329b4d3ecd360b9702a1c",
+          "message": "feat: release v0.2.25 (MCP OAuth 2.1, barejs/agent, barejs/memory, plugin manifests)",
+          "timestamp": "2026-12-10T09:50:18Z",
+          "tree_id": "e4b20429658c5533c56c53b01c9703f8c79b601a",
+          "url": "https://github.com/xarhang/bareJS/commit/70777ee123ff182994b329b4d3ecd360b9702a1c"
+        },
+        "date": 1796896274774,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1225.9986316806182,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1612.8202156409327,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 6095.77654961615,
             "unit": "undefined"
           }
         ]

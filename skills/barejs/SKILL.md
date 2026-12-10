@@ -75,7 +75,7 @@ const app = new BareJS()
 ## 4. End-to-End Type-Safe RPC (`bareRpc` & `bareClient`)
 
 ```ts
-import { bareRpc, bareClient } from 'barejs';
+import { bareRpc, bareClient } from 'barejs'; // or 'barejs/client' (3.5 KB gz, browser-only)
 
 // Zero-network in-memory (great for tests & SSR) OR remote URL:
 const api = bareRpc(app); // or bareRpc<typeof app>('https://api.example.com')
@@ -83,6 +83,10 @@ const { data, error, status } = await api.orders({ id: 42 }).post({
   body: { item: 'book', qty: 2 },
   headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': 'req-1' }
 });
+
+// Routes whose segments match HTTP method names (e.g. GET /api/post/:id or /api/post/comments):
+const comments = await api.post.comments.get();
+const postById = await api.post('42').get(); // or api.$('post')({ id: 42 }).get()
 
 // Typed WebSocket client:
 const ws = api.ws.chat.subscribe();
@@ -92,7 +96,7 @@ const client = bareClient(app);
 const res = await client.safe.get('/orders/:id', { params: { id: 42 } });
 ```
 
-> **Type Inference & Safety Note:** `bareRpc` preserves full compile-time types across `.get(path, handler)`, `.post(path, schemas, handler)`, and inline per-route middlewares (`.post(path, mw1, [mw2], schemas, handler)`). Both `return obj` and `return ctx.status(201).json(obj)` automatically enforce route `response` schema secret stripping. Call `ctx.detach()` if passing `ctx` into a detached background task.
+> **Type Inference & Safety Note:** `bareRpc` preserves full compile-time types across `.get(path, handler)`, `.post(path, schemas, handler)`, and inline per-route middlewares (`.post(path, mw1, [mw2], schemas, handler)`). Both `return obj` and `return ctx.status(201).json(obj)` automatically enforce route `response` schema secret stripping (including Standard Schema v1 libraries exposing `~standard.jsonSchema.output`). Available on npm (`barejs`) and JSR (`@xarhang/barejs`, `deno add jsr:@xarhang/barejs`). On Deno/Bun, `Deno.serve(app.fetch)` and `Bun.serve({ fetch: app.fetch })` automatically extract peer IP for `ctx.ip`, `rateLimit()`, and `trustProxy`. Call `ctx.detach()` if passing `ctx` into a detached background task.
 
 ## 5. Modular Plugins, `app.derive()` & `app.macro()`
 

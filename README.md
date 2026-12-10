@@ -2,10 +2,11 @@
 <br />
 <h1>Bare<span style="color: #F7DF1E;">JS</span></h1>
 <p><strong>The batteries-included TypeScript web framework for Bun, Node.js, Deno, Edge &amp; AWS Lambda.</strong></p>
-<p><i>JIT-compiled O(1) radix router, LIFO context pooling &amp; optional <code>uWebSockets.js</code> · Unified validation (Standard Schema v1: Valibot, ArkType, Zod 4 · TypeBox · JSON Schema) with response secret-stripping · End-to-end <code>bareRpc</code> RPC, typed WebSockets (cross-runtime pub/sub), SSE, generator streaming, OpenAPI 3.1 &amp; JSON-RPC 2.0 · Built-in <code>bareAuth</code> (JWT/JWKS), <code>basicAuth</code>, <code>Hash</code> (Argon2id/scrypt), <code>cors</code>, <code>csrf</code>, <code>rateLimit</code>, <code>idempotency</code>, <code>circuitBreaker</code>, <code>compress</code> (zstd/br/gzip), <code>file()</code>/<code>staticFile</code>, <code>app.macro()</code>, <code>app.cron()</code>, <code>ctx.defer()</code>, RFC 9457 <code>ctx.problem()</code> &amp; W3C <code>tracing()</code> · Modular subpaths: <code>barejs/edge</code>, <code>barejs/mcp</code> (1-line MCP Server), <code>barejs/devtools</code> (Live Profiler UI), <code>barejs/queue</code>, <code>barejs/webhooks</code>, <code>barejs/metrics</code>, <code>barejs/ai</code>, <code>barejs/otel</code>, <code>barejs/store</code>, <code>barejs/workflow</code>, <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code>, <code>barejs/aws-lambda</code>, <code>barejs/cloudflare-pages</code> &amp; <code>barejs/netlify</code>.</i></p>
+<p><i>JIT-compiled O(1) radix router, LIFO context pooling &amp; optional <code>uWebSockets.js</code> · Unified validation (Standard Schema v1 with <code>jsonSchema.output</code> projection: Valibot, ArkType, Zod 4 · TypeBox · JSON Schema) with response secret-stripping · End-to-end <code>bareRpc</code> RPC (browser-only <code>barejs/client</code> <code>3.5 KB gz</code>), typed WebSockets (cross-runtime pub/sub), SSE, generator streaming, OpenAPI 3.1 &amp; JSON-RPC 2.0 · Built-in <code>bareAuth</code> (JWT/JWKS), <code>basicAuth</code>, <code>Hash</code> (Argon2id/scrypt), <code>cors</code>, <code>csrf</code>, <code>rateLimit</code>, <code>idempotency</code>, <code>circuitBreaker</code>, <code>compress</code> (zstd/br/gzip), <code>file()</code>/<code>staticFile</code>, <code>app.macro()</code>, <code>app.cron()</code>, <code>ctx.defer()</code>, RFC 9457 <code>ctx.problem()</code> &amp; W3C <code>tracing()</code> · Modular subpaths: <code>barejs/edge</code>, <code>barejs/client</code>, <code>barejs/mcp</code> (MCP Tools, Resources &amp; Prompts), <code>barejs/devtools</code> (Live Profiler UI), <code>barejs/queue</code>, <code>barejs/webhooks</code>, <code>barejs/metrics</code>, <code>barejs/ai</code> (SSE + Vercel Data Stream v1), <code>barejs/otel</code>, <code>barejs/store</code>, <code>barejs/workflow</code>, <code>barejs/html</code>, <code>barejs/etag</code>, <code>barejs/cache</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code>, <code>barejs/aws-lambda</code>, <code>barejs/cloudflare-pages</code> &amp; <code>barejs/netlify</code>.</i></p>
 
 <p>
 <a href="https://www.npmjs.com/package/barejs"><img src="https://img.shields.io/npm/v/barejs?style=for-the-badge&logo=npm&color=CB3837" alt="NPM Version"></a>
+<a href="https://jsr.io/@xarhang/barejs"><img src="https://jsr.io/badges/@xarhang/barejs/score" alt="JSR Score"></a>
 <a href="https://github.com/xarhang/bareJS/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/xarhang/bareJS/ci.yml?branch=main&label=CI&style=for-the-badge&logo=github" alt="CI"></a>
 <a href="https://xarhang.github.io/bareJS/"><img src="https://img.shields.io/badge/Docs-GitHub_Pages-f5b942?style=for-the-badge&logo=readthedocs&logoColor=black" alt="Docs"></a>
 <a href="https://github.com/xarhang/bareJS/blob/main/LICENSE"><img src="https://img.shields.io/github/license/xarhang/bareJS?style=for-the-badge&color=blue" alt="License"></a>
@@ -46,26 +47,28 @@ app.listen(3000);
 ## Quick Start
 
 ```bash
-# Official multi-runtime starter CLI (Bun, Node.js, Node.js + uWebSockets.js, Deno)
-bun create barejs my-app            # or --bun | --node | --node-uws | --deno
+# Official multi-runtime starter CLI (Bun, Node.js, Node.js + uWebSockets.js, Deno, Edge, Lambda, CF Pages, Netlify)
+bun create barejs my-app
 
 # Optional: Install the official BareJS AI Agent Skill (Claude Code, Cursor, Codex, OpenCode)
 bunx skills add xarhang/bareJS
 ```
 
 <details>
-<summary><strong>Manual Install (Bun · Node.js &gt;= 20 · Deno 2 · Edge · AWS Lambda)</strong></summary>
+<summary><strong>Manual Install (npm &amp; JSR · Bun · Node.js &gt;= 20 · Deno 2 · Edge · AWS Lambda)</strong></summary>
 
 ```bash
-bun add barejs          # Bun (>= 1.1)
-npm install barejs      # Node.js (>= 20) — optional: npm install uWebSockets.js ws @node-rs/argon2
-deno add npm:barejs     # Deno (>= 2.0)
+bun add barejs                       # Bun (>= 1.1) via npm
+npm install barejs                   # Node.js (>= 20) — optional: npm install uWebSockets.js ws @node-rs/argon2
+deno add jsr:@xarhang/barejs         # Deno (>= 2.0) via JSR (100% JSR Score) — or: deno add npm:barejs
+bunx jsr add @xarhang/barejs         # Bun via JSR
 ```
 
-- **Bun:** `import { BareJS } from 'barejs'; app.listen(3000);`
+- **Bun:** `import { BareJS } from 'barejs'; app.listen(3000);` *(or `Bun.serve({ fetch: app.fetch })` — auto-extracts `server.requestIP(req)` for `ctx.ip` & `rateLimit()`)*
 - **Node.js:** `import { BareJS } from 'barejs'; app.listen(3000);` *(auto-resolves to `barejs/node` via conditional export; auto-uses `uWebSockets.js` if installed, or native `node:http` + built-in RFC 6455 WS & `scrypt`)*
-- **Deno:** `Deno.serve({ port: 3000 }, (req, info) => app.fetch(req, info.remoteAddr.hostname));`
-- **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;` *(Cloudflare Workers, Vercel Edge, Deno Deploy — `20 KB gz`, zero `node:*` imports)*
+- **Deno:** `Deno.serve({ port: 3000 }, app.fetch);` *(auto-extracts `info.remoteAddr.hostname` for `ctx.ip` & `rateLimit()`)*
+- **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;` *(Cloudflare Workers, Vercel Edge, Deno Deploy — `20.4 KB gz`, zero `node:*` imports)*
+- **Frontend / Browser RPC:** `import { bareRpc } from 'barejs/client';` *(`3.5 KB gz`, zero `node:*`, zero server code)*
 - **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);` *(API Gateway v1/v2 & ALB)*
 - **Meta Frameworks:** `const app = new BareJS({ prefix: '/api' }); export const GET = app.fetch;` *(Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start — [recipes](./docs/integrations.md))*
 

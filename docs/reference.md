@@ -162,10 +162,11 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Bundle Size (gzip) | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | `20.0 KB` | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
-| `barejs/mcp` | `4.2 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, forwardHeaders?, tools? })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools; executes in-memory via `app.fetch()`. |
+| `barejs/edge` | `20.4 KB` | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/mcp` | `4.9 KB` | `mcp({ path?: '/mcp', name?, version?, include?, exclude?, forwardHeaders?, tools?, resources?, prompts? })` — Auto-discovers routes & schemas as MCP `2025-03-26` tools plus optional Resources (`resources/list`, `resources/read`) & Prompts (`prompts/list`, `prompts/get`). |
 | `barejs/devtools` | `3.8 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
 | `barejs/workflow` | `3.6 KB` | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs?, suspendOnSleep? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `sendEvent()`, `status()`. |
+| `barejs/client` | `3.5 KB` | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*` imports, zero server code; safe for React, Vue, Vite, and Next.js client bundles. |
 | `barejs/store` | `2.9 KB` | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })`, `upstashStore({ url, token, prefix? })`, `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
 | `barejs/jsx` | `2.1 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse`. |
 | `barejs/webhooks` | `2.0 KB` | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', format?: 'timestamped' \| 'hex' \| 'sha256-prefix', toleranceSec?: 300, maxBytes?: 1_048_576 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
@@ -175,7 +176,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 | `barejs/aws-lambda` | `1.6 KB` | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
 | `barejs/cache` | `1.5 KB` | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
 | `barejs/etag` | `1.5 KB` | `etag({ weak?: true })` — Weak (`Bun.hash`/FNV-1a) or strong (SHA-256) ETag + `304 Not Modified`. |
-| `barejs/ai` | `1.3 KB` | `aiStream(async (emit) => { emit.text(); emit.json(); emit.toolCall(); emit.toolResult(); emit.usage(); emit.done(); })` + `parseOpenAISSE(stream)` (yields `OpenAIStreamChunk`: `{ text?, toolCalls?, ... }`) with client-disconnect `AbortSignal`. |
+| `barejs/ai` | `1.5 KB` | `aiStream(async (emit) => { ... })` (SSE), `aiDataStream(async (emit) => { ... })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |
 | `barejs/ssg` | `1.2 KB` | `toSSG(app, { dir?, routes?, dirIndex?, fs?, origin? })` — Build-time Static Site Generator with fail-closed path-traversal guard. |
 | `barejs/html` | `0.8 KB` | `html\`...\``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
 | `barejs/cloudflare-pages` | `0.5 KB` | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |

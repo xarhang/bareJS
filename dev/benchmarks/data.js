@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796883325614,
+  "lastUpdate": 1796886095799,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9319,6 +9319,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4621.276911008455,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "b5e9148e594788732611aad9793ec2665f9be51b",
+          "message": "fix: release v0.2.23 (bareRpc method segments, Deno/Bun peer IP, JSX class merge, JSR 100% docs)",
+          "timestamp": "2026-12-10T07:00:41Z",
+          "tree_id": "d203077ad0302de1a8eabb07c4e675bf6c8b1a96",
+          "url": "https://github.com/xarhang/bareJS/commit/b5e9148e594788732611aad9793ec2665f9be51b"
+        },
+        "date": 1796886095374,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 627.1625770140918,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 764.5907033162215,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3298.3818613341414,
             "unit": "undefined"
           }
         ]

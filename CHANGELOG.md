@@ -2,6 +2,11 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.24] - 2026-12-09
+
+### Documentation & JSR
+- **JSR Package Overview (`src/index.ts`)**: Removed the root `@module` override on `src/index.ts` so `https://jsr.io/@xarhang/barejs` renders the full `README.md` on the Overview tab while retaining a **100% (18/18) JSR Score** across all 23 subpaths.
+
 ## [0.2.23] - 2026-12-09
 
 ### Fixed & Hardened

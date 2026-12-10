@@ -130,6 +130,7 @@ import {
 // Optional shared Redis store (compatible with Bun.redis and ioredis)
 const store = redisStore(Bun.redis, { prefix: 'myapp:' });
 
+// OWASP defaults include Permissions-Policy & COOP: same-origin-allow-popups (pass false to disable); opt-in CSP preset: contentSecurityPolicy: 'strict-api'
 app.use(securityHeaders());
 app.use(cors({ origin: ['https://app.example.com'], credentials: true }));
 app.use(csrf({ allowedOrigins: ['https://app.example.com'], requireToken: true }));
@@ -163,7 +164,7 @@ app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256', 'EdDSA'], jwksUri: 'ht
   - Network: `const api = bareClient('http://localhost:3000');`
   - In-Memory (SSR / Unit Tests): `const api = bareClient(app); await api.get('/users/:id', { params: { id: 1 } });`
   - Non-Throwing Result Union: `const res = await api.safe.get('/users/:id', { params: { id: 1 } }); // { ok: true, data } | { ok: false, error, status }`
-  - Chained Proxy RPC & Typed WebSockets: `const treaty = bareRpc(app); await treaty.users({ id: 1 }).get(); const ws = treaty.ws.chat.subscribe();`
+  - Chained Proxy RPC & Typed WebSockets: `const api = bareRpc(app); await api.users({ id: 1 }).get(); const ws = api.ws.chat.subscribe();`
 
 ## 7. Lifecycle & Error Handling
 ```ts

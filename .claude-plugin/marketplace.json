@@ -1,0 +1,14 @@
+{
+  "name": "barejs",
+  "owner": { "name": "xarhang", "url": "https://github.com/xarhang" },
+  "metadata": { "description": "BareJS agent skill for coding agents." },
+  "plugins": [
+    {
+      "name": "barejs",
+      "source": "./",
+      "description": "Build fast, type-safe BareJS backends (Bun, Node.js, Deno, Edge, Lambda) with MCP, agents and memory.",
+      "category": "development",
+      "homepage": "https://xarhang.github.io/bareJS/"
+    }
+  ]
+}

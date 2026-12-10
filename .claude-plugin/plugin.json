@@ -1,0 +1,10 @@
+{
+  "name": "barejs",
+  "version": "0.2.25",
+  "description": "BareJS agent skill: build, test and debug BareJS apps across Bun, Node.js, Deno, Edge and serverless.",
+  "author": { "name": "xarhang", "url": "https://github.com/xarhang" },
+  "homepage": "https://xarhang.github.io/bareJS/",
+  "repository": "https://github.com/xarhang/bareJS",
+  "license": "MIT",
+  "keywords": ["barejs", "bun", "typescript", "web-framework", "mcp"]
+}

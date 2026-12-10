@@ -1,6 +1,6 @@
 {
   "name": "@xarhang/barejs",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
@@ -22,6 +22,8 @@
     "./ai": "./src/utils/ai.ts",
     "./otel": "./src/utils/otel.ts",
     "./store": "./src/utils/store.ts",
+    "./agent": "./src/utils/agent.ts",
+    "./memory": "./src/utils/memory.ts",
     "./workflow": "./src/utils/workflow.ts",
     "./aws-lambda": "./src/adapters/aws-lambda.ts",
     "./cloudflare-pages": "./src/adapters/cloudflare-pages.ts",

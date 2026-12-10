@@ -82,6 +82,9 @@ import {
 import { BareEdge } from 'barejs/edge';
 import { bareRpc, bareClient as bareBrowserClient, bareTransformer as bareBrowserTransformer } from 'barejs/client';
 import { aiDataStream } from 'barejs/ai';
+import { mcp } from 'barejs/mcp';
+import { createMemory, toMcpTools } from 'barejs/memory';
+import { createAgent, toolsFromApp, type AgentModel } from 'barejs/agent';
 import { html, raw } from 'barejs/html';
 import { etag } from 'barejs/etag';
 import { cache } from 'barejs/cache';
@@ -315,6 +318,30 @@ try {
 
   const ssg = await toSSG(baseApp, { dir: './ssg-out', routes: ['/html'] });
   assert.equal(ssg.success, true);
+
+  // AI-native subpaths: MCP OAuth 2.1 + scoped memory + agent loop over the real tarball
+  {
+    const mem = createMemory();
+    const aiApp = new BareJS().use(mcp({
+      auth: { resource: 'https://c.test/mcp', authorizationServers: ['https://a.test'], verifyToken: (t) => t === 'tok' ? { sub: 'u1', scopes: [] } : null },
+      tools: toMcpTools(mem, (ctx) => ({ tenantId: 't', userId: (ctx.get('mcpAuth') as { sub: string }).sub }))
+    }));
+    const meta = await aiApp.fetch(new Request('http://x/.well-known/oauth-protected-resource/mcp'));
+    assert.equal(meta.status, 200);
+    const denied = await aiApp.fetch(new Request('http://x/mcp', { method: 'POST', body: '{}' }));
+    assert.equal(denied.status, 401);
+    assert.ok((denied.headers.get('www-authenticate') ?? '').includes('resource_metadata='));
+    const tools = await toolsFromApp(aiApp, { headers: { authorization: 'Bearer tok' } });
+    let turn = 0;
+    const model: AgentModel = { async generate() {
+      return turn++ === 0
+        ? { text: '', toolCalls: [{ id: '1', name: 'memory_save', arguments: { content: 'consumer ok' } }] }
+        : { text: 'saved', toolCalls: [] };
+    } };
+    const out = await createAgent({ model, tools }).run('remember');
+    assert.equal(out.text, 'saved');
+    assert.equal((await mem.search({ tenantId: 't', userId: 'u1' }, 'consumer')).length, 1);
+  }
 
   console.log('✅ Clean Consumer Full-System E2E (All 12 Subpaths + Live HTTP/WS/SSE/Upload/SQLite/Auth/Idempotency/RPC/Cron/JSX/Adapters) PASSED!');
 } finally {

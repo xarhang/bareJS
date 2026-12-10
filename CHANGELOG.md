@@ -2,6 +2,17 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.25] - 2026-12-10
+
+### Added
+- **MCP OAuth 2.1 / RFC 9728 (`barejs/mcp` — `auth`, `getMcpAuth`)**: opt-in `mcp({ auth: { resource, authorizationServers, verifyToken, requiredScopes?, toolScopes?, scopesSupported?, protectDiscovery? } })` serves `/.well-known/oauth-protected-resource` (root + path-scoped), enforces Bearer tokens with `401`/`403` `WWW-Authenticate` challenges (including `resource_metadata`), per-tool scopes, and exposes the principal via `getMcpAuth(ctx)`. Fully backward compatible when `auth` is omitted.
+- **Agent Memory (`barejs/memory`, `3.5 KB gz`)**: `createMemory` with strict `{ tenantId, userId, namespace }` isolation, links, TTL, BM25 search (Latin/Thai/Lao/CJK) with optional vector + RRF, `memoryDriver`, `storeMemoryDriver(BareStore)`, `toMcpTools`, `toAgentTools` (scope never taken from tool arguments).
+- **AI Agents (`barejs/agent`, `7.4 KB gz`)**: zero-dependency `createAgent` tool loop with interceptors (`tokenBudgetInterceptor`, `toolApprovalInterceptor`), `openaiModel` / `anthropicModel` adapters, `toolsFromApp` / `toolsFromMcp`, `run` / `stream` (SSE + Vercel Data Stream v1) and crash-resumable `asWorkflow`.
+- **Agent plugin manifests**: `.claude-plugin/` and `.cursor-plugin/` marketplace manifests for the bundled `skills/barejs` skill.
+
+### Tests & Docs
+- `tests/ai-native.test.ts` (25 tests), clean-tarball consumer E2E coverage, and `scripts/verify-docs.ts` export gates for the new subpaths.
+
 ## [0.2.24] - 2026-12-09
 
 ### Documentation & JSR

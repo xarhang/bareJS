@@ -1,0 +1,12 @@
+{
+  "name": "barejs",
+  "owner": { "name": "xarhang" },
+  "metadata": { "description": "BareJS agent skill for coding agents." },
+  "plugins": [
+    {
+      "name": "barejs",
+      "source": "./",
+      "description": "Build fast, type-safe BareJS backends with MCP, agents and memory."
+    }
+  ]
+}

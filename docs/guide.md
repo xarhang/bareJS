@@ -458,6 +458,70 @@ const app = new BareJS()
   .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // Exposes POST /orders as an MCP Tool!
 ```
 
+### MCP OAuth 2.1 (`barejs/mcp` `auth`)
+Turn the MCP endpoint into a standards-compliant **OAuth 2.1 protected resource** (RFC 9728) so Claude Code, Cursor, Codex, VS Code and ChatGPT can sign users in through the browser instead of pasting API keys:
+```typescript
+import { BareJS } from 'barejs';
+import { mcp, getMcpAuth } from 'barejs/mcp';
+
+const app = new BareJS().use(mcp({
+  path: '/mcp',
+  auth: {
+    resource: 'https://api.example.com/mcp',            // canonical URL of this MCP server
+    authorizationServers: ['https://auth.example.com'], // your OAuth 2.1 issuer(s)
+    scopesSupported: ['mcp:read', 'mcp:write'],
+    requiredScopes: ['mcp:read'],                       // every request
+    toolScopes: { delete_order: ['mcp:write'] },        // per tool
+    verifyToken: async (token, ctx) => {                // JWT/JWKS check or token introspection
+      const claims = await verifyJwt(token);
+      return claims ? { sub: claims.sub, scopes: claims.scope.split(' '), tenantId: claims.org } : null;
+    }
+  },
+  tools: [{ name: 'whoami', description: 'Current user', inputSchema: { type: 'object', properties: {} },
+            handler: (_args, ctx) => ({ sub: getMcpAuth(ctx)?.sub }) }]
+}));
+```
+- Serves `GET /.well-known/oauth-protected-resource` and the path-scoped `/.well-known/oauth-protected-resource/mcp`.
+- Missing/invalid token → `401` + `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="…"`; missing scope → `403` `insufficient_scope`.
+- `verifyToken` throwing is treated as `invalid_token` (the error message is never sent to the client).
+- Read the authenticated principal with `getMcpAuth(ctx)` (equivalent to `ctx.get('mcpAuth')`).
+- Omit `auth` and nothing changes (no enforcement, no metadata routes).
+
+### Agent Memory (`barejs/memory`) & AI Agents (`barejs/agent`)
+```typescript
+import { BareJS } from 'barejs';
+import { mcp, getMcpAuth } from 'barejs/mcp';
+import { createMemory, storeMemoryDriver, toMcpTools, toAgentTools } from 'barejs/memory';
+import { createAgent, openaiModel, toolsFromApp, tokenBudgetInterceptor, toolApprovalInterceptor } from 'barejs/agent';
+import { sqliteStore } from 'barejs/store';
+
+// Memory is isolated per { tenantId, userId, namespace }; swap the driver for durable storage.
+const memory = createMemory({ driver: storeMemoryDriver(sqliteStore(db)) /*, embed: myEmbedFn */ });
+const scopeOf = (ctx) => ({ tenantId: getMcpAuth(ctx)!.tenantId!, userId: getMcpAuth(ctx)!.sub });
+
+const app = new BareJS()
+  .get('/products', () => [{ id: 1, name: 'Pen' }])
+  .use(mcp({ auth: { /* …see above… */ }, tools: toMcpTools(memory, scopeOf) })); // memory_save/search/get/delete/link
+
+const agent = createAgent({
+  model: openaiModel({ apiKey: process.env.OPENAI_API_KEY!, model: 'gpt-4.1-mini' }), // or anthropicModel(...)
+  tools: [...await toolsFromApp(app), ...toAgentTools(memory, { tenantId: 't1', userId: 'u1' })],
+  interceptors: [
+    tokenBudgetInterceptor({ maxTotalTokens: 20_000 }),
+    toolApprovalInterceptor({ requireApprovalFor: ['delete_order'], approve: (call) => askHuman(call) })
+  ],
+  maxSteps: 8
+});
+
+const result = await agent.run('What did I say about tea?');  // { text, messages, steps, usage, stopReason }
+const response = agent.stream('Summarize my orders', { format: 'vercel' }); // SSE ('sse') or Vercel Data Stream v1
+const durable = agent.asWorkflow('support-agent', { store }); // every model/tool call is a crash-resumable step
+```
+- **Scope safety:** memory tools take the scope from your resolver / fixed scope — **never from model-supplied arguments** — so a prompt-injected model cannot read another tenant's data.
+- `createMemory().search()` is BM25 (Latin, Thai, Lao and CJK text) with optional vector + Reciprocal Rank Fusion when you pass `embed`.
+- `toolsFromApp(app)` requires `mcp()` on the app; calls run through `app.fetch()` so validation, auth and middleware still apply. Use `toolsFromMcp(url, { headers })` for remote MCP servers.
+- Provider adapters are non-streaming; `agent.stream()` streams loop events (text per turn, tool calls/results, usage).
+
 ### Background Queue (`barejs/queue`), Signed Webhooks (`barejs/webhooks`), Prometheus (`barejs/metrics`) & AI Streaming (`barejs/ai`)
 ```typescript
 import { BareJS } from 'barejs';

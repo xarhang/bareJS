@@ -1,0 +1,496 @@
+/**
+ * Zero-dependency AI agent runtime: reactive tool-calling loop, loop interceptors (guardrails, budgets,
+ * approvals), OpenAI-compatible / Anthropic fetch adapters, MCP tool bridges, SSE / Vercel Data Stream
+ * output and crash-resumable execution through `barejs/workflow`. Edge-safe.
+ *
+ * @module
+ */
+
+import { aiDataStream, aiStream, type AiUsage } from './ai';
+import { defineWorkflow, type BareWorkflow, type WorkflowOptions } from './workflow';
+
+/** A model-requested tool invocation. */
+export interface AgentToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, any>;
+}
+
+/** Conversation message. */
+export interface AgentMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  toolCalls?: AgentToolCall[];
+  toolCallId?: string;
+}
+
+/** One model turn. */
+export interface AgentModelResponse {
+  text: string;
+  toolCalls: AgentToolCall[];
+  usage?: AiUsage;
+}
+
+/** Tool description sent to the model. */
+export interface AgentToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, any>;
+}
+
+/** Provider adapter. Implement this to plug in any LLM. */
+export interface AgentModel {
+  generate(req: { messages: AgentMessage[]; tools: AgentToolSpec[]; signal?: AbortSignal }): Promise<AgentModelResponse>;
+}
+
+/** Context handed to tools. */
+export interface AgentToolContext {
+  signal?: AbortSignal;
+  /** Free-form per-run bag (e.g. authenticated user) supplied through `run(..., { context })`. */
+  context: Record<string, any>;
+}
+
+/** An executable tool. */
+export interface AgentTool extends AgentToolSpec {
+  execute: (args: Record<string, any>, ctx: AgentToolContext) => Promise<unknown> | unknown;
+}
+
+/** Per-step view given to interceptors. */
+export interface AgentStepContext {
+  step: number;
+  messages: readonly AgentMessage[];
+  /** Cumulative token usage so far. */
+  usage: Required<AiUsage>;
+  signal?: AbortSignal;
+  context: Record<string, any>;
+}
+
+type Abort = { abort: string };
+type Deny = { deny: string };
+type Modify = { modifyArgs: Record<string, any> };
+
+/** Loop interceptor: observe, veto or rewrite behaviour at each stage. */
+export interface AgentInterceptor {
+  name?: string;
+  beforeModel?(ctx: AgentStepContext): Promise<void | Abort> | void | Abort;
+  afterModel?(ctx: AgentStepContext, res: AgentModelResponse): Promise<void | Abort> | void | Abort;
+  beforeTool?(ctx: AgentStepContext, call: AgentToolCall): Promise<void | Deny | Modify> | void | Deny | Modify;
+  afterTool?(ctx: AgentStepContext, call: AgentToolCall, result: string): Promise<void> | void;
+}
+
+/** Why a run ended. */
+export type AgentStopReason = 'stop' | 'max_steps' | 'aborted' | 'cancelled';
+
+/** Result of a run. */
+export interface AgentRunResult {
+  text: string;
+  messages: AgentMessage[];
+  steps: number;
+  usage: Required<AiUsage>;
+  stopReason: AgentStopReason;
+  /** Interceptor-provided reason when `stopReason === 'aborted'`. */
+  abortReason?: string;
+}
+
+/** Streaming events (also what `onEvent` receives). */
+export type AgentEvent =
+  | { type: 'text'; delta: string }
+  | { type: 'tool_call'; call: AgentToolCall }
+  | { type: 'tool_result'; id: string; result: string }
+  | { type: 'usage'; usage: Required<AiUsage> };
+
+/** Options for `createAgent`. */
+export interface AgentOptions {
+  model: AgentModel;
+  tools?: Array<AgentTool | { name: string; description: string; inputSchema: Record<string, any>; execute: (a: any, c?: any) => any }>;
+  system?: string;
+  interceptors?: AgentInterceptor[];
+  /** Max model turns per run (default: `10`). */
+  maxSteps?: number;
+  /** Max characters of a single tool result fed back to the model (default: `32_000`). */
+  maxToolResultChars?: number;
+}
+
+/** Options for a single run. */
+export interface AgentRunOptions {
+  signal?: AbortSignal;
+  context?: Record<string, any>;
+  /** Prior conversation (system message is added automatically). */
+  history?: AgentMessage[];
+  onEvent?: (e: AgentEvent) => void;
+}
+
+/** Agent instance. */
+export interface BareAgent {
+  run(input: string, options?: AgentRunOptions): Promise<AgentRunResult>;
+  /** Streams events as `text/event-stream` (`format: 'sse'`) or Vercel Data Stream v1 (`'vercel'`). */
+  stream(input: string, options?: AgentRunOptions & { format?: 'sse' | 'vercel' }): Response;
+  /** Crash-resumable variant: every model call and tool call is a persisted workflow step. */
+  asWorkflow(name: string, options?: WorkflowOptions): BareWorkflow<{ input: string; history?: AgentMessage[] }, AgentRunResult>;
+}
+
+type Exec = {
+  model: (n: number, fn: () => Promise<AgentModelResponse>) => Promise<AgentModelResponse>;
+  tool: (n: number, id: string, fn: () => Promise<string>) => Promise<string>;
+};
+
+const passthrough: Exec = { model: (_n, fn) => fn(), tool: (_n, _id, fn) => fn() };
+const zeroUsage = (): Required<AiUsage> => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0 });
+
+const serialize = (v: unknown, max: number): string => {
+  let s: string;
+  try {
+    s = typeof v === 'string' ? v : (JSON.stringify(v) ?? 'null');
+  } catch {
+    s = String(v);
+  }
+  return s.length > max ? `${s.slice(0, max)}…[truncated ${s.length - max} chars]` : s;
+};
+
+/** Creates an agent. */
+export const createAgent = (options: AgentOptions): BareAgent => {
+  const maxSteps = Math.max(1, options.maxSteps ?? 10);
+  const maxResult = options.maxToolResultChars ?? 32_000;
+  const interceptors = options.interceptors ?? [];
+  const toolMap = new Map<string, AgentTool>();
+  for (const t of options.tools ?? []) toolMap.set(t.name, t as AgentTool);
+  const specs: AgentToolSpec[] = [...toolMap.values()].map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema
+  }));
+
+  const loop = async (input: string, ro: AgentRunOptions, exec: Exec): Promise<AgentRunResult> => {
+    const messages: AgentMessage[] = [
+      ...(options.system ? [{ role: 'system' as const, content: options.system }] : []),
+      ...(ro.history ?? []).filter((m) => m.role !== 'system'),
+      { role: 'user', content: input }
+    ];
+    const usage = zeroUsage();
+    const context = ro.context ?? {};
+    const emit = (e: AgentEvent) => ro.onEvent?.(e);
+    const ctxFor = (step: number): AgentStepContext => ({ step, messages, usage, signal: ro.signal, context });
+    const done = (stopReason: AgentStopReason, step: number, text: string, abortReason?: string): AgentRunResult => ({
+      text, messages, steps: step, usage, stopReason, ...(abortReason ? { abortReason } : {})
+    });
+    let lastText = '';
+
+    for (let step = 1; step <= maxSteps; step++) {
+      if (ro.signal?.aborted) return done('cancelled', step - 1, lastText);
+
+      for (const ic of interceptors) {
+        const r = await ic.beforeModel?.(ctxFor(step));
+        if (r && 'abort' in r) return done('aborted', step - 1, lastText, r.abort);
+      }
+
+      const res = await exec.model(step, () => options.model.generate({ messages, tools: specs, signal: ro.signal }));
+      usage.promptTokens += res.usage?.promptTokens ?? 0;
+      usage.completionTokens += res.usage?.completionTokens ?? 0;
+      usage.totalTokens += res.usage?.totalTokens ?? (res.usage?.promptTokens ?? 0) + (res.usage?.completionTokens ?? 0);
+      emit({ type: 'usage', usage: { ...usage } });
+      if (res.text) {
+        lastText = res.text;
+        emit({ type: 'text', delta: res.text });
+      }
+      messages.push({ role: 'assistant', content: res.text, ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {}) });
+
+      for (const ic of interceptors) {
+        const r = await ic.afterModel?.(ctxFor(step), res);
+        if (r && 'abort' in r) return done('aborted', step, lastText, r.abort);
+      }
+      if (res.toolCalls.length === 0) return done('stop', step, res.text);
+
+      for (const original of res.toolCalls) {
+        let call = original;
+        emit({ type: 'tool_call', call });
+        let result: string | undefined;
+        for (const ic of interceptors) {
+          const r = await ic.beforeTool?.(ctxFor(step), call);
+          if (r && 'deny' in r) {
+            result = serialize({ error: `Denied: ${r.deny}` }, maxResult);
+            break;
+          }
+          if (r && 'modifyArgs' in r) call = { ...call, arguments: r.modifyArgs };
+        }
+        if (result === undefined) {
+          const tool = toolMap.get(call.name);
+          const c = call;
+          result = tool
+            ? await exec.tool(step, c.id, async () => {
+                try {
+                  return serialize(await tool.execute(c.arguments, { signal: ro.signal, context }), maxResult);
+                } catch (err: any) {
+                  return serialize({ error: err?.message || 'Tool execution failed' }, maxResult);
+                }
+              })
+            : serialize({ error: `Unknown tool: ${call.name}` }, maxResult);
+        }
+        for (const ic of interceptors) await ic.afterTool?.(ctxFor(step), call, result);
+        emit({ type: 'tool_result', id: call.id, result });
+        messages.push({ role: 'tool', content: result, toolCallId: call.id });
+      }
+    }
+    return done('max_steps', maxSteps, lastText);
+  };
+
+  return {
+    run: (input, ro = {}) => loop(input, ro, passthrough),
+
+    stream(input, so = {}) {
+      const producer = async (emit: any) => {
+        const signal = so.signal ? AbortSignal.any([so.signal, emit.signal]) : emit.signal;
+        await loop(input, {
+          ...so,
+          signal,
+          onEvent: (e) => {
+            so.onEvent?.(e);
+            if (e.type === 'text') emit.text(e.delta);
+            else if (e.type === 'tool_call') {
+              emit.toolCall(
+                so.format === 'vercel'
+                  ? { toolCallId: e.call.id, toolName: e.call.name, args: e.call.arguments }
+                  : { id: e.call.id, name: e.call.name, arguments: e.call.arguments }
+              );
+            } else if (e.type === 'tool_result') {
+              emit.toolResult(
+                so.format === 'vercel' ? { toolCallId: e.id, result: e.result } : { id: e.id, result: e.result }
+              );
+            } else if (e.type === 'usage' && so.format !== 'vercel') emit.usage(e.usage);
+          }
+        }, passthrough);
+      };
+      return so.format === 'vercel' ? aiDataStream(producer) : aiStream(producer);
+    },
+
+    asWorkflow(name, wo) {
+      return defineWorkflow<{ input: string; history?: AgentMessage[] }, AgentRunResult>(
+        name,
+        (data, step) =>
+          loop(data.input, { history: data.history }, {
+            model: (n, fn) => step.run(`model:${n}`, fn),
+            tool: (n, id, fn) => step.run(`tool:${n}:${id}`, fn)
+          }),
+        wo
+      );
+    }
+  };
+};
+
+/** Aborts the run once cumulative tokens exceed `maxTotalTokens`. */
+export const tokenBudgetInterceptor = (o: { maxTotalTokens: number }): AgentInterceptor => ({
+  name: 'token-budget',
+  afterModel: (ctx) => (ctx.usage.totalTokens > o.maxTotalTokens ? { abort: `token budget ${o.maxTotalTokens} exceeded` } : undefined)
+});
+
+/** Human-in-the-loop gate: `approve` must resolve `true` for matching tool calls, otherwise they are denied. */
+export const toolApprovalInterceptor = (o: {
+  requireApprovalFor: string[] | ((call: AgentToolCall) => boolean);
+  approve: (call: AgentToolCall, ctx: AgentStepContext) => Promise<boolean> | boolean;
+}): AgentInterceptor => ({
+  name: 'tool-approval',
+  beforeTool: async (ctx, call) => {
+    const needs = Array.isArray(o.requireApprovalFor) ? o.requireApprovalFor.includes(call.name) : o.requireApprovalFor(call);
+    if (needs && !(await o.approve(call, ctx))) return { deny: 'not approved' };
+  }
+});
+
+// ── Provider adapters ───────────────────────────────────────────────────────
+
+const parseArgs = (raw: unknown): Record<string, any> => {
+  if (raw && typeof raw === 'object') return raw as Record<string, any>;
+  try {
+    const v = JSON.parse(String(raw || '{}'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+};
+
+const failure = async (provider: string, res: Response): Promise<Error> => {
+  let body = '';
+  try { body = (await res.text()).slice(0, 200); } catch {}
+  return new Error(`${provider} request failed: ${res.status}${body ? ` ${body}` : ''}`);
+};
+
+/** Options shared by provider adapters. */
+export interface ModelAdapterOptions {
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+  headers?: Record<string, string>;
+  fetchImpl?: typeof fetch;
+}
+
+/** OpenAI Chat Completions compatible adapter (OpenAI, OpenRouter, Groq, DeepSeek, Ollama, vLLM…). */
+export const openaiModel = (o: ModelAdapterOptions & { temperature?: number }): AgentModel => ({
+  async generate({ messages, tools, signal }) {
+    const f = o.fetchImpl ?? fetch;
+    const res = await f(`${(o.baseUrl ?? 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${o.apiKey}`, ...(o.headers ?? {}) },
+      body: JSON.stringify({
+        model: o.model,
+        ...(o.temperature !== undefined ? { temperature: o.temperature } : {}),
+        messages: messages.map((m) =>
+          m.role === 'tool'
+            ? { role: 'tool', tool_call_id: m.toolCallId, content: m.content }
+            : m.role === 'assistant' && m.toolCalls?.length
+              ? {
+                  role: 'assistant',
+                  content: m.content || null,
+                  tool_calls: m.toolCalls.map((c) => ({
+                    id: c.id,
+                    type: 'function',
+                    function: { name: c.name, arguments: JSON.stringify(c.arguments) }
+                  }))
+                }
+              : { role: m.role, content: m.content }
+        ),
+        ...(tools.length
+          ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })) }
+          : {})
+      })
+    });
+    if (!res.ok) throw await failure('OpenAI-compatible', res);
+    const j: any = await res.json();
+    const msg = j?.choices?.[0]?.message ?? {};
+    return {
+      text: typeof msg.content === 'string' ? msg.content : '',
+      toolCalls: (msg.tool_calls ?? []).map((c: any) => ({
+        id: String(c.id),
+        name: String(c.function?.name),
+        arguments: parseArgs(c.function?.arguments)
+      })),
+      ...(j?.usage
+        ? { usage: { promptTokens: j.usage.prompt_tokens, completionTokens: j.usage.completion_tokens, totalTokens: j.usage.total_tokens } }
+        : {})
+    };
+  }
+});
+
+/** Anthropic Messages API adapter. */
+export const anthropicModel = (o: ModelAdapterOptions & { maxTokens?: number }): AgentModel => ({
+  async generate({ messages, tools, signal }) {
+    const f = o.fetchImpl ?? fetch;
+    const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+    const out: Array<{ role: 'user' | 'assistant'; content: any }> = [];
+    for (const m of messages) {
+      if (m.role === 'system') continue;
+      if (m.role === 'tool') {
+        const block = { type: 'tool_result', tool_use_id: m.toolCallId, content: m.content };
+        const last = out[out.length - 1];
+        if (last && last.role === 'user' && Array.isArray(last.content) && last.content[0]?.type === 'tool_result') last.content.push(block);
+        else out.push({ role: 'user', content: [block] });
+      } else if (m.role === 'assistant') {
+        const blocks: any[] = [];
+        if (m.content) blocks.push({ type: 'text', text: m.content });
+        for (const c of m.toolCalls ?? []) blocks.push({ type: 'tool_use', id: c.id, name: c.name, input: c.arguments });
+        out.push({ role: 'assistant', content: blocks.length ? blocks : [{ type: 'text', text: '' }] });
+      } else out.push({ role: 'user', content: m.content });
+    }
+    const res = await f(`${(o.baseUrl ?? 'https://api.anthropic.com/v1').replace(/\/$/, '')}/messages`, {
+      method: 'POST',
+      signal,
+      headers: { 'content-type': 'application/json', 'x-api-key': o.apiKey, 'anthropic-version': '2023-06-01', ...(o.headers ?? {}) },
+      body: JSON.stringify({
+        model: o.model,
+        max_tokens: o.maxTokens ?? 4096,
+        ...(system ? { system } : {}),
+        messages: out,
+        ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })) } : {})
+      })
+    });
+    if (!res.ok) throw await failure('Anthropic', res);
+    const j: any = await res.json();
+    const blocks: any[] = Array.isArray(j?.content) ? j.content : [];
+    const inT = j?.usage?.input_tokens ?? 0;
+    const outT = j?.usage?.output_tokens ?? 0;
+    return {
+      text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join(''),
+      toolCalls: blocks.filter((b) => b.type === 'tool_use').map((b) => ({ id: String(b.id), name: String(b.name), arguments: parseArgs(b.input) })),
+      ...(j?.usage ? { usage: { promptTokens: inT, completionTokens: outT, totalTokens: inT + outT } } : {})
+    };
+  }
+});
+
+// ── MCP bridges ─────────────────────────────────────────────────────────────
+
+/** Options for `toolsFromMcp`. */
+export interface McpClientOptions {
+  headers?: Record<string, string>;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+}
+
+/** Discovers the tools of a Streamable HTTP MCP server and returns them as executable agent tools. */
+export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promise<AgentTool[]> => {
+  const f = o.fetchImpl ?? fetch;
+  let sessionId: string | undefined;
+  let nextId = 1;
+  const rpc = async (method: string, params?: unknown, notify = false): Promise<any> => {
+    const id = notify ? undefined : nextId++;
+    const res = await f(url, {
+      method: 'POST',
+      signal: o.signal,
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
+        ...(o.headers ?? {})
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', ...(id !== undefined ? { id } : {}), method, ...(params ? { params } : {}) })
+    });
+    if (!res.ok) throw await failure('MCP', res);
+    const sid = res.headers.get('mcp-session-id');
+    if (sid) sessionId = sid;
+    if (notify) return undefined;
+    const text = await res.text();
+    let msg: any;
+    if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
+      for (const line of text.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        try {
+          const m = JSON.parse(line.slice(5).trim());
+          if (m?.id === id) { msg = m; break; }
+        } catch {}
+      }
+    } else msg = JSON.parse(text);
+    if (!msg) throw new Error('MCP: empty response');
+    if (msg.error) throw new Error(`MCP error ${msg.error.code}: ${msg.error.message}`);
+    return msg.result;
+  };
+
+  await rpc('initialize', {
+    protocolVersion: '2025-03-26',
+    capabilities: {},
+    clientInfo: { name: 'barejs-agent', version: '1.0.0' }
+  });
+  await rpc('notifications/initialized', undefined, true);
+  const listed = await rpc('tools/list');
+  return (listed?.tools ?? []).map((t: any): AgentTool => ({
+    name: String(t.name),
+    description: String(t.description ?? ''),
+    inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
+    execute: async (args) => {
+      const r = await rpc('tools/call', { name: t.name, arguments: args });
+      const text = (r?.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
+      if (r?.isError) throw new Error(text || 'MCP tool error');
+      return text;
+    }
+  }));
+};
+
+/**
+ * Exposes an in-process BareJS app's routes as agent tools. Requires `mcp()` to be installed on the app:
+ * schema discovery, route filters and header forwarding are reused, and every call runs through
+ * `app.fetch()` so validation, auth and middleware all apply.
+ */
+export const toolsFromApp = (
+  app: { fetch: (req: Request, ...rest: any[]) => Promise<Response> | Response },
+  o: { path?: string; headers?: Record<string, string> } = {}
+): Promise<AgentTool[]> =>
+  toolsFromMcp(`http://localhost${o.path ?? '/mcp'}`, {
+    headers: o.headers,
+    fetchImpl: ((u: any, init: any) => Promise.resolve(app.fetch(new Request(u, init)))) as typeof fetch
+  });

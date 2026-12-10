@@ -26,6 +26,8 @@ Never install redundant third-party packages for features BareJS already ships:
 | `barejs/otel` | OpenTelemetry OTLP/HTTP | `otel`, `createOtlpExporter` |
 | `barejs/store` | Pluggable KV `BareStore` | `memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore` |
 | `barejs/workflow` | Durable crash-resumable workflows | `defineWorkflow` (`step.run`, `step.sleep`, `step.waitForEvent`) |
+| `barejs/agent` | Zero-dep AI agent loop | `createAgent`, `openaiModel`, `anthropicModel`, `toolsFromApp`, `toolsFromMcp`, `tokenBudgetInterceptor`, `toolApprovalInterceptor` |
+| `barejs/memory` | Tenant/user-isolated agent memory | `createMemory`, `memoryDriver`, `storeMemoryDriver`, `toMcpTools`, `toAgentTools` |
 | `barejs/html` | XSS-safe HTML templates | `html`, `raw`, `escapeHtml` (`.toResponse()`) |
 | `barejs/etag` | Dynamic API ETag + `304` | `etag({ weak?: boolean })` |
 | `barejs/cache` | `Cache-Control` + Web Cache API | `cache({ cacheControl?, vary?, cacheName?, cache? })` |
@@ -184,6 +186,9 @@ const app = new BareJS()
 - **OpenTelemetry OTLP:** `import { otel, createOtlpExporter } from 'barejs/otel';` — zero-dep OTLP/HTTP JSON trace exporter for Grafana/Datadog/Honeycomb.
 - **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()`, `cache()`, `idempotency()`, `app.cron()`, `barejs/queue`, and durable workflows.
 - **Durable Workflows:** `import { defineWorkflow } from 'barejs/workflow';` — crash-resumable `step.run()`, `step.sleep()`, and `step.waitForEvent()` backed by `BareStore`.
+- **MCP OAuth 2.1:** `mcp({ auth: { resource, authorizationServers, verifyToken } })` serves RFC 9728 `/.well-known/oauth-protected-resource`, answers `401`/`403` with `WWW-Authenticate`, read the user with `getMcpAuth(ctx)`.
+- **Agents:** `import { createAgent, openaiModel, toolsFromApp } from 'barejs/agent';` — `agent.run()`, `agent.stream({ format: 'sse' | 'vercel' })`, `agent.asWorkflow()`; guard with `tokenBudgetInterceptor` / `toolApprovalInterceptor`. `toolsFromApp(app)` needs `mcp()` installed.
+- **Agent Memory:** `import { createMemory, toMcpTools, toAgentTools } from 'barejs/memory';` — scope `{ tenantId, userId }` always comes from the server (ctx resolver), never from tool arguments.
 
 ## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle
 

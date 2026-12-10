@@ -226,6 +226,40 @@ const app = new BareJS()
 
 ---
 
+## 5.1 Multi-Tenant AI Agent with Memory over an OAuth-Protected MCP Server
+
+```typescript
+import { BareJS } from 'barejs';
+import { mcp, getMcpAuth } from 'barejs/mcp';
+import { createMemory } from 'barejs/memory';
+import { toMcpTools } from 'barejs/memory';
+import { createAgent, openaiModel, toolsFromMcp, tokenBudgetInterceptor } from 'barejs/agent';
+
+const memory = createMemory(); // use storeMemoryDriver(sqliteStore(db)) in production
+
+const app = new BareJS().use(mcp({
+  auth: {
+    resource: 'https://api.example.com/mcp',
+    authorizationServers: ['https://auth.example.com'],
+    requiredScopes: ['mcp:read'],
+    verifyToken: async (token) => verifyAccessToken(token) // -> { sub, scopes, tenantId } | null
+  },
+  tools: toMcpTools(memory, (ctx) => ({ tenantId: getMcpAuth(ctx)!.tenantId!, userId: getMcpAuth(ctx)!.sub }))
+}));
+
+// Any MCP client (Claude Code, Cursor, ChatGPT) can now sign in via OAuth and call memory_* tools.
+// Or drive the same server from your own agent:
+const tools = await toolsFromMcp('https://api.example.com/mcp', { headers: { authorization: `Bearer ${userToken}` } });
+const agent = createAgent({
+  model: openaiModel({ apiKey: process.env.OPENAI_API_KEY!, model: 'gpt-4.1-mini' }),
+  tools,
+  interceptors: [tokenBudgetInterceptor({ maxTotalTokens: 20_000 })]
+});
+console.log((await agent.run('Remember that I prefer oolong tea')).text);
+```
+
+---
+
 ## 6. Observability: OpenTelemetry OTLP + Prometheus Metrics
 
 ```typescript

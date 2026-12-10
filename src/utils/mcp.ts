@@ -59,8 +59,46 @@ export interface McpPrompt {
     | McpPromptMessage[];
 }
 
+const MCP_AUTH_KEY = 'mcpAuth';
+
+/** Authenticated principal produced by `McpAuthOptions.verifyToken` (read it with `getMcpAuth(ctx)`). */
+export interface McpAuthPrincipal {
+  sub: string;
+  scopes?: string[];
+  tenantId?: string;
+  claims?: Record<string, unknown>;
+}
+
+/** Returns the authenticated principal set by `mcp({ auth })` for this request, or `undefined`. */
+export const getMcpAuth = (ctx: Context): McpAuthPrincipal | undefined => ctx.get(MCP_AUTH_KEY);
+
+/** OAuth 2.1 resource-server options (RFC 9728 Protected Resource Metadata + Bearer challenges). */
+export interface McpAuthOptions {
+  /** Canonical absolute URL of this protected resource, e.g. `https://api.example.com/mcp`. */
+  resource: string;
+  /** Issuer URLs of the OAuth 2.1 authorization servers that can issue tokens for this resource. */
+  authorizationServers: string[];
+  /** Scopes advertised in the metadata document. */
+  scopesSupported?: string[];
+  /** Scopes every request must carry. */
+  requiredScopes?: string[];
+  /** Extra scopes required to call a given tool (`tools/call` only). */
+  toolScopes?: Record<string, string[]>;
+  /** Optional documentation URL advertised in the metadata document. */
+  resourceDocumentation?: string;
+  /** Also require a token for `GET <path>` discovery (default: `false`). */
+  protectDiscovery?: boolean;
+  /** Validates a Bearer token. Return `null`/`false` (or throw) to reject it with `401 invalid_token`. */
+  verifyToken: (
+    token: string,
+    ctx: Context
+  ) => Promise<McpAuthPrincipal | null | false> | McpAuthPrincipal | null | false;
+}
+
 /** Configuration and type contract for `McpOptions`. */
 export interface McpOptions {
+  /** Opt-in OAuth 2.1 protection + RFC 9728 `/.well-known/oauth-protected-resource` metadata. */
+  auth?: McpAuthOptions;
   /** HTTP endpoint path for the MCP Streamable HTTP server (default: `'/mcp'`). */
   path?: string;
   /** MCP server name reported in `initialize` (default: `'barejs-mcp'`). */
@@ -159,6 +197,55 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
   const resourceList = Array.from(resourceMap.values());
   const promptList = Array.from(promptMap.values());
 
+  // ── OAuth 2.1 / RFC 9728 (opt-in) ─────────────────────────────────────────
+  const auth = options.auth;
+  let metadataUrl = '';
+  let metadataPaths: string[] = [];
+  if (auth) {
+    const resUrl = new URL(auth.resource);
+    const resPath = resUrl.pathname.replace(/\/+$/, '');
+    metadataUrl = `${resUrl.origin}/.well-known/oauth-protected-resource${resPath}`;
+    metadataPaths = ['/.well-known/oauth-protected-resource'];
+    if (resPath) metadataPaths.push(`/.well-known/oauth-protected-resource${resPath}`);
+  }
+  const hdrSafe = (s: string): string => s.replace(/["\\\r\n]/g, '');
+  const challenge = (error?: string, scope?: string[]): string =>
+    'Bearer ' +
+    (error ? `error="${error}", ` : '') +
+    (scope && scope.length ? `scope="${hdrSafe(scope.join(' '))}", ` : '') +
+    `resource_metadata="${hdrSafe(metadataUrl)}"`;
+  const authFail = (status: 401 | 403, error: string | undefined, scope?: string[]): Response =>
+    new Response(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: status === 401 ? -32001 : -32003, message: status === 401 ? 'Unauthorized' : 'Forbidden' }
+      }),
+      {
+        status,
+        headers: { 'content-type': 'application/json', 'www-authenticate': challenge(error, scope) }
+      }
+    );
+  const hasScopes = (p: McpAuthPrincipal, need: string[] | undefined): boolean =>
+    !need || need.length === 0 || need.every((s) => p.scopes?.includes(s));
+  /** Returns a failure `Response`, or `null` when the request is authenticated and sufficiently scoped. */
+  const authenticate = async (ctx: Context): Promise<Response | null> => {
+    if (!auth) return null;
+    const m = /^Bearer[ \t]+([^\s]+)$/i.exec(ctx.req.headers.get('authorization')?.trim() ?? '');
+    if (!m) return authFail(401, undefined);
+    let principal: McpAuthPrincipal | null | false;
+    try {
+      principal = await auth.verifyToken(m[1]!, ctx);
+    } catch {
+      principal = null;
+    }
+    if (!principal || typeof principal.sub !== 'string') return authFail(401, 'invalid_token');
+    if (!hasScopes(principal, auth.requiredScopes)) return authFail(403, 'insufficient_scope', auth.requiredScopes);
+    ctx.set(MCP_AUTH_KEY, principal);
+    return null;
+  };
+
+
   return {
     name: 'barejs-mcp',
     seed: endpoint,
@@ -171,6 +258,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         '/__bare',
         '/health',
         '/healthz',
+        ...(auth ? ['/.well-known'] : []),
         ...(options.exclude ?? [])
       ];
 
@@ -298,8 +386,31 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         return tools;
       };
 
+      if (auth) {
+        const metadataBody = JSON.stringify({
+          resource: auth.resource,
+          authorization_servers: auth.authorizationServers,
+          bearer_methods_supported: ['header'],
+          ...(auth.scopesSupported ? { scopes_supported: auth.scopesSupported } : {}),
+          ...(auth.resourceDocumentation ? { resource_documentation: auth.resourceDocumentation } : {})
+        });
+        for (let i = 0; i < metadataPaths.length; i++) {
+          app.get(
+            metadataPaths[i]!,
+            () =>
+              new Response(metadataBody, {
+                headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' }
+              })
+          );
+        }
+      }
+
       // Discovery / info endpoint
-      app.get(endpoint, () => {
+      app.get(endpoint, async (ctx: Context) => {
+        if (auth?.protectDiscovery) {
+          const denied = await authenticate(ctx);
+          if (denied) return denied;
+        }
         const tools = buildTools();
         return Response.json({
           protocol: 'mcp',
@@ -316,6 +427,8 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
 
       // Streamable HTTP JSON-RPC 2.0 MCP endpoint
       app.post(endpoint, async (ctx: Context) => {
+        const denied = await authenticate(ctx);
+        if (denied) return denied;
         let rpc: any;
         try {
           const raw = await ctx.req.text();
@@ -370,6 +483,12 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           const tool = tools.find((t) => t.name === toolName);
           if (!tool) {
             return jsonRpcErr(id, -32602, `Unknown MCP tool: ${String(toolName)}`);
+          }
+          if (auth) {
+            const needed = auth.toolScopes?.[tool.name];
+            if (needed && needed.length > 0 && !hasScopes(getMcpAuth(ctx) as McpAuthPrincipal, needed)) {
+              return authFail(403, 'insufficient_scope', [...(auth.requiredScopes ?? []), ...needed]);
+            }
           }
 
           if (tool.kind === 'custom' && tool.customHandler) {

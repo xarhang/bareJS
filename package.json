@@ -1,8 +1,8 @@
 {
   "name": "barejs",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "author": "xarhang",
-  "description": "Batteries-included TypeScript web framework for Bun, Node.js (uWebSockets.js), Deno, Edge & AWS Lambda — O(1) JIT routing, Standard Schema/TypeBox/Zod, bareRpc typed RPC, OpenAPI 3.1, WebSockets, JSX SSR, and built-in security.",
+  "description": "Batteries-included TypeScript web framework for Bun, Node.js (uWebSockets.js), Deno, Edge & AWS Lambda — O(1) JIT routing, Standard Schema/TypeBox/Zod, bareRpc typed RPC, OpenAPI 3.1, WebSockets, JSX SSR, MCP with OAuth 2.1, AI agents, agent memory, and built-in security.",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/types/index.d.ts",
@@ -86,6 +86,14 @@
       "types": "./dist/types/utils/store.d.ts",
       "import": "./dist/store.js"
     },
+    "./agent": {
+      "types": "./dist/types/utils/agent.d.ts",
+      "import": "./dist/agent.js"
+    },
+    "./memory": {
+      "types": "./dist/types/utils/memory.d.ts",
+      "import": "./dist/memory.js"
+    },
     "./workflow": {
       "types": "./dist/types/utils/workflow.d.ts",
       "import": "./dist/workflow.js"
@@ -148,7 +156,11 @@
     "high-performance",
     "fastest",
     "barejs",
-    "http-server"
+    "http-server",
+    "mcp",
+    "oauth",
+    "ai-agent",
+    "agent-memory"
   ],
   "license": "MIT",
   "peerDependencies": {

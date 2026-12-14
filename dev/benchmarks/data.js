@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797271742853,
+  "lastUpdate": 1797274965642,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9590,6 +9590,43 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4797.705160390516,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "id": "0bb5b1dbc865bf637087482f14421c973bd77a78",
+          "message": "chore: release v0.2.27 (Intl.Segmenter multilingual BM25 word segmentation)",
+          "timestamp": "2026-12-14T19:01:41Z",
+          "url": "https://github.com/xarhang/bareJS/commit/0bb5b1dbc865bf637087482f14421c973bd77a78"
+        },
+        "date": 1797274964973,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1185.6704536276752,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1556.9758358620306,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 6252.776222292926,
             "unit": "undefined"
           }
         ]

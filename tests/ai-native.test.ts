@@ -173,16 +173,27 @@ describe('barejs/memory', () => {
     await expect(m.get(A, 'bad\nid')).rejects.toThrow('Invalid memory id');
   });
 
-  test('BM25 ranking, tag filter, Thai/Lao-style bigram matching', async () => {
+  test('BM25 ranking, tag filter, and multilingual Intl.Segmenter word search (EN/LA/TH/ZH/JA/VI + alphanumeric + NFC)', async () => {
     const m = createMemory();
-    await m.save(A, { id: '1', content: 'deploy the api to production with docker', tags: ['ops'] });
-    await m.save(A, { id: '2', content: 'favorite food is pad thai' });
-    await m.save(A, { id: '3', content: 'ຂ້ອຍມັກກິນເຂົ້າໜຽວ' });
+    await m.save(A, { id: 'en', content: 'Deploy the API to production with Docker and BM25 v0.2.26', tags: ['ops'] });
+    await m.save(A, { id: 'en2', content: 'Favorite food is pad thai' });
+    await m.save(A, { id: 'la', content: 'ຂ້ອຍມັກກິນເຂົ້າໜຽວ ແລະ ດື່ມກາເຟລາວ' });
+    await m.save(A, { id: 'th', content: 'ฉันชอบกินข้าวเหนียวมะม่วงตอนเช้า' });
+    await m.save(A, { id: 'zh', content: '我喜欢喝中国茶和咖啡' });
+    await m.save(A, { id: 'ja', content: '東京で美味しいラーメンを食べた' });
+    await m.save(A, { id: 'vi', content: 'Tôi thích uống cà phê Việt Nam'.normalize('NFD') });
+
     const hits = await m.search(A, 'docker production');
-    expect(hits[0]!.record.id).toBe('1');
+    expect(hits[0]!.record.id).toBe('en');
     expect(hits[0]!.record.embedding).toBeUndefined();
+    expect((await m.search(A, 'bm25 v0.2.26'))[0]!.record.id).toBe('en');
     expect((await m.search(A, 'food', { tags: ['ops'] })).length).toBe(0);
-    expect((await m.search(A, 'ເຂົ້າໜຽວ'))[0]!.record.id).toBe('3');
+    expect((await m.search(A, 'ເຂົ້າໜຽວ'))[0]!.record.id).toBe('la');
+    expect((await m.search(A, 'ກາເຟ'))[0]!.record.id).toBe('la');
+    expect((await m.search(A, 'ข้าวเหนียว'))[0]!.record.id).toBe('th');
+    expect((await m.search(A, '咖啡'))[0]!.record.id).toBe('zh');
+    expect((await m.search(A, 'ラーメン'))[0]!.record.id).toBe('ja');
+    expect((await m.search(A, 'cà phê'.normalize('NFC')))[0]!.record.id).toBe('vi');
   });
 
   test('hybrid RRF with embedder, links and includeLinked, TTL expiry', async () => {

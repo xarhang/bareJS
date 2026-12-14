@@ -232,15 +232,26 @@ const sanitizeMeta = (raw: unknown, depth = 0): any => {
   return safe;
 };
 
-const CJK_LIKE = /[\u0e00-\u0eff\u3040-\u30ff\u4e00-\u9fff]/;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const WORD_SEGMENTER: { segment(input: string): Iterable<{ segment: string; isWordLike?: boolean }> } | null =
+  typeof Intl !== 'undefined' && typeof (Intl as any).Segmenter === 'function'
+    ? new (Intl as any).Segmenter(undefined, { granularity: 'word' })
+    : null;
 
 const tokenize = (text: string): string[] => {
+  const normalized = text.normalize('NFC').toLowerCase();
   const out: string[] = [];
-  for (const t of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
-    if (!t) continue;
-    out.push(t);
-    // Non-space-delimited scripts (Chinese, Japanese, Thai, Lao): add character bigrams so partial matches work alongside full Unicode word search.
-    if (CJK_LIKE.test(t) && t.length > 2) for (let i = 0; i < t.length - 1; i++) out.push(t.slice(i, i + 2));
+  if (WORD_SEGMENTER) {
+    for (const seg of WORD_SEGMENTER.segment(normalized)) {
+      // Check WORD_CHAR alongside isWordLike so alphanumeric tokens (e.g. "bm25", "v0.2.26") are preserved across JSC/V8.
+      if (seg.isWordLike || WORD_CHAR.test(seg.segment)) {
+        out.push(seg.segment);
+      }
+    }
+    return out;
+  }
+  for (const t of normalized.split(/[^\p{L}\p{M}\p{N}]+/u)) {
+    if (t) out.push(t);
   }
   return out;
 };

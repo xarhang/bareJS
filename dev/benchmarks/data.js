@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796921690868,
+  "lastUpdate": 1797227260258,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9475,6 +9475,43 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5840.7776470995195,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "id": "93bed70f2d7a9b4d1a2edd99e28b9ee841748028",
+          "message": "security: release v0.2.26 (harden MCP OAuth 2.1, Agent Memory, and Agent runtime)",
+          "timestamp": "2026-12-14T05:46:39Z",
+          "url": "https://github.com/xarhang/bareJS/commit/93bed70f2d7a9b4d1a2edd99e28b9ee841748028"
+        },
+        "date": 1797227259865,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1265.1586679725758,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1547.8318898077782,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 6229.431843355844,
             "unit": "undefined"
           }
         ]

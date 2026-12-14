@@ -239,7 +239,7 @@ const tokenize = (text: string): string[] => {
   for (const t of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
     if (!t) continue;
     out.push(t);
-    // Thai/Lao/CJK are not space-delimited: add character bigrams so partial matches work.
+    // Non-space-delimited scripts (Chinese, Japanese, Thai, Lao): add character bigrams so partial matches work alongside full Unicode word search.
     if (CJK_LIKE.test(t) && t.length > 2) for (let i = 0; i < t.length - 1; i++) out.push(t.slice(i, i + 2));
   }
   return out;

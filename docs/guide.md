@@ -518,7 +518,7 @@ const response = agent.stream('Summarize my orders', { format: 'vercel' }); // S
 const durable = agent.asWorkflow('support-agent', { store }); // every model/tool call is a crash-resumable step
 ```
 - **Scope safety:** memory tools take the scope from your resolver / fixed scope — **never from model-supplied arguments** — so a prompt-injected model cannot read another tenant's data.
-- `createMemory().search()` is BM25 (Latin, Thai, Lao and CJK text) with optional vector + Reciprocal Rank Fusion when you pass `embed`.
+- `createMemory().search()` is multilingual Unicode BM25 (English and all Unicode scripts, with character bigrams for non-space-delimited languages like Chinese, Japanese, Thai, and Lao) with optional vector + Reciprocal Rank Fusion when you pass `embed`.
 - `toolsFromApp(app)` requires `mcp()` on the app; calls run through `app.fetch()` so validation, auth and middleware still apply. Use `toolsFromMcp(url, { headers })` for remote MCP servers.
 - Provider adapters are non-streaming; `agent.stream()` streams loop events (text per turn, tool calls/results, usage).
 

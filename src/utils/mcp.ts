@@ -172,6 +172,17 @@ const sanitizePromptArgs = (raw: unknown): Record<string, string> => {
   return safe;
 };
 
+const sanitizeToolArgs = (raw: unknown, depth = 0): any => {
+  if (depth > 16 || !raw || typeof raw !== 'object') return raw;
+  if (Array.isArray(raw)) return raw.map((item) => sanitizeToolArgs(item, depth + 1));
+  const safe: Record<string, any> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    safe[k] = sanitizeToolArgs(v, depth + 1);
+  }
+  return safe;
+};
+
 /**
  * Zero-dependency Model Context Protocol (MCP 2025-03-26 Streamable HTTP) plugin for BareJS.
  * Automatically exposes BareJS routes & schemas (TypeBox, Zod, Standard Schema, Native) as MCP Tools,
@@ -233,13 +244,16 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
     if (!auth) return null;
     const m = /^Bearer[ \t]+([^\s]+)$/i.exec(ctx.req.headers.get('authorization')?.trim() ?? '');
     if (!m) return authFail(401, undefined);
+    if (m[1]!.length > 16_384) return authFail(401, 'invalid_token');
     let principal: McpAuthPrincipal | null | false;
     try {
       principal = await auth.verifyToken(m[1]!, ctx);
     } catch {
       principal = null;
     }
-    if (!principal || typeof principal.sub !== 'string') return authFail(401, 'invalid_token');
+    if (!principal || typeof principal.sub !== 'string' || principal.sub.trim().length === 0) {
+      return authFail(401, 'invalid_token');
+    }
     if (!hasScopes(principal, auth.requiredScopes)) return authFail(403, 'insufficient_scope', auth.requiredScopes);
     ctx.set(MCP_AUTH_KEY, principal);
     return null;
@@ -476,18 +490,19 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
 
         if (rpcMethod === 'tools/call') {
           const toolName = rpc.params?.name;
-          const args: Record<string, any> = (rpc.params?.arguments && typeof rpc.params.arguments === 'object')
-            ? rpc.params.arguments
+          const args: Record<string, any> = (rpc.params?.arguments && typeof rpc.params.arguments === 'object' && !Array.isArray(rpc.params.arguments))
+            ? sanitizeToolArgs(rpc.params.arguments)
             : {};
           const tools = buildTools();
           const tool = tools.find((t) => t.name === toolName);
           if (!tool) {
             return jsonRpcErr(id, -32602, `Unknown MCP tool: ${String(toolName)}`);
           }
-          if (auth) {
-            const needed = auth.toolScopes?.[tool.name];
+          if (auth && auth.toolScopes && Object.hasOwn(auth.toolScopes, tool.name)) {
+            const needed = auth.toolScopes[tool.name];
             if (needed && needed.length > 0 && !hasScopes(getMcpAuth(ctx) as McpAuthPrincipal, needed)) {
-              return authFail(403, 'insufficient_scope', [...(auth.requiredScopes ?? []), ...needed]);
+              const combined = Array.from(new Set([...(auth.requiredScopes ?? []), ...needed]));
+              return authFail(403, 'insufficient_scope', combined);
             }
           }
 
@@ -497,8 +512,9 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
               const text = typeof result === 'string' ? result : JSON.stringify(result);
               return jsonRpcOk(id, { content: [{ type: 'text', text }], isError: false });
             } catch (err: any) {
+              const msg = isProdEnv() ? 'Tool execution failed' : (err?.message || 'Tool execution failed');
               return jsonRpcOk(id, {
-                content: [{ type: 'text', text: err?.message || 'Tool execution failed' }],
+                content: [{ type: 'text', text: msg }],
                 isError: true
               });
             }

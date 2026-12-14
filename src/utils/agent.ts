@@ -107,6 +107,8 @@ export interface AgentOptions {
   interceptors?: AgentInterceptor[];
   /** Max model turns per run (default: `10`). */
   maxSteps?: number;
+  /** Max tool calls executed per model step (default: `32`). */
+  maxToolCallsPerStep?: number;
   /** Max characters of a single tool result fed back to the model (default: `32_000`). */
   maxToolResultChars?: number;
 }
@@ -150,6 +152,7 @@ const serialize = (v: unknown, max: number): string => {
 /** Creates an agent. */
 export const createAgent = (options: AgentOptions): BareAgent => {
   const maxSteps = Math.max(1, options.maxSteps ?? 10);
+  const maxToolCallsPerStep = Math.max(1, options.maxToolCallsPerStep ?? 32);
   const maxResult = options.maxToolResultChars ?? 32_000;
   const interceptors = options.interceptors ?? [];
   const toolMap = new Map<string, AgentTool>();
@@ -192,15 +195,17 @@ export const createAgent = (options: AgentOptions): BareAgent => {
         lastText = res.text;
         emit({ type: 'text', delta: res.text });
       }
-      messages.push({ role: 'assistant', content: res.text, ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {}) });
+      const calls = res.toolCalls.slice(0, maxToolCallsPerStep);
+      messages.push({ role: 'assistant', content: res.text, ...(calls.length ? { toolCalls: calls } : {}) });
 
       for (const ic of interceptors) {
         const r = await ic.afterModel?.(ctxFor(step), res);
         if (r && 'abort' in r) return done('aborted', step, lastText, r.abort);
       }
-      if (res.toolCalls.length === 0) return done('stop', step, res.text);
+      if (calls.length === 0) return done('stop', step, res.text);
 
-      for (const original of res.toolCalls) {
+      for (const original of calls) {
+        if (ro.signal?.aborted) return done('cancelled', step, lastText);
         let call = original;
         emit({ type: 'tool_call', call });
         let result: string | undefined;
@@ -239,7 +244,7 @@ export const createAgent = (options: AgentOptions): BareAgent => {
     stream(input, so = {}) {
       const producer = async (emit: any) => {
         const signal = so.signal ? AbortSignal.any([so.signal, emit.signal]) : emit.signal;
-        await loop(input, {
+        const result = await loop(input, {
           ...so,
           signal,
           onEvent: (e) => {
@@ -258,6 +263,9 @@ export const createAgent = (options: AgentOptions): BareAgent => {
             } else if (e.type === 'usage' && so.format !== 'vercel') emit.usage(e.usage);
           }
         }, passthrough);
+        if (so.format === 'vercel') {
+          emit.finish({ finishReason: result.stopReason === 'stop' ? 'stop' : result.stopReason, usage: result.usage });
+        }
       };
       return so.format === 'vercel' ? aiDataStream(producer) : aiStream(producer);
     },
@@ -296,11 +304,22 @@ export const toolApprovalInterceptor = (o: {
 
 // ── Provider adapters ───────────────────────────────────────────────────────
 
+const sanitizeObj = (raw: unknown, depth = 0): any => {
+  if (depth > 16 || !raw || typeof raw !== 'object') return raw;
+  if (Array.isArray(raw)) return raw.map((x) => sanitizeObj(x, depth + 1));
+  const safe: Record<string, any> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    safe[k] = sanitizeObj(v, depth + 1);
+  }
+  return safe;
+};
+
 const parseArgs = (raw: unknown): Record<string, any> => {
-  if (raw && typeof raw === 'object') return raw as Record<string, any>;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return sanitizeObj(raw);
   try {
     const v = JSON.parse(String(raw || '{}'));
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    return v && typeof v === 'object' && !Array.isArray(v) ? sanitizeObj(v) : {};
   } catch {
     return {};
   }
@@ -428,11 +447,12 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
   const f = o.fetchImpl ?? fetch;
   let sessionId: string | undefined;
   let nextId = 1;
-  const rpc = async (method: string, params?: unknown, notify = false): Promise<any> => {
+  const rpc = async (method: string, params?: unknown, notify = false, callSignal?: AbortSignal): Promise<any> => {
     const id = notify ? undefined : nextId++;
+    const signal = o.signal && callSignal ? AbortSignal.any([o.signal, callSignal]) : (callSignal ?? o.signal);
     const res = await f(url, {
       method: 'POST',
-      signal: o.signal,
+      signal,
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
@@ -444,7 +464,10 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
     if (!res.ok) throw await failure('MCP', res);
     const sid = res.headers.get('mcp-session-id');
     if (sid) sessionId = sid;
-    if (notify) return undefined;
+    if (notify) {
+      res.body?.cancel().catch(() => {});
+      return undefined;
+    }
     const text = await res.text();
     let msg: any;
     if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
@@ -472,8 +495,8 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
     name: String(t.name),
     description: String(t.description ?? ''),
     inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
-    execute: async (args) => {
-      const r = await rpc('tools/call', { name: t.name, arguments: args });
+    execute: async (args, ctx) => {
+      const r = await rpc('tools/call', { name: t.name, arguments: args }, false, ctx?.signal);
       const text = (r?.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
       if (r?.isError) throw new Error(text || 'MCP tool error');
       return text;

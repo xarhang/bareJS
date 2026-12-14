@@ -200,13 +200,36 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
     async list(s) {
       const ids = (await store.get<string[]>(idxKey(s))) ?? [];
       const out: MemoryRecord[] = [];
+      const aliveIds: string[] = [];
       for (const id of ids) {
         const r = await store.get<MemoryRecord>(recKey(s, id));
-        if (r) out.push(r);
+        if (r) {
+          out.push(r);
+          aliveIds.push(id);
+        }
+      }
+      if (aliveIds.length !== ids.length) {
+        await withLock(idxKey(s), async () => {
+          const cur = (await store.get<string[]>(idxKey(s))) ?? [];
+          const stale = new Set(ids.filter((id) => !aliveIds.includes(id)));
+          const cleaned = cur.filter((id) => !stale.has(id));
+          if (cleaned.length !== cur.length) await store.set(idxKey(s), cleaned);
+        });
       }
       return out;
     }
   };
+};
+
+const sanitizeMeta = (raw: unknown, depth = 0): any => {
+  if (depth > 8 || !raw || typeof raw !== 'object') return raw;
+  if (Array.isArray(raw)) return raw.map((x) => sanitizeMeta(x, depth + 1));
+  const safe: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    safe[k] = sanitizeMeta(v, depth + 1);
+  }
+  return safe;
 };
 
 const CJK_LIKE = /[\u0e00-\u0eff\u3040-\u30ff\u4e00-\u9fff]/;
@@ -268,7 +291,7 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
         ...s,
         content,
         tags: cleanTags(input.tags),
-        ...(input.metadata ? { metadata: input.metadata } : {}),
+        ...(input.metadata ? { metadata: sanitizeMeta(input.metadata) } : {}),
         links: prev?.links ?? [],
         createdAt: prev?.createdAt ?? now,
         updatedAt: now,
@@ -292,7 +315,7 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
         if (options.embed) next.embedding = await options.embed(next.content);
       }
       if (patch.tags !== undefined) next.tags = cleanTags(patch.tags);
-      if (patch.metadata !== undefined) next.metadata = patch.metadata;
+      if (patch.metadata !== undefined) next.metadata = sanitizeMeta(patch.metadata);
       if (patch.ttlMs !== undefined) {
         if (patch.ttlMs > 0) next.expiresAt = now + patch.ttlMs;
         else delete next.expiresAt;
@@ -325,18 +348,21 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
       let all = await listLive(s);
       if (opts.tag) all = all.filter((r) => r.tags.includes(opts.tag!));
       all.sort((x, y) => y.updatedAt - x.updatedAt);
-      return all.slice(0, Math.max(1, Math.min(opts.limit ?? 100, 1000)));
+      const rawLimit = typeof opts.limit === 'number' && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : 100;
+      return all.slice(0, Math.max(1, Math.min(rawLimit, 1000)));
     },
     async search(scope, query, opts = {}) {
       const s = normScope(scope);
       if (typeof query !== 'string' || query.trim() === '') return [];
-      const limit = Math.max(1, Math.min(opts.limit ?? 10, 100));
+      const safeQuery = query.length > 4096 ? query.slice(0, 4096) : query;
+      const rawLimit = typeof opts.limit === 'number' && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : 10;
+      const limit = Math.max(1, Math.min(rawLimit, 100));
       let docs = await listLive(s);
       if (opts.tags?.length) docs = docs.filter((r) => opts.tags!.every((t) => r.tags.includes(t)));
       if (docs.length === 0) return [];
 
       // BM25 over content + tags
-      const qTerms = [...new Set(tokenize(query))];
+      const qTerms = [...new Set(tokenize(safeQuery))];
       const toks = docs.map((d) => tokenize(`${d.content} ${d.tags.join(' ')}`));
       const avg = toks.reduce((a, t) => a + t.length, 0) / docs.length || 1;
       const df = new Map<string, number>();

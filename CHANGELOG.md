@@ -2,6 +2,16 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.26] - 2026-12-14
+
+### Security & Hardening
+- **`barejs/mcp` OAuth 2.1 & `tools/call` Hardening (`src/utils/mcp.ts`)**: Rejects empty/whitespace-only `principal.sub` and oversized Bearer tokens (`> 16 KB`) with `401 invalid_token`; uses `Object.hasOwn` for `toolScopes` lookups; deduplicates `WWW-Authenticate` `scope` lists; recursively strips `__proto__`/`constructor`/`prototype` from `tools/call` arguments; masks custom tool error messages when `NODE_ENV=production`.
+- **`barejs/memory` Hardening (`src/utils/memory.ts`)**: Caps BM25 search query length (`4,096` chars) against Thai/Lao/CJK bigram DoS; guards `NaN`/non-finite `limit` in `list()`/`search()`; strips prototype keys from `metadata`; lazily prunes expired TTL record IDs from `storeMemoryDriver` index arrays.
+- **`barejs/agent` Hardening (`src/utils/agent.ts`)**: Strips prototype keys from parsed LLM tool-call JSON arguments; adds `maxToolCallsPerStep` (default `32`) and per-tool `AbortSignal` cancellation checks; forwards per-call `ctx.signal` in `toolsFromMcp` and cancels `202` notify response bodies; emits cumulative `usage` in `agent.stream(..., { format: 'vercel' })` finish frames.
+
+### Tests
+- **Phase 11 AI-Native Security Audit Suite (`tests/phase11-ai-native-security-audit.test.ts`)**: Regression tests verified on Bun, Node.js 22/24, and Deno 2.
+
 ## [0.2.25] - 2026-12-10
 
 ### Added

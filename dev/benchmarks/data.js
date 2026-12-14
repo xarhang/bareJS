@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797227260258,
+  "lastUpdate": 1797231347928,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9512,6 +9512,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 6229.431843355844,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "f6de136130291a9b6c2cf6e3180c62f5b65fb4f5",
+          "message": "docs(memory): clarify multilingual Unicode BM25 wording (English, Chinese, Japanese, Thai, Lao)",
+          "timestamp": "2026-12-14T06:54:54Z",
+          "tree_id": "40c7d17268ff5bfad8c1b880efa7c7913b50edad",
+          "url": "https://github.com/xarhang/bareJS/commit/f6de136130291a9b6c2cf6e3180c62f5b65fb4f5"
+        },
+        "date": 1797231347524,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 791.996404245756,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1044.345013509313,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4948.610045908723,
             "unit": "undefined"
           }
         ]

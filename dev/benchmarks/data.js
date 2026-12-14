@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797231347928,
+  "lastUpdate": 1797271742853,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9551,6 +9551,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4948.610045908723,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "a7d52a128ce562e35e5c19b0fe9b013f5af3a273",
+          "message": "feat(memory): upgrade BM25 tokenizer to Intl.Segmenter multilingual word segmentation",
+          "timestamp": "2026-12-14T18:08:07Z",
+          "tree_id": "875d3feeb0f167d2082f8c1c6d111902783e9e18",
+          "url": "https://github.com/xarhang/bareJS/commit/a7d52a128ce562e35e5c19b0fe9b013f5af3a273"
+        },
+        "date": 1797271742335,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 790.9277720195186,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1041.790652500918,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4797.705160390516,
             "unit": "undefined"
           }
         ]

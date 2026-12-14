@@ -2,6 +2,12 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.27] - 2026-12-14
+
+### Improved
+- **Multilingual `Intl.Segmenter` BM25 Tokenizer (`barejs/memory`)**: Replaced character bigrams with standard ICU dictionary word segmentation via `Intl.Segmenter(undefined, { granularity: 'word' })` (zero dependencies, Edge-safe) with `NFC` Unicode normalization, cross-runtime (JSC/V8) alphanumeric token preservation (e.g. `BM25`, `v0.2.26`), and `/[^\p{L}\p{M}\p{N}]+/u` fallback for proper word-level search across English, Chinese, Japanese, Thai, Lao, Vietnamese, and all Unicode scripts.
+- **Docs & Tests**: Updated `docs/guide.md` and expanded `tests/ai-native.test.ts` with multilingual word search tests (EN, LA, TH, ZH, JA, VI + alphanumeric + NFC/NFD).
+
 ## [0.2.26] - 2026-12-14
 
 ### Security & Hardening

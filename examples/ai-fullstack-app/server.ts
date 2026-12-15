@@ -187,9 +187,13 @@ export const app = new BareJS()
     async (ctx) => {
       const scope = resolveScopeFromRequest(ctx);
       if (!scope) return ctx.problem(401, { code: 'UNAUTHORIZED', detail: 'Missing or invalid demo Bearer token' });
+      const content = ctx.body.content.trim();
+      if (!content) {
+        return ctx.problem(400, { code: 'INVALID_INPUT', detail: 'Memory content must be non-empty' });
+      }
       await seedDemoMemories();
       const record = await memory.save(scope, {
-        content: ctx.body.content,
+        content,
         tags: ctx.body.tags
       });
       ctx.status(201);
@@ -199,10 +203,14 @@ export const app = new BareJS()
   .delete('/api/memories/:id', async (ctx) => {
     const scope = resolveScopeFromRequest(ctx);
     if (!scope) return ctx.problem(401, { code: 'UNAUTHORIZED', detail: 'Missing or invalid demo Bearer token' });
+    const id = ctx.params.id;
+    if (!id || id.length > 128 || /[\u0000-\u001f]/.test(id)) {
+      return ctx.problem(400, { code: 'INVALID_ID', detail: 'Invalid memory id' });
+    }
     await seedDemoMemories();
-    const deleted = await memory.delete(scope, ctx.params.id);
+    const deleted = await memory.delete(scope, id);
     if (!deleted) return ctx.problem(404, { code: 'MEMORY_NOT_FOUND', detail: 'Memory not found in your tenant scope' });
-    return { deleted: true, id: ctx.params.id };
+    return { deleted: true, id };
   })
   .get('/api/memories/search', async (ctx) => {
     const scope = resolveScopeFromRequest(ctx);
@@ -230,9 +238,11 @@ export const app = new BareJS()
     async (ctx) => {
       const scope = resolveScopeFromRequest(ctx);
       if (!scope) return ctx.problem(401, { code: 'UNAUTHORIZED', detail: 'Missing or invalid demo Bearer token' });
-      await seedDemoMemories();
-
       const prompt = ctx.body.prompt.trim();
+      if (!prompt) {
+        return ctx.problem(400, { code: 'INVALID_INPUT', detail: 'Prompt must be non-empty' });
+      }
+      await seedDemoMemories();
       const ai = getAiConfig();
 
       // Mode 1: Real LLM via barejs/agent (when OPENAI_API_KEY or ANTHROPIC_API_KEY is configured)

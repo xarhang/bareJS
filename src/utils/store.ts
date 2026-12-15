@@ -265,19 +265,22 @@ export const sqliteStore = (
   db: SqliteDatabaseLike,
   options: { tableName?: string } = {}
 ): BareStore => {
-  const table = (options.tableName ?? 'bare_kv').replace(/[^a-zA-Z0-9_]/g, '');
-  if (!table) throw new Error('[BareJS Store] Invalid SQLite tableName');
+  const table = options.tableName ?? 'bare_kv';
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(table)) {
+    throw new Error('[BareJS Store] Invalid SQLite tableName');
+  }
+  const quotedTable = `"${table}"`;
 
   db.exec(
-    `CREATE TABLE IF NOT EXISTS ${table} (k TEXT PRIMARY KEY, v TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0)`
+    `CREATE TABLE IF NOT EXISTS ${quotedTable} (k TEXT PRIMARY KEY, v TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0)`
   );
 
-  const stmtGet = db.prepare(`SELECT v, expires_at FROM ${table} WHERE k = ?`);
+  const stmtGet = db.prepare(`SELECT v, expires_at FROM ${quotedTable} WHERE k = ?`);
   const stmtSet = db.prepare(
-    `INSERT INTO ${table} (k, v, expires_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = excluded.expires_at`
+    `INSERT INTO ${quotedTable} (k, v, expires_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = excluded.expires_at`
   );
-  const stmtDel = db.prepare(`DELETE FROM ${table} WHERE k = ?`);
-  const stmtKeys = db.prepare(`SELECT k, expires_at FROM ${table} WHERE k LIKE ? ESCAPE '\\'`);
+  const stmtDel = db.prepare(`DELETE FROM ${quotedTable} WHERE k = ?`);
+  const stmtKeys = db.prepare(`SELECT k, expires_at FROM ${quotedTable} WHERE k LIKE ? ESCAPE '\\'`);
   let closed = false;
 
   return {
@@ -321,6 +324,8 @@ export const sqliteStore = (
           stmtDel.run(r.k);
           continue;
         }
+        // SQLite LIKE is ASCII case-insensitive by default; enforce exact case-sensitive prefix isolation.
+        if (prefix && !r.k.startsWith(prefix)) continue;
         out.push(r.k);
       }
       return out;

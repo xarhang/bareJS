@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797274965642,
+  "lastUpdate": 1797323175885,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9627,6 +9627,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 6252.776222292926,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "40b6a3d4eca344d04dc46b4b8d6bf956d66db466",
+          "message": "security(store & examples): harden sqliteStore case-sensitive keys & tableName + red-team fixes & Phase 12 tests",
+          "timestamp": "2026-12-15T08:25:23Z",
+          "tree_id": "3f750238405d6a292857efc8ae0dd024e37a58aa",
+          "url": "https://github.com/xarhang/bareJS/commit/40b6a3d4eca344d04dc46b4b8d6bf956d66db466"
+        },
+        "date": 1797323175615,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 690.2055565602676,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 809.7607083739598,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3441.3630351548904,
             "unit": "undefined"
           }
         ]

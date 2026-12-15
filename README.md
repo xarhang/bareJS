@@ -89,7 +89,7 @@ Import only what you need — optional modules ship as standalone tree-shakeable
 | `barejs/devtools` | `3.8 KB` | Live dark-mode **DevTools UI** (`/__bare`), SSE waterfall, per-route p50/p95/p99 latency, redacted headers, SSRF-safe replay |
 | `barejs/workflow` | `3.6 KB` | **Durable multi-step workflows** (`defineWorkflow`, `step.run`, `step.sleep`, `step.waitForEvent`) with crash-resumable replay |
 | `barejs/agent` | `7.4 KB` | Zero-dep **AI agent runtime** (`createAgent`): tool loop, loop interceptors (token budget, human approval), OpenAI-compatible + Anthropic adapters, `toolsFromApp`/`toolsFromMcp`, SSE / Vercel stream, crash-resumable `asWorkflow()` |
-| `barejs/memory` | `3.5 KB` | Tenant/user-isolated **agent memory** (`createMemory`): BM25 + optional vector/RRF search, links, TTL, `memoryDriver`/`storeMemoryDriver(BareStore)`, `toMcpTools()`/`toAgentTools()` |
+| `barejs/memory` | `3.5 KB` | Tenant/user-isolated **agent memory** (`createMemory`): multilingual `Intl.Segmenter` BM25 + optional vector/RRF search, links, TTL, `memoryDriver`/`storeMemoryDriver(BareStore)`, `toMcpTools()`/`toAgentTools()` |
 | `barejs/client` | `3.5 KB` | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code |
 | `barejs/store` | `2.9 KB` | Unified **`BareStore`** (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`) |
 | `barejs/jsx` | `2.1 KB` | Zero-dep JSX/TSX SSR (`jsx-runtime`, async components, streaming `<Suspense>`, `renderToReadableStream`) |
@@ -109,6 +109,14 @@ Import only what you need — optional modules ship as standalone tree-shakeable
 ---
 
 ## AI-Native: OAuth MCP, Agents & Memory
+
+> **Try the zero-config Full-Stack AI Demo (no API key required):** `bun run examples/ai-fullstack-app/server.ts` — or scaffold your own with `bun create barejs my-ai-app --bun --ai`.
+
+<p align="center">
+  <a href="./examples/ai-fullstack-app/">
+    <img src="./docs/assets/ai-fullstack-demo.png" alt="BareJS AI-Native Full-Stack Studio — Vercel AI Data Stream v1, Intl.Segmenter Multilingual BM25 Memory, OAuth 2.1 MCP & barejs/client" width="880" />
+  </a>
+</p>
 
 ```typescript
 import { mcp, getMcpAuth } from 'barejs/mcp';

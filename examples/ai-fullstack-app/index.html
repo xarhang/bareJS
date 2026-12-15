@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>" />
   <title>BareJS — AI-Native Full-Stack Studio</title>
   <style>
     :root {
@@ -311,7 +312,7 @@
   </footer>
 
   <script type="module">
-    import { bareClient } from '/client.js';
+    import { bareRpc } from '/client.js';
 
     const userSelect = document.getElementById('userSelect');
     const modePill = document.getElementById('modePill');
@@ -326,10 +327,12 @@
     const memList = document.getElementById('memList');
     const memCount = document.getElementById('memCount');
 
-    // Browser-only barejs/client (3.5 KB gz) with dynamic auth header per active tenant/user
-    const rpc = bareClient(window.location.origin, {
-      headers: () => ({ authorization: `Bearer ${userSelect.value}` })
-    });
+    // Browser-only barejs/client (3.5 KB gz) with auth header per active tenant/user
+    const makeRpc = () =>
+      bareRpc(window.location.origin, {
+        headers: { authorization: `Bearer ${userSelect.value}` }
+      });
+    let rpc = makeRpc();
 
     function escapeHtml(str) {
       return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -391,7 +394,10 @@
 
     searchInput.addEventListener('input', () => { loadMemories(); });
     refreshBtn.addEventListener('click', () => { loadMemories(); });
-    userSelect.addEventListener('change', () => { loadMemories(); });
+    userSelect.addEventListener('change', () => {
+      rpc = makeRpc();
+      loadMemories();
+    });
     clearChatBtn.addEventListener('click', () => { messagesEl.innerHTML = ''; });
 
     document.querySelectorAll('.chip').forEach((btn) => {

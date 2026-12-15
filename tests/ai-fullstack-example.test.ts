@@ -11,12 +11,12 @@ describe('examples/ai-fullstack-app E2E', () => {
     expect(htmlRes.headers.get('content-type')).toContain('text/html');
     const html = await htmlRes.text();
     expect(html).toContain('BareJS AI-Native Full-Stack');
-    expect(html).toContain("import { bareClient } from '/client.js'");
+    expect(html).toContain("import { bareRpc } from '/client.js'");
 
     const jsRes = await app.request('/client.js');
     expect(jsRes.status).toBe(200);
     expect(jsRes.headers.get('content-type')).toContain('application/javascript');
-    expect(await jsRes.text()).toContain('bareClient');
+    expect(await jsRes.text()).toContain('bareRpc');
 
     const infoRes = await app.request('/api/info');
     expect(infoRes.status).toBe(200);

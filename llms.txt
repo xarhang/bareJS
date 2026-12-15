@@ -199,3 +199,14 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - **Composable Macros (`app.macro`)**: `const plugin = new BareJS().macro({ auth: { beforeHandle, resolve } }); app.use(plugin).get('/me', { auth: 'admin' }, handler);`
 - **Cookie & Per-Status Response Schemas**: `RouteSchemas` supports `cookies` validation and `response: { 200: OkSchema, 404: ErrSchema }` (reflected in OpenAPI 3.1 & `bareRpc`).
 - **Observability (`tracing`, `serverTiming`)**: `app.use(tracing({ serverTiming: 'app', onSpan }))` — zero-dep W3C `traceparent` + `Server-Timing` header.
+
+## 9. Full Documentation & AI Resources
+- [Complete AI Documentation (`llms-full.txt`)](https://xarhang.github.io/bareJS/llms-full.txt): Single-file bundle combining `llms.txt`, all guides/references, the official AI Agent Skill, and runnable TypeScript examples.
+- [Documentation Site](https://xarhang.github.io/bareJS/docs.html): Interactive documentation portal for BareJS.
+- [Comprehensive Guide](https://xarhang.github.io/bareJS/docs/guide.md): Routing, validation, auth, streaming, WebSockets, MCP, agents, memory, and deployment.
+- [API & Config Reference](https://xarhang.github.io/bareJS/docs/reference.md): Complete API, options, and middleware reference.
+- [Production Cookbook](https://xarhang.github.io/bareJS/docs/cookbook.md): Real-world production recipes and patterns.
+- [Migration Guide](https://xarhang.github.io/bareJS/docs/migration.md): Migrating from Express, Hono, or Elysia to BareJS.
+- [Ecosystem Integrations](https://xarhang.github.io/bareJS/docs/integrations.md): Drizzle, Prisma, Kysely, Redis, Better Auth, Next.js, Astro, SvelteKit, and more.
+- [Official AI Agent Skill (`SKILL.md`)](https://github.com/xarhang/bareJS/blob/main/skills/barejs/SKILL.md): Installable via `bunx skills add xarhang/bareJS`.
+- [Runnable Examples](https://github.com/xarhang/bareJS/tree/main/examples): End-to-end TypeScript examples in the repository.

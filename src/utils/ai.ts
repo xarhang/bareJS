@@ -72,6 +72,7 @@ export const aiStream = (
         } catch {
           closed = true;
           abortController.abort();
+          try { controller.close(); } catch {}
         }
       };
 
@@ -103,7 +104,8 @@ export const aiStream = (
         }
       } catch (err: any) {
         if (!closed && !abortController.signal.aborted) {
-          sendEvent('error', { message: err?.message || 'AI stream failed' });
+          const msg = isProdEnv() ? 'AI stream failed' : (err?.message || 'AI stream failed');
+          sendEvent('error', { message: msg });
           finish();
         }
       }
@@ -284,6 +286,7 @@ export async function* parseOpenAISSE(
       }
     }
   } finally {
+    try { await reader.cancel().catch(() => {}); } catch {}
     try { reader.releaseLock(); } catch {}
   }
 }

@@ -190,10 +190,11 @@ export const stripProtoKeys = (root: unknown): void => {
         if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
       }
     } else {
-      if (Object.hasOwn(cur, '__proto__')) {
-        delete (cur as Record<string, unknown>).__proto__;
-      }
-      const vals = Object.values(cur);
+      const obj = cur as Record<string, any>;
+      if (Object.hasOwn(obj, '__proto__')) delete obj['__proto__'];
+      if (Object.hasOwn(obj, 'constructor')) delete obj['constructor'];
+      if (Object.hasOwn(obj, 'prototype')) delete obj['prototype'];
+      const vals = Object.values(obj);
       for (let i = 0; i < vals.length; i++) {
         if (vals[i] && typeof vals[i] === 'object') stack.push(vals[i]);
       }

@@ -18,7 +18,10 @@ export interface MetricsOptions {
 
 const DEFAULT_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
 
-const escapeLabel = (v: string): string => v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+const escapeLabel = (v: string): string =>
+  v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+
+const STANDARD_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT', 'TRACE']);
 
 const normalizePath = (url: string): string => {
   const pStart = url.indexOf('/', 8);
@@ -156,7 +159,8 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
             else norm = '/__other__';
           }
 
-          const method = escapeLabel(req.method);
+          const rawMethod = typeof req.method === 'string' ? req.method.toUpperCase() : 'OTHER';
+          const method = STANDARD_METHODS.has(rawMethod) ? rawMethod : 'OTHER';
           const path = escapeLabel(norm);
           const status = String(res.status);
           const reqKey = `method="${method}",path="${path}",status="${status}"`;

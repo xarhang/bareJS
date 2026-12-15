@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
 import type { RuntimeDriver, RuntimeFileHandle, RuntimePasswordConfig, ServeOptions, ServerHandle } from './types';
 import { isDevEnv } from '../core/env';
+import { isValidHostHeader } from '../core/proxy-ip';
 import { serveUws, tryLoadUws } from './uws';
 import { attachNodeWebSocket } from './node-ws';
 
@@ -14,10 +15,14 @@ const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;
 const SCRYPT_KEYLEN = 64;
+const MAX_SCRYPT_N = 131072; // 2^17
+const MAX_SCRYPT_R = 32;
+const MAX_SCRYPT_P = 16;
+const MAX_SCRYPT_MEM = 128 * 1024 * 1024; // 128MB cap
 
 function scryptAsync(password: string, salt: Buffer, keylen: number, opts: { N: number; r: number; p: number }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    scrypt(password, salt, keylen, opts, (err, derived) => {
+    scrypt(password, salt, keylen, { ...opts, maxmem: MAX_SCRYPT_MEM + 1024 * 1024 }, (err, derived) => {
       if (err) reject(err);
       else resolve(derived);
     });
@@ -33,18 +38,25 @@ async function hashScrypt(data: string): Promise<string> {
 async function verifyScrypt(data: string, hash: string): Promise<boolean> {
   const parts = hash.split('$');
   if (parts.length !== 5 || parts[1] !== 'scrypt') return false;
-  const params: Record<string, number> = {};
+  const params: Record<string, number> = Object.create(null);
   for (const kv of parts[2]!.split(',')) {
     const [k, v] = kv.split('=');
     if (k && v) params[k] = Number(v);
   }
-  const N = params.N || SCRYPT_N;
-  const r = params.r || SCRYPT_R;
-  const p = params.p || SCRYPT_P;
-  if (!Number.isFinite(N) || !Number.isFinite(r) || !Number.isFinite(p)) return false;
+  const N = params.N ?? SCRYPT_N;
+  const r = params.r ?? SCRYPT_R;
+  const p = params.p ?? SCRYPT_P;
+  if (
+    !Number.isInteger(N) || N < 1024 || N > MAX_SCRYPT_N || (N & (N - 1)) !== 0 ||
+    !Number.isInteger(r) || r < 1 || r > MAX_SCRYPT_R ||
+    !Number.isInteger(p) || p < 1 || p > MAX_SCRYPT_P ||
+    128 * N * r * p > MAX_SCRYPT_MEM
+  ) {
+    return false;
+  }
   const salt = Buffer.from(parts[3]!, 'base64url');
   const expected = Buffer.from(parts[4]!, 'base64url');
-  if (salt.length === 0 || expected.length === 0) return false;
+  if (salt.length === 0 || salt.length > 128 || expected.length === 0 || expected.length > 256) return false;
   const derived = await scryptAsync(data, salt, expected.length, { N, r, p });
   return derived.length === expected.length && timingSafeEqual(derived, expected);
 }
@@ -76,11 +88,21 @@ const MIME_MAP: Record<string, string> = {
 
 function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortSignal, isTls = false): { request?: Request; errorStatus?: number } {
   const rawUrl = req.url || '/';
-  const host = req.headers.host || 'localhost';
-  const url = /^https?:\/\//i.test(rawUrl)
-    ? rawUrl
-    : `${isTls ? 'https' : 'http'}://${host}${rawUrl}`;
+  const host = (req.headers.host || 'localhost').trim();
+  if (!isValidHostHeader(host)) {
+    return { errorStatus: 400 };
+  }
   const method = req.method || 'GET';
+  let url: string;
+  if (/^https?:\/\//i.test(rawUrl)) {
+    url = rawUrl;
+  } else if (rawUrl === '*' && method.toUpperCase() === 'OPTIONS') {
+    url = `${isTls ? 'https' : 'http'}://${host}/`;
+  } else if (rawUrl.startsWith('/')) {
+    url = `${isTls ? 'https' : 'http'}://${host}${rawUrl}`;
+  } else {
+    return { errorStatus: 400 };
+  }
 
   const clRaw = req.headers['content-length'];
   if (clRaw !== undefined) {

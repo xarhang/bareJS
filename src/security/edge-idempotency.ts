@@ -115,6 +115,10 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
         }
       }
       try {
+        const raced = await externalStore.get(key);
+        if (raced && Date.now() < raced.expiresAt) {
+          return buildReplayResponse(raced);
+        }
         const res = await next();
         if (res instanceof Response && res.status >= 200 && res.status < 300) {
           const isStream = (res.headers.get('content-type') || '').includes('text/event-stream');

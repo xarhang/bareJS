@@ -1,5 +1,6 @@
 import { Context } from "./context";
 import { isDevEnv, isProdEnv, isDebugUafEnv } from "./env";
+import { extractPeerIp } from "./proxy-ip";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
 
 /** Configuration and type contract for `NativeRouteHost`. */
@@ -171,7 +172,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       const compiledFn = host.compileHandler([rawHandler], false);
       const hasParams = normPath.includes(':');
       const isHeadRoute = route.method === 'HEAD';
-      methodMap[route.method] = (req: any) => {
+      methodMap[route.method] = (req: any, server?: any) => {
         let ctx: Context;
         if (poolState.top > 0) {
           const slot = --poolState.top;
@@ -181,6 +182,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
           ctx = new Context(false);
         }
         ctx.req = req;
+        ctx._peerIp = extractPeerIp(req, server);
         if (hasParams) ctx.params = req.params;
         const finishRes = (v: Response) => isHeadRoute
           ? new Response(null, { status: v.status, statusText: v.statusText, headers: v.headers })

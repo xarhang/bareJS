@@ -4,6 +4,8 @@
  * @module
  */
 
+import { isValidHostHeader } from '../core/proxy-ip';
+
 /** Configuration and type contract for `LambdaEvent`. */
 export interface LambdaEvent {
   // API Gateway HTTP API v2
@@ -97,23 +99,40 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
 
     const headers = new Headers();
     const seenHeaders = new Set<string>();
-    if (event.multiValueHeaders) {
-      for (const [k, vals] of Object.entries(event.multiValueHeaders)) {
-        if (!vals) continue;
-        seenHeaders.add(k.toLowerCase());
-        for (const v of vals) headers.append(k, v);
+    try {
+      if (event.multiValueHeaders) {
+        for (const [k, vals] of Object.entries(event.multiValueHeaders)) {
+          if (!vals) continue;
+          seenHeaders.add(k.toLowerCase());
+          for (const v of vals) headers.append(k, v);
+        }
       }
-    }
-    if (event.headers) {
-      for (const [k, v] of Object.entries(event.headers)) {
-        if (v !== undefined && !seenHeaders.has(k.toLowerCase())) headers.set(k, v);
+      if (event.headers) {
+        for (const [k, v] of Object.entries(event.headers)) {
+          if (v !== undefined && !seenHeaders.has(k.toLowerCase())) headers.set(k, v);
+        }
       }
-    }
-    if (event.cookies && event.cookies.length > 0 && !headers.has('cookie')) {
-      headers.set('cookie', event.cookies.join('; '));
+      if (event.cookies && event.cookies.length > 0 && !headers.has('cookie')) {
+        headers.set('cookie', event.cookies.join('; '));
+      }
+    } catch {
+      return {
+        statusCode: 400,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status: 'error', message: 'Bad Request' }),
+        isBase64Encoded: false
+      };
     }
 
     const host = (headers.get('host') || event.requestContext?.domainName || 'localhost').split(',')[0]!.trim();
+    if (!isValidHostHeader(host)) {
+      return {
+        statusCode: 400,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status: 'error', message: 'Bad Request' }),
+        isBase64Encoded: false
+      };
+    }
     const rawProto = (headers.get('x-forwarded-proto') || 'https').split(',')[0]!.trim().toLowerCase();
     const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
     const url = `${proto}://${host}${path.startsWith('/') ? path : '/' + path}${queryString ? '?' + queryString : ''}`;

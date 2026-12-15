@@ -38,7 +38,8 @@ export function createInterpretedFetch(deps: InterpretedFetchDeps): (req: Reques
     const url = req.url;
     const s = url.indexOf('/', 8);
     const q = s === -1 ? -1 : url.indexOf('?', s);
-    const rawPath = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
+    const rawSlice = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
+    const rawPath = rawSlice.indexOf('//') !== -1 ? rawSlice.replace(/\/+/g, '/') : rawSlice;
     const ipStr = extractPeerIp(req, peerIp);
     const ctx = new Context(trustProxyBox.val);
     ctx.req = req;

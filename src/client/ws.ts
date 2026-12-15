@@ -4,12 +4,15 @@
 import { matchWsRoute, attachWsPubSub } from '../core/ws-match';
 import type { BareWsClient } from './types';
 
+const safeWsReviver = (k: string, v: any) =>
+  k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v;
+
 const parseWsPayload = (raw: any): any => {
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
     if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
       try {
-        return JSON.parse(trimmed);
+        return JSON.parse(trimmed, safeWsReviver);
       } catch {
         return raw;
       }

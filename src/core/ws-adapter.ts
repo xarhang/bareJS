@@ -32,17 +32,20 @@ export function wrapWsHandlerWithValidation(handler: WebSocketRouteHandler): Web
             }
           };
 
+          const safeReviver = (k: string, v: any) =>
+            k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v;
+
           let parsed: any = raw;
           if (typeof raw === 'string') {
             try {
-              parsed = JSON.parse(raw);
+              parsed = JSON.parse(raw, safeReviver);
             } catch {
               reportErr('WS_INVALID_JSON', 'Malformed JSON message');
               return;
             }
           } else if (raw instanceof Uint8Array || Buffer.isBuffer(raw)) {
             try {
-              parsed = JSON.parse(new TextDecoder().decode(raw));
+              parsed = JSON.parse(new TextDecoder().decode(raw), safeReviver);
             } catch {
               reportErr('WS_INVALID_JSON', 'Malformed JSON message');
               return;

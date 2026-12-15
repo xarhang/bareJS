@@ -274,11 +274,21 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     }
 
     const nowSec = Date.now() * 0.001;
-    if (typeof decoded.exp === 'number' && nowSec >= decoded.exp) {
-      return ctx.status(401).json({ status: 'error', message: 'Token expired' });
+    if (decoded.exp !== undefined) {
+      if (typeof decoded.exp !== 'number' || !Number.isFinite(decoded.exp)) {
+        return ctx.status(401).json({ status: 'error', message: 'Invalid token payload' });
+      }
+      if (nowSec >= decoded.exp) {
+        return ctx.status(401).json({ status: 'error', message: 'Token expired' });
+      }
     }
-    if (typeof decoded.nbf === 'number' && nowSec < decoded.nbf) {
-      return ctx.status(401).json({ status: 'error', message: 'Token not active' });
+    if (decoded.nbf !== undefined) {
+      if (typeof decoded.nbf !== 'number' || !Number.isFinite(decoded.nbf)) {
+        return ctx.status(401).json({ status: 'error', message: 'Invalid token payload' });
+      }
+      if (nowSec < decoded.nbf) {
+        return ctx.status(401).json({ status: 'error', message: 'Token not active' });
+      }
     }
     if (expectedIss && (typeof decoded.iss !== 'string' || !expectedIss.includes(decoded.iss))) {
       return ctx.status(401).json({ status: 'error', message: 'Invalid token issuer' });
@@ -309,17 +319,36 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
   };
 };
 
+const sha256Edge = async (val: string): Promise<Uint8Array> => {
+  const buf = await crypto.subtle.digest('SHA-256', _enc.encode(val));
+  return new Uint8Array(buf);
+};
+
+const timingSafeEqualBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+};
+
 /** BareJS exported `basicAuth`. */
-export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: any, next?: any) => any) => {
-  return (ctx: any, next?: any) => {
+export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: any, next?: any) => Promise<any>) => {
+  const expectedUserHashP = sha256Edge(credentials.user);
+  const expectedPassHashP = sha256Edge(credentials.pass);
+  const utf8Decoder = new TextDecoder();
+  return async (ctx: any, next?: any) => {
     const authHeader = ctx.req.headers.get('Authorization');
-    if (!authHeader?.startsWith('Basic ')) {
+    if (!authHeader || !/^basic\s+/i.test(authHeader)) {
       ctx.setHeader('WWW-Authenticate', 'Basic realm="BareJS"');
       return ctx.status(401).json({ status: 'error', message: 'Basic authentication required' });
     }
     let decoded = '';
     try {
-      decoded = atob(authHeader.slice(6).trim());
+      const b64 = authHeader.replace(/^basic\s+/i, '').trim();
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      decoded = utf8Decoder.decode(bytes);
     } catch {
       ctx.setHeader('WWW-Authenticate', 'Basic realm="BareJS"');
       return ctx.status(401).json({ status: 'error', message: 'Invalid credentials' });
@@ -331,8 +360,14 @@ export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: a
     }
     const u = decoded.slice(0, colon);
     const p = decoded.slice(colon + 1);
-    const uOk = timingSafeEqualStr(u, credentials.user);
-    const pOk = timingSafeEqualStr(p, credentials.pass);
+    const [expectedUserHash, expectedPassHash, uHash, pHash] = await Promise.all([
+      expectedUserHashP,
+      expectedPassHashP,
+      sha256Edge(u),
+      sha256Edge(p)
+    ]);
+    const uOk = timingSafeEqualBytes(uHash, expectedUserHash);
+    const pOk = timingSafeEqualBytes(pHash, expectedPassHash);
     if (!uOk || !pOk) {
       ctx.setHeader('WWW-Authenticate', 'Basic realm="BareJS"');
       return ctx.status(401).json({ status: 'error', message: 'Invalid credentials' });

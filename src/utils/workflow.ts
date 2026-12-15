@@ -101,7 +101,14 @@ export const defineWorkflow = <In = any, Out = any>(
     return next;
   };
 
-  const stateKey = (runId: string) => `wf:${name}:${runId}`;
+  const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const assertSafeKey = (kind: string, key: string) => {
+    if (!key || FORBIDDEN_KEYS.has(key)) {
+      throw new Error(`[BareJS Workflow] Invalid ${kind}: "${key}"`);
+    }
+  };
+
+  const stateKey = (runId: string) => `wf:${encodeURIComponent(name)}:${encodeURIComponent(runId)}`;
 
   const saveState = async (state: WorkflowRunState<Out>) => {
     state.updatedAt = Date.now();
@@ -117,7 +124,8 @@ export const defineWorkflow = <In = any, Out = any>(
 
     const stepCtx: WorkflowStepContext = {
       async run<T>(stepId: string, fn: () => Promise<T> | T): Promise<T> {
-        const existing = state.steps[stepId];
+        assertSafeKey('stepId', stepId);
+        const existing = Object.hasOwn(state.steps, stepId) ? state.steps[stepId] : undefined;
         if (existing && existing.status === 'completed') {
           return existing.value as T;
         }
@@ -128,7 +136,8 @@ export const defineWorkflow = <In = any, Out = any>(
       },
 
       async sleep(stepId: string, ms: number): Promise<void> {
-        const existing = state.steps[stepId];
+        assertSafeKey('stepId', stepId);
+        const existing = Object.hasOwn(state.steps, stepId) ? state.steps[stepId] : undefined;
         if (existing && existing.status === 'completed') return;
         const wakeAt =
           existing && existing.status === 'sleeping' ? existing.wakeAt : Date.now() + Math.max(0, ms);
@@ -150,7 +159,9 @@ export const defineWorkflow = <In = any, Out = any>(
       },
 
       async waitForEvent<T = any>(stepId: string, eventName: string): Promise<T> {
-        const existing = state.steps[stepId];
+        assertSafeKey('stepId', stepId);
+        assertSafeKey('eventName', eventName);
+        const existing = Object.hasOwn(state.steps, stepId) ? state.steps[stepId] : undefined;
         if (existing && existing.status === 'completed') {
           return existing.value as T;
         }
@@ -199,8 +210,8 @@ export const defineWorkflow = <In = any, Out = any>(
           name,
           status: 'running',
           input,
-          steps: {},
-          events: {},
+          steps: Object.create(null),
+          events: Object.create(null),
           createdAt: Date.now(),
           updatedAt: Date.now()
         };
@@ -218,6 +229,7 @@ export const defineWorkflow = <In = any, Out = any>(
     },
 
     sendEvent<T = any>(runId: string, eventName: string, payload: T): Promise<WorkflowRunState<Out>> {
+      assertSafeKey('eventName', eventName);
       return withRunLock(runId, async () => {
         const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
         if (!existing) throw new Error(`[BareJS Workflow] Run "${runId}" not found`);

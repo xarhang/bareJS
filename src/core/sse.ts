@@ -115,7 +115,16 @@ export function createSseResponse<T = any>(
       'connection': 'keep-alive',
       ...(ctx._headers || {})
     };
-    const sseRes = ctx._applyCookies(new Response(stream, { status: ctx._status || 200, headers }));
+    if (init?.headers) {
+      for (const [k, v] of Object.entries(init.headers)) {
+        if (v !== undefined) {
+          const safeK = k.replace(/[\r\n]+/g, '').toLowerCase();
+          if (safeK) headers[safeK] = String(v).replace(/[\r\n]+/g, '');
+        }
+      }
+    }
+    const status = init?.status ?? (ctx._status || 200);
+    const sseRes = ctx._applyCookies(new Response(stream, { status, headers }));
     (sseRes as any)[Symbol.for('barejs.streaming')] = true;
     return sseRes;
 }

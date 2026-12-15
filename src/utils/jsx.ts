@@ -170,6 +170,9 @@ const renderNodeInternal = async (
   }
 
   const tag = String(type);
+  if (!/^[a-zA-Z][a-zA-Z0-9-]*$/.test(tag)) {
+    throw new Error(`[BareJS JSX] Invalid HTML tag name: "${tag}"`);
+  }
   const attrs = renderAttrs(props);
   if (VOID_ELEMENTS.has(tag.toLowerCase())) {
     return `<${tag}${attrs}>`;

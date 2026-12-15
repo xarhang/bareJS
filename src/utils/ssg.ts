@@ -39,9 +39,21 @@ interface FetchableApp {
 const routeToFilePath = (dir: string, routePath: string, contentType: string, dirIndex: boolean): string => {
   const cleanDir = dir.replace(/\/+$/, '');
   const noQuery = routePath.split('?')[0]!.split('#')[0]!;
-  let norm = (noQuery.startsWith('/') ? noQuery : '/' + noQuery).replace(/\/+/g, '/');
+  let decoded = noQuery;
+  if (noQuery.includes('%')) {
+    try {
+      decoded = decodeURIComponent(noQuery);
+    } catch {
+      throw new Error(`[BareJS SSG] Invalid route path (malformed encoding): ${routePath}`);
+    }
+  }
+  let norm = (decoded.startsWith('/') ? decoded : '/' + decoded).replace(/\/+/g, '/');
   if (norm.length > 1 && norm.endsWith('/')) norm = norm.slice(0, -1);
-  if (norm.includes('\\') || norm.includes('\0') || norm.split('/').some((seg) => seg === '..')) {
+  if (
+    norm.includes('\\') ||
+    norm.includes('\0') ||
+    norm.split('/').some((seg) => seg === '..' || seg === '.')
+  ) {
     throw new Error(`[BareJS SSG] Invalid route path (path traversal): ${routePath}`);
   }
   if (norm === '/' || norm === '') return `${cleanDir}/index.html`;

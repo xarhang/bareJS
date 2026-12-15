@@ -740,13 +740,14 @@ export class BareJS<
   private static readonly DERIVE_RESERVED = new Set([
     '__proto__', 'constructor', 'prototype',
     'req', 'params', 'store', 'body', 'user',
-    'query', 'cookies', 'requestId', 'ip',
-    'status', 'json', 'html', 'text', 'redirect', 'sse', 'upload', 'reset',
+    'query', 'queryAll', 'cookies', 'requestId', 'ip', 'signal',
+    'status', 'json', 'html', 'text', 'redirect', 'sse', 'upload', 'uploadStream', 'reset',
     'set', 'get', 'setHeader', 'setCookie', 'getSignedCookie', 'deleteCookie',
-    'jsonBody', 'send', 'getQuery', 'defer', 'problem', '_defers', '_runDefers',
-    '_status', '_headers', '_query', '_cookies', '_setCookies',
+    'jsonBody', 'jsonBodySyncOrAsync', 'send', 'getQuery', 'defer', 'problem', 'detach', 'onAbort',
+    '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
     '_requestId', '_peerIp', '_trustProxy', '_detached', '_poolDetached',
-    '_derivedKeys', '_idempotencyKey', '_idemInFlight'
+    '_derivedKeys', '_idempotencyKey', '_idemInFlight',
+    '_rFilter', '_aborted', '_abortController', '_triggerAbort', '_isStaticFallback'
   ]);
   public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes, Macros> {
     this._hasDerive = true;
@@ -1048,6 +1049,7 @@ export class BareJS<
           });
         }
       } else if (res !== null && typeof res === 'object' && typeof res.next === 'function') {
+        ctx.detach();
         outRes = genToRes(res, finalStatus, ctx._headers);
       } else if (finalStatus === 200 && !ctx._headers) {
         outRes = Response.json(res ?? null);
@@ -1154,6 +1156,7 @@ export class BareJS<
           return res;
         }
         if (res !== null && typeof res === 'object' && (typeof (res as any)[Symbol.asyncIterator] === 'function' || typeof (res as any)[Symbol.iterator] === 'function') && !Array.isArray(res)) {
+          ctx.detach();
           const streamRes = generatorToResponse(res, ctx._status || 200, ctx._headers);
           if (isLog && doLog && !ctx._detached) doLog(streamRes.status);
           return streamRes;

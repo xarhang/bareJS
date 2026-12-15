@@ -184,17 +184,29 @@ export async function* streamMultipartUpload(
     };
 
     let fileCount = 0;
+    let fieldCount = 0;
+    const maxFields = (options as any).maxFields ?? 1000;
+    const maxPreambleBytes = 65536;
 
     try {
-      // 1. Find initial boundary
+      // 1. Find initial boundary (cap preamble bytes to prevent infinite-stream DoS)
+      let preambleBytes = 0;
       while (true) {
         const idx = indexOfBytes(buf, firstBoundary);
         if (idx !== -1) {
+          if (preambleBytes + idx > maxPreambleBytes) {
+            throw Object.assign(new Error('Multipart preamble too large'), { status: 413 });
+          }
           buf = buf.subarray(idx + firstBoundary.byteLength);
           break;
         }
         if (buf.byteLength > firstBoundary.byteLength) {
-          buf = buf.subarray(buf.byteLength - firstBoundary.byteLength);
+          const discard = buf.byteLength - firstBoundary.byteLength;
+          preambleBytes += discard;
+          if (preambleBytes > maxPreambleBytes) {
+            throw Object.assign(new Error('Multipart preamble too large'), { status: 413 });
+          }
+          buf = buf.subarray(discard);
         }
         if (!(await readMore())) {
           throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
@@ -254,6 +266,10 @@ export async function* streamMultipartUpload(
 
         if (filename === undefined) {
           // 3a. Text field part
+          if (fieldCount >= maxFields) {
+            throw Object.assign(new Error(`Too many fields (max ${maxFields})`), { status: 413 });
+          }
+          fieldCount++;
           while (true) {
             const bIdx = indexOfBytes(buf, partBoundary);
             if (bIdx !== -1) {

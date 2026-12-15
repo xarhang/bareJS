@@ -93,7 +93,12 @@ export const signWebhookPayload = async (
  * timestamp replay protection, secret rotation, and raw-body preservation (`ctx.get('rawBody')`).
  */
 export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
-  const secrets = Array.isArray(options.secret) ? options.secret : [options.secret];
+  const secrets = (Array.isArray(options.secret) ? options.secret : [options.secret]).filter(
+    (s): s is string => typeof s === 'string' && s.length > 0
+  );
+  if (secrets.length === 0) {
+    throw new Error('[BareJS Webhooks] verifyWebhook requires at least one non-empty secret');
+  }
   const headerName = (options.header ?? 'x-bare-signature').toLowerCase();
   const format = options.format ?? (headerName === 'x-hub-signature-256' ? 'sha256-prefix' : 'timestamped');
   const toleranceSec = options.toleranceSec ?? 300;
@@ -104,6 +109,9 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
     const sigHeader = ctx.req.headers.get(headerName)?.trim();
     if (!sigHeader) {
       return ctx.status(401).json({ status: 'error', code: 'WEBHOOK_SIGNATURE_MISSING', message: `Missing ${headerName} header` });
+    }
+    if (sigHeader.length > 4096) {
+      return ctx.status(401).json({ status: 'error', code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Malformed webhook signature' });
     }
 
     const clHeader = ctx.req.headers.get('content-length');
@@ -159,10 +167,16 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
         if (eq === -1) continue;
         const k = part.slice(0, eq).trim();
         const v = part.slice(eq + 1).trim();
-        if (k === 't') ts = Number(v);
-        else if (k === 'v1' && v) v1Sigs.push(v.toLowerCase());
+        if (k === 't') {
+          ts = /^\d+$/.test(v) ? Number(v) : NaN;
+        } else if (k === 'v1' && v) {
+          if (v1Sigs.length >= 16) {
+            return ctx.status(401).json({ status: 'error', code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Malformed webhook signature' });
+          }
+          v1Sigs.push(v.toLowerCase());
+        }
       }
-      if (!Number.isFinite(ts) || v1Sigs.length === 0) {
+      if (!Number.isSafeInteger(ts) || v1Sigs.length === 0) {
         return ctx.status(401).json({ status: 'error', code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Malformed webhook signature' });
       }
       const nowSec = Math.floor(Date.now() / 1000);
@@ -206,7 +220,9 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
     ctx.set('rawBody', rawBody);
     if (parseJson && rawBody.length > 0) {
       try {
-        ctx.body = JSON.parse(rawBody, (k, v) => (k === '__proto__' ? undefined : v));
+        ctx.body = JSON.parse(rawBody, (k, v) =>
+          k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v
+        );
       } catch {
         return ctx.status(400).json({ status: 'error', code: 'INVALID_JSON', message: 'Malformed JSON webhook body' });
       }

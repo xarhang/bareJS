@@ -422,7 +422,7 @@ export function compileBareApp(host: BareCompilerHost): void {
       ? emitStructuredLog
         ? `
     const start = performance.now();
-    const doLog = (status) => emitStructuredLog(method, url, status, performance.now() - start, extractPeerIp(req, peerIp));`
+    const doLog = (status) => emitStructuredLog(method, req.url, status, performance.now() - start, extractPeerIp(req, peerIp));`
         : `
     const start = performance.now();
     const doLog = (status) => {
@@ -430,7 +430,7 @@ export function compileBareApp(host: BareCompilerHost): void {
       console.log(
         \` \\x1b[90m\${new Date().toLocaleTimeString()}\\x1b[0m \` +
         \`\\x1b[1m\\x1b[38;5;117m\${method.padEnd(7)}\\x1b[0m \` +
-        \`\\x1b[38;5;250m\${url.substring(url.indexOf('/', 8))}\\x1b[0m \` +
+        \`\\x1b[38;5;250m\${req.url.substring(req.url.indexOf('/', 8))}\\x1b[0m \` +
         \`\${status >= 400 ? '\\x1b[33m' : '\\x1b[32m'}\${status}\\x1b[0m \` +
         \`\\x1b[90m(\${duration}ms)\\x1b[0m\`
       );
@@ -444,11 +444,19 @@ export function compileBareApp(host: BareCompilerHost): void {
       : '';
     const fnBody = `${compactHelpers}
   return function(req, peerIp) {
-    const url = req.url;
+    let url = req.url;
     let s = url.indexOf('/', 8);
     const q = s === -1 ? -1 : url.indexOf('?', s);
-    const urlLen = q === -1 ? url.length : q;
-    ${staticFastPathCode ? "const rawPath = s === -1 ? '/' : url.slice(s, urlLen);" : ''}
+    let urlLen = q === -1 ? url.length : q;
+    if (s !== -1) {
+      const ds = url.indexOf('//', s);
+      if (ds !== -1 && ds < urlLen) {
+        url = url.slice(s, urlLen).replace(/\\/+/g, '/');
+        s = 0;
+        urlLen = url.length;
+      }
+    }
+    ${staticFastPathCode ? "const rawPath = s === -1 ? '/' : (s === 0 ? url : url.slice(s, urlLen));" : ''}
     if (s !== -1) s++;
     else s = urlLen;
 

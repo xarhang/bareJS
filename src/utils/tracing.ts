@@ -45,7 +45,8 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
   const wrapTracing = async (ctx: Context, next: Next) => {
     const t0 = performance.now();
     const incoming = ctx.req.headers.get('traceparent')?.trim().toLowerCase();
-    const m = incoming ? TRACEPARENT_RE.exec(incoming) : null;
+    const rawMatch = incoming ? TRACEPARENT_RE.exec(incoming) : null;
+    const m = rawMatch && rawMatch[1] !== 'ff' ? rawMatch : null;
 
     const traceId = m && m[2] !== '00000000000000000000000000000000' ? m[2]! : randomHex(16);
     const parentSpanId = m && m[3] !== '0000000000000000' ? m[3]! : undefined;

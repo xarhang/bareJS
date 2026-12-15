@@ -8,6 +8,7 @@ import { FormatRegistry } from '@sinclair/typebox';
 import * as Compiler from '@sinclair/typebox/compiler';
 import { z } from 'zod';
 import type { Context, Middleware, Next } from '../core/context';
+import { isProdEnv } from '../core/env';
 import { DEFAULT_FORMATS, compileNativeCheck } from './native-schema';
 import { createProjectorEngine, isStatusResponseMap } from './response-projector';
 
@@ -341,7 +342,12 @@ export const createResponseFilter = (rawSchema: any): ((val: any, status?: numbe
 
   const finalize = (r: CheckResult) => {
     if (!r.ok) {
-      return errorJSON({ status: 'error', code: 'RESPONSE_VALIDATION_FAILED', error: r.error }, 500);
+      return errorJSON(
+        isProdEnv()
+          ? { status: 'error', code: 'RESPONSE_VALIDATION_FAILED', message: 'Internal Server Error' }
+          : { status: 'error', code: 'RESPONSE_VALIDATION_FAILED', error: r.error },
+        500
+      );
     }
     return r.data;
   };
@@ -553,7 +559,15 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
       const coerced = coerceFields(ctx.query, querySchema);
       for (const k of queryArrayKeys) {
         const all = ctx.queryAll(k);
-        if (all.length > 0) coerced[k] = all.map((v) => (queryArrayNumeric.has(k) && NUMERIC_RE.test(v) ? Number(v) : v));
+        if (all.length > 0) {
+          coerced[k] = all.map((v) => {
+            if (queryArrayNumeric.has(k) && NUMERIC_RE.test(v)) {
+              const n = Number(v);
+              return Number.isFinite(n) ? n : v;
+            }
+            return v;
+          });
+        }
       }
       const r = queryCheck(coerced);
       if (r && typeof (r as any).then === 'function') {

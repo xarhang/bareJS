@@ -65,13 +65,24 @@ export class EdgeRadixNode<Env> {
       vals: string[]
     ): { entry: EdgeRouteEntry<Env>; params: Record<string, string> } | null => {
       if (idx === parts.length) {
-        if (!node.entry) return null;
-        const params: Record<string, string> = Object.create(null);
-        for (let i = 0; i < node.paramNames.length; i++) {
-          const name = node.paramNames[i]!;
-          if (!FORBIDDEN_KEYS.has(name)) params[name] = safeDecode(vals[i]!);
+        if (node.entry) {
+          const params: Record<string, string> = Object.create(null);
+          for (let i = 0; i < node.paramNames.length; i++) {
+            const name = node.paramNames[i]!;
+            if (!FORBIDDEN_KEYS.has(name)) params[name] = safeDecode(vals[i]!);
+          }
+          return { entry: node.entry, params };
         }
-        return { entry: node.entry, params };
+        if (node.wildcardNode && node.wildcardNode.entry) {
+          const params: Record<string, string> = Object.create(null);
+          for (let i = 0; i < node.wildcardNode.paramNames.length; i++) {
+            const name = node.wildcardNode.paramNames[i]!;
+            if (!FORBIDDEN_KEYS.has(name)) params[name] = safeDecode(vals[i]!);
+          }
+          params['*'] = '';
+          return { entry: node.wildcardNode.entry, params };
+        }
+        return null;
       }
       const seg = parts[idx]!;
       const child = node.children[seg];

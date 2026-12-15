@@ -91,12 +91,18 @@ export function attachNodeWebSocket(
         if (closed || socket.destroyed) return;
         closed = true;
         cleanupSocket();
-        const reasonBuf = Buffer.from(reason, 'utf8');
+        let reasonBuf = Buffer.from(reason, 'utf8');
+        if (reasonBuf.length > 123) {
+          // Truncate cleanly without splitting a multi-byte UTF-8 character
+          let end = 123;
+          while (end > 0 && (reasonBuf[end]! & 0xc0) === 0x80) end--;
+          reasonBuf = reasonBuf.subarray(0, end);
+        }
         const payload = Buffer.allocUnsafe(2 + reasonBuf.length);
         payload.writeUInt16BE(code, 0);
         reasonBuf.copy(payload, 2);
         socket.end(buildWsFrame(0x8, payload));
-        wsCfg.adapter.close(wsWrapper, code, reason);
+        wsCfg.adapter.close(wsWrapper, code, reasonBuf.toString('utf8'));
       }
     };
     cleanupTopics = attachWsPubSub(wsTopics, wsWrapper);
@@ -172,6 +178,11 @@ export function attachNodeWebSocket(
         buf = buf.subarray(offset + maskLen + payloadLen);
 
         if (opcode === 0x8) {
+          if (payload.length === 1) {
+            wsWrapper.close(1002, 'Invalid close payload');
+            socket.destroy();
+            return;
+          }
           const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1000;
           const reason = payload.length > 2 ? payload.subarray(2).toString('utf8') : '';
           wsWrapper.close(code, reason);
@@ -184,6 +195,11 @@ export function attachNodeWebSocket(
         if (opcode === 0xA) continue;
 
         if (opcode !== 0x0) {
+          if (fragOpcode !== 0) {
+            wsWrapper.close(1002, 'Interleaved data frame during fragmentation');
+            socket.destroy();
+            return;
+          }
           if (fin) {
             wsCfg.adapter.message(wsWrapper, opcode === 0x1 ? payload.toString('utf8') : payload);
           } else {

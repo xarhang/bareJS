@@ -268,11 +268,21 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     }
 
     const nowSec = Date.now() * 0.001;
-    if (typeof decoded.exp === 'number' && nowSec >= decoded.exp) {
-      return ctx.status(401).send("Token expired");
+    if (decoded.exp !== undefined) {
+      if (typeof decoded.exp !== 'number' || !Number.isFinite(decoded.exp)) {
+        return ctx.status(401).send("Invalid token payload");
+      }
+      if (nowSec >= decoded.exp) {
+        return ctx.status(401).send("Token expired");
+      }
     }
-    if (typeof decoded.nbf === 'number' && nowSec < decoded.nbf) {
-      return ctx.status(401).send("Token not active");
+    if (decoded.nbf !== undefined) {
+      if (typeof decoded.nbf !== 'number' || !Number.isFinite(decoded.nbf)) {
+        return ctx.status(401).send("Invalid token payload");
+      }
+      if (nowSec < decoded.nbf) {
+        return ctx.status(401).send("Token not active");
+      }
     }
     if (expectedIss && (typeof decoded.iss !== 'string' || !expectedIss.includes(decoded.iss))) {
       return ctx.status(401).send("Invalid token issuer");
@@ -368,7 +378,14 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
 
         const payloadStr = fromBase64Url(payloadB64);
         decoded = JSON.parse(payloadStr);
-        if (decoded && typeof decoded === 'object' && (payloadStr.indexOf('__proto__') !== -1 || payloadStr.indexOf('\\u') !== -1)) {
+        if (
+          decoded &&
+          typeof decoded === 'object' &&
+          (payloadStr.indexOf('__proto__') !== -1 ||
+            payloadStr.indexOf('constructor') !== -1 ||
+            payloadStr.indexOf('prototype') !== -1 ||
+            payloadStr.indexOf('\\u') !== -1)
+        ) {
           stripProtoKeys(decoded);
         }
       } catch {
@@ -525,7 +542,14 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
 
       const payloadStr = fromBase64Url(payloadB64);
       decoded = JSON.parse(payloadStr);
-      if (decoded && typeof decoded === 'object' && (payloadStr.indexOf('__proto__') !== -1 || payloadStr.indexOf('\\u') !== -1)) {
+      if (
+        decoded &&
+        typeof decoded === 'object' &&
+        (payloadStr.indexOf('__proto__') !== -1 ||
+          payloadStr.indexOf('constructor') !== -1 ||
+          payloadStr.indexOf('prototype') !== -1 ||
+          payloadStr.indexOf('\\u') !== -1)
+      ) {
         stripProtoKeys(decoded);
       }
     } catch {

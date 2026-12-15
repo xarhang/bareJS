@@ -1,5 +1,5 @@
 import type { Context, Middleware, Next } from '../core/context';
-import { isTrustedProxyIp } from '../core/proxy-ip';
+import { isTrustedProxyIp, isValidHostHeader } from '../core/proxy-ip';
 import { timingSafeEqualStr } from '../core/web-crypto';
 
 /** Configuration and type contract for `CsrfOptions`. */
@@ -21,13 +21,17 @@ const DEFAULT_IGNORE = new Set(['GET', 'HEAD', 'OPTIONS']);
 const resolveRequestOrigin = (ctx: Context): string => {
   try {
     const parsed = new URL(ctx.req.url);
-    const host = ctx.req.headers.get('host')?.trim();
+    const rawHost = ctx.req.headers.get('host')?.trim();
+    const host = rawHost && isValidHostHeader(rawHost) ? rawHost : undefined;
     if (isTrustedProxyIp(ctx._peerIp, ctx._trustProxy)) {
-      const fwdHost = ctx.req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+      const rawFwdHost = ctx.req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+      const fwdHost = rawFwdHost && isValidHostHeader(rawFwdHost) ? rawFwdHost : undefined;
       const fwdProto = ctx.req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
       const effectiveHost = fwdHost || host;
       if (effectiveHost) {
-        const proto = fwdProto ? `${fwdProto.replace(/:$/, '')}:` : parsed.protocol;
+        const proto = fwdProto && /^(?:https?):?$/i.test(fwdProto)
+          ? `${fwdProto.replace(/:$/, '').toLowerCase()}:`
+          : parsed.protocol;
         return new URL(`${proto}//${effectiveHost}`).origin;
       }
     }

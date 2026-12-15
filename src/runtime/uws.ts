@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { ServeOptions, ServerHandle } from './types';
 import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
 import { isDevEnv, isProdEnv } from '../core/env';
+import { isValidHostHeader } from '../core/proxy-ip';
 
 /** Configuration and type contract for `UwsRouteEntry`. */
 export interface UwsRouteEntry {
@@ -98,7 +99,8 @@ class UwsContext {
   get req(): Request {
     if (!this._req) {
       const qs = this._queryStr ? `?${this._queryStr}` : '';
-      const host = this._reqHeaders?.host || 'localhost';
+      const rawHost = (this._reqHeaders?.host || 'localhost').trim();
+      const host = isValidHostHeader(rawHost) ? rawHost : 'localhost';
       this._req = new Request(`http://${host}${this._url}${qs}`, {
         method: this._method,
         headers: this._reqHeaders
@@ -434,7 +436,7 @@ export function serveUws(
           ctx._method = r.method;
         }
         if (needsHeaders) {
-          const h: Record<string, string> = {};
+          const h: Record<string, string> = Object.create(null);
           req.forEach((k: string, v: string) => {
             h[k] = v;
           });
@@ -442,6 +444,9 @@ export function serveUws(
           ctx._url = req.getUrl();
           ctx._method = r.method;
         }
+        try {
+          ctx._peerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || '127.0.0.1';
+        } catch {}
 
         ctx._inSync = true;
         try {
@@ -497,10 +502,29 @@ export function serveUws(
     const queryStr = req.getQuery();
     const headers = new Headers();
     let host = 'localhost';
+    let hostCount = 0;
+    let invalidHeader = false;
     req.forEach((k: string, v: string) => {
-      if (k === 'host') host = v;
-      headers.append(k, v);
+      if (k === 'host') {
+        hostCount++;
+        host = v.trim();
+      }
+      try {
+        headers.append(k, v);
+      } catch {
+        invalidHeader = true;
+      }
     });
+    if (invalidHeader || hostCount > 1 || !isValidHostHeader(host)) {
+      if (!aborted) {
+        res.cork(() => {
+          res.writeStatus('400 Bad Request');
+          res.writeHeader('content-type', 'application/json');
+          res.end('{"status":"error","message":"Bad Request"}');
+        });
+      }
+      return;
+    }
     const fullUrl = `${isTls ? 'https' : 'http'}://${host}${urlPath}${queryStr ? `?${queryStr}` : ''}`;
     let peerIp = '127.0.0.1';
     try {

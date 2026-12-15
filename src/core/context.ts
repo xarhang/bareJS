@@ -107,6 +107,8 @@ export interface UploadStreamOptions {
   maxFiles?: number;
   /** Max size per text field in bytes (default: 1MB) */
   maxFieldSize?: number;
+  /** Max number of text fields (default: 1000) */
+  maxFields?: number;
   /** Allowed MIME types (e.g. ['image/png', 'application/octet-stream']) */
   allowedTypes?: string[];
 }
@@ -145,6 +147,7 @@ export class Context {
   public _poolDetached: boolean = false;
   public _defers: Array<() => any> | undefined = undefined;
   public _abortController: AbortController | undefined = undefined;
+  public _aborted: boolean = false;
   public _rFilter: ((data: any, status?: number) => any) | undefined = undefined;
   constructor(trustProxy: boolean | string[] = false) {
     this._trustProxy = trustProxy;
@@ -156,9 +159,9 @@ export class Context {
    */
   public get signal(): AbortSignal {
     if (this._abortController) return this._abortController.signal;
-    if (this.req && this.req.signal) return this.req.signal;
+    if (!this._aborted && this.req && this.req.signal) return this.req.signal;
     this._abortController = new AbortController();
-    if ((this as any)._aborted) this._abortController.abort();
+    if (this._aborted) this._abortController.abort();
     return this._abortController.signal;
   }
 
@@ -417,9 +420,11 @@ export class Context {
           throw err;
         }
       }
-      if (lenHeader === null && headers.get("transfer-encoding") !== null) {
+      if (lenHeader === null) {
+        if (!this.req.body) return (this.body = null);
         return this.readBodyWithLimit(maxBytes).then(
           (bytes) => {
+            if (bytes.byteLength === 0) return (this.body = null);
             try {
               return this._parseAndSanitizeJson(_sharedTextDecoder.decode(bytes), maxBytes);
             } catch (e: any) {
@@ -481,6 +486,7 @@ export class Context {
     this._poolDetached = false;
     this._defers = undefined;
     this._abortController = undefined;
+    this._aborted = false;
     this._rFilter = undefined;
     return this;
   }

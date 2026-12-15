@@ -73,6 +73,7 @@ export class RadixNode {
     };
 
     const matchNode = (node: RadixNode, pos: number, pVals: string[]): Function | null => {
+      while (pos < len && url[pos] === '/') pos++;
       if (pos >= len) {
         const h = node.handlers[method];
         if (h) {

@@ -150,7 +150,17 @@ export class EdgeContext<Env = Record<string, any>> {
     }
     const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
     const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
-    this._headers![safeName.toLowerCase()] = safeVal;
+    const lower = safeName.toLowerCase();
+    if (lower === 'vary' && this._headers!['vary']) {
+      const existing = this._headers!['vary'];
+      const parts = existing.toLowerCase().split(',').map((v) => v.trim());
+      const toAdd = safeVal.split(',').map((v) => v.trim()).filter((v) => v && !parts.includes(v.toLowerCase()));
+      if (toAdd.length > 0) {
+        this._headers!['vary'] = `${existing}, ${toAdd.join(', ')}`;
+      }
+      return this;
+    }
+    this._headers![lower] = safeVal;
     return this;
   }
 
@@ -228,7 +238,41 @@ export class EdgeContext<Env = Record<string, any>> {
         throw err;
       }
     }
-    const raw = await this.req.text();
+    let raw: string;
+    if (clHeader === null && this.req.body) {
+      const reader = this.req.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          received += value.byteLength;
+          if (received > maxBytes) {
+            try { await reader.cancel(); } catch {}
+            const err: any = new Error('Payload Too Large');
+            err.status = 413;
+            throw err;
+          }
+          chunks.push(value);
+        }
+      }
+      if (received === 0) {
+        raw = '';
+      } else if (chunks.length === 1) {
+        raw = new TextDecoder().decode(chunks[0]!);
+      } else {
+        const combined = new Uint8Array(received);
+        let offset = 0;
+        for (let i = 0; i < chunks.length; i++) {
+          combined.set(chunks[i]!, offset);
+          offset += chunks[i]!.byteLength;
+        }
+        raw = new TextDecoder().decode(combined);
+      }
+    } else {
+      raw = await this.req.text();
+    }
     if (raw.length > maxBytes || (raw.length * 3 > maxBytes && _edgeEncoder.encode(raw).byteLength > maxBytes)) {
       const err: any = new Error('Payload Too Large');
       err.status = 413;

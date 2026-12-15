@@ -117,6 +117,8 @@ export interface McpOptions {
   resources?: McpResource[];
   /** Optional MCP Prompts exposed via `prompts/list` and `prompts/get`. */
   prompts?: McpPrompt[];
+  /** Maximum JSON-RPC request body size in bytes (default: `1_048_576` / 1 MB). */
+  maxBodyBytes?: number;
 }
 
 interface DiscoveredTool {
@@ -440,15 +442,61 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
       });
 
       // Streamable HTTP JSON-RPC 2.0 MCP endpoint
+      const maxBodyBytes = Math.max(1024, options.maxBodyBytes ?? 1_048_576);
+      const safeRpcReviver = (k: string, v: any) =>
+        k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v;
+
       app.post(endpoint, async (ctx: Context) => {
         const denied = await authenticate(ctx);
         if (denied) return denied;
+        const clHeader = ctx.req.headers.get('content-length');
+        if (clHeader !== null) {
+          const cl = Number(clHeader.trim());
+          if (Number.isFinite(cl) && cl > maxBodyBytes) {
+            return jsonRpcErr(null, -32600, 'Payload Too Large', 413);
+          }
+        }
+        let raw = '';
+        if (ctx.req.body) {
+          const reader = ctx.req.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let total = 0;
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value && value.byteLength > 0) {
+                total += value.byteLength;
+                if (total > maxBodyBytes) {
+                  await reader.cancel().catch(() => {});
+                  return jsonRpcErr(null, -32600, 'Payload Too Large', 413);
+                }
+                chunks.push(value);
+              }
+            }
+          } finally {
+            try { reader.releaseLock(); } catch {}
+          }
+          if (total > 0) {
+            const merged = new Uint8Array(total);
+            let off = 0;
+            for (let i = 0; i < chunks.length; i++) {
+              merged.set(chunks[i]!, off);
+              off += chunks[i]!.byteLength;
+            }
+            raw = new TextDecoder().decode(merged);
+          }
+        } else {
+          raw = await ctx.req.text();
+          if (new TextEncoder().encode(raw).byteLength > maxBodyBytes) {
+            return jsonRpcErr(null, -32600, 'Payload Too Large', 413);
+          }
+        }
         let rpc: any;
         try {
-          const raw = await ctx.req.text();
-          rpc = JSON.parse(raw);
+          rpc = JSON.parse(raw, safeRpcReviver);
         } catch (err: any) {
-          return jsonRpcErr(null, -32700, err?.message || 'Parse error', 400);
+          return jsonRpcErr(null, -32700, isProdEnv() ? 'Parse error' : (err?.message || 'Parse error'), 400);
         }
         if (!rpc || typeof rpc !== 'object' || Array.isArray(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
           return jsonRpcErr(rpc?.id ?? null, -32600, 'Invalid Request', 400);

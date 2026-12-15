@@ -262,7 +262,8 @@ export class BareEdge<Env = Record<string, any>> {
     const pathStart = url.indexOf('/', 8);
     const qStart = pathStart === -1 ? -1 : url.indexOf('?', pathStart);
     const rawPathname = pathStart === -1 ? '/' : (qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart));
-    const pathname = rawPathname.length > 1 && rawPathname.endsWith('/') ? rawPathname.slice(0, -1) : rawPathname;
+    const collapsed = rawPathname.indexOf('//') !== -1 ? rawPathname.replace(/\/+/g, '/') : rawPathname;
+    const pathname = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
     const method = req.method;
 
     let entry: EdgeRouteEntry<Env> | undefined = this.staticRoutes.get(`${method}:${pathname}`);

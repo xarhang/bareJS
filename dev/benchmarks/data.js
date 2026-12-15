@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797323175885,
+  "lastUpdate": 1797330622433,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9666,6 +9666,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3441.3630351548904,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "fc1276921aabf8cae62feb53dde139d937ba5115",
+          "message": "security: fix 27 full-codebase red-team audit findings across core, edge, runtimes, auth, and utils",
+          "timestamp": "2026-12-15T10:29:27Z",
+          "tree_id": "72e6e6ed9021c25321ee05aff210a3b4461b41ab",
+          "url": "https://github.com/xarhang/bareJS/commit/fc1276921aabf8cae62feb53dde139d937ba5115"
+        },
+        "date": 1797330622208,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 578.7130299185152,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 752.2071827613727,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3683.2262805273394,
             "unit": "undefined"
           }
         ]

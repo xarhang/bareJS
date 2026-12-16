@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797330622433,
+  "lastUpdate": 1797401855735,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9705,6 +9705,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3683.2262805273394,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "5ccf8e6ec9813bc6280c5dc67038c91cc3a63aed",
+          "message": "security: fix 117 Phase 14 full-codebase audit findings",
+          "timestamp": "2026-12-16T06:16:43Z",
+          "tree_id": "0ce381d6b3bea8048177b2f73db66bdd59d23089",
+          "url": "https://github.com/xarhang/bareJS/commit/5ccf8e6ec9813bc6280c5dc67038c91cc3a63aed"
+        },
+        "date": 1797401855485,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 633.4695848791517,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 753.390518631315,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3233.0049410969236,
             "unit": "undefined"
           }
         ]

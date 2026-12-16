@@ -18,17 +18,20 @@ import {
   type HmacJwtAlgorithm,
   type JwtAlgorithm,
   getAsymmetricAlgParams,
+  getEcdsaTwinToken,
+  getExpectedEcCurve,
+  getExpectedKty,
   getHmacHash,
   getVerifyParams,
   inferAlgFromCryptoKey,
   inferDefaultAlgsFromKey,
-  inferJwkAlg,
   isHmacAlg,
   isJsonWebKey,
   isMlDsaAlg,
   parseDurationSeconds,
   pemToDerWeb,
-  stripProtoKeys
+  stripProtoKeys,
+  validateCryptoKeyForAlg
 } from './jwt-algs';
 
 export type { BareAuthOptions, BareJwk, CreateTokenOptions, HmacJwtAlgorithm, JwtAlgorithm };
@@ -55,8 +58,16 @@ export const createToken = async (
   options?: CreateTokenOptions
 ): Promise<string> => {
   let alg: JwtAlgorithm = options?.algorithm ?? 'HS256';
-  if (typeof secretOrKey !== 'string' && !options?.algorithm) {
-    alg = inferAlgFromCryptoKey(secretOrKey) ?? 'HS256';
+  if (typeof secretOrKey !== 'string') {
+    if (!options?.algorithm) {
+      const inferred = inferAlgFromCryptoKey(secretOrKey);
+      if (!inferred) {
+        throw new Error('[BareJS Auth] Unsupported or unknown CryptoKey algorithm');
+      }
+      alg = inferred;
+    } else if (!validateCryptoKeyForAlg(secretOrKey, alg)) {
+      throw new Error(`[BareJS Auth] CryptoKey algorithm does not match requested JWT algorithm "${alg}"`);
+    }
   }
   const hdrObj: Record<string, any> = { alg, typ: 'JWT' };
   if (options?.kid) hdrObj.kid = options.kid;
@@ -86,7 +97,39 @@ export const createToken = async (
   return `${data}.${sig}`;
 };
 
+const MAX_REVOKED_TOKENS = 10_000;
+const REVOKED_SWEEP_INTERVAL_MS = 10_000;
+let lastRevokedSweepAt = 0;
 const revokedTokens = new Map<string, number>();
+
+const setRevokedEntry = (key: string, exp: number, now: number): void => {
+  if (revokedTokens.has(key)) {
+    revokedTokens.delete(key);
+  } else if (revokedTokens.size >= MAX_REVOKED_TOKENS) {
+    if (now - lastRevokedSweepAt >= REVOKED_SWEEP_INTERVAL_MS) {
+      lastRevokedSweepAt = now;
+      for (const [k, e] of revokedTokens) {
+        if (now >= e) revokedTokens.delete(k);
+      }
+    }
+    while (revokedTokens.size >= MAX_REVOKED_TOKENS) {
+      const oldest = revokedTokens.keys().next().value;
+      if (oldest === undefined) break;
+      revokedTokens.delete(oldest);
+    }
+  }
+  revokedTokens.set(key, exp);
+};
+
+const isMemRevoked = (key: string): boolean => {
+  const exp = revokedTokens.get(key);
+  if (exp === undefined) return false;
+  if (Date.now() >= exp) {
+    revokedTokens.delete(key);
+    return false;
+  }
+  return true;
+};
 
 /** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs?: number): void;
@@ -94,18 +137,17 @@ export function revokeToken(tokenOrJti: string, ttlMs?: number): void;
 export function revokeToken(tokenOrJti: string, ttlMs: number, store: RevocationStore): Promise<void>;
 /** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs: number = 3600_000, store?: RevocationStore): void | Promise<void> {
-  if (store) return store.revoke(tokenOrJti, ttlMs);
-  if (revokedTokens.size >= 10_000) {
-    const now = Date.now();
-    for (const [k, exp] of revokedTokens) {
-      if (now >= exp) revokedTokens.delete(k);
+  const twin = getEcdsaTwinToken(tokenOrJti);
+  if (store) {
+    if (twin) {
+      return Promise.all([store.revoke(tokenOrJti, ttlMs), store.revoke(twin, ttlMs)]).then(() => {});
     }
-    if (revokedTokens.size >= 10_000) {
-      const oldest = revokedTokens.keys().next().value;
-      if (oldest !== undefined) revokedTokens.delete(oldest);
-    }
+    return store.revoke(tokenOrJti, ttlMs);
   }
-  revokedTokens.set(tokenOrJti, Date.now() + ttlMs);
+  const now = Date.now();
+  const exp = now + ttlMs;
+  setRevokedEntry(tokenOrJti, exp, now);
+  if (twin) setRevokedEntry(twin, exp, now);
 }
 
 /** BareJS `isTokenRevoked` helper function. */
@@ -114,26 +156,35 @@ export function isTokenRevoked(tokenOrJti: string): boolean;
 export function isTokenRevoked(tokenOrJti: string, store: RevocationStore): Promise<boolean>;
 /** BareJS `isTokenRevoked` helper function. */
 export function isTokenRevoked(tokenOrJti: string, store?: RevocationStore): boolean | Promise<boolean> {
-  if (store) return store.isRevoked(tokenOrJti);
-  const exp = revokedTokens.get(tokenOrJti);
-  if (exp === undefined) return false;
-  if (Date.now() >= exp) {
-    revokedTokens.delete(tokenOrJti);
-    return false;
+  if (store) {
+    const twin = getEcdsaTwinToken(tokenOrJti);
+    if (!twin) return store.isRevoked(tokenOrJti);
+    return Promise.resolve(store.isRevoked(tokenOrJti)).then((rev) =>
+      rev ? true : store.isRevoked(twin)
+    );
   }
-  return true;
+  if (isMemRevoked(tokenOrJti)) return true;
+  const twin = getEcdsaTwinToken(tokenOrJti);
+  return twin ? isMemRevoked(twin) : false;
 }
 
 const pemKeyCache = new Map<string, CryptoKey>();
 
-const importPublicKey = async (keyOrPem: string | CryptoKey | BareJwk, alg: AsymmetricJwtAlgorithm): Promise<CryptoKey> => {
-  if (typeof keyOrPem !== 'string' && !isJsonWebKey(keyOrPem)) return keyOrPem;
+const importPublicKey = async (keyOrPem: string | CryptoKey | BareJwk, alg: AsymmetricJwtAlgorithm): Promise<CryptoKey | null> => {
+  if (typeof keyOrPem !== 'string' && !isJsonWebKey(keyOrPem)) {
+    return validateCryptoKeyForAlg(keyOrPem, alg) ? keyOrPem : null;
+  }
+  if (isJsonWebKey(keyOrPem)) {
+    const expectedCrv = getExpectedEcCurve(alg);
+    if (expectedCrv && keyOrPem.crv !== expectedCrv) return null;
+  }
   const cacheKey = typeof keyOrPem === 'string' ? `${alg}:${keyOrPem}` : `${alg}:jwk:${JSON.stringify(keyOrPem)}`;
   const cached = pemKeyCache.get(cacheKey);
   if (cached) return cached;
   const imported = typeof keyOrPem === 'string'
     ? await crypto.subtle.importKey('spki', pemToDerWeb(keyOrPem), getAsymmetricAlgParams(alg) as any, false, ['verify'])
     : await crypto.subtle.importKey('jwk', keyOrPem as any, getAsymmetricAlgParams(alg) as any, false, ['verify']);
+  if (!validateCryptoKeyForAlg(imported, alg)) return null;
   if (pemKeyCache.size >= 500) {
     const oldest = pemKeyCache.keys().next().value;
     if (oldest !== undefined) pemKeyCache.delete(oldest);
@@ -159,16 +210,20 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
   const revocationStore = opts.revocationStore;
   const customRevoked = opts.isRevoked;
 
-  let jwksCache: { expiresAt: number; keys: Map<string, CryptoKey> } | null = null;
+  let jwksFetchedAt = 0;
   let lastForceRefreshAt = 0;
-  let inFlightJwks: Promise<Map<string, CryptoKey> | null> | null = null;
+  let jwksKeys: any[] = [];
+  let inFlightJwks: Promise<any[]> | null = null;
+  const jwkKeyCache = new Map<string, CryptoKey>();
   const JWKS_FORCE_COOLDOWN_MS = 15_000;
 
-  const loadJwks = async (forceRefresh = false): Promise<Map<string, CryptoKey> | null> => {
+  const loadJwks = async (forceRefresh = false): Promise<any[]> => {
     const now = Date.now();
-    if (!forceRefresh && jwksCache && now < jwksCache.expiresAt) return jwksCache.keys;
-    if (forceRefresh && now - lastForceRefreshAt < JWKS_FORCE_COOLDOWN_MS && jwksCache) {
-      return jwksCache.keys;
+    if (!forceRefresh && jwksKeys.length > 0 && now - jwksFetchedAt < jwksCacheTtlMs) {
+      return jwksKeys;
+    }
+    if (forceRefresh && now - lastForceRefreshAt < JWKS_FORCE_COOLDOWN_MS && jwksKeys.length > 0) {
+      return jwksKeys;
     }
     if (inFlightJwks) return inFlightJwks;
     if (forceRefresh) lastForceRefreshAt = now;
@@ -177,34 +232,57 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
         ? { signal: (AbortSignal as any).timeout(5000) }
         : {};
       const res = await fetch(jwksUri!, fetchInit);
-      if (!res.ok) return null;
+      if (!res.ok) return jwksKeys;
       const body = (await res.json()) as { keys?: any[] };
-      const map = new Map<string, CryptoKey>();
-      for (const jwk of body.keys ?? []) {
-        if (!jwk || jwk.use === 'enc') continue;
-        const kAlg = inferJwkAlg(jwk);
-        try {
-          const imported = await crypto.subtle.importKey('jwk', jwk, getAsymmetricAlgParams(kAlg) as any, false, ['verify']);
-          map.set(`${kAlg}:${jwk.kid ?? ''}`, imported);
-        } catch {}
-      }
-      jwksCache = { expiresAt: Date.now() + jwksCacheTtlMs, keys: map };
-      return map;
+      jwksKeys = Array.isArray(body?.keys) ? body.keys : [];
+      jwksFetchedAt = Date.now();
+      jwkKeyCache.clear();
+      return jwksKeys;
     })().finally(() => {
       inFlightJwks = null;
     });
     return inFlightJwks;
   };
 
+  const matchJwk = (keys: any[], kid: string | undefined, alg: AsymmetricJwtAlgorithm): any => {
+    const expectedKty = getExpectedKty(alg);
+    const expectedCrv = getExpectedEcCurve(alg);
+    const isUsable = (k: any) =>
+      k &&
+      k.use !== 'enc' &&
+      (!k.kty || k.kty === expectedKty) &&
+      (!k.alg || k.alg === alg) &&
+      (!expectedCrv || k.crv === expectedCrv) &&
+      (alg !== 'EdDSA' || !k.crv || k.crv === 'Ed25519');
+    return kid
+      ? keys.find((k) => k.kid === kid && isUsable(k))
+      : keys.find((k) => isUsable(k));
+  };
+
   const resolveJwksKey = async (kid: string | undefined, alg: AsymmetricJwtAlgorithm): Promise<CryptoKey | null> => {
     if (!jwksUri) return null;
+    const cacheId = `${alg}:${kid ?? '__default__'}`;
+    const cached = jwkKeyCache.get(cacheId);
+    if (cached && Date.now() - jwksFetchedAt < jwksCacheTtlMs) return cached;
+
     let keys = await loadJwks(false);
-    let match = keys ? (keys.get(`${alg}:${kid ?? ''}`) ?? (kid ? undefined : keys.get(`${alg}:`))) : undefined;
+    let match = matchJwk(keys, kid, alg);
     if (!match && kid) {
       keys = await loadJwks(true);
-      match = keys?.get(`${alg}:${kid}`);
+      match = matchJwk(keys, kid, alg);
     }
-    return match ?? null;
+    if (!match) return null;
+
+    const imported = await crypto.subtle.importKey(
+      'jwk',
+      match,
+      getAsymmetricAlgParams(alg) as any,
+      false,
+      ['verify']
+    );
+    if (!validateCryptoKeyForAlg(imported, alg)) return null;
+    jwkKeyCache.set(cacheId, imported);
+    return imported;
   };
 
   return async (ctx: any, next?: any) => {
@@ -256,12 +334,14 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
       verified = await hmacVerifyEdge(secret, alg, signingInput, sigPart);
     } else {
       try {
-        const key = publicKey
-          ? await importPublicKey(publicKey, alg)
-          : await resolveJwksKey(typeof hdr.kid === 'string' ? hdr.kid : undefined, alg);
+        const key = jwksUri
+          ? await resolveJwksKey(typeof hdr.kid === 'string' ? hdr.kid : undefined, alg)
+          : (publicKey ? await importPublicKey(publicKey, alg) : null);
         if (key) {
           const sigBytes = base64UrlDecode(sigPart);
-          verified = await crypto.subtle.verify(getVerifyParams(alg) as any, key, sigBytes as any, _enc.encode(signingInput));
+          if (base64UrlEncode(sigBytes) === sigPart) {
+            verified = await crypto.subtle.verify(getVerifyParams(alg) as any, key, sigBytes as any, _enc.encode(signingInput));
+          }
         }
       } catch {
         verified = false;
@@ -300,11 +380,14 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
       }
     }
 
-    if (isTokenRevoked(token) || (decoded.jti && isTokenRevoked(String(decoded.jti)))) {
+    const isEcdsa = alg === 'ES256' || alg === 'ES384' || alg === 'ES512';
+    const twin = isEcdsa ? getEcdsaTwinToken(token) : null;
+    if (isMemRevoked(token) || (twin && isMemRevoked(twin)) || (decoded.jti && isMemRevoked(String(decoded.jti)))) {
       return ctx.status(401).json({ status: 'error', message: 'Token revoked' });
     }
     if (revocationStore) {
       if (await revocationStore.isRevoked(token)) return ctx.status(401).json({ status: 'error', message: 'Token revoked' });
+      if (twin && await revocationStore.isRevoked(twin)) return ctx.status(401).json({ status: 'error', message: 'Token revoked' });
       if (decoded.jti && await revocationStore.isRevoked(String(decoded.jti))) {
         return ctx.status(401).json({ status: 'error', message: 'Token revoked' });
       }

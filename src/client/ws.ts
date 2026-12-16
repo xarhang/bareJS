@@ -49,8 +49,9 @@ export const createInMemoryWsClient = <In = any, Out = In>(
   const msgListeners = new Set<(data: In) => void>();
   const openListeners = new Set<() => void>();
   const closeListeners = new Set<(code: number, reason: string) => void>();
-  let readyState = 1; // OPEN
+  let readyState = 0; // CONNECTING
   let opened = false;
+  const pendingQueue: any[] = [];
 
   const wsRoutes: Map<string, any> | undefined = app?.wsRoutes;
   const matched = wsRoutes && wsRoutes.size > 0 ? matchWsRoute(wsRoutes, url) : undefined;
@@ -58,6 +59,17 @@ export const createInMemoryWsClient = <In = any, Out = In>(
   const matchedParams: Record<string, string> = matched?.params || {};
 
   let cleanupTopics: () => void = () => {};
+  const closeSocket = (code = 1000, reason = '') => {
+    if (readyState === 3) return;
+    readyState = 3;
+    pendingQueue.length = 0;
+    cleanupTopics();
+    if (opened) {
+      matchedHandler?.close?.(serverWs, code, reason);
+    }
+    for (const cb of closeListeners) cb(code, reason);
+  };
+
   const serverWs: any = {
     data: matchedHandler ? { ...matchedHandler, params: matchedParams } : { params: matchedParams },
     send(payload: any) {
@@ -65,20 +77,12 @@ export const createInMemoryWsClient = <In = any, Out = In>(
       const decoded = parseWsPayload(payload);
       for (const cb of msgListeners) cb(decoded);
     },
-    close(code = 1000, reason = '') {
-      if (readyState === 3) return;
-      readyState = 3;
-      cleanupTopics();
-      if (opened) {
-        matchedHandler?.close?.(serverWs, code, reason);
-      }
-      for (const cb of closeListeners) cb(code, reason);
-    }
+    close: closeSocket
   };
   cleanupTopics = attachWsPubSub(getAppWsTopics(app), serverWs);
 
   queueMicrotask(async () => {
-    if (readyState !== 1) return;
+    if (readyState !== 0) return;
     if (!matchedHandler) {
       serverWs.close(1002, 'WS_NOT_FOUND');
       return;
@@ -97,17 +101,30 @@ export const createInMemoryWsClient = <In = any, Out = In>(
         return;
       }
     }
-    if (readyState !== 1) return;
+    if (readyState !== 0) return;
+    readyState = 1; // OPEN
     opened = true;
     for (const cb of openListeners) cb();
     matchedHandler.open?.(serverWs);
+    if (pendingQueue.length > 0 && readyState === 1) {
+      const queued = pendingQueue.splice(0, pendingQueue.length);
+      for (let i = 0; i < queued.length; i++) {
+        if (readyState !== 1) break;
+        matchedHandler.message?.(serverWs, queued[i]);
+      }
+    }
   });
 
   return {
     get readyState() { return readyState; },
     send(data: Out) {
-      if (readyState !== 1) throw new Error('WebSocket is closed');
-      matchedHandler?.message?.(serverWs, serializeWsPayload(data));
+      if (readyState === 3) throw new Error('WebSocket is closed');
+      const serialized = serializeWsPayload(data);
+      if (readyState === 0 || !opened) {
+        pendingQueue.push(serialized);
+        return;
+      }
+      matchedHandler?.message?.(serverWs, serialized);
     },
     onMessage(cb) {
       msgListeners.add(cb);
@@ -121,15 +138,7 @@ export const createInMemoryWsClient = <In = any, Out = In>(
       closeListeners.add(cb);
       return () => closeListeners.delete(cb);
     },
-    close(code = 1000, reason = '') {
-      if (readyState === 3) return;
-      readyState = 3;
-      cleanupTopics();
-      if (opened) {
-        matchedHandler?.close?.(serverWs, code, reason);
-      }
-      for (const cb of closeListeners) cb(code, reason);
-    }
+    close: closeSocket
   };
 };
 

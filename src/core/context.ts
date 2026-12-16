@@ -1,6 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-const _peek: ((p: any) => any) | undefined = (globalThis as any).Bun?.peek;
 const _sharedTextDecoder = new TextDecoder();
 const _sharedTextEncoder = new TextEncoder();
 const EMPTY_PARAMS: Params = Object.freeze({});
@@ -147,6 +146,7 @@ export class Context {
   public _poolDetached: boolean = false;
   public _defers: Array<() => any> | undefined = undefined;
   public _abortController: AbortController | undefined = undefined;
+  public _abortCleanup: (() => void) | undefined = undefined;
   public _aborted: boolean = false;
   public _rFilter: ((data: any, status?: number) => any) | undefined = undefined;
   constructor(trustProxy: boolean | string[] = false) {
@@ -155,14 +155,25 @@ export class Context {
 
   /**
    * AbortSignal that fires when the client disconnects or aborts the request.
-   * Zero-allocation when unused — lazily delegates to `req.signal` or an internal `AbortController`.
+   * Zero-allocation when unused — lazily creates an internal `AbortController` bridged to `req.signal`.
    */
   public get signal(): AbortSignal {
     if (this._abortController) return this._abortController.signal;
-    if (!this._aborted && this.req && this.req.signal) return this.req.signal;
-    this._abortController = new AbortController();
-    if (this._aborted) this._abortController.abort();
-    return this._abortController.signal;
+    const ac = new AbortController();
+    this._abortController = ac;
+    const reqSig = this.req?.signal;
+    if (this._aborted || reqSig?.aborted) {
+      ac.abort();
+    } else if (reqSig) {
+      const forward = () => {
+        this._aborted = true;
+        this._abortCleanup = undefined;
+        if (!ac.signal.aborted) ac.abort();
+      };
+      reqSig.addEventListener('abort', forward, { once: true });
+      this._abortCleanup = () => reqSig.removeEventListener('abort', forward);
+    }
+    return ac.signal;
   }
 
   /** Registers a callback invoked if the client disconnects. Returns an unsubscribe function. */
@@ -176,9 +187,18 @@ export class Context {
     return () => sig.removeEventListener('abort', cb);
   }
 
+  /** @internal Detaches any forwarded `req.signal` listener before Context recycling. */
+  public _cleanupAbort(): void {
+    if (this._abortCleanup) {
+      this._abortCleanup();
+      this._abortCleanup = undefined;
+    }
+  }
+
   /** @internal Signals client disconnect from Node HTTP / uWebSockets adapters. */
   public _triggerAbort(): void {
     (this as any)._aborted = true;
+    this._cleanupAbort();
     if (this._abortController && !this._abortController.signal.aborted) {
       this._abortController.abort();
     }
@@ -404,54 +424,38 @@ export class Context {
 
     const headers = this.req.headers;
     const contentType = headers.get("content-type");
-    if (
-      contentType &&
-      (contentType === "application/json" ||
-        contentType.startsWith("application/json;") ||
-        contentType.toLowerCase().includes("application/json"))
-    ) {
+    let isJson = false;
+    if (contentType) {
+      if (contentType === "application/json") {
+        isJson = true;
+      } else {
+        const semi = contentType.indexOf(';');
+        const mime = (semi === -1 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
+        if (mime === "application/json") {
+          isJson = true;
+        } else if (mime.endsWith("+json")) {
+          const slash = mime.indexOf('/');
+          isJson = slash > 0 && slash < mime.length - 6;
+        }
+      }
+    }
+    if (isJson) {
       const lenHeader = headers.get("content-length");
       if (lenHeader !== null) {
         const trimmed = lenHeader.trim();
-        const lenNum = trimmed.length > 0 ? Number(trimmed) : NaN;
+        const lenNum = trimmed.length > 0 && /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
         if (Number.isInteger(lenNum) && lenNum > maxBytes) {
           const err: any = new Error("Payload Too Large");
           err.status = 413;
           throw err;
         }
       }
-      if (lenHeader === null) {
-        if (!this.req.body) return (this.body = null);
-        return this.readBodyWithLimit(maxBytes).then(
-          (bytes) => {
-            if (bytes.byteLength === 0) return (this.body = null);
-            try {
-              return this._parseAndSanitizeJson(_sharedTextDecoder.decode(bytes), maxBytes);
-            } catch (e: any) {
-              if (e?.status === 413) throw e;
-              return (this.body = null);
-            }
-          },
-          (e: any) => {
-            if (e?.status === 413) throw e;
-            return (this.body = null);
-          }
-        );
-      }
-      const tp = this.req.text();
-      const peeked = _peek !== undefined ? _peek(tp) : tp;
-      if (typeof peeked === "string") {
-        try {
-          return this._parseAndSanitizeJson(peeked, maxBytes);
-        } catch (e: any) {
-          if (e?.status === 413) throw e;
-          return (this.body = null);
-        }
-      }
-      return tp.then(
-        (text) => {
+      if (!this.req.body) return (this.body = null);
+      return this.readBodyWithLimit(maxBytes).then(
+        (bytes) => {
+          if (bytes.byteLength === 0) return (this.body = null);
           try {
-            return this._parseAndSanitizeJson(text, maxBytes);
+            return this._parseAndSanitizeJson(_sharedTextDecoder.decode(bytes), maxBytes);
           } catch (e: any) {
             if (e?.status === 413) throw e;
             return (this.body = null);
@@ -471,6 +475,7 @@ export class Context {
   }
 
   public reset(req: Request): this {
+    this._cleanupAbort();
     this.req = req;
     this._status = 200;
     this._headers = undefined;
@@ -697,26 +702,40 @@ export class Context {
     return this;
   }
 
-  /** @internal Runs registered `defer()` callbacks in LIFO order with error isolation. */
+  /** @internal Runs registered `defer()` callbacks in LIFO order with error isolation, draining nested defers. */
   public _runDefers(): Promise<void> | void {
-    const fns = this._defers;
-    if (!fns || fns.length === 0) return;
-    this._defers = undefined;
-    for (let i = fns.length - 1; i >= 0; i--) {
-      try {
-        const ret = fns[i]!();
-        if (ret && typeof ret.then === 'function') {
-          return (async () => {
-            try { await ret; } catch {}
-            for (let j = i - 1; j >= 0; j--) {
-              try { await fns[j]!(); } catch {}
-            }
-          })();
+    const MAX_ROUNDS = 32;
+    let round = 0;
+    while (this._defers && this._defers.length > 0 && round < MAX_ROUNDS) {
+      round++;
+      const fns = this._defers;
+      this._defers = undefined;
+      for (let i = fns.length - 1; i >= 0; i--) {
+        try {
+          const ret = fns[i]!();
+          if (ret && typeof ret.then === 'function') {
+            return (async () => {
+              try { await ret; } catch {}
+              for (let j = i - 1; j >= 0; j--) {
+                try { await fns[j]!(); } catch {}
+              }
+              while (this._defers && this._defers.length > 0 && round < MAX_ROUNDS) {
+                round++;
+                const nextFns = this._defers;
+                this._defers = undefined;
+                for (let k = nextFns.length - 1; k >= 0; k--) {
+                  try { await nextFns[k]!(); } catch {}
+                }
+              }
+              this._defers = undefined;
+            })();
+          }
+        } catch {
+          // isolate cleanup errors so remaining defers still execute
         }
-      } catch {
-        // isolate cleanup errors so remaining defers still execute
       }
     }
+    this._defers = undefined;
   }
 
   public sse<T = any>(
@@ -741,9 +760,20 @@ export class Context {
       const xff = this.req?.headers?.get('x-forwarded-for');
       if (xff) {
         const parts = xff.split(',');
-        for (let i = 0; i < parts.length; i++) {
-          const seg = parts[i]!.trim();
-          if (seg) return seg;
+        if (Array.isArray(this._trustProxy)) {
+          let leftmost: string | undefined;
+          for (let i = parts.length - 1; i >= 0; i--) {
+            const seg = parts[i]!.trim();
+            if (!seg) continue;
+            leftmost = seg;
+            if (!isTrustedProxyIp(seg, this._trustProxy)) return seg;
+          }
+          if (leftmost) return leftmost;
+        } else {
+          for (let i = 0; i < parts.length; i++) {
+            const seg = parts[i]!.trim();
+            if (seg) return seg;
+          }
         }
       }
       const forwarded =

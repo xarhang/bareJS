@@ -42,28 +42,29 @@ export const typebox = (schema: any): Middleware => {
   const check = Compiler.TypeCompiler.Compile(schema);
 
   const mw: Middleware = async (ctx: any, next?: Next) => {
+    const isCtx = ctx instanceof Object && 'req' in ctx;
+    let body: any;
     try {
-      const isCtx = ctx instanceof Object && 'req' in ctx;
-      const body = isCtx ? await ctx.jsonBody() : await ctx.json();
-      
-      if (!check.Check(body)) {
-        const error = check.Errors(body).First();
-        return errorJSON({
-          status: 'error',
-          code: 'VALIDATION_FAILED',
-          message: error?.message || 'Invalid input',
-          path: error?.path || 'body'
-        });
-      }
-
-      if (isCtx) (ctx as any).body = body;
-      return next ? next() : undefined;
+      body = isCtx ? await ctx.jsonBody() : await ctx.json();
     } catch (e: any) {
       if (e?.status === 413) {
         return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
       }
       return errorJSON({ status: 'error', message: 'Malformed JSON payload' });
     }
+
+    if (!check.Check(body)) {
+      const error = check.Errors(body).First();
+      return errorJSON({
+        status: 'error',
+        code: 'VALIDATION_FAILED',
+        message: error?.message || 'Invalid input',
+        path: error?.path || 'body'
+      });
+    }
+
+    if (isCtx) (ctx as any).body = body;
+    return next ? next() : undefined;
   };
   (mw as any).__schema = schema;
   return mw;
@@ -76,29 +77,30 @@ export const native = (schema: any): Middleware => {
   const check = compileNativeCheck(schema);
 
   const mw: Middleware = async (ctx: any, next?: any) => {
+    const isCtx = ctx instanceof Object && 'req' in ctx;
+    let body: any;
     try {
-      const isCtx = ctx instanceof Object && 'req' in ctx;
-      const body = isCtx ? await ctx.jsonBody() : await ctx.json();
-
-      const res = check(body);
-      if (!res.ok) {
-        return errorJSON({
-          status: 'error',
-          code: res.error?.code || 'TYPE_MISMATCH',
-          message: res.error?.message || 'Validation failed',
-          ...(res.error?.path ? { field: res.error.path } : {})
-        });
-      }
-
-      if (isCtx) (ctx as any).body = res.data;
-
-      return next ? next() : undefined;
+      body = isCtx ? await ctx.jsonBody() : await ctx.json();
     } catch (e: any) {
       if (e?.status === 413) {
         return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
       }
       return errorJSON({ status: 'error', message: 'Invalid JSON payload' });
     }
+
+    const res = check(body);
+    if (!res.ok) {
+      return errorJSON({
+        status: 'error',
+        code: res.error?.code || 'TYPE_MISMATCH',
+        message: res.error?.message || 'Validation failed',
+        ...(res.error?.path ? { field: res.error.path } : {})
+      });
+    }
+
+    if (isCtx) (ctx as any).body = res.data;
+
+    return next ? next() : undefined;
   };
   (mw as any).__schema = schema;
   return mw;
@@ -109,29 +111,39 @@ export const native = (schema: any): Middleware => {
  */
 export const zod = (schema: z.ZodSchema): Middleware => {
   const mw: Middleware = async (ctx: any, next?: any) => {
+    const isCtx = ctx instanceof Object && 'req' in ctx;
+    let body: any;
     try {
-      const isCtx = ctx instanceof Object && 'req' in ctx;
-      const body = isCtx ? await ctx.jsonBody() : await ctx.json();
-
-      const result = await schema.safeParseAsync(body);
-
-      if (!result.success) {
-        return errorJSON({
-          status: 'error',
-          code: 'ZOD_ERROR',
-          errors: result.error.flatten()
-        });
-      }
-
-      if (isCtx) (ctx as any).body = result.data;
-
-      return next ? next() : undefined;
+      body = isCtx ? await ctx.jsonBody() : await ctx.json();
     } catch (e: any) {
       if (e?.status === 413) {
         return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
       }
       return errorJSON({ status: 'error', message: 'Invalid JSON payload' });
     }
+
+    let result: any;
+    try {
+      result = await schema.safeParseAsync(body);
+    } catch {
+      return errorJSON({
+        status: 'error',
+        code: 'ZOD_ERROR',
+        message: 'Validation failed'
+      });
+    }
+
+    if (!result.success) {
+      return errorJSON({
+        status: 'error',
+        code: 'ZOD_ERROR',
+        errors: result.error.flatten()
+      });
+    }
+
+    if (isCtx) (ctx as any).body = result.data;
+
+    return next ? next() : undefined;
   };
   (mw as any).__schema = schema;
   return mw;
@@ -201,26 +213,38 @@ const formatStandardResult = (res: any): { ok: boolean; data?: any; error?: any 
  */
 export const standard = (schema: StandardSchemaV1): Middleware => {
   const mw: Middleware = async (ctx: any, next?: any) => {
+    const isCtx = ctx instanceof Object && 'req' in ctx;
+    let body: any;
     try {
-      const isCtx = ctx instanceof Object && 'req' in ctx;
-      const body = isCtx ? await ctx.jsonBody() : await ctx.json();
-      const raw = await schema['~standard'].validate(body);
-      const r = formatStandardResult(raw);
-      if (!r.ok) {
-        return errorJSON({
-          status: 'error',
-          code: 'VALIDATION_FAILED',
-          errors: r.error
-        });
-      }
-      if (isCtx) (ctx as any).body = r.data;
-      return next ? next() : undefined;
+      body = isCtx ? await ctx.jsonBody() : await ctx.json();
     } catch (e: any) {
       if (e?.status === 413) {
         return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
       }
       return errorJSON({ status: 'error', message: 'Invalid JSON payload' });
     }
+
+    let raw: any;
+    try {
+      raw = await schema['~standard'].validate(body);
+    } catch {
+      return errorJSON({
+        status: 'error',
+        code: 'VALIDATION_FAILED',
+        message: 'Validation failed'
+      });
+    }
+
+    const r = formatStandardResult(raw);
+    if (!r.ok) {
+      return errorJSON({
+        status: 'error',
+        code: 'VALIDATION_FAILED',
+        errors: r.error
+      });
+    }
+    if (isCtx) (ctx as any).body = r.data;
+    return next ? next() : undefined;
   };
   (mw as any).__schema = schema;
   return mw;
@@ -285,14 +309,29 @@ export const compileSingleSchema = (rawSchema: any): SchemaChecker => {
   }
   if ('_def' in schema) {
     return (val: any) => {
-      const r = schema.safeParse(val);
-      return r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() };
+      try {
+        const r = schema.safeParse(val);
+        return r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() };
+      } catch {
+        if (typeof schema.safeParseAsync === 'function') {
+          return schema.safeParseAsync(val).then(
+            (r: any) => (r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() }),
+            () => ({ ok: false, error: { message: 'Validation failed' } })
+          );
+        }
+        return { ok: false, error: { message: 'Validation failed' } };
+      }
     };
   }
   if (isStandardSchema(schema)) {
     const fn = schema['~standard'].validate;
     return (val: any) => {
-      const raw = fn(val);
+      let raw: any;
+      try {
+        raw = fn(val);
+      } catch {
+        return { ok: false, error: { message: 'Validation failed' } };
+      }
       if (raw && typeof (raw as any).then === 'function') {
         return (raw as Promise<any>).then(
           (resolved) => formatStandardResult(resolved),
@@ -440,7 +479,8 @@ export const buildHeaderObject = (
   return hdrObj;
 };
 
-const NUMERIC_RE = /^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/;
+const NUMERIC_RE = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
+const isNumericString = (v: string): boolean => v.length <= 128 && NUMERIC_RE.test(v);
 
 /** BareJS exported `coerceFields`. */
 export const coerceFields = (obj: Record<string, any>, rawSchema: any): Record<string, any> => {
@@ -457,7 +497,7 @@ export const coerceFields = (obj: Record<string, any>, rawSchema: any): Record<s
     if (typeof val !== 'string') continue;
     const types = new Set<string>();
     collectPrimitiveTypes(propSchema, types);
-    if ((types.has('number') || types.has('integer') || types.has('ZodNumber')) && NUMERIC_RE.test(val)) {
+    if ((types.has('number') || types.has('integer') || types.has('ZodNumber')) && isNumericString(val)) {
       const n = Number(val);
       if (Number.isFinite(n)) {
         out[k] = n;
@@ -561,7 +601,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
         const all = ctx.queryAll(k);
         if (all.length > 0) {
           coerced[k] = all.map((v) => {
-            if (queryArrayNumeric.has(k) && NUMERIC_RE.test(v)) {
+            if (queryArrayNumeric.has(k) && isNumericString(v)) {
               const n = Number(v);
               return Number.isFinite(n) ? n : v;
             }

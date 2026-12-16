@@ -37,6 +37,15 @@ const safeDecodeWs = (s: string): string => {
   }
 };
 
+const safeDecodeWsNoSlash = (s: string): string => {
+  if (s.indexOf('%') === -1) return s;
+  if (!/%2f/i.test(s)) return safeDecodeWs(s);
+  return s
+    .split(/(%2f)/i)
+    .map((part) => (/^%2f$/i.test(part) ? part : safeDecodeWs(part)))
+    .join('');
+};
+
 /**
  * Matches a request URL (or path) against registered WebSocket route patterns
  * supporting exact paths, `:param` segments, and `*` catch-all wildcards.
@@ -45,19 +54,29 @@ export function matchWsRoute(
   wsRoutes: Map<string, WebSocketRouteHandler>,
   urlOrPath: string
 ): WsMatchResult | undefined {
-  let path = urlOrPath;
-  if (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://') || urlOrPath.startsWith('ws://') || urlOrPath.startsWith('wss://')) {
-    const s = urlOrPath.indexOf('/', 8);
-    const q = s === -1 ? -1 : urlOrPath.indexOf('?', s);
-    path = s === -1 ? '/' : (q === -1 ? urlOrPath.slice(s) : urlOrPath.slice(s, q));
+  const hashIdx = urlOrPath.indexOf('#');
+  const withoutHash = hashIdx === -1 ? urlOrPath : urlOrPath.slice(0, hashIdx);
+  let path = withoutHash;
+  const schemeIdx = withoutHash.indexOf('://');
+  if (schemeIdx > 0 && /^[a-zA-Z][a-zA-Z0-9+.-]*$/.test(withoutHash.slice(0, schemeIdx))) {
+    const afterScheme = schemeIdx + 3;
+    const s = withoutHash.indexOf('/', afterScheme);
+    const q = withoutHash.indexOf('?', afterScheme);
+    if (s === -1 || (q !== -1 && q < s)) {
+      path = '/';
+    } else {
+      path = q === -1 ? withoutHash.slice(s) : withoutHash.slice(s, q);
+    }
   } else {
-    const q = urlOrPath.indexOf('?');
-    if (q !== -1) path = urlOrPath.slice(0, q);
+    const q = withoutHash.indexOf('?');
+    if (q !== -1) path = withoutHash.slice(0, q);
   }
   const collapsed = path.replace(/\/+/g, '/');
   const normalized = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
 
-  const exact = wsRoutes.get(normalized) ?? wsRoutes.get(safeDecodeWs(normalized));
+  const exact =
+    wsRoutes.get(normalized) ??
+    (normalized.indexOf('%') !== -1 ? wsRoutes.get(safeDecodeWsNoSlash(normalized)) : undefined);
   if (exact) return { handler: exact };
 
   const reqParts = normalized.split('/').filter(Boolean);
@@ -97,7 +116,9 @@ export function attachWsPubSub(
   ws: any
 ): () => void {
   const joined = new Set<string>();
+  let closed = false;
   ws.subscribe = (topic: string) => {
+    if (closed) return;
     let set = topics.get(topic);
     if (!set) {
       set = new Set();
@@ -128,6 +149,7 @@ export function attachWsPubSub(
     return count;
   };
   return () => {
+    closed = true;
     for (const topic of joined) {
       const set = topics.get(topic);
       if (set) {

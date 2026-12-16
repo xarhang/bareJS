@@ -21,6 +21,9 @@ export interface FileResponseOptions {
 }
 
 const sanitizeHeaderVal = (v: string): string => v.replace(/[\r\n]+/g, '');
+const encodeRFC5987 = (str: string): string =>
+  encodeURIComponent(str).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+const DIGITS_RE = /^\d+$/;
 
 /**
  * Ergonomic 1-liner file response helper:
@@ -56,9 +59,10 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
     } catch {
       return new Response('Not Found', { status: 404 });
     }
+    const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
     const cleanRel = decodedPath.replace(/^[/\\]+/, '');
     const candidate = resolve(realRoot, cleanRel);
-    if (candidate !== realRoot && !candidate.startsWith(realRoot + sep)) {
+    if (candidate !== realRoot && !candidate.startsWith(realPrefix)) {
       return new Response('Forbidden', { status: 403 });
     }
     if (!existsSync(candidate)) {
@@ -69,7 +73,7 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
     } catch {
       return new Response('Not Found', { status: 404 });
     }
-    if (resolved !== realRoot && !resolved.startsWith(realRoot + sep)) {
+    if (resolved !== realRoot && !resolved.startsWith(realPrefix)) {
       return new Response('Forbidden', { status: 403 });
     }
   } else {
@@ -99,16 +103,24 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
     headers['cache-control'] = sanitizeHeaderVal(options.cacheControl);
   }
   if (options.download) {
-    const rawName = typeof options.download === 'string' ? options.download : basename(resolved);
-    const safeName = sanitizeHeaderVal(rawName).replace(/["\\]/g, '_');
-    headers['content-disposition'] = `attachment; filename="${safeName}"`;
+    const rawName = sanitizeHeaderVal(
+      typeof options.download === 'string' ? options.download : basename(resolved)
+    );
+    const hasNonAscii = /[^\x20-\x7e]/.test(rawName);
+    const asciiName = rawName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+    headers['content-disposition'] = hasNonAscii
+      ? `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeRFC5987(rawName)}`
+      : `attachment; filename="${asciiName}"`;
   }
   if (options.headers) {
     for (const [k, v] of Object.entries(options.headers)) {
-      headers[k] = sanitizeHeaderVal(String(v));
+      const lower = k.toLowerCase();
+      if (lower === '__proto__' || lower === 'constructor' || lower === 'prototype') continue;
+      headers[lower] = sanitizeHeaderVal(String(v));
     }
   }
 
+  const isHead = options.request?.method === 'HEAD';
   const rangeHeader = options.request?.headers?.get?.('range');
   if (rangeHeader && rangeHeader.startsWith('bytes=') && st.size > 0) {
     const spec = rangeHeader.slice(6).split(',')[0]!.trim();
@@ -116,11 +128,27 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
     if (dash !== -1) {
       const startStr = spec.slice(0, dash).trim();
       const endStr = spec.slice(dash + 1).trim();
+      if (
+        (!startStr && !endStr) ||
+        (startStr && !DIGITS_RE.test(startStr)) ||
+        (endStr && !DIGITS_RE.test(endStr))
+      ) {
+        return new Response('Range Not Satisfiable', {
+          status: 416,
+          headers: { 'content-range': `bytes */${st.size}` }
+        });
+      }
       let start: number;
       let end: number;
       if (startStr === '') {
         const suffix = Number(endStr);
-        start = Number.isFinite(suffix) && suffix > 0 ? Math.max(0, st.size - suffix) : st.size;
+        if (!Number.isSafeInteger(suffix) || suffix <= 0) {
+          return new Response('Range Not Satisfiable', {
+            status: 416,
+            headers: { 'content-range': `bytes */${st.size}` }
+          });
+        }
+        start = Math.max(0, st.size - suffix);
         end = st.size - 1;
       } else {
         start = Number(startStr);
@@ -134,14 +162,14 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
       }
       headers['content-range'] = `bytes ${start}-${end}/${st.size}`;
       headers['content-length'] = String(end - start + 1);
-      return new Response(handle.slice(start, end + 1), {
+      return new Response(isHead ? null : handle.slice(start, end + 1), {
         status: 206,
         headers
       });
     }
   }
 
-  return new Response(st.size === 0 ? '' : handle.full(), {
+  return new Response(isHead ? null : (st.size === 0 ? '' : handle.full()), {
     status: options.status ?? 200,
     headers
   });

@@ -28,6 +28,8 @@ const getPath = (rawUrl: string): string => {
   return q === -1 ? rawUrl.slice(s) : rawUrl.slice(s, q);
 };
 
+const stripControls = (s: string): string => s.replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+
 /**
  * Lightweight structured/pretty request logger & X-Request-Id middleware.
  */
@@ -47,8 +49,10 @@ export const logger = (options: LoggerOptions = {}): Middleware => {
     }
 
     if (!sink && format !== 'json') {
-      const idPart = reqId ? ` [${reqId.slice(0, 8)}]` : '';
-      console.log(`[${new Date().toISOString()}] ${ctx.req.method} ${path}${idPart}`);
+      const safePath = stripControls(path);
+      const safeId = reqId ? stripControls(reqId).slice(0, 8) : '';
+      const idPart = safeId ? ` [${safeId}]` : '';
+      console.log(`[${new Date().toISOString()}] ${stripControls(ctx.req.method)} ${safePath}${idPart}`);
       return next?.();
     }
 

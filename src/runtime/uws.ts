@@ -70,6 +70,7 @@ class UwsContext {
   public _query: Record<string, any> | undefined = undefined;
   public _url: string = '/';
   public _method: string = 'GET';
+  public _isTls: boolean = false;
   public _reqHeaders: Record<string, string> | undefined = undefined;
   public _req: Request | undefined = undefined;
   public _peerIp: string | undefined = undefined;
@@ -88,6 +89,7 @@ class UwsContext {
     this._query = undefined;
     this._url = '/';
     this._method = 'GET';
+    this._isTls = false;
     this._reqHeaders = undefined;
     this._req = undefined;
     this._peerIp = undefined;
@@ -101,7 +103,7 @@ class UwsContext {
       const qs = this._queryStr ? `?${this._queryStr}` : '';
       const rawHost = (this._reqHeaders?.host || 'localhost').trim();
       const host = isValidHostHeader(rawHost) ? rawHost : 'localhost';
-      this._req = new Request(`http://${host}${this._url}${qs}`, {
+      this._req = new Request(`${this._isTls ? 'https' : 'http'}://${host}${this._url}${qs}`, {
         method: this._method,
         headers: this._reqHeaders
       });
@@ -248,7 +250,12 @@ function writeUwsHeaders(res: any, webRes: Response): void {
   }
 }
 
-function writeWebResponseToUws(res: any, webRes: Response, isAborted?: () => boolean): void {
+function writeWebResponseToUws(
+  res: any,
+  webRes: Response,
+  isAborted?: () => boolean,
+  onAbort?: (cb: () => void) => void
+): void {
   if (!webRes.body) {
     if (isAborted?.()) return;
     res.cork(() => {
@@ -260,15 +267,38 @@ function writeWebResponseToUws(res: any, webRes: Response, isAborted?: () => boo
 
   const reader = webRes.body.getReader();
   let headersSent = false;
+  let finished = false;
+  const cancelReader = () => {
+    if (finished) return;
+    finished = true;
+    try { reader.cancel().catch(() => {}); } catch {}
+  };
+
+  if (onAbort) {
+    onAbort(cancelReader);
+  } else if (!isAborted && typeof res.onAborted === 'function') {
+    let localAborted = false;
+    res.onAborted(() => {
+      localAborted = true;
+      cancelReader();
+    });
+    isAborted = () => localAborted;
+  }
+
+  if (isAborted?.()) {
+    cancelReader();
+    return;
+  }
 
   const pump = (): void => {
     reader.read().then(
       ({ value, done }) => {
         if (isAborted?.()) {
-          try { reader.cancel(); } catch {}
+          cancelReader();
           return;
         }
         if (done) {
+          finished = true;
           res.cork(() => {
             if (!headersSent) {
               writeUwsHeaders(res, webRes);
@@ -290,7 +320,7 @@ function writeWebResponseToUws(res: any, webRes: Response, isAborted?: () => boo
           });
           if (!ok && typeof res.onWritable === 'function') {
             res.onWritable(() => {
-              pump();
+              if (!isAborted?.()) pump();
               return true;
             });
             return;
@@ -299,6 +329,7 @@ function writeWebResponseToUws(res: any, webRes: Response, isAborted?: () => boo
         pump();
       },
       () => {
+        finished = true;
         if (!isAborted?.()) {
           try { res.close(); } catch {}
         }
@@ -309,15 +340,16 @@ function writeWebResponseToUws(res: any, webRes: Response, isAborted?: () => boo
   pump();
 }
 
-function writeOutToUws(res: any, ctx: UwsContext | null, out: any, isAborted?: () => boolean): void {
+function writeOutToUws(
+  res: any,
+  ctx: UwsContext | null,
+  out: any,
+  isAborted?: () => boolean,
+  onAbort?: (cb: () => void) => void
+): void {
   if (ctx?._responded) return;
   if (out instanceof Response) {
-    if (!isAborted) {
-      let aborted = false;
-      res.onAborted(() => { aborted = true; });
-      isAborted = () => aborted;
-    }
-    writeWebResponseToUws(res, out, isAborted);
+    writeWebResponseToUws(res, out, isAborted, onAbort);
     return;
   }
   if (typeof out === 'string') {
@@ -381,7 +413,23 @@ export function serveUws(
 
       if (isProd && r.isPureStaticString) {
         const buf = Buffer.from(r.rawHandler());
-        app[uwsMethod](r.path, (res: any) => {
+        app[uwsMethod](r.path, (res: any, req: any) => {
+          if (req && typeof req.forEach === 'function') {
+            let host = 'localhost';
+            let hostCount = 0;
+            req.forEach((k: string, v: string) => {
+              if (k === 'host') {
+                hostCount++;
+                host = v.trim();
+              }
+            });
+            if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) {
+              res.writeStatus('400 Bad Request');
+              res.writeHeader('content-type', 'application/json');
+              res.end('{"status":"error","message":"Bad Request"}');
+              return;
+            }
+          }
           res.end(buf);
         });
         continue;
@@ -389,15 +437,41 @@ export function serveUws(
 
       if (isProd && r.isTrulyZeroArg) {
         const fn = r.rawHandler;
-        app[uwsMethod](r.path, (res: any) => {
+        app[uwsMethod](r.path, (res: any, req: any) => {
+          if (req && typeof req.forEach === 'function') {
+            let host = 'localhost';
+            let hostCount = 0;
+            req.forEach((k: string, v: string) => {
+              if (k === 'host') {
+                hostCount++;
+                host = v.trim();
+              }
+            });
+            if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) {
+              res.writeStatus('400 Bad Request');
+              res.writeHeader('content-type', 'application/json');
+              res.end('{"status":"error","message":"Bad Request"}');
+              return;
+            }
+          }
           try {
             const out = fn();
             if (out && typeof out.then === 'function') {
               let aborted = false;
-              res.onAborted(() => { aborted = true; });
+              let abortCb: (() => void) | null = null;
+              res.onAborted(() => {
+                aborted = true;
+                const cb = abortCb;
+                abortCb = null;
+                if (cb) { try { cb(); } catch {} }
+              });
+              const onAbort = (cb: () => void) => {
+                if (aborted) { try { cb(); } catch {} }
+                else abortCb = cb;
+              };
               out.then(
                 (v: any) => {
-                  if (!aborted) res.cork(() => writeOutToUws(res, null, v, () => aborted));
+                  if (!aborted) res.cork(() => writeOutToUws(res, null, v, () => aborted, onAbort));
                 },
                 (e: any) => {
                   if (!aborted) res.cork(() => writeUwsError(res, e));
@@ -416,33 +490,45 @@ export function serveUws(
       const fn = r.rawHandler;
       const paramNames = r.paramNames;
       const pLen = paramNames.length;
-      const fnSrc = fn.toString();
-      const needsHeaders = /\b(?:getHeader|header|ip|req)\b/.test(fnSrc);
-      const needsQuery = /\b(?:query|req)\b/.test(fnSrc);
 
       app[uwsMethod](r.path, (res: any, req: any) => {
-        const ctx = pool.length > 0 ? pool.pop()! : new UwsContext();
-        ctx.res = res;
-        if (pLen > 0) {
-          const p: Record<string, string> = {};
-          for (let i = 0; i < pLen; i++) {
-            p[paramNames[i]] = req.getParameter(i);
-          }
-          ctx.params = p;
-        }
-        if (needsQuery) {
-          ctx._queryStr = req.getQuery();
-          ctx._url = req.getUrl();
-          ctx._method = r.method;
-        }
-        if (needsHeaders) {
-          const h: Record<string, string> = Object.create(null);
+        let host = 'localhost';
+        let hostCount = 0;
+        const h: Record<string, string> = Object.create(null);
+        if (req && typeof req.forEach === 'function') {
           req.forEach((k: string, v: string) => {
+            if (k === 'host') {
+              hostCount++;
+              host = v.trim();
+            }
             h[k] = v;
           });
-          ctx._reqHeaders = h;
-          ctx._url = req.getUrl();
-          ctx._method = r.method;
+        }
+        if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) {
+          res.writeStatus('400 Bad Request');
+          res.writeHeader('content-type', 'application/json');
+          res.end('{"status":"error","message":"Bad Request"}');
+          return;
+        }
+
+        const ctx = pool.length > 0 ? pool.pop()! : new UwsContext();
+        ctx.res = res;
+        ctx._isTls = isTls;
+        ctx._reqHeaders = h;
+        ctx._method = r.method;
+        if (req) {
+          if (typeof req.getQuery === 'function') ctx._queryStr = req.getQuery();
+          if (typeof req.getUrl === 'function') {
+            const rawPath = req.getUrl();
+            ctx._url = r.method === 'OPTIONS' && rawPath === '*' ? '/' : rawPath;
+          }
+          if (pLen > 0) {
+            const p: Record<string, string> = {};
+            for (let i = 0; i < pLen; i++) {
+              p[paramNames[i]] = req.getParameter(i);
+            }
+            ctx.params = p;
+          }
         }
         try {
           ctx._peerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || '127.0.0.1';
@@ -455,14 +541,22 @@ export function serveUws(
           if (out && typeof out.then === 'function') {
             let aborted = false;
             let released = false;
+            let abortCb: (() => void) | null = null;
             res.onAborted(() => {
               aborted = true;
               if (!released) ctx._aborted = true;
+              const cb = abortCb;
+              abortCb = null;
+              if (cb) { try { cb(); } catch {} }
             });
+            const onAbort = (cb: () => void) => {
+              if (aborted) { try { cb(); } catch {} }
+              else abortCb = cb;
+            };
             out.then(
               (v: any) => {
                 if (!aborted && !ctx._responded) {
-                  res.cork(() => writeOutToUws(res, ctx, v, () => aborted));
+                  res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort));
                 }
                 released = true;
                 ctx.reset();
@@ -495,10 +589,35 @@ export function serveUws(
   // Tier 2: Full Web-Standard Request/Response fallback for POST/PUT/PATCH, middlewares, 404, etc.
   app.any('/*', (res: any, req: any) => {
     let aborted = false;
-    res.onAborted(() => { aborted = true; });
+    let abortCb: (() => void) | null = null;
+    res.onAborted(() => {
+      aborted = true;
+      const cb = abortCb;
+      abortCb = null;
+      if (cb) { try { cb(); } catch {} }
+    });
+    const onAbort = (cb: () => void) => {
+      if (aborted) { try { cb(); } catch {} }
+      else abortCb = cb;
+    };
 
     const method = req.getMethod().toUpperCase();
-    const urlPath = req.getUrl();
+    const rawUrlPath = req.getUrl();
+    let urlPath: string;
+    if (method === 'OPTIONS' && rawUrlPath === '*') {
+      urlPath = '/';
+    } else if (rawUrlPath.startsWith('/')) {
+      urlPath = rawUrlPath;
+    } else {
+      if (!aborted) {
+        res.cork(() => {
+          res.writeStatus('400 Bad Request');
+          res.writeHeader('content-type', 'application/json');
+          res.end('{"status":"error","message":"Bad Request"}');
+        });
+      }
+      return;
+    }
     const queryStr = req.getQuery();
     const headers = new Headers();
     let host = 'localhost';
@@ -555,7 +674,7 @@ export function serveUws(
         (webRes) => {
           inFlight = Math.max(0, inFlight - 1);
           if (aborted) return;
-          writeWebResponseToUws(res, webRes, () => aborted);
+          writeWebResponseToUws(res, webRes, () => aborted, onAbort);
         },
         (e) => {
           inFlight = Math.max(0, inFlight - 1);
@@ -571,7 +690,7 @@ export function serveUws(
 
     const chunks: Buffer[] = [];
     let totalLen = 0;
-    const maxBody = opts.maxRequestBodySize || 10 * 1024 * 1024;
+    const maxBody = opts.maxRequestBodySize ?? 10 * 1024 * 1024;
     let rejected = false;
 
     res.onData((ab: ArrayBuffer, isLast: boolean) => {
@@ -688,7 +807,9 @@ export function serveUws(
         wsCfg.adapter.open(getWrapped(ws));
       },
       message(ws: any, msg: ArrayBuffer, isBinary: boolean) {
-        const payload = isBinary ? new Uint8Array(msg) : Buffer.from(msg).toString('utf8');
+        const payload = isBinary
+          ? (msg instanceof ArrayBuffer ? new Uint8Array(msg.slice(0)) : Uint8Array.from(msg))
+          : Buffer.from(msg).toString('utf8');
         wsCfg.adapter.message(getWrapped(ws), payload);
       },
       drain(ws: any) {

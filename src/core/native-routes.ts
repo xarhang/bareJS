@@ -22,9 +22,12 @@ export interface NativeRouteHost {
 
 const ZERO_ARG_RE = /^\s*(?:async\s+)?(?:\(\s*\)|function\s*(?:\w+\s*)?\(\s*\))/;
 const PURE_STATIC_STR_RE = /^\s*\(\s*\)\s*=>\s*(?:'[^'\\]*'|"[^"\\]*")\s*$/;
+const _genEncoder = new TextEncoder();
 
 function isTrulyZeroArg(fn: unknown): fn is (...args: any[]) => any {
   if (typeof fn !== 'function' || fn.length !== 0) return false;
+  const ctorName = fn.constructor?.name;
+  if (ctorName === 'GeneratorFunction' || ctorName === 'AsyncGeneratorFunction') return false;
   const src = fn.toString();
   return ZERO_ARG_RE.test(src) && !/\barguments\b/.test(src);
 }
@@ -33,9 +36,49 @@ function isPureStaticStringFn(fn: unknown): fn is () => string {
   return typeof fn === 'function' && fn.length === 0 && PURE_STATIC_STR_RE.test(fn.toString());
 }
 
+function zeroArgGeneratorToResponse(gen: any): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        while (true) {
+          const step = await gen.next();
+          if (step.done) {
+            controller.close();
+            return;
+          }
+          const val = step.value;
+          if (val === undefined || val === null) continue;
+          if (val instanceof Uint8Array) {
+            controller.enqueue(val);
+          } else if (typeof val === 'string') {
+            controller.enqueue(_genEncoder.encode(val));
+          } else {
+            controller.enqueue(_genEncoder.encode(JSON.stringify(val) + '\n'));
+          }
+          return;
+        }
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    cancel() {
+      try { gen.return?.(); } catch {}
+    }
+  });
+  const streamRes = new Response(stream, {
+    status: 200,
+    headers: { 'content-type': 'text/plain; charset=utf-8' }
+  });
+  (streamRes as any)[Symbol.for('barejs.streaming')] = true;
+  return streamRes;
+}
+
 function toZeroArgResponse(out: any): Response {
   if (out instanceof Response) return out;
   if (typeof out === 'string') return new Response(out);
+  if (out !== null && typeof out === 'object' && typeof out.next === 'function') {
+    return zeroArgGeneratorToResponse(out);
+  }
   return Response.json(out ?? null);
 }
 
@@ -81,7 +124,12 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
     };
 
     const skippedMethods = new Set<string>();
+    const explicitHeadPaths = new Set<string>();
     for (const route of host.routes) {
+      const normPath = normStatic(route.path);
+      if (route.method === 'HEAD' || route.method === 'ALL') {
+        explicitHeadPaths.add(normPath);
+      }
       const rawH = route.handlers[0] as any;
       const eligible =
         route.method !== 'ALL' &&
@@ -93,23 +141,52 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         !rawH?.__idempotencyCommit &&
         !rawH?.__isDerive &&
         !rawH?.__isCors &&
-        !matchWsRoute(host.wsRoutes, normStatic(route.path));
+        !matchWsRoute(host.wsRoutes, normPath);
       if (!eligible) skippedMethods.add(route.method);
     }
 
-    let count = 0;
+    const autoHeadPaths = new Set<string>();
+    const deleteStaleEntry = (normPath: string, method: string) => {
+      const existing = routes[normPath];
+      if (!existing) return;
+      if (method === 'ALL') {
+        delete routes[normPath];
+        autoHeadPaths.delete(normPath);
+        return;
+      }
+      if (method in existing) {
+        delete existing[method];
+      }
+      if (method === 'GET' && autoHeadPaths.has(normPath)) {
+        delete existing['HEAD'];
+        autoHeadPaths.delete(normPath);
+      }
+      if (Object.keys(existing).length === 0) {
+        delete routes[normPath];
+      }
+    };
+
     for (const route of host.routes) {
-      if (route.method === 'ALL') continue;
-      if (route.path.includes('*') || route.path.includes('?') || route.path.includes('(') || route.path.includes('{')) continue;
-      if (route.handlers.length !== 1) continue;
-
-      const rawHandler = route.handlers[0] as any;
-      if (rawHandler?.__idempotencyCommit || rawHandler?.__isDerive || rawHandler?.__isCors) continue;
-
       const normPath = normStatic(route.path);
-      if (matchWsRoute(host.wsRoutes, normPath)) continue;
-      if (skippedMethods.has('ALL')) continue;
-      if (normPath.includes(':') && skippedMethods.has(route.method)) continue;
+      const rawHandler = route.handlers[0] as any;
+      const isEligible =
+        route.method !== 'ALL' &&
+        !route.path.includes('*') &&
+        !route.path.includes('?') &&
+        !route.path.includes('(') &&
+        !route.path.includes('{') &&
+        route.handlers.length === 1 &&
+        !rawHandler?.__idempotencyCommit &&
+        !rawHandler?.__isDerive &&
+        !rawHandler?.__isCors &&
+        !matchWsRoute(host.wsRoutes, normPath) &&
+        !skippedMethods.has('ALL') &&
+        !(normPath.includes(':') && skippedMethods.has(route.method));
+
+      if (!isEligible) {
+        deleteStaleEntry(normPath, route.method);
+        continue;
+      }
 
       let methodMap = routes[normPath];
       if (!methodMap) {
@@ -122,11 +199,16 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         methodMap[route.method] = route.method === 'HEAD'
           ? new Response(null, { status: res.status, headers: res.headers })
           : res;
-        if (route.method === 'GET' && !methodMap['HEAD']) {
+        if (route.method === 'GET' && !methodMap['HEAD'] && !explicitHeadPaths.has(normPath)) {
           methodMap['HEAD'] = new Response(null, { status: res.status, headers: res.headers });
+          autoHeadPaths.add(normPath);
         }
-        count++;
         continue;
+      }
+
+      if (route.method === 'GET' && autoHeadPaths.has(normPath)) {
+        delete methodMap['HEAD'];
+        autoHeadPaths.delete(normPath);
       }
 
       if (isProd && isTrulyZeroArg(rawHandler)) {
@@ -135,6 +217,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         const toZeroRes = isHead
           ? (out: any) => {
               const r = toZeroArgResponse(out);
+              try { r.body?.cancel?.().catch?.(() => {}); } catch {}
               return new Response(null, { status: r.status, statusText: r.statusText, headers: r.headers });
             }
           : toZeroArgResponse;
@@ -165,7 +248,6 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
                 return zeroArgErrorRes(e);
               }
             };
-        count++;
         continue;
       }
 
@@ -184,54 +266,44 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         ctx.req = req;
         ctx._peerIp = extractPeerIp(req, server);
         if (hasParams) ctx.params = req.params;
-        const finishRes = (v: Response) => isHeadRoute
-          ? new Response(null, { status: v.status, statusText: v.statusText, headers: v.headers })
-          : v;
+        const finishRes = (v: Response) => {
+          if (!isHeadRoute) return v;
+          try { v.body?.cancel?.().catch?.(() => {}); } catch {}
+          return new Response(null, { status: v.status, statusText: v.statusText, headers: v.headers });
+        };
+        const recycle = () => {
+          if (!ctx._detached && !ctx._poolDetached) {
+            ctx.reset(undefined as any);
+            if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+          }
+        };
+        const finishAndRecycle = (resVal: Response): Response | Promise<Response> => {
+          if (ctx._defers) {
+            const dp = ctx._runDefers();
+            if (dp && typeof (dp as any).then === 'function') {
+              const done = () => { recycle(); return resVal; };
+              return (dp as Promise<void>).then(done, done);
+            }
+          }
+          recycle();
+          return resVal;
+        };
         try {
           const out = compiledFn(ctx);
           if (out && typeof out.then === 'function') {
             return out.then(
-              (v: Response) => {
-                const finalV = finishRes(v);
-                const dp = ctx._defers ? ctx._runDefers() : undefined;
-                if (!ctx._detached && !ctx._poolDetached) {
-                  ctx.reset(undefined as any);
-                  if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-                }
-                return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => finalV) : finalV;
-              },
-              (e: any) => {
-                const dp = ctx._defers ? ctx._runDefers() : undefined;
-                if (!ctx._detached && !ctx._poolDetached) {
-                  ctx.reset(undefined as any);
-                  if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-                }
-                const errRes = zeroArgErrorRes(e);
-                return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => errRes) : errRes;
-              }
+              (v: Response) => finishAndRecycle(finishRes(v)),
+              (e: any) => finishAndRecycle(zeroArgErrorRes(e))
             );
           }
-          const finalOut = finishRes(out);
-          const dp = ctx._defers ? ctx._runDefers() : undefined;
-          if (!ctx._detached && !ctx._poolDetached) {
-            ctx.reset(undefined as any);
-            if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-          }
-          return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => finalOut) : finalOut;
+          return finishAndRecycle(finishRes(out));
         } catch (e) {
-          const dp = ctx._defers ? ctx._runDefers() : undefined;
-          if (!ctx._detached && !ctx._poolDetached) {
-            ctx.reset(undefined as any);
-            if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-          }
-          const errRes = zeroArgErrorRes(e);
-          return dp && typeof (dp as any).then === 'function' ? (dp as Promise<void>).then(() => errRes) : errRes;
+          return finishAndRecycle(zeroArgErrorRes(e));
         }
       };
-      count++;
     }
 
-    return count > 0 ? routes : undefined;
+    return Object.keys(routes).length > 0 ? routes : undefined;
 }
 
 /** BareJS `buildUwsRoutes` helper function. */
@@ -258,14 +330,15 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       return undefined;
     }
 
-    const uwsRoutes: Array<{
+    type UwsRouteEntry = {
       method: string;
       path: string;
       paramNames: string[];
       rawHandler: Function;
       isPureStaticString: boolean;
       isTrulyZeroArg: boolean;
-    }> = [];
+    };
+    const uwsMap = new Map<string, UwsRouteEntry>();
     const normStatic = (p: string) => {
       const c = p.replace(/\/+/g, '/');
       return c.length > 1 && c.endsWith('/') ? c.slice(0, -1) : (c || '/');
@@ -288,16 +361,32 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
     }
 
     for (const route of host.routes) {
-      if (route.method !== 'GET' && route.method !== 'HEAD' && route.method !== 'DELETE' && route.method !== 'OPTIONS') continue;
-      if (route.path.includes('*') || route.path.includes('?') || route.path.includes('(') || route.path.includes('{')) continue;
-      if (route.handlers.length !== 1) continue;
-
-      const rawHandler = route.handlers[0] as any;
-      if (rawHandler?.__idempotencyCommit || rawHandler?.__isDerive || rawHandler?.__isCors) continue;
-
       const normPath = normStatic(route.path);
-      if (skippedMethods.has('ALL')) continue;
-      if (normPath.includes(':') && skippedMethods.has(route.method)) continue;
+      const rawHandler = route.handlers[0] as any;
+      const isEligible =
+        (route.method === 'GET' || route.method === 'HEAD' || route.method === 'DELETE' || route.method === 'OPTIONS') &&
+        !route.path.includes('*') &&
+        !route.path.includes('?') &&
+        !route.path.includes('(') &&
+        !route.path.includes('{') &&
+        route.handlers.length === 1 &&
+        !rawHandler?.__idempotencyCommit &&
+        !rawHandler?.__isDerive &&
+        !rawHandler?.__isCors &&
+        !skippedMethods.has('ALL') &&
+        !(normPath.includes(':') && skippedMethods.has(route.method));
+
+      if (!isEligible) {
+        if (route.method === 'ALL') {
+          for (const [k, entry] of uwsMap) {
+            if (entry.path === normPath) uwsMap.delete(k);
+          }
+        } else {
+          uwsMap.delete(`${route.method}\0${normPath}`);
+        }
+        continue;
+      }
+
       const paramNames: string[] = [];
       if (normPath.includes(':')) {
         const segs = normPath.split('/');
@@ -307,7 +396,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         }
       }
 
-      uwsRoutes.push({
+      uwsMap.set(`${route.method}\0${normPath}`, {
         method: route.method,
         path: normPath,
         paramNames,
@@ -317,6 +406,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       });
     }
 
+    const uwsRoutes = Array.from(uwsMap.values());
     return uwsRoutes.length > 0 ? uwsRoutes : undefined;
 
 }

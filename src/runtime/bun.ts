@@ -61,7 +61,7 @@ export const bunDriver: RuntimeDriver = {
                     }
                     return doUpgrade({ query: (vr as any).query, headers: (vr as any).headers });
                   }
-                  if (doUpgrade() === undefined) return undefined as any;
+                  return doUpgrade();
                 }
               }
               return opts.fetch(req, srv?.requestIP?.(req)?.address);
@@ -137,8 +137,13 @@ export const bunDriver: RuntimeDriver = {
       }
       return Bun.password.hash(data, cfg);
     },
-    verify(data: string, hash: string): Promise<boolean> {
-      return Bun.password.verify(data, hash);
+    async verify(data: string, hash: string): Promise<boolean> {
+      if (!hash || typeof hash !== 'string') return false;
+      try {
+        return await Bun.password.verify(data, hash);
+      } catch {
+        return false;
+      }
     }
   }
 };

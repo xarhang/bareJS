@@ -78,10 +78,18 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
   return async (event: LambdaEvent): Promise<LambdaResult> => {
     const isV2 = event.version === '2.0' || Boolean(event.requestContext?.http);
     const method = (event.requestContext?.http?.method || event.httpMethod || 'GET').toUpperCase();
-    const path = event.rawPath || event.requestContext?.http?.path || event.path || '/';
+    const rawPathInput = event.rawPath || event.requestContext?.http?.path || event.path || '/';
+    const hashIdx = rawPathInput.indexOf('#');
+    const pathNoHash = hashIdx === -1 ? rawPathInput : rawPathInput.slice(0, hashIdx);
+    const qIdx = pathNoHash.indexOf('?');
+    const path = qIdx === -1 ? pathNoHash : (pathNoHash.slice(0, qIdx) || '/');
+    const pathQuery = qIdx === -1 ? '' : pathNoHash.slice(qIdx + 1);
 
-    let queryString = event.rawQueryString ?? '';
-    if (!queryString) {
+    let extraQuery = event.rawQueryString ?? '';
+    if (extraQuery) {
+      const eqHash = extraQuery.indexOf('#');
+      if (eqHash !== -1) extraQuery = extraQuery.slice(0, eqHash);
+    } else {
       const sp = new URLSearchParams();
       if (event.multiValueQueryStringParameters) {
         for (const [k, vals] of Object.entries(event.multiValueQueryStringParameters)) {
@@ -94,44 +102,61 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
           if (v !== undefined && !sp.has(k)) sp.append(k, v);
         }
       }
-      queryString = sp.toString();
+      extraQuery = sp.toString();
     }
+    const queryString = pathQuery
+      ? (extraQuery ? `${pathQuery}&${extraQuery}` : pathQuery)
+      : extraQuery;
+
+    const badRequest = (): LambdaResult => ({
+      statusCode: 400,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'error', message: 'Bad Request' }),
+      isBase64Encoded: false
+    });
 
     const headers = new Headers();
     const seenHeaders = new Set<string>();
+    let multiHostCount = 0;
+    let singleHostCount = 0;
     try {
       if (event.multiValueHeaders) {
         for (const [k, vals] of Object.entries(event.multiValueHeaders)) {
           if (!vals) continue;
-          seenHeaders.add(k.toLowerCase());
+          const lower = k.toLowerCase();
+          if (lower === 'host') {
+            multiHostCount += vals.length;
+            if (multiHostCount > 1) return badRequest();
+          }
+          seenHeaders.add(lower);
           for (const v of vals) headers.append(k, v);
         }
       }
       if (event.headers) {
         for (const [k, v] of Object.entries(event.headers)) {
-          if (v !== undefined && !seenHeaders.has(k.toLowerCase())) headers.set(k, v);
+          if (v === undefined) continue;
+          const lower = k.toLowerCase();
+          if (lower === 'host') {
+            singleHostCount++;
+            if (singleHostCount > 1) return badRequest();
+          }
+          if (!seenHeaders.has(lower)) headers.set(k, v);
         }
       }
       if (event.cookies && event.cookies.length > 0 && !headers.has('cookie')) {
         headers.set('cookie', event.cookies.join('; '));
       }
     } catch {
-      return {
-        statusCode: 400,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status: 'error', message: 'Bad Request' }),
-        isBase64Encoded: false
-      };
+      return badRequest();
     }
 
-    const host = (headers.get('host') || event.requestContext?.domainName || 'localhost').split(',')[0]!.trim();
+    const rawHost = headers.get('host');
+    if (rawHost !== null && rawHost.includes(',')) {
+      return badRequest();
+    }
+    const host = (rawHost || event.requestContext?.domainName || 'localhost').trim();
     if (!isValidHostHeader(host)) {
-      return {
-        statusCode: 400,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status: 'error', message: 'Bad Request' }),
-        isBase64Encoded: false
-      };
+      return badRequest();
     }
     const rawProto = (headers.get('x-forwarded-proto') || 'https').split(',')[0]!.trim().toLowerCase();
     const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
@@ -164,12 +189,7 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
     try {
       webReq = new Request(url, init);
     } catch {
-      return {
-        statusCode: 400,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status: 'error', message: 'Bad Request' }),
-        isBase64Encoded: false
-      };
+      return badRequest();
     }
 
     const res = await app.fetch(webReq, sourceIp);
@@ -207,13 +227,20 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
       };
     }
 
+    const isMultiValueMode = Boolean(event.multiValueHeaders);
+    if (isMultiValueMode) {
+      for (const [k, v] of Object.entries(outHeaders)) {
+        multiValueHeaders[k] = [v];
+      }
+    }
     if (cookies.length > 0) {
       multiValueHeaders['set-cookie'] = cookies;
     }
+    const includeMultiValue = isMultiValueMode || cookies.length > 0;
     return {
       statusCode: res.status,
       headers: outHeaders,
-      ...(cookies.length > 0 ? { multiValueHeaders } : {}),
+      ...(includeMultiValue ? { multiValueHeaders } : {}),
       body,
       isBase64Encoded: binary
     };

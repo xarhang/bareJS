@@ -37,16 +37,91 @@ export type {
   TreatyTree
 };
 
+const safeJsonReviver = (k: string, v: any) =>
+  k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v;
+
+const encodePathSegment = (val: unknown): string => {
+  const str = String(val);
+  if (str === '.' || str === '..') {
+    throw new Error('Invalid path segment: "." and ".." are not allowed');
+  }
+  return encodeURIComponent(str);
+};
+
+const REQUEST_OPTION_KEYS = new Set(['params', 'query', 'body', 'headers', 'signal']);
+
+const isRouteParamObject = (arg: any): boolean => {
+  if (!arg || typeof arg !== 'object' || Array.isArray(arg)) return false;
+  const keys = Object.keys(arg);
+  if (keys.length === 0) return false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!;
+    if (REQUEST_OPTION_KEYS.has(k)) return false;
+    const v = arg[k];
+    if (typeof v !== 'string' && typeof v !== 'number') return false;
+  }
+  return true;
+};
+
+const findQueryStart = (p: string): number => {
+  let segStart = 0;
+  let braceDepth = 0;
+  for (let i = 0; i < p.length; i++) {
+    const ch = p.charCodeAt(i);
+    if (ch === 123 /* '{' */) {
+      braceDepth++;
+    } else if (ch === 125 /* '}' */ && braceDepth > 0) {
+      braceDepth--;
+    } else if (braceDepth === 0) {
+      if (ch === 47 /* '/' */) {
+        segStart = i + 1;
+      } else if (ch === 63 /* '?' */) {
+        const inParamSeg = p.charCodeAt(segStart) === 58 /* ':' */;
+        if (!inParamSeg) return i;
+        const next = i + 1 < p.length ? p.charCodeAt(i + 1) : -1;
+        if (next === 47 /* '/' */ || next === -1) continue;
+        if (next === 63 /* '?' */) return i + 1;
+        return i;
+      }
+    }
+  }
+  return -1;
+};
+
 const buildUrl = (baseUrl: string, path: string, options?: ClientRequestOptions): string => {
   let finalPath = path;
-  if (options?.params) {
-    const params = options.params;
-    finalPath = finalPath.replace(/:([a-zA-Z0-9_]+)(?=\/|\?|$)/g, (match, key) =>
-      Object.hasOwn(params, key) && params[key] !== undefined ? encodeURIComponent(String(params[key])) : match
-    );
+  if (finalPath.indexOf(':') !== -1) {
+    const params = options?.params;
+    const qIdx = findQueryStart(finalPath);
+    const pathPart = qIdx === -1 ? finalPath : finalPath.slice(0, qIdx);
+    const qsPart = qIdx === -1 ? '' : finalPath.slice(qIdx);
+    const parts = pathPart.split('/');
+    const outParts: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const seg = parts[i]!;
+      if (seg.startsWith(':')) {
+        const isOpt = seg.endsWith('?');
+        const inner = isOpt ? seg.slice(1, -1) : seg.slice(1);
+        const braceIdx = inner.indexOf('{');
+        const key = braceIdx > 0 && inner.endsWith('}') ? inner.slice(0, braceIdx) : inner;
+        if (/^[a-zA-Z0-9_]+$/.test(key)) {
+          if (params && Object.hasOwn(params, key) && params[key] !== undefined) {
+            outParts.push(encodePathSegment(params[key]));
+          } else if (!isOpt) {
+            outParts.push(seg);
+          }
+          continue;
+        }
+      }
+      outParts.push(seg);
+    }
+    finalPath = (outParts.join('/') || '/') + qsPart;
   }
   const base = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  const normalizedPath = finalPath.startsWith('/') ? finalPath : `/${finalPath}`;
+  let normalizedPath = finalPath.startsWith('/') ? finalPath : `/${finalPath}`;
+  if (!base) {
+    normalizedPath = '/' + normalizedPath.replace(/^\/+/, '');
+  }
   let url = `${base}${normalizedPath}`;
 
   if (options?.query) {
@@ -123,7 +198,7 @@ export const bareClient = <AppOrRoutes = any>(
             const joined = dataLines.join('\n');
             let parsed: any = joined;
             try {
-              parsed = JSON.parse(joined);
+              parsed = JSON.parse(joined, safeJsonReviver);
               if (transformer) parsed = transformer.deserialize(parsed);
             } catch {
               /* plain text SSE frame */
@@ -184,7 +259,7 @@ export const bareClient = <AppOrRoutes = any>(
         const text = await res.text();
         if (text) {
           try {
-            data = JSON.parse(text);
+            data = JSON.parse(text, safeJsonReviver);
             if (transformer) data = transformer.deserialize(data);
           } catch {
             data = text;
@@ -229,11 +304,11 @@ export const bareClient = <AppOrRoutes = any>(
   const makeTreatyProxy = (segments: string[]): BareTreatyNode => {
     const target = ((paramArg: Record<string, string | number> | string | number) => {
       if (typeof paramArg === 'string' || typeof paramArg === 'number') {
-        return makeTreatyProxy([...segments, encodeURIComponent(String(paramArg))]);
+        return makeTreatyProxy([...segments, encodePathSegment(paramArg)]);
       }
       const nextSegs = [...segments];
       for (const val of Object.values(paramArg)) {
-        nextSegs.push(encodeURIComponent(String(val)));
+        nextSegs.push(encodePathSegment(val));
       }
       return makeTreatyProxy(nextSegs);
     }) as any;
@@ -243,14 +318,21 @@ export const bareClient = <AppOrRoutes = any>(
         if (typeof prop === 'symbol') return undefined;
         if (prop === 'then' || prop === 'catch' || prop === 'finally') return undefined;
         if (prop === '$') {
-          return (segment: string | number) => makeTreatyProxy([...segments, encodeURIComponent(String(segment))]);
+          return (segment: string | number) => makeTreatyProxy([...segments, encodePathSegment(segment)]);
         }
         if (HTTP_METHODS.has(prop)) {
           const method = prop.toUpperCase();
           const path = '/' + segments.join('/');
           const methodFn = ((arg?: any) => {
             if (typeof arg === 'string' || typeof arg === 'number') {
-              return makeTreatyProxy([...segments, prop, encodeURIComponent(String(arg))]);
+              return makeTreatyProxy([...segments, prop, encodePathSegment(arg)]);
+            }
+            if (isRouteParamObject(arg)) {
+              const nextSegs = [...segments, prop];
+              for (const val of Object.values(arg)) {
+                nextSegs.push(encodePathSegment(val));
+              }
+              return makeTreatyProxy(nextSegs);
             }
             return requestRaw(method, path, arg);
           }) as any;

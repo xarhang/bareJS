@@ -86,7 +86,8 @@ const extractIdemKey = (ctx: Context, headerName: string, keyScope: (ctx: Contex
   const s = rawUrl.indexOf('/', 8);
   const q = s === -1 ? -1 : rawUrl.indexOf('?', s);
   const path = s === -1 ? '/' : (q === -1 ? rawUrl.slice(s) : rawUrl.slice(s, q));
-  return `${ctx.req.method}:${path}:${keyScope(ctx) || ''}:${rawKey}`;
+  const scope = keyScope(ctx) || '';
+  return `${encodeURIComponent(ctx.req.method)}:${encodeURIComponent(path).replace(/%2F/g, '/')}:${encodeURIComponent(scope)}:${encodeURIComponent(rawKey)}`;
 };
 
 /**
@@ -165,6 +166,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
 
       (ctx as any)._idempotencyKey = key;
       (ctx as any)._idemExtToken = lockToken;
+      (ctx as any)._idemReleasePromise = undefined;
       (ctx as any)._idemInFlight = hasAcquireToken
         ? {
             delete: (k: string) => {
@@ -174,6 +176,24 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
             }
           }
         : storeLockShim;
+      if (typeof ctx.defer === 'function') {
+        ctx.defer(() => {
+          const k = (ctx as any)._idempotencyKey;
+          if (k === key) {
+            const tok = (ctx as any)._idemExtToken;
+            (ctx as any)._idempotencyKey = undefined;
+            (ctx as any)._idemExtToken = undefined;
+            (ctx as any)._idemInFlight = undefined;
+            (ctx as any)._idemReleasePromise = undefined;
+            return externalStore.release(k, tok);
+          }
+          const pendingRel = (ctx as any)._idemReleasePromise;
+          if (pendingRel) {
+            (ctx as any)._idemReleasePromise = undefined;
+            return pendingRel;
+          }
+        });
+      }
       return undefined;
     };
 
@@ -181,7 +201,8 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
       const key = (ctx as any)._idempotencyKey;
       if (!key) return;
       const isResp = resVal instanceof Response;
-      const isStream = isResp && (resVal.headers.get('content-type') || '').includes('text/event-stream');
+      const isGenerator = resVal !== null && typeof resVal === 'object' && typeof resVal.next === 'function';
+      const isStream = isGenerator || (isResp && ((resVal.headers.get('content-type') || '').includes('text/event-stream') || (resVal as any)[Symbol.for('barejs.streaming')] === true));
       const nullBody = isNullBodyStatus(status);
       let clonedRes: any = null;
       if (!isStream && !nullBody && status >= 200 && status < 300 && isResp) {
@@ -220,6 +241,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
           (ctx as any)._idempotencyKey = undefined;
           (ctx as any)._idemExtToken = undefined;
           (ctx as any)._idemInFlight = undefined;
+          (ctx as any)._idemReleasePromise = undefined;
           if (!alreadyReleased) {
             await externalStore.release(key, extToken);
           }
@@ -234,7 +256,11 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         (ctx as any)._idempotencyKey = undefined;
         (ctx as any)._idemExtToken = undefined;
         (ctx as any)._idemInFlight = undefined;
-        void externalStore.release(key, extToken);
+        const rel = externalStore.release(key, extToken);
+        if (rel && typeof (rel as any).then === 'function') {
+          (ctx as any)._idemReleasePromise = rel;
+          (rel as Promise<void>).catch(() => {});
+        }
       }
     };
 
@@ -310,7 +336,8 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
     const key = (ctx as any)._idempotencyKey;
     if (!key) return;
     const isResp = resVal instanceof Response;
-    const isStream = isResp && (resVal.headers.get('content-type') || '').includes('text/event-stream');
+    const isGenerator = resVal !== null && typeof resVal === 'object' && typeof resVal.next === 'function';
+    const isStream = isGenerator || (isResp && ((resVal.headers.get('content-type') || '').includes('text/event-stream') || (resVal as any)[Symbol.for('barejs.streaming')] === true));
     const nullBody = isNullBodyStatus(status);
     if (!(ctx as any)._detached && !isStream && status >= 200 && status < 300) {
       if (isResp) {

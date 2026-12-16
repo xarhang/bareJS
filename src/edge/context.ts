@@ -3,6 +3,7 @@
  * Zero `node:*` imports.
  */
 import { hmacSha256Base64Url, hmacSha256VerifyBase64Url } from '../core/web-crypto';
+import { extractPeerIp, isTrustedProxyIp } from '../core/proxy-ip';
 
 /** BareJS exported `FORBIDDEN_KEYS`. */
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -39,6 +40,7 @@ export class EdgeContext<Env = Record<string, any>> {
   public _status: number = 200;
   public _headers: Record<string, string> | undefined = undefined;
   public _setCookies: string[] | undefined = undefined;
+  public _trustProxy: boolean | string[] = false;
   private _query: Record<string, string> | null = null;
   private _cookies: Record<string, string> | null = null;
   private _jsonCache: any = undefined;
@@ -46,14 +48,19 @@ export class EdgeContext<Env = Record<string, any>> {
   private _requestId: string | null = null;
   private _peerIp: string | undefined;
 
-  constructor(req: Request, params: Record<string, string> = EMPTY_PARAMS, env: Env = {} as Env, executionCtx?: any) {
+  constructor(
+    req: Request,
+    params: Record<string, string> = EMPTY_PARAMS,
+    env: Env = {} as Env,
+    executionCtx?: any,
+    trustProxy: boolean | string[] = false
+  ) {
     this.req = req;
     this.params = params;
-    this._peerIp = typeof (env as any) === 'string'
-      ? (env as unknown as string)
-      : (typeof (env as any)?.ip === 'string' ? (env as any).ip : undefined);
+    this._peerIp = extractPeerIp(req, env);
     this.env = typeof (env as any) === 'string' ? ({} as Env) : env;
     this.executionCtx = executionCtx;
+    this._trustProxy = trustProxy;
   }
 
   public get store(): Map<string, any> {
@@ -80,21 +87,39 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public get ip(): string {
-    return (
-      this.req.headers.get('cf-connecting-ip') ||
-      this.req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-      this.req.headers.get('x-real-ip') ||
-      this._peerIp ||
-      '127.0.0.1'
-    );
+    if (isTrustedProxyIp(this._peerIp, this._trustProxy)) {
+      const xff = this.req.headers.get('x-forwarded-for');
+      if (xff) {
+        const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+        if (parts.length > 0) {
+          if (Array.isArray(this._trustProxy)) {
+            for (let i = parts.length - 1; i >= 0; i--) {
+              if (!isTrustedProxyIp(parts[i], this._trustProxy)) {
+                return parts[i]!;
+              }
+            }
+            return parts[0]!;
+          }
+          return parts[0]!;
+        }
+      }
+      const forwarded =
+        this.req.headers.get('cf-connecting-ip')?.trim() ||
+        this.req.headers.get('x-real-ip')?.trim();
+      if (forwarded) return forwarded;
+    }
+    return this._peerIp || '127.0.0.1';
   }
 
   public get query(): Record<string, string> {
     if (this._query) return this._query;
     const out: Record<string, string> = Object.create(null);
-    const qIdx = this.req.url.indexOf('?');
+    const url = this.req.url;
+    const hIdx = url.indexOf('#');
+    const searchUrl = hIdx === -1 ? url : url.slice(0, hIdx);
+    const qIdx = searchUrl.indexOf('?');
     if (qIdx !== -1) {
-      const sp = new URLSearchParams(this.req.url.slice(qIdx + 1));
+      const sp = new URLSearchParams(searchUrl.slice(qIdx + 1));
       for (const [k, v] of sp) {
         if (!FORBIDDEN_KEYS.has(k)) out[k] = v;
       }
@@ -146,7 +171,7 @@ export class EdgeContext<Env = Record<string, any>> {
   public setHeader(name: string, value: string): this {
     if (!this._headers) this._headers = Object.create(null);
     else if (Object.getPrototypeOf(this._headers) === Object.prototype) {
-      this._headers = { ...this._headers };
+      this._headers = Object.assign(Object.create(null), this._headers);
     }
     const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
     const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
@@ -165,12 +190,23 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public appendHeader(name: string, value: string): this {
-    if (name.toLowerCase() === 'set-cookie') {
+    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
+    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
+    const lower = safeName.toLowerCase();
+    if (lower === 'set-cookie') {
       if (!this._setCookies) this._setCookies = [];
-      this._setCookies.push(value);
+      this._setCookies.push(safeVal);
       return this;
     }
-    return this.setHeader(name, value);
+    if (lower === 'vary') {
+      return this.setHeader(lower, safeVal);
+    }
+    if (this._headers && Object.hasOwn(this._headers, lower)) {
+      const existing = this._headers[lower];
+      this._headers[lower] = existing ? `${existing}, ${safeVal}` : safeVal;
+      return this;
+    }
+    return this.setHeader(lower, safeVal);
   }
 
   public setCookie(
@@ -192,12 +228,13 @@ export class EdgeContext<Env = Record<string, any>> {
     const finish = (finalVal: string): this => {
       const parts = [`${cleanName}=${encodeURIComponent(finalVal)}`];
       parts.push(`Path=${(opts.path ?? '/').replace(/[\r\n;]+/g, '')}`);
-      if (opts.maxAge !== undefined) parts.push(`Max-Age=${Math.floor(opts.maxAge)}`);
+      if (opts.maxAge !== undefined && Number.isFinite(opts.maxAge)) parts.push(`Max-Age=${Math.floor(opts.maxAge)}`);
       if (opts.expires && !Number.isNaN(opts.expires.getTime())) parts.push(`Expires=${opts.expires.toUTCString()}`);
       if (opts.domain) parts.push(`Domain=${opts.domain.replace(/[\r\n;]+/g, '')}`);
       if (opts.httpOnly !== false) parts.push('HttpOnly');
       if (opts.secure) parts.push('Secure');
-      parts.push(`SameSite=${opts.sameSite ?? 'Lax'}`);
+      const sameSite = opts.sameSite === 'Strict' || opts.sameSite === 'None' || opts.sameSite === 'Lax' ? opts.sameSite : 'Lax';
+      parts.push(`SameSite=${sameSite}`);
       return this.appendHeader('Set-Cookie', parts.join('; '));
     };
     if (opts.secret) {
@@ -239,7 +276,7 @@ export class EdgeContext<Env = Record<string, any>> {
       }
     }
     let raw: string;
-    if (clHeader === null && this.req.body) {
+    if (this.req.body) {
       const reader = this.req.body.getReader();
       const chunks: Uint8Array[] = [];
       let received = 0;
@@ -389,8 +426,12 @@ export class EdgeContext<Env = Record<string, any>> {
     if (instance === undefined && url) {
       const pathStart = url.indexOf('/', 8);
       if (pathStart !== -1) {
+        let pathEnd = url.length;
         const qStart = url.indexOf('?', pathStart);
-        instance = qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart);
+        const hStart = url.indexOf('#', pathStart);
+        if (qStart !== -1 && qStart < pathEnd) pathEnd = qStart;
+        if (hStart !== -1 && hStart < pathEnd) pathEnd = hStart;
+        instance = url.slice(pathStart, pathEnd);
       }
     }
     const payload: Record<string, any> = {

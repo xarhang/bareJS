@@ -111,7 +111,7 @@ export class EdgeRadixNode<Env> {
           const name = node.wildcardNode.paramNames[i]!;
           if (!FORBIDDEN_KEYS.has(name)) params[name] = safeDecode(vals[i]!);
         }
-        params['*'] = safeDecode(parts.slice(idx).join('/'));
+        params['*'] = parts.slice(idx).map(safeDecode).join('/');
         return { entry: node.wildcardNode.entry, params };
       }
       return null;

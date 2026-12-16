@@ -94,7 +94,7 @@ export const defineWorkflow = <In = any, Out = any>(
   const withRunLock = <T>(runId: string, fn: () => Promise<T>): Promise<T> => {
     const prev = runLocks.get(runId) ?? Promise.resolve();
     const next = prev.catch(() => {}).then(fn);
-    const tracked = next.finally(() => {
+    const tracked = next.then(() => {}, () => {}).finally(() => {
       if (runLocks.get(runId) === tracked) runLocks.delete(runId);
     });
     runLocks.set(runId, tracked);
@@ -168,6 +168,7 @@ export const defineWorkflow = <In = any, Out = any>(
         if (Object.hasOwn(state.events, eventName)) {
           const payload = state.events[eventName] as T;
           state.steps[stepId] = { status: 'completed', value: payload };
+          delete state.events[eventName];
           await saveState(state);
           return payload;
         }

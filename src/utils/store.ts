@@ -295,7 +295,8 @@ export const sqliteStore = (
     },
     async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
       const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0;
-      stmtSet.run(key, JSON.stringify(value), expiresAt);
+      const serialized = JSON.stringify(value);
+      stmtSet.run(key, serialized === undefined ? 'null' : serialized, expiresAt);
     },
     async del(key: string): Promise<void> {
       stmtDel.run(key);
@@ -397,7 +398,7 @@ export const toIdempotencyStore = (store: BareStore): IdempotencyStore => {
   const localTokens = new Map<string, string[]>();
   return {
     async get(key: string) {
-      const raw = await store.get<any>(`idem:${key}`);
+      const raw = await store.get<any>(`idem:data:${key}`);
       if (!raw) return undefined;
       if (typeof raw.rawBodyB64 === 'string') {
         return { ...raw, rawBody: base64ToBytes(raw.rawBodyB64).buffer };
@@ -410,7 +411,7 @@ export const toIdempotencyStore = (store: BareStore): IdempotencyStore => {
         serialized.rawBodyB64 = bytesToBase64(new Uint8Array(entry.rawBody));
         delete serialized.rawBody;
       }
-      await store.set(`idem:${key}`, serialized, ttlMs);
+      await store.set(`idem:data:${key}`, serialized, ttlMs);
     },
     async acquireToken(key: string, ttlMs = 30_000) {
       const lockKey = `idem:lock:${key}`;

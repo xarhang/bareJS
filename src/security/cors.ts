@@ -20,6 +20,24 @@ const appendVaryOrigin = (headers: Headers) => {
   }
 };
 
+const mutateResponseHeaders = (r: Response, apply: (h: Headers) => void): Response => {
+  try {
+    apply(r.headers);
+    return r;
+  } catch (err) {
+    if (err instanceof TypeError) {
+      const headers = new Headers(r.headers);
+      apply(headers);
+      return new Response(r.body, {
+        status: r.status,
+        statusText: r.statusText,
+        headers
+      });
+    }
+    throw err;
+  }
+};
+
 /** BareJS exported `cors`. */
 export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promise<any> | any) => {
   const originOpt = options.origin ?? '*';
@@ -58,13 +76,13 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
         const res = next?.();
         if (res && typeof (res as any).then === 'function') {
           return (res as Promise<any>).then((r) => {
-            if (r instanceof Response) appendVaryOrigin(r.headers);
-            else ensureCtxVaryOrigin(ctx);
+            if (r instanceof Response) return mutateResponseHeaders(r, appendVaryOrigin);
+            ensureCtxVaryOrigin(ctx);
             return r;
           });
         }
-        if (res instanceof Response) appendVaryOrigin(res.headers);
-        else ensureCtxVaryOrigin(ctx);
+        if (res instanceof Response) return mutateResponseHeaders(res, appendVaryOrigin);
+        ensureCtxVaryOrigin(ctx);
         return res;
       };
       (mw as any).__isCors = true;
@@ -81,6 +99,14 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
     if (maxAgeStr !== undefined) preflightHeaders['Access-Control-Max-Age'] = maxAgeStr;
     const preflightInit = { status: 204, headers: preflightHeaders };
 
+    const applyStaticHeaders = (h: Headers) => {
+      h.set('Access-Control-Allow-Origin', originOpt);
+      h.set('Access-Control-Allow-Methods', methods);
+      if (originOpt !== '*') appendVaryOrigin(h);
+      if (allowCreds) h.set('Access-Control-Allow-Credentials', 'true');
+      if (exposeHeaders) h.set('Access-Control-Expose-Headers', exposeHeaders);
+    };
+
     const mw: Middleware = (ctx, next) => {
       if (ctx.req.method === 'OPTIONS') {
         return new Response(null, preflightInit);
@@ -95,11 +121,7 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
       if (res && typeof (res as any).then === 'function') {
         return (res as Promise<any>).then((r) => {
           if (r instanceof Response) {
-            r.headers.set('Access-Control-Allow-Origin', originOpt);
-            r.headers.set('Access-Control-Allow-Methods', methods);
-            if (originOpt !== '*') appendVaryOrigin(r.headers);
-            if (allowCreds) r.headers.set('Access-Control-Allow-Credentials', 'true');
-            if (exposeHeaders) r.headers.set('Access-Control-Expose-Headers', exposeHeaders);
+            return mutateResponseHeaders(r, applyStaticHeaders);
           } else if (originOpt !== '*') {
             ensureCtxVaryOrigin(ctx);
           }
@@ -107,11 +129,7 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
         });
       }
       if (res instanceof Response) {
-        res.headers.set('Access-Control-Allow-Origin', originOpt);
-        res.headers.set('Access-Control-Allow-Methods', methods);
-        if (originOpt !== '*') appendVaryOrigin(res.headers);
-        if (allowCreds) res.headers.set('Access-Control-Allow-Credentials', 'true');
-        if (exposeHeaders) res.headers.set('Access-Control-Expose-Headers', exposeHeaders);
+        return mutateResponseHeaders(res, applyStaticHeaders);
       } else if (originOpt !== '*') {
         ensureCtxVaryOrigin(ctx);
       }
@@ -156,40 +174,33 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
     }
     if (exposeHeaders) ctx.setHeader('Access-Control-Expose-Headers', exposeHeaders);
 
+    const applyDynamicHeaders = (h: Headers) => {
+      appendVaryOrigin(h);
+      h.set('Access-Control-Allow-Methods', methods);
+      if (matched) {
+        h.set('Access-Control-Allow-Origin', matched);
+        if (credentials) h.set('Access-Control-Allow-Credentials', 'true');
+      } else {
+        h.delete('Access-Control-Allow-Origin');
+        h.delete('Access-Control-Allow-Credentials');
+      }
+      if (exposeHeaders) h.set('Access-Control-Expose-Headers', exposeHeaders);
+    };
+
     const res = next?.();
     if (res && typeof (res as any).then === 'function') {
       return (res as Promise<any>).then((r) => {
         if (r instanceof Response) {
-          appendVaryOrigin(r.headers);
-          r.headers.set('Access-Control-Allow-Methods', methods);
-          if (matched) {
-            r.headers.set('Access-Control-Allow-Origin', matched);
-            if (credentials) r.headers.set('Access-Control-Allow-Credentials', 'true');
-          } else {
-            r.headers.delete('Access-Control-Allow-Origin');
-            r.headers.delete('Access-Control-Allow-Credentials');
-          }
-          if (exposeHeaders) r.headers.set('Access-Control-Expose-Headers', exposeHeaders);
-        } else {
-          ensureCtxVaryOrigin(ctx);
+          return mutateResponseHeaders(r, applyDynamicHeaders);
         }
+        ensureCtxVaryOrigin(ctx);
         return r;
       });
     }
     if (res instanceof Response) {
-      appendVaryOrigin(res.headers);
-      res.headers.set('Access-Control-Allow-Methods', methods);
-      if (matched) {
-        res.headers.set('Access-Control-Allow-Origin', matched);
-        if (credentials) res.headers.set('Access-Control-Allow-Credentials', 'true');
-      } else {
-        res.headers.delete('Access-Control-Allow-Origin');
-        res.headers.delete('Access-Control-Allow-Credentials');
-      }
-      if (exposeHeaders) res.headers.set('Access-Control-Expose-Headers', exposeHeaders);
-    } else {
-      ensureCtxVaryOrigin(ctx);
+      return mutateResponseHeaders(res, applyDynamicHeaders);
     }
+    ensureCtxVaryOrigin(ctx);
     return res;
   };
   (mw as any).__isCors = true;

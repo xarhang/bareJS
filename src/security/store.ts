@@ -86,7 +86,11 @@ export const redisStore = (client: any, options: RedisStoreOptions = {}): BareSt
     }
   };
 
-  const lockTokens = new Map<string, string[]>();
+  const MAX_LOCK_TOKEN_KEYS = 10_000;
+  const MAX_TOKENS_PER_KEY = 64;
+  const LOCK_PRUNE_INTERVAL_MS = 10_000;
+  let lastLockPruneAt = 0;
+  const lockTokens = new Map<string, Array<{ token: string; expiresAt: number }>>();
   const RELEASE_LUA = 'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
 
   return {
@@ -172,9 +176,31 @@ export const redisStore = (client: any, options: RedisStoreOptions = {}): BareSt
     async acquire(key: string, ttlMs: number = 30_000): Promise<boolean> {
       const token = await this.acquireToken!(key, ttlMs);
       if (!token) return false;
+      const now = Date.now();
+      if (lockTokens.size >= MAX_LOCK_TOKEN_KEYS && !lockTokens.has(key)) {
+        if (now - lastLockPruneAt >= LOCK_PRUNE_INTERVAL_MS) {
+          lastLockPruneAt = now;
+          for (const [k, entries] of lockTokens) {
+            if (entries.length === 0 || entries[entries.length - 1]!.expiresAt <= now) {
+              lockTokens.delete(k);
+            }
+          }
+        }
+        while (lockTokens.size >= MAX_LOCK_TOKEN_KEYS) {
+          const oldest = lockTokens.keys().next().value;
+          if (oldest === undefined) break;
+          lockTokens.delete(oldest);
+        }
+      }
       let q = lockTokens.get(key);
-      if (!q) { q = []; lockTokens.set(key, q); }
-      q.push(token);
+      if (!q) {
+        q = [];
+        lockTokens.set(key, q);
+      }
+      while (q.length >= MAX_TOKENS_PER_KEY) {
+        q.shift();
+      }
+      q.push({ token, expiresAt: now + ttlMs });
       return true;
     },
 
@@ -183,7 +209,8 @@ export const redisStore = (client: any, options: RedisStoreOptions = {}): BareSt
       let token = tokenOverride;
       if (token === undefined) {
         const q = lockTokens.get(key);
-        token = q?.pop();
+        const entry = q?.shift();
+        token = entry?.token;
         if (q && q.length === 0) lockTokens.delete(key);
       }
       if (!token) return;

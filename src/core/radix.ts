@@ -230,7 +230,7 @@ export class RadixNode {
             for (const key of this.staticKeys) {
               const child = this.children[key]!;
               let hIdx = 0;
-              const tmpl = child.jitCompile(() => `__H${hIdx++}__`, level + 1, pathPrefix, `slash${level} + 1`, paramVars, emitCall);
+              const tmpl = child.jitCompile(() => `\x00H${hIdx++}\x00`, level + 1, pathPrefix, `slash${level} + 1`, paramVars, emitCall);
               let list = byBody.get(tmpl);
               if (!list) {
                 list = [];
@@ -242,7 +242,7 @@ export class RadixNode {
 
             const singletons: string[] = [];
             let groupIdx = 0;
-            for (const [tmpl, groupKeys] of byBody) {
+            for (const [, groupKeys] of byBody) {
               if (groupKeys.length === 1) {
                 singletons.push(groupKeys[0]!);
                 continue;
@@ -257,10 +257,15 @@ export class RadixNode {
               const slotCount = fnLists[0]!.length;
               const gid = `${level}_${groupIdx++}`;
               const slotVars = Array.from({ length: slotCount }, (_, idx) => `_rh${gid}_${idx}`);
-              let bodyCode = tmpl;
-              for (let si = 0; si < slotCount; si++) {
-                bodyCode = bodyCode.replaceAll(`__H${si}__`, slotVars[si]!);
-              }
+              let si = 0;
+              const bodyCode = this.children[groupKeys[0]!]!.jitCompile(
+                () => slotVars[si++]!,
+                level + 1,
+                pathPrefix,
+                `slash${level} + 1`,
+                paramVars,
+                emitCall
+              );
 
               if (slotCount === 0) {
                 const keySet: Record<string, 1> = Object.create(null);

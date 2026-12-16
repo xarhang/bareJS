@@ -118,9 +118,9 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
   for (const route of routes) {
     if (excluded.has(route.path)) continue;
 
-    const openApiPath = ('/' + route.path)
-      .replace(/\/+/g, '/')
-      .replace(/:([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??/g, '{$1}')
+    const normRoutePath = ('/' + route.path).replace(/\/+/g, '/');
+    const openApiPath = normRoutePath
+      .replace(/(^|\/):([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??(?=\/|$)/g, '$1{$2}')
       .replace(/\/\*$/, '/{wildcard}');
 
     if (!paths[openApiPath]) paths[openApiPath] = {};
@@ -185,7 +185,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
     }
 
     const pathParams: any[] = [];
-    const paramMatches = route.path.matchAll(/:([a-zA-Z0-9_]+)/g);
+    const paramMatches = normRoutePath.matchAll(/(?:^|\/):([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??(?=\/|$)/g);
     for (const m of paramMatches) {
       const pName = m[1]!;
       const pProp = paramSchemaObj?.properties?.[pName] || { type: 'string' };
@@ -196,7 +196,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
         schema: pProp
       });
     }
-    if (/\/\*$/.test(route.path)) {
+    if (/\/\*$/.test(normRoutePath)) {
       pathParams.push({ name: 'wildcard', in: 'path', required: true, schema: { type: 'string' } });
     }
     const allParams = [...pathParams, ...params];

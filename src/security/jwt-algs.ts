@@ -4,6 +4,7 @@
  * Zero `node:*` imports — 100% Web Standard.
  */
 import type { RevocationStore } from './store';
+import { base64UrlDecode, base64UrlDecodeText, base64UrlEncode } from '../core/web-crypto';
 
 /** Type definition for `HmacJwtAlgorithm`. */
 export type HmacJwtAlgorithm = 'HS256' | 'HS384' | 'HS512';
@@ -72,7 +73,7 @@ export const getNodeHmacHash = (alg: HmacJwtAlgorithm): 'sha256' | 'sha384' | 's
   alg === 'HS384' ? 'sha384' : alg === 'HS512' ? 'sha512' : 'sha256';
 
 /** BareJS exported `getAsymmetricAlgParams`. */
-export const getAsymmetricAlgParams = (alg: AsymmetricJwtAlgorithm) => {
+export const getAsymmetricAlgParams = (alg: AsymmetricJwtAlgorithm): Record<string, string> => {
   switch (alg) {
     case 'RS256': return { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
     case 'RS384': return { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-384' } as const;
@@ -89,7 +90,7 @@ export const getAsymmetricAlgParams = (alg: AsymmetricJwtAlgorithm) => {
 };
 
 /** BareJS exported `getVerifyParams`. */
-export const getVerifyParams = (alg: AsymmetricJwtAlgorithm) => {
+export const getVerifyParams = (alg: AsymmetricJwtAlgorithm): Record<string, string | number> => {
   switch (alg) {
     case 'RS256':
     case 'RS384':
@@ -113,6 +114,14 @@ export const getExpectedKty = (alg: AsymmetricJwtAlgorithm): string => {
   return 'AKP';
 };
 
+/** BareJS exported `getExpectedEcCurve`. */
+export const getExpectedEcCurve = (alg: AsymmetricJwtAlgorithm): 'P-256' | 'P-384' | 'P-521' | undefined => {
+  if (alg === 'ES256') return 'P-256';
+  if (alg === 'ES384') return 'P-384';
+  if (alg === 'ES512') return 'P-521';
+  return undefined;
+};
+
 /** BareJS exported `isJsonWebKey`. */
 export const isJsonWebKey = (val: unknown): val is BareJwk =>
   Boolean(val && typeof val === 'object' && 'kty' in val && typeof (val as any).kty === 'string');
@@ -125,20 +134,36 @@ export const inferAlgFromCryptoKey = (key: CryptoKey): JwtAlgorithm | undefined 
   if (isMlDsaAlg(name)) return name;
   if (name === 'Ed25519') return 'EdDSA';
   if (name === 'ECDSA') {
-    return a.namedCurve === 'P-384' ? 'ES384' : a.namedCurve === 'P-521' ? 'ES512' : 'ES256';
+    if (a.namedCurve === 'P-256') return 'ES256';
+    if (a.namedCurve === 'P-384') return 'ES384';
+    if (a.namedCurve === 'P-521') return 'ES512';
+    return undefined;
   }
   const hashName = typeof a.hash === 'string' ? a.hash : a.hash?.name;
   if (name === 'RSA-PSS') {
-    return hashName === 'SHA-384' ? 'PS384' : hashName === 'SHA-512' ? 'PS512' : 'PS256';
+    if (hashName === 'SHA-256') return 'PS256';
+    if (hashName === 'SHA-384') return 'PS384';
+    if (hashName === 'SHA-512') return 'PS512';
+    return undefined;
   }
   if (name === 'RSASSA-PKCS1-v1_5') {
-    return hashName === 'SHA-384' ? 'RS384' : hashName === 'SHA-512' ? 'RS512' : 'RS256';
+    if (hashName === 'SHA-256') return 'RS256';
+    if (hashName === 'SHA-384') return 'RS384';
+    if (hashName === 'SHA-512') return 'RS512';
+    return undefined;
   }
   if (name === 'HMAC') {
-    return hashName === 'SHA-384' ? 'HS384' : hashName === 'SHA-512' ? 'HS512' : 'HS256';
+    if (hashName === 'SHA-256') return 'HS256';
+    if (hashName === 'SHA-384') return 'HS384';
+    if (hashName === 'SHA-512') return 'HS512';
+    return undefined;
   }
   return undefined;
 };
+
+/** BareJS exported `validateCryptoKeyForAlg`. */
+export const validateCryptoKeyForAlg = (key: CryptoKey, alg: JwtAlgorithm): boolean =>
+  inferAlgFromCryptoKey(key) === alg;
 
 /** BareJS exported `inferDefaultAlgsFromKey`. */
 export const inferDefaultAlgsFromKey = (key: string | CryptoKey | BareJwk | undefined): JwtAlgorithm[] | null => {
@@ -147,7 +172,10 @@ export const inferDefaultAlgsFromKey = (key: string | CryptoKey | BareJwk | unde
     if (isSupportedAsymmetricAlg(key.alg)) return [key.alg];
     if (key.kty === 'OKP' && (!key.crv || key.crv === 'Ed25519')) return ['EdDSA'];
     if (key.kty === 'EC') {
-      return key.crv === 'P-384' ? ['ES384'] : key.crv === 'P-521' ? ['ES512'] : ['ES256'];
+      if (key.crv === 'P-256') return ['ES256'];
+      if (key.crv === 'P-384') return ['ES384'];
+      if (key.crv === 'P-521') return ['ES512'];
+      return null;
     }
     return null;
   }
@@ -163,6 +191,72 @@ export const inferJwkAlg = (jwk: any): AsymmetricJwtAlgorithm => {
     return jwk.crv === 'P-384' ? 'ES384' : jwk.crv === 'P-521' ? 'ES512' : 'ES256';
   }
   return 'RS256';
+};
+
+const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const P384_N = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973n;
+const P521_N = 0x01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409n;
+
+/**
+ * Pure-JS ECDSA malleable twin token generator supporting ES256 (P-256), ES384 (P-384), and ES512 (P-521).
+ * For a valid ECDSA signature `(r, s)`, `(r, n - s)` is also cryptographically valid; revoking or checking
+ * both prevents signature-malleability revocation bypasses across Node, Bun, Deno, and Edge Workers.
+ */
+export const getEcdsaTwinToken = (token: string): string | null => {
+  const d1 = token.indexOf('.');
+  if (d1 <= 0) return null;
+  const d2 = token.indexOf('.', d1 + 1);
+  if (d2 <= d1 + 1 || token.indexOf('.', d2 + 1) !== -1) return null;
+  const sigB64 = token.slice(d2 + 1);
+  if (!/^[A-Za-z0-9_-]+$/.test(sigB64)) return null;
+
+  let coordLen: number;
+  let sigLen: number;
+  let orderN: bigint;
+  try {
+    const hdr = JSON.parse(base64UrlDecodeText(token.slice(0, d1)));
+    if (hdr?.alg === 'ES256') {
+      coordLen = 32;
+      sigLen = 64;
+      orderN = P256_N;
+    } else if (hdr?.alg === 'ES384') {
+      coordLen = 48;
+      sigLen = 96;
+      orderN = P384_N;
+    } else if (hdr?.alg === 'ES512') {
+      coordLen = 66;
+      sigLen = 132;
+      orderN = P521_N;
+    } else {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  let sigBytes: Uint8Array;
+  try {
+    sigBytes = base64UrlDecode(sigB64);
+  } catch {
+    return null;
+  }
+  if (sigBytes.length !== sigLen || base64UrlEncode(sigBytes) !== sigB64) return null;
+
+  let sHex = '';
+  for (let i = coordLen; i < sigLen; i++) {
+    sHex += sigBytes[i]!.toString(16).padStart(2, '0');
+  }
+  const s = BigInt('0x' + sHex);
+  if (s <= 0n || s >= orderN) return null;
+
+  const sTwin = orderN - s;
+  const twinHex = sTwin.toString(16).padStart(coordLen * 2, '0');
+  const twinBytes = new Uint8Array(sigLen);
+  twinBytes.set(sigBytes.subarray(0, coordLen), 0);
+  for (let i = 0; i < coordLen; i++) {
+    twinBytes[coordLen + i] = parseInt(twinHex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return token.slice(0, d2 + 1) + base64UrlEncode(twinBytes);
 };
 
 /** BareJS exported `parseDurationSeconds`. */

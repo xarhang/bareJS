@@ -169,7 +169,7 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
   const locks = new Map<string, Promise<unknown>>();
   const withLock = <T>(k: string, fn: () => Promise<T>): Promise<T> => {
     const next = (locks.get(k) ?? Promise.resolve()).catch(() => {}).then(fn);
-    const tracked = next.finally(() => {
+    const tracked = next.then(() => {}, () => {}).finally(() => {
       if (locks.get(k) === tracked) locks.delete(k);
     });
     locks.set(k, tracked);
@@ -209,11 +209,22 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
         }
       }
       if (aliveIds.length !== ids.length) {
+        const aliveSet = new Set(aliveIds);
+        const candidates = ids.filter((id) => !aliveSet.has(id));
         await withLock(idxKey(s), async () => {
           const cur = (await store.get<string[]>(idxKey(s))) ?? [];
-          const stale = new Set(ids.filter((id) => !aliveIds.includes(id)));
-          const cleaned = cur.filter((id) => !stale.has(id));
-          if (cleaned.length !== cur.length) await store.set(idxKey(s), cleaned);
+          const stillStale = new Set<string>();
+          for (const id of candidates) {
+            if (!cur.includes(id)) continue;
+            const r = await store.get<MemoryRecord>(recKey(s, id));
+            if (!r || (r.expiresAt !== undefined && r.expiresAt <= Date.now())) {
+              stillStale.add(id);
+            }
+          }
+          if (stillStale.size > 0) {
+            const cleaned = cur.filter((id) => !stillStale.has(id));
+            if (cleaned.length !== cur.length) await store.set(idxKey(s), cleaned);
+          }
         });
       }
       return out;
@@ -222,12 +233,14 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
 };
 
 const sanitizeMeta = (raw: unknown, depth = 0): any => {
-  if (depth > 8 || !raw || typeof raw !== 'object') return raw;
+  if (!raw || typeof raw !== 'object') return raw;
+  if (depth > 8) return undefined;
   if (Array.isArray(raw)) return raw.map((x) => sanitizeMeta(x, depth + 1));
   const safe: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    safe[k] = sanitizeMeta(v, depth + 1);
+    const sv = sanitizeMeta(v, depth + 1);
+    if (sv !== undefined) safe[k] = sv;
   }
   return safe;
 };
@@ -369,7 +382,12 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
       const rawLimit = typeof opts.limit === 'number' && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : 10;
       const limit = Math.max(1, Math.min(rawLimit, 100));
       let docs = await listLive(s);
-      if (opts.tags?.length) docs = docs.filter((r) => opts.tags!.every((t) => r.tags.includes(t)));
+      const filterTags = Array.isArray(opts.tags)
+        ? opts.tags.filter((t): t is string => typeof t === 'string' && t.length > 0)
+        : typeof opts.tags === 'string' && (opts.tags as string).length > 0
+          ? [opts.tags as string]
+          : [];
+      if (filterTags.length > 0) docs = docs.filter((r) => filterTags.every((t) => r.tags.includes(t)));
       if (docs.length === 0) return [];
 
       // BM25 over content + tags

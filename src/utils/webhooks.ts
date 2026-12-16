@@ -38,6 +38,10 @@ export interface SendWebhookOptions {
   timeoutMs?: number;
   /** Custom fetch implementation (useful for testing). */
   fetchImpl?: typeof fetch;
+  /** Allow following HTTP 3xx redirects (default: `false`, uses `redirect: 'manual'` to avoid leaking HMAC/body). */
+  allowRedirects?: boolean;
+  /** Allow sending webhooks to loopback/private/link-local/metadata IPs & hosts (default: `false` when using global `fetch`). */
+  allowPrivateIps?: boolean;
 }
 
 const _enc = new TextEncoder();
@@ -232,6 +236,100 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
   };
 };
 
+const isPrivateIpv4 = (a: number, b: number, c: number, d: number): boolean => {
+  if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && c === 0) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  return false;
+};
+
+const parseIpv6Groups = (raw: string): number[] | null => {
+  let addr = raw;
+  const lastColon = addr.lastIndexOf(':');
+  if (lastColon !== -1 && addr.slice(lastColon + 1).includes('.')) {
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(addr.slice(lastColon + 1));
+    if (!v4) return null;
+    const [a, b, c, d] = [Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4])];
+    if (a > 255 || b > 255 || c > 255 || d > 255) return null;
+    addr = `${addr.slice(0, lastColon + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = addr.split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (p: string): number[] | null => {
+    if (!p) return [];
+    const segs = p.split(':');
+    const out: number[] = [];
+    for (const s of segs) {
+      if (!/^[0-9a-f]{1,4}$/i.test(s)) return null;
+      out.push(parseInt(s, 16));
+    }
+    return out;
+  };
+  const left = parsePart(halves[0]!);
+  if (!left) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const right = parsePart(halves[1]!);
+  if (!right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+};
+
+const isPrivateOrReservedHost = (rawHostname: string): boolean => {
+  let host = rawHostname.trim().toLowerCase().replace(/\.+$/, '');
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  const pct = host.indexOf('%');
+  if (pct !== -1) host = host.slice(0, pct);
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host === 'metadata.google.internal') {
+    return true;
+  }
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    return isPrivateIpv4(Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4]));
+  }
+  if (host.includes(':')) {
+    const g = parseIpv6Groups(host);
+    if (!g) return true;
+    const isZero = (start: number, end: number) => {
+      for (let i = start; i < end; i++) if (g[i] !== 0) return false;
+      return true;
+    };
+    if (isZero(0, 8)) return true; // ::
+    if (isZero(0, 7) && g[7] === 1) return true; // ::1
+    if ((g[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((g[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((g[0]! & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
+    if ((g[0]! & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    // ::ffff:0:0/96 IPv4-mapped or ::0:0/96 IPv4-compatible
+    if ((isZero(0, 5) && g[5] === 0xffff) || isZero(0, 6)) {
+      return isPrivateIpv4(g[6]! >> 8, g[6]! & 0xff, g[7]! >> 8, g[7]! & 0xff);
+    }
+    // 64:ff9b::/96 NAT64
+    if (g[0] === 0x0064 && g[1] === 0xff9b && isZero(2, 6)) {
+      return isPrivateIpv4(g[6]! >> 8, g[6]! & 0xff, g[7]! >> 8, g[7]! & 0xff);
+    }
+    // 2002::/16 6to4
+    if (g[0] === 0x2002) {
+      return isPrivateIpv4(g[1]! >> 8, g[1]! & 0xff, g[2]! >> 8, g[2]! & 0xff);
+    }
+    // 2001:0000::/32 Teredo (embedded client IPv4 is bitwise inverted in g[6..7])
+    if (g[0] === 0x2001 && g[1] === 0x0000) {
+      const inv6 = (~g[6]!) & 0xffff;
+      const inv7 = (~g[7]!) & 0xffff;
+      return isPrivateIpv4(inv6 >> 8, inv6 & 0xff, inv7 >> 8, inv7 & 0xff);
+    }
+    return false;
+  }
+  return false;
+};
+
 /**
  * Signs and dispatches an outgoing webhook with automatic exponential backoff retries
  * on network errors, 429, and 5xx responses.
@@ -241,11 +339,27 @@ export const sendWebhook = async (
   payload: unknown,
   options: SendWebhookOptions
 ): Promise<{ ok: boolean; status: number; attempts: number }> => {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new Error('[BareJS Webhooks] Invalid webhook URL');
+  }
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new Error('[BareJS Webhooks] Webhook URL must use http: or https: protocol');
+  }
+  const shouldBlockPrivate =
+    options.allowPrivateIps === false || (options.allowPrivateIps !== true && !options.fetchImpl);
+  if (shouldBlockPrivate && isPrivateOrReservedHost(parsedUrl.hostname)) {
+    throw new Error(`[BareJS Webhooks] Blocked webhook request to private/loopback host: ${parsedUrl.hostname}`);
+  }
+
   const rawBody = typeof payload === 'string' ? payload : JSON.stringify(payload);
   const headerName = options.header ?? 'x-bare-signature';
   const retries = Math.max(0, options.retries ?? 3);
   const backoffMs = Math.max(1, options.backoffMs ?? 200);
   const timeoutMs = Math.max(100, options.timeoutMs ?? 10_000);
+  const redirectMode: 'follow' | 'manual' = options.allowRedirects ? 'follow' : 'manual';
   const doFetch = options.fetchImpl ?? fetch;
 
   let lastStatus = 0;
@@ -261,11 +375,12 @@ export const sendWebhook = async (
         method: 'POST',
         headers,
         body: rawBody,
+        redirect: redirectMode,
         signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(timeoutMs) : undefined
       });
       lastStatus = res.status;
       try { await res.body?.cancel(); } catch {}
-      if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
+      if (res.ok || (res.status >= 300 && res.status < 500 && res.status !== 429)) {
         return { ok: res.ok, status: res.status, attempts: attempt };
       }
     } catch {

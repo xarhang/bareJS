@@ -46,10 +46,16 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
     const t0 = performance.now();
     const incoming = ctx.req.headers.get('traceparent')?.trim().toLowerCase();
     const rawMatch = incoming ? TRACEPARENT_RE.exec(incoming) : null;
-    const m = rawMatch && rawMatch[1] !== 'ff' ? rawMatch : null;
+    const m =
+      rawMatch &&
+      rawMatch[1] !== 'ff' &&
+      rawMatch[2] !== '00000000000000000000000000000000' &&
+      rawMatch[3] !== '0000000000000000'
+        ? rawMatch
+        : null;
 
-    const traceId = m && m[2] !== '00000000000000000000000000000000' ? m[2]! : randomHex(16);
-    const parentSpanId = m && m[3] !== '0000000000000000' ? m[3]! : undefined;
+    const traceId = m ? m[2]! : randomHex(16);
+    const parentSpanId = m ? m[3]! : undefined;
     const flags = m ? m[4]! : '01';
     const spanId = randomHex(8);
     const traceparent = `00-${traceId}-${spanId}-${flags}`;
@@ -87,7 +93,10 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
       const path = slash === -1 ? '/' : (q === -1 ? url.slice(slash) : url.slice(slash, q));
       const errStatus = didThrow && typeof (thrownErr as any)?.status === 'number' ? (thrownErr as any).status : 500;
       const status = didThrow ? errStatus : (res instanceof Response ? res.status : (ctx._status || 200));
-      onSpan({ traceId, spanId, parentSpanId, traceparent, method: ctx.req.method, path, status, durationMs });
+      try {
+        const ret: any = onSpan({ traceId, spanId, parentSpanId, traceparent, method: ctx.req.method, path, status, durationMs });
+        if (ret && typeof ret.catch === 'function') ret.catch(() => {});
+      } catch {}
     }
 
     if (didThrow) throw thrownErr;

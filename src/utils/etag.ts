@@ -12,6 +12,8 @@ export interface EtagOptions {
   weak?: boolean;
   /** Retain these headers on 304 Not Modified responses */
   retainedHeaders?: string[];
+  /** Maximum response body size in bytes to buffer for ETag hashing (default: 10MB). Larger responses pass through without an ETag. */
+  maxSize?: number;
 }
 
 const DEFAULT_RETAINED = [
@@ -73,6 +75,7 @@ const matchesIfNoneMatch = (ifNoneMatch: string, etag: string): boolean => {
 export const etag = (options: EtagOptions = {}): Middleware => {
   const weak = options.weak ?? true;
   const retained = options.retainedHeaders ?? DEFAULT_RETAINED;
+  const maxSize = options.maxSize ?? 10 * 1024 * 1024;
 
   const STREAMING_BRAND = Symbol.for('barejs.streaming');
 
@@ -135,8 +138,80 @@ export const etag = (options: EtagOptions = {}): Middleware => {
     const cc = (response.headers.get('cache-control') || '').toLowerCase();
     if (cc.includes('no-transform')) return response;
 
+    const clHeader = response.headers.get('content-length');
+    if (clHeader !== null) {
+      const cl = Number(clHeader);
+      if (Number.isFinite(cl) && cl > maxSize) return response;
+    }
+
     return (async () => {
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      let bytes: Uint8Array;
+      if (response.body) {
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            chunks.push(value);
+            received += value.byteLength;
+            if (received > maxSize) {
+              if (method === 'HEAD') {
+                reader.cancel().catch(() => {});
+                return new Response(null, {
+                  status: response.status,
+                  statusText: response.statusText,
+                  headers: response.headers
+                });
+              }
+              const passthrough = new ReadableStream<Uint8Array>({
+                start(controller) {
+                  for (let i = 0; i < chunks.length; i++) {
+                    controller.enqueue(chunks[i]!);
+                  }
+                  chunks.length = 0;
+                },
+                async pull(controller) {
+                  try {
+                    const nextChunk = await reader.read();
+                    if (nextChunk.done) {
+                      controller.close();
+                    } else if (nextChunk.value) {
+                      controller.enqueue(nextChunk.value);
+                    }
+                  } catch (err) {
+                    controller.error(err);
+                  }
+                },
+                cancel(reason) {
+                  return reader.cancel(reason);
+                }
+              });
+              return new Response(passthrough, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: response.headers
+              });
+            }
+          }
+        }
+        if (chunks.length === 0) {
+          bytes = new Uint8Array(0);
+        } else if (chunks.length === 1) {
+          bytes = chunks[0]!;
+        } else {
+          bytes = new Uint8Array(received);
+          let offset = 0;
+          for (let i = 0; i < chunks.length; i++) {
+            const c = chunks[i]!;
+            bytes.set(c, offset);
+            offset += c.byteLength;
+          }
+        }
+      } else {
+        bytes = new Uint8Array(0);
+      }
 
       const digest = weak ? fastHashHex(bytes) : await strongSha256Hex(bytes);
       const tag = weak ? `W/"${digest}"` : `"${digest}"`;
@@ -148,7 +223,7 @@ export const etag = (options: EtagOptions = {}): Middleware => {
 
       const outHeaders = new Headers(response.headers);
       outHeaders.set('etag', tag);
-      return new Response(method === 'HEAD' ? null : bytes, {
+      return new Response(method === 'HEAD' ? null : (bytes as any), {
         status: response.status,
         headers: outHeaders
       });

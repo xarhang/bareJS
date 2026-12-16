@@ -211,13 +211,13 @@ export function compileBareApp(host: BareCompilerHost): void {
         }
       : undefined;
 
-    const releaseCode = `
-      var _dp = ${ctxVar}._defers ? ${ctxVar}._runDefers() : undefined;
+    const recycleBody = `
       if (!${ctxVar}._detached && !${ctxVar}._poolDetached) {
         ${isDevUaf ? '_uaf.released = true;' : ''}
         if (${ctxVar}.store.size > 0) ${ctxVar}.store.clear();
         ${deriveCleanup}
         ${idemCleanup}
+        if (${ctxVar}._abortCleanup) ${ctxVar}._cleanupAbort();
         ${ctxVar}.req = undefined;
         ${ctxVar}._status = 200;
         ${ctxVar}.body = undefined;
@@ -228,6 +228,7 @@ export function compileBareApp(host: BareCompilerHost): void {
         ${ctxVar}._requestId = undefined;
         ${ctxVar}._peerIp = undefined;
         ${ctxVar}._rFilter = undefined;
+        ${ctxVar}._defers = undefined;
         ${ctxVar}._abortController = undefined;
         ${ctxVar}._aborted = false;
         ${ctxVar}.params = EMPTY_PARAMS;
@@ -235,26 +236,36 @@ export function compileBareApp(host: BareCompilerHost): void {
       }
     `;
 
-    const handleErrCode = `const errRes = hError(e, ${ctxVar});
-      if (errRes && errRes.then) return errRes.then((r) => { ${isLog ? 'doLog(r.status || 500);' : ''} ${releaseCode} return _dp && _dp.then ? _dp.then(() => r) : r; });
-      ${isLog ? 'doLog(errRes.status || 500);' : ''}
-      ${releaseCode}
-      return _dp && _dp.then ? _dp.then(() => errRes) : errRes;`;
-
     const callSuffix = isLog ? '(ctx, doLog)' : '(ctx)';
     const useCompactEmit = host.routes.length > 16;
     const relArgs = isDevUaf ? 'rawCtx, _uaf' : 'ctx';
     const errArgs = isDevUaf ? `e, rawCtx, _uaf${isLog ? ', doLog' : ''}` : `e, ctx${isLog ? ', doLog' : ''}`;
+    const emitReleaseReturn = (resExpr: string) =>
+      useCompactEmit
+        ? `return _relRet(${resExpr}, ${relArgs});`
+        : `if (${ctxVar}._defers) {
+          const _dp = ${ctxVar}._runDefers();
+          if (_dp && _dp.then) {
+            const _done = () => { _recycle(${relArgs}); return ${resExpr}; };
+            return _dp.then(_done, _done);
+          }
+        }
+        ${recycleBody}
+        return ${resExpr};`;
+
+    const handleErrCode = `const errRes = hError(e, ${ctxVar});
+      if (errRes && errRes.then) return errRes.then((r) => { ${isLog ? 'doLog(r.status || 500);' : ''} ${emitReleaseReturn('r')} });
+      ${isLog ? 'doLog(errRes.status || 500);' : ''}
+      ${emitReleaseReturn('errRes')}`;
+
     const emitInvoke = (hName: string) =>
       useCompactEmit
         ? `out = ${hName}${callSuffix};
-       if (out && out.then) return out.then((v) => { var _d = _rel(${relArgs}); return _d && _d.then ? _d.then(() => v) : v; }, (e) => _onErr(${errArgs}));
-       var _d = _rel(${relArgs});
-       return _d && _d.then ? _d.then(() => out) : out;`
+       if (out && out.then) return out.then((v) => _relRet(v, ${relArgs}), (e) => _onErr(${errArgs}));
+       return _relRet(out, ${relArgs});`
         : `out = ${hName}${callSuffix};
-       if (out && out.then) return out.then((v) => { ${releaseCode} return _dp && _dp.then ? _dp.then(() => v) : v; }, (e) => { ${handleErrCode} });
-       ${releaseCode}
-       return _dp && _dp.then ? _dp.then(() => out) : out;`;
+       if (out && out.then) return out.then((v) => { ${emitReleaseReturn('v')} }, (e) => { ${handleErrCode} });
+       ${emitReleaseReturn('out')}`;
 
     const routerCode = tree.jitCompile(register, 0, 'url', 's', [], emitInvoke);
 
@@ -322,13 +333,12 @@ export function compileBareApp(host: BareCompilerHost): void {
           out = runGlobalOptions(ctx);
           if (out && out.then) {
             return out.then((v) => {
-              if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${releaseCode} return v; }
+              if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${emitReleaseReturn('v')} }
               const errorBody = hNotFound();
               const status = errorBody.status || 404;
-              const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ctx);
+              const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar});
               ${isLog ? 'doLog(status);' : ''}
-              ${releaseCode}
-              return nfRes;
+              ${emitReleaseReturn('nfRes')}
             }, (e) => {
               ${handleErrCode}
             });
@@ -370,13 +380,12 @@ export function compileBareApp(host: BareCompilerHost): void {
           out = runStatic(ctx);
           if (out && out.then) {
             return out.then((v) => {
-              if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${releaseCode} return v; }
+              if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${emitReleaseReturn('v')} }
               const errorBody = hNotFound();
               const status = errorBody.status || 404;
-              const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ctx);
+              const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar});
               ${isLog ? 'doLog(status);' : ''}
-              ${releaseCode}
-              return nfRes;
+              ${emitReleaseReturn('nfRes')}
             }, (e) => {
               ${handleErrCode}
             });
@@ -437,11 +446,24 @@ export function compileBareApp(host: BareCompilerHost): void {
     };`
       : '';
 
-    const compactHelpers = useCompactEmit
-      ? `
-  const _rel = (${relArgs}) => { ${releaseCode} return _dp; };
+    const compactHelpers = `
+  const _recycle = (${relArgs}) => { ${recycleBody} };${
+      useCompactEmit
+        ? `
+  const _relRet = (v, ${relArgs}) => {
+    if (${ctxVar}._defers) {
+      const _dp = ${ctxVar}._runDefers();
+      if (_dp && _dp.then) {
+        const _done = () => { _recycle(${relArgs}); return v; };
+        return _dp.then(_done, _done);
+      }
+    }
+    _recycle(${relArgs});
+    return v;
+  };
   const _onErr = (${errArgs}) => { ${handleErrCode} };`
-      : '';
+        : ''
+    }`;
     const fnBody = `${compactHelpers}
   return function(req, peerIp) {
     let url = req.url;
@@ -489,8 +511,7 @@ export function compileBareApp(host: BareCompilerHost): void {
       const status = errorBody.status || 404;
       const nfRes = ${apply404Cors ? `apply404Cors(Response.json(errorBody, { status }), ${ctxVar})` : `applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar})`};
       ${isLog ? 'doLog(status);' : ''}
-      ${releaseCode}
-      return nfRes;
+      ${emitReleaseReturn('nfRes')}
 
     } catch (e) {
       ${handleErrCode}
@@ -518,20 +539,32 @@ export function compileBareApp(host: BareCompilerHost): void {
       : compiledFetch;
     if (host.routes.some((r) => r.method === 'GET' || r.method === 'HEAD' || r.method === 'ALL')) {
       const baseHotFetch = host.hotFetch!;
+      const hasAnyHeadRoute = host.routes.some((r) => r.method === 'HEAD' || r.method === 'ALL');
+      const hasAnyGetRoute = host.routes.some((r) => r.method === 'GET');
+      const probeCtx = { params: {} } as unknown as Context;
       const strip = (r: Response) => {
         try { r.body?.cancel?.().catch?.(() => {}); } catch {}
         return new Response(null, { status: r.status, statusText: r.statusText, headers: r.headers });
       };
       host.hotFetch = (req: Request, peerIp?: any) => {
-        const out = baseHotFetch(req, peerIp);
-        if (req.method !== 'HEAD') return out;
-        const handleHead = (res: Response): Response | Promise<Response> => {
-          if (res.status !== 404) return strip(res);
-          const getReq = new Request(req.url, { method: 'GET', headers: req.headers, signal: req.signal });
-          const getOut = baseHotFetch(getReq, peerIp);
-          return getOut && typeof (getOut as any).then === 'function' ? (getOut as Promise<Response>).then(strip) : strip(getOut);
-        };
-        return out && typeof (out as any).then === 'function' ? (out as Promise<Response>).then(handleHead) : handleHead(out);
+        if (req.method !== 'HEAD') return baseHotFetch(req, peerIp);
+        let dispatchReq = req;
+        if (hasAnyGetRoute) {
+          const url = req.url;
+          const s = url.indexOf('/', 8);
+          const q = s === -1 ? -1 : url.indexOf('?', s);
+          const rawSlice = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
+          const rawPath = rawSlice.indexOf('//') !== -1 ? rawSlice.replace(/\/+/g, '/') : rawSlice;
+          const hasExplicitHead = hasAnyHeadRoute && (
+            tree.lookup('HEAD', rawPath, 0, probeCtx) !== null ||
+            tree.lookup('ALL', rawPath, 0, probeCtx) !== null
+          );
+          if (!hasExplicitHead && tree.lookup('GET', rawPath, 0, probeCtx) !== null) {
+            dispatchReq = new Request(req.url, { method: 'GET', headers: req.headers, signal: req.signal });
+          }
+        }
+        const out = baseHotFetch(dispatchReq, peerIp);
+        return out && typeof (out as any).then === 'function' ? (out as Promise<Response>).then(strip) : strip(out);
       };
     }
     if (host.requestHooks.length > 0 || host.responseHooks.length > 0) {
@@ -539,15 +572,32 @@ export function compileBareApp(host: BareCompilerHost): void {
       const reqHooks = host.requestHooks.slice();
       const resHooks = host.responseHooks.slice();
       const hasResHooks = resHooks.length > 0;
-      const runResponseHooks = async (req: Request, res: Response, start: number): Promise<Response> => {
+      const safeHookError = async (err: any, req: Request, ip?: string): Promise<Response> => {
+        const errCtx = new Context(trustProxyBox.val);
+        errCtx.req = req;
+        errCtx._peerIp = ip;
+        try {
+          return await hError(err, errCtx);
+        } catch {
+          return new Response(JSON.stringify({ status: 500, message: 'Internal Server Error' }), {
+            status: 500,
+            headers: { 'content-type': 'application/json' }
+          });
+        }
+      };
+      const runResponseHooks = async (req: Request, res: Response, start: number, ip?: string): Promise<Response> => {
         if (!hasResHooks) return res;
         const durationMs = performance.now() - start;
         let cur = res;
-        for (let i = 0; i < resHooks.length; i++) {
-          const updated = await resHooks[i]!(req, cur, durationMs);
-          if (updated instanceof Response) cur = updated;
+        try {
+          for (let i = 0; i < resHooks.length; i++) {
+            const updated = await resHooks[i]!(req, cur, durationMs);
+            if (updated instanceof Response) cur = updated;
+          }
+          return cur;
+        } catch (err) {
+          return safeHookError(err, req, ip);
         }
-        return cur;
       };
       host.hotFetch = async (req: Request, peerIp?: any) => {
         const ip = extractPeerIp(req, peerIp);
@@ -562,13 +612,10 @@ export function compileBareApp(host: BareCompilerHost): void {
             }
           }
         } catch (err) {
-          const errCtx = new Context(trustProxyBox.val);
-          errCtx.req = req;
-          errCtx._peerIp = ip;
-          res = await hError(err, errCtx);
+          res = await safeHookError(err, req, ip);
         }
         const finalRes: Response = res ?? await innerFetch(req, ip);
-        return runResponseHooks(req, finalRes, start);
+        return runResponseHooks(req, finalRes, start, ip);
       };
     }
     host.compiled = true;

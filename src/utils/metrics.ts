@@ -18,8 +18,23 @@ export interface MetricsOptions {
 
 const DEFAULT_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
 
-const escapeLabel = (v: string): string =>
-  v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+const escapeLabel = (v: string | number): string =>
+  String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+
+const escapeHelp = (s: string): string =>
+  String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+
+const sanitizeMetricName = (name: string): string => {
+  const cleaned = String(name).replace(/[^a-zA-Z0-9_:]/g, '_');
+  if (!cleaned) return '_';
+  return /^[a-zA-Z_:]/.test(cleaned) ? cleaned : `_${cleaned}`;
+};
+
+const sanitizeLabelKey = (key: string): string => {
+  const cleaned = String(key).replace(/[^a-zA-Z0-9_]/g, '_');
+  if (!cleaned) return '_';
+  return /^[a-zA-Z_]/.test(cleaned) ? cleaned : `_${cleaned}`;
+};
 
 const STANDARD_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT', 'TRACE']);
 
@@ -48,7 +63,7 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
 } => {
   const options: MetricsOptions = typeof pathOrOptions === 'string' ? { path: pathOrOptions } : pathOrOptions;
   const endpoint = ('/' + (options.path ?? '/metrics')).replace(/\/+/g, '/').replace(/\/$/, '') || '/metrics';
-  const explicitPrefix = options.prefix;
+  const explicitPrefix = options.prefix !== undefined ? (options.prefix === '' ? '' : sanitizeMetricName(options.prefix)) : undefined;
   const prefix = explicitPrefix ?? 'barejs_';
   const buckets = (options.buckets ?? DEFAULT_BUCKETS).slice().sort((a, b) => a - b);
   const maxRoutes = Math.max(10, options.maxRoutes ?? 200);
@@ -60,11 +75,13 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
   const knownRoutes = new Set<string>();
   let inFlight = 0;
 
-  const formatLabels = (labels?: Record<string, string>): string => {
+  const formatLabels = (labels?: Record<string, string | number>): string => {
     if (!labels) return '';
     const keys = Object.keys(labels);
     if (keys.length === 0) return '';
-    return `{${keys.map((k) => `${k}="${escapeLabel(labels[k]!)}"`).join(',')}}`;
+    const entries: Array<[string, string | number]> = keys.map((k) => [sanitizeLabelKey(k), labels[k]!]);
+    entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${k}="${escapeLabel(v)}"`).join(',')}}`;
   };
 
   const renderText = (): string => {
@@ -92,13 +109,13 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
     }
 
     for (const [name, c] of customCounters) {
-      lines.push(`# HELP ${name} ${c.help}`);
+      lines.push(`# HELP ${name} ${escapeHelp(c.help)}`);
       lines.push(`# TYPE ${name} counter`);
       for (const [lbl, val] of c.values) lines.push(`${name}${lbl} ${val}`);
     }
 
     for (const [name, g] of customGauges) {
-      lines.push(`# HELP ${name} ${g.help}`);
+      lines.push(`# HELP ${name} ${escapeHelp(g.help)}`);
       lines.push(`# TYPE ${name} gauge`);
       for (const [lbl, val] of g.values) lines.push(`${name}${lbl} ${val}`);
     }
@@ -106,14 +123,16 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
     return lines.join('\n') + '\n';
   };
 
-  const qualifyCustom = (name: string): string =>
-    explicitPrefix && !name.startsWith(explicitPrefix) ? `${explicitPrefix}${name}` : name;
+  const qualifyCustom = (name: string): string => {
+    const raw = explicitPrefix && !name.startsWith(explicitPrefix) ? `${explicitPrefix}${name}` : name;
+    return sanitizeMetricName(raw);
+  };
 
   return {
     name: 'barejs-metrics',
     seed: endpoint,
 
-    incCounter(name: string, help: string, labels?: Record<string, string>, value: number = 1) {
+    incCounter(name: string, help: string, labels?: Record<string, string | number>, value: number = 1) {
       const fullName = qualifyCustom(name);
       let c = customCounters.get(fullName);
       if (!c) {
@@ -124,7 +143,7 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
       c.values.set(lbl, (c.values.get(lbl) ?? 0) + value);
     },
 
-    setGauge(name: string, help: string, value: number, labels?: Record<string, string>) {
+    setGauge(name: string, help: string, value: number, labels?: Record<string, string | number>) {
       const fullName = qualifyCustom(name);
       let g = customGauges.get(fullName);
       if (!g) {
@@ -136,13 +155,17 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
 
     install(app: any) {
       const fullEndpoint = (app.prefix ? `${app.prefix}${endpoint}` : endpoint).replace(/\/+/g, '/').replace(/\/$/, '') || '/metrics';
+      const trackedInFlight = new WeakSet<Request>();
 
       if (typeof app.onRequest === 'function') {
         app.onRequest((reqOrCtx: any) => {
           const req: Request = reqOrCtx?.req ?? reqOrCtx;
           if (!req?.url) return;
           const norm = normalizePath(req.url);
-          if (norm !== fullEndpoint) inFlight++;
+          if (norm !== fullEndpoint && !trackedInFlight.has(req)) {
+            trackedInFlight.add(req);
+            inFlight++;
+          }
         });
       }
 
@@ -150,9 +173,11 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
         app.onResponse((reqOrCtx: any, res: Response, durationMs?: number) => {
           const req: Request = reqOrCtx?.req ?? reqOrCtx;
           if (!req?.url) return;
+          if (trackedInFlight.delete(req)) {
+            inFlight = Math.max(0, inFlight - 1);
+          }
           let norm = normalizePath(req.url);
           if (norm === fullEndpoint) return;
-          inFlight = Math.max(0, inFlight - 1);
 
           if (!knownRoutes.has(norm)) {
             if (knownRoutes.size < maxRoutes) knownRoutes.add(norm);

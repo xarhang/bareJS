@@ -47,37 +47,49 @@ export async function startCluster(
       return { stop: () => app.stop(false), workers: 1 };
     }
     const children: any[] = [];
-    for (let i = 1; i < count; i++) {
-      children.push(
-        bunGlobal.spawn([process.execPath, ...process.argv.slice(1)], {
-          env: { ...process.env, BARE_CLUSTER_WORKER: '1' },
-          stdout: 'inherit',
-          stderr: 'inherit'
-        })
-      );
+    try {
+      for (let i = 1; i < count; i++) {
+        children.push(
+          bunGlobal.spawn([process.execPath, ...process.argv.slice(1)], {
+            env: { ...process.env, BARE_CLUSTER_WORKER: '1' },
+            stdout: 'inherit',
+            stderr: 'inherit'
+          })
+        );
+      }
+      await app.listen(port, hostname, true, options);
+    } catch (err) {
+      for (const c of children) {
+        try { c.kill('SIGTERM'); } catch {}
+      }
+      throw err;
     }
-    app.listen(port, hostname, true, options);
     return {
       workers: count,
       stop: async () => {
         for (const c of children) {
           try { c.kill('SIGTERM'); } catch {}
         }
-        await Promise.all([
-          app.stop(false),
-          Promise.race([
-            Promise.all(children.map((c) => c.exited?.catch?.(() => {}) ?? Promise.resolve())),
-            new Promise<void>((resolve) => {
-              const t = setTimeout(() => {
-                for (const c of children) {
-                  try { c.kill('SIGKILL'); } catch {}
-                }
-                resolve();
-              }, drainTimeoutMs);
-              if (typeof (t as any).unref === 'function') (t as any).unref();
-            })
-          ])
-        ]);
+        const waitChildren = async () => {
+          let drainTimer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              Promise.all(children.map((c) => c.exited?.catch?.(() => {}) ?? Promise.resolve())),
+              new Promise<void>((resolve) => {
+                drainTimer = setTimeout(() => {
+                  for (const c of children) {
+                    try { c.kill('SIGKILL'); } catch {}
+                  }
+                  resolve();
+                }, drainTimeoutMs);
+                if (typeof (drainTimer as any).unref === 'function') (drainTimer as any).unref();
+              })
+            ]);
+          } finally {
+            if (drainTimer !== undefined) clearTimeout(drainTimer);
+          }
+        };
+        await Promise.all([app.stop(false), waitChildren()]);
       }
     };
   }
@@ -108,18 +120,23 @@ export async function startCluster(
               }
             })
         );
-        await Promise.race([
-          Promise.all(waitExits),
-          new Promise<void>((resolve) => {
-            const t = setTimeout(() => {
-              for (const w of spawned) {
-                try { if (!w.isDead?.()) w.kill('SIGKILL'); } catch {}
-              }
-              resolve();
-            }, drainTimeoutMs);
-            if (typeof (t as any).unref === 'function') (t as any).unref();
-          })
-        ]);
+        let drainTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.all(waitExits),
+            new Promise<void>((resolve) => {
+              drainTimer = setTimeout(() => {
+                for (const w of spawned) {
+                  try { if (!w.isDead?.()) w.kill('SIGKILL'); } catch {}
+                }
+                resolve();
+              }, drainTimeoutMs);
+              if (typeof (drainTimer as any).unref === 'function') (drainTimer as any).unref();
+            })
+          ]);
+        } finally {
+          if (drainTimer !== undefined) clearTimeout(drainTimer);
+        }
       }
     };
   }

@@ -266,7 +266,8 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
     name: 'barejs-mcp',
     seed: endpoint,
     install(app: any) {
-      const fullEndpoint = (app.prefix ? `${app.prefix}${endpoint}` : endpoint).replace(/\/+/g, '/').replace(/\/$/, '') || '/mcp';
+      const normPrefix = (p: string): string => ('/' + p).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+      const fullEndpoint = normPrefix(app.prefix ? `${app.prefix}${endpoint}` : endpoint) === '/' ? '/mcp' : normPrefix(app.prefix ? `${app.prefix}${endpoint}` : endpoint);
       const excludedPrefixes = [
         fullEndpoint,
         endpoint,
@@ -276,7 +277,70 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         '/healthz',
         ...(auth ? ['/.well-known'] : []),
         ...(options.exclude ?? [])
-      ];
+      ].map(normPrefix);
+
+      const isExcludedPath = (p: string): boolean =>
+        excludedPrefixes.some((ex) => p === ex || p.startsWith(ex + '/'));
+
+      const matchesRoutePattern = (pattern: string, path: string): boolean => {
+        const pNorm = normPrefix(pattern);
+        const cNorm = normPrefix(path);
+        const pSegs = pNorm === '/' ? [] : pNorm.slice(1).split('/');
+        const cSegs = cNorm === '/' ? [] : cNorm.slice(1).split('/');
+        for (let i = 0; i < pSegs.length; i++) {
+          const ps = pSegs[i]!;
+          if (ps === '*') return true;
+          if (ps.startsWith(':')) {
+            const isOpt = ps.endsWith('?');
+            if (i >= cSegs.length) {
+              if (isOpt) continue;
+              return false;
+            }
+            const reMatch = ps.match(/\{([^}]+)\}\??$/);
+            if (reMatch) {
+              try {
+                let decoded = cSegs[i]!;
+                try { decoded = decodeURIComponent(decoded); } catch {}
+                if (!new RegExp(`^(?:${reMatch[1]})$`).test(decoded)) return false;
+              } catch {
+                return false;
+              }
+            }
+            continue;
+          }
+          if (i >= cSegs.length || cSegs[i] !== ps) return false;
+        }
+        return cSegs.length <= pSegs.length;
+      };
+
+      const routeHasHigherPriority = (otherPattern: string, toolPattern: string): boolean => {
+        const oNorm = normPrefix(otherPattern);
+        const tNorm = normPrefix(toolPattern);
+        if (oNorm === tNorm) return false;
+        const oWild = oNorm.endsWith('/*');
+        const tWild = tNorm.endsWith('/*');
+        if (tWild && !oWild) return true;
+        if (oWild && !tWild) return false;
+        const oSegs = oNorm === '/' ? [] : oNorm.slice(1).split('/');
+        const tSegs = tNorm === '/' ? [] : tNorm.slice(1).split('/');
+        if (oWild && tWild) return oSegs.length > tSegs.length;
+        const len = Math.min(oSegs.length, tSegs.length);
+        for (let i = 0; i < len; i++) {
+          const os = oSegs[i]!;
+          const ts = tSegs[i]!;
+          const oDyn = os.startsWith(':') || os === '*';
+          const tDyn = ts.startsWith(':') || ts === '*';
+          if (!oDyn && tDyn) return true;
+          if (oDyn && !tDyn) return false;
+          if (oDyn && tDyn) {
+            const oConstrained = os.includes('{');
+            const tConstrained = ts.includes('{');
+            if (oConstrained && !tConstrained) return true;
+            if (!oConstrained && tConstrained) return false;
+          }
+        }
+        return false;
+      };
 
       let cachedTools: DiscoveredTool[] | null = null;
       let cachedRouteCount = -1;
@@ -298,11 +362,13 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           const r = routes[i]!;
           const method = r.method.toUpperCase();
           if (method === 'OPTIONS' || method === 'HEAD') continue;
-          const normPath = ('/' + r.path).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-          if (excludedPrefixes.some((ex) => normPath === ex || normPath.startsWith(ex + '/'))) continue;
+          const normPath = normPrefix(r.path);
+          if (isExcludedPath(normPath)) continue;
           if (options.include && !options.include({ method, path: normPath })) continue;
 
-          const openApiPath = normPath.replace(/:([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??/g, '{$1}').replace(/\/\*$/, '/{wildcard}');
+          const openApiPath = normPath
+            .replace(/(^|\/):([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??(?=\/|$)/g, '$1{$2}')
+            .replace(/\/\*$/, '/{wildcard}');
           const op = (spec.paths as any)?.[openApiPath]?.[method.toLowerCase()];
 
           let toolName = op?.operationId || routeToToolName(method, normPath);
@@ -334,7 +400,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           }
 
           // Fallback path param extraction if OpenAPI skipped it
-          const paramMatches = normPath.matchAll(/:([a-zA-Z0-9_]+)(?:\{[^}]+\})?(\?)?/g);
+          const paramMatches = normPath.matchAll(/(?:^|\/):([a-zA-Z0-9_]+)(?:\{[^}]+\})?(\?)?(?=\/|$)/g);
           for (const m of paramMatches) {
             const pName = m[1]!;
             const isOpt = Boolean(m[2]);
@@ -343,6 +409,11 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
               properties[pName] = { type: 'string' };
               if (!isOpt && !required.includes(pName)) required.push(pName);
             }
+          }
+          if (normPath.endsWith('/*') && !paramNames.includes('wildcard')) {
+            paramNames.push('wildcard');
+            properties.wildcard = { type: 'string' };
+            if (!required.includes('wildcard')) required.push('wildcard');
           }
 
           // Request body schema
@@ -572,10 +643,74 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           const paramSet = new Set(tool.paramNames ?? []);
           const querySet = new Set(tool.queryKeys ?? []);
           let resolvedPath = tool.routePath!;
+          const isWildcardRoute = tool.routePath!.endsWith('/*');
           for (const pName of paramSet) {
             const rawVal = args[pName];
-            const encoded = rawVal !== undefined && rawVal !== null ? encodeURIComponent(String(rawVal)) : '';
-            resolvedPath = resolvedPath.replace(new RegExp(`:${pName}(?:\\{[^}]+\\})?\\??`), encoded);
+            if (isWildcardRoute && pName === 'wildcard') {
+              const rawStr = rawVal !== undefined && rawVal !== null ? String(rawVal) : '';
+              if (/[\0\\]/.test(rawStr) || /%2e|%2f|%5c/i.test(rawStr)) {
+                return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
+              }
+              const trimmed = rawStr.replace(/^\/+/, '');
+              if (trimmed.length === 0) {
+                resolvedPath = resolvedPath.replace(/\/\*$/, '') || '/';
+              } else {
+                const segs = trimmed.split('/');
+                const encodedSegs: string[] = [];
+                for (let si = 0; si < segs.length; si++) {
+                  const seg = segs[si]!;
+                  if (seg === '' || seg === '.' || seg === '..') {
+                    return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
+                  }
+                  encodedSegs.push(encodeURIComponent(seg));
+                }
+                resolvedPath = resolvedPath.replace(/\/\*$/, `/${encodedSegs.join('/')}`);
+              }
+              continue;
+            }
+            if (rawVal !== undefined && rawVal !== null) {
+              const rawStr = String(rawVal);
+              if (
+                rawStr === '.' ||
+                rawStr === '..' ||
+                /[\0/\\]/.test(rawStr) ||
+                /%2e|%2f|%5c/i.test(rawStr)
+              ) {
+                return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
+              }
+              const encoded = encodeURIComponent(rawStr);
+              resolvedPath = resolvedPath.replace(new RegExp(`:${pName}(?:\\{[^}]+\\})?\\??`), encoded);
+            } else {
+              resolvedPath = resolvedPath.replace(new RegExp(`/:${pName}(?:\\{[^}]+\\})?\\?`), '').replace(new RegExp(`:${pName}(?:\\{[^}]+\\})?\\??`), '');
+            }
+          }
+
+          let resolvedUrlObj: URL;
+          try {
+            resolvedUrlObj = new URL(`http://localhost${resolvedPath}`);
+          } catch {
+            return jsonRpcErr(id, -32602, 'Invalid resolved path');
+          }
+          if (resolvedUrlObj.origin !== 'http://localhost') {
+            return jsonRpcErr(id, -32602, 'Invalid resolved path');
+          }
+          const canonicalPath = normPrefix(resolvedUrlObj.pathname);
+          if (isExcludedPath(canonicalPath)) {
+            return jsonRpcErr(id, -32602, 'Resolved path targets an excluded route');
+          }
+          if (!matchesRoutePattern(tool.routePath!, canonicalPath)) {
+            return jsonRpcErr(id, -32602, 'Resolved path does not match tool route pattern');
+          }
+          const allRoutes: Array<{ method: string; path: string }> = Array.isArray(app.routes) ? app.routes : [];
+          for (let ri = 0; ri < allRoutes.length; ri++) {
+            const other = allRoutes[ri]!;
+            const oMethod = String(other.method).toUpperCase();
+            if (oMethod !== tool.method && oMethod !== 'ALL') continue;
+            const oNorm = normPrefix(other.path);
+            if (oNorm === tool.routePath) continue;
+            if (matchesRoutePattern(oNorm, canonicalPath) && routeHasHigherPriority(oNorm, tool.routePath!)) {
+              return jsonRpcErr(id, -32602, 'Resolved path shadows a higher-priority route');
+            }
           }
 
           const qs = new URLSearchParams();
@@ -590,7 +725,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           }
 
           const querySuffix = qs.toString();
-          const targetUrl = `http://localhost${resolvedPath}${querySuffix ? `?${querySuffix}` : ''}`;
+          const targetUrl = `http://localhost${canonicalPath}${querySuffix ? `?${querySuffix}` : ''}`;
           const headers = new Headers();
           for (let i = 0; i < forwardHeaders.length; i++) {
             const hk = forwardHeaders[i]!;

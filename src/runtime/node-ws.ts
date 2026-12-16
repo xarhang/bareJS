@@ -10,6 +10,13 @@ import type { ServeOptions } from './types';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_WS_FRAME = 16 * 1024 * 1024;
+const MAX_WS_FRAGMENTS = 1024;
+const _utf8Fatal = new TextDecoder('utf-8', { fatal: true });
+
+const isValidCloseCode = (code: number): boolean =>
+  (code >= 1000 && code <= 1003) ||
+  (code >= 1007 && code <= 1011) ||
+  (code >= 3000 && code <= 4999);
 
 const buildWsFrame = (opcode: number, payload: Buffer): Buffer => {
   const len = payload.length;
@@ -55,13 +62,41 @@ export function attachNodeWebSocket(
   const wsTopics = new Map<string, Set<any>>();
 
   const handleNativeWsUpgrade = (req: IncomingMessage, socket: any, head: Buffer, data: any) => {
-    const key = req.headers['sec-websocket-key'];
-    if (!key || Array.isArray(key)) {
-      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+    // RFC 6455 §4.2.1 opening handshake validation (tolerant of synthetic unit-test mocks omitting method/upgrade/version)
+    if (req.method !== undefined && req.method.toUpperCase() !== 'GET') {
+      try { socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); } catch {}
       socket.destroy();
       return;
     }
-    const accept = createHash('sha1').update(key.trim() + WS_GUID).digest('base64');
+    const upgradeHdr = req.headers?.upgrade;
+    if (upgradeHdr !== undefined) {
+      const upVal = Array.isArray(upgradeHdr) ? upgradeHdr.join(',') : upgradeHdr;
+      const hasWsToken = upVal.split(',').some((t) => t.trim().toLowerCase() === 'websocket');
+      if (!hasWsToken) {
+        try { socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); } catch {}
+        socket.destroy();
+        return;
+      }
+    }
+    const versionHdr = req.headers?.['sec-websocket-version'];
+    if (versionHdr !== undefined) {
+      const vVal = Array.isArray(versionHdr) ? versionHdr[0] : versionHdr;
+      if (vVal?.trim() !== '13') {
+        try {
+          socket.write('HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\n\r\n');
+        } catch {}
+        socket.destroy();
+        return;
+      }
+    }
+    const key = req.headers?.['sec-websocket-key'];
+    const trimmedKey = typeof key === 'string' ? key.trim() : '';
+    if (!trimmedKey || !/^[A-Za-z0-9+/]{22}==$/.test(trimmedKey) || Buffer.from(trimmedKey, 'base64').length !== 16) {
+      try { socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); } catch {}
+      socket.destroy();
+      return;
+    }
+    const accept = createHash('sha1').update(trimmedKey + WS_GUID).digest('base64');
     socket.write(
       'HTTP/1.1 101 Switching Protocols\r\n' +
       'Upgrade: websocket\r\n' +
@@ -70,11 +105,22 @@ export function attachNodeWebSocket(
     );
 
     let closed = false;
+    let buf: Buffer = head && head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
+    let fragOpcode = 0;
+    let fragChunks: Buffer[] = [];
+    let fragTotal = 0;
+
     activeWsSockets.add(socket);
     let cleanupTopics: () => void = () => {};
     const cleanupSocket = () => {
       activeWsSockets.delete(socket);
       cleanupTopics();
+    };
+    const clearBuffers = () => {
+      buf = Buffer.alloc(0);
+      fragOpcode = 0;
+      fragChunks = [];
+      fragTotal = 0;
     };
     const wsWrapper: any = {
       data,
@@ -83,13 +129,14 @@ export function attachNodeWebSocket(
         if (typeof msg === 'string') {
           socket.write(buildWsFrame(0x1, Buffer.from(msg, 'utf8')));
         } else {
-          const buf = Buffer.isBuffer(msg) ? msg : Buffer.from(msg.buffer, msg.byteOffset, msg.byteLength);
-          socket.write(buildWsFrame(0x2, buf));
+          const outBuf = Buffer.isBuffer(msg) ? msg : Buffer.from(msg.buffer, msg.byteOffset, msg.byteLength);
+          socket.write(buildWsFrame(0x2, outBuf));
         }
       },
       close(code = 1000, reason = '') {
         if (closed || socket.destroyed) return;
         closed = true;
+        clearBuffers();
         cleanupSocket();
         let reasonBuf = Buffer.from(reason, 'utf8');
         if (reasonBuf.length > 123) {
@@ -109,13 +156,8 @@ export function attachNodeWebSocket(
 
     wsCfg.adapter.open(wsWrapper);
 
-    let buf: Buffer = head && head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
-    let fragOpcode = 0;
-    let fragChunks: Buffer[] = [];
-    let fragTotal = 0;
-
     const processFrames = () => {
-      while (buf.length >= 2) {
+      while (!closed && buf.length >= 2) {
         const b0 = buf[0]!;
         const b1 = buf[1]!;
         const fin = (b0 & 0x80) !== 0;
@@ -184,7 +226,21 @@ export function attachNodeWebSocket(
             return;
           }
           const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1000;
-          const reason = payload.length > 2 ? payload.subarray(2).toString('utf8') : '';
+          if (payload.length >= 2 && !isValidCloseCode(code)) {
+            wsWrapper.close(1002, 'Invalid close status code');
+            socket.destroy();
+            return;
+          }
+          let reason = '';
+          if (payload.length > 2) {
+            try {
+              reason = _utf8Fatal.decode(payload.subarray(2));
+            } catch {
+              wsWrapper.close(1007, 'Invalid UTF-8 in close reason');
+              socket.destroy();
+              return;
+            }
+          }
           wsWrapper.close(code, reason);
           return;
         }
@@ -201,7 +257,19 @@ export function attachNodeWebSocket(
             return;
           }
           if (fin) {
-            wsCfg.adapter.message(wsWrapper, opcode === 0x1 ? payload.toString('utf8') : payload);
+            if (opcode === 0x1) {
+              let text: string;
+              try {
+                text = _utf8Fatal.decode(payload);
+              } catch {
+                wsWrapper.close(1007, 'Invalid UTF-8');
+                socket.destroy();
+                return;
+              }
+              wsCfg.adapter.message(wsWrapper, text);
+            } else {
+              wsCfg.adapter.message(wsWrapper, payload);
+            }
           } else {
             fragOpcode = opcode;
             fragChunks = [payload];
@@ -214,7 +282,7 @@ export function attachNodeWebSocket(
             return;
           }
           fragTotal += payload.length;
-          if (fragTotal > MAX_WS_FRAME) {
+          if (fragTotal > MAX_WS_FRAME || fragChunks.length >= MAX_WS_FRAGMENTS) {
             wsWrapper.close(1009, 'Message too big');
             socket.destroy();
             return;
@@ -226,21 +294,35 @@ export function attachNodeWebSocket(
             fragOpcode = 0;
             fragChunks = [];
             fragTotal = 0;
-            wsCfg.adapter.message(wsWrapper, savedOpcode === 0x1 ? full.toString('utf8') : full);
+            if (savedOpcode === 0x1) {
+              let text: string;
+              try {
+                text = _utf8Fatal.decode(full);
+              } catch {
+                wsWrapper.close(1007, 'Invalid UTF-8');
+                socket.destroy();
+                return;
+              }
+              wsCfg.adapter.message(wsWrapper, text);
+            } else {
+              wsCfg.adapter.message(wsWrapper, full);
+            }
           }
         }
       }
     };
 
-    if (buf.length > 0) processFrames();
+    if (!closed && buf.length > 0) processFrames();
 
     socket.on('data', (chunk: Buffer) => {
+      if (closed || socket.destroyed) return;
       buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
       processFrames();
     });
     socket.on('end', () => {
       if (!closed) {
         closed = true;
+        clearBuffers();
         cleanupSocket();
         socket.destroy();
         wsCfg.adapter.close(wsWrapper, 1006, '');
@@ -250,6 +332,7 @@ export function attachNodeWebSocket(
       cleanupSocket();
       if (!closed) {
         closed = true;
+        clearBuffers();
         wsCfg.adapter.close(wsWrapper, 1006, '');
       }
     });
@@ -257,15 +340,28 @@ export function attachNodeWebSocket(
       cleanupSocket();
       if (!closed) {
         closed = true;
+        clearBuffers();
         wsCfg.adapter.close(wsWrapper, 1006, '');
       }
     });
   };
 
   server.on('upgrade', async (req, socket, head) => {
+    const onPreUpgradeError = () => {
+      try { socket.destroy(); } catch {}
+    };
+    socket.on('error', onPreUpgradeError);
+    const detachPreUpgradeError = () => {
+      try {
+        if (typeof socket.off === 'function') socket.off('error', onPreUpgradeError);
+        else if (typeof socket.removeListener === 'function') socket.removeListener('error', onPreUpgradeError);
+      } catch {}
+    };
+
     const matched = matchWsRoute(wsCfg.routes, req.url || '/');
     if (!matched) {
       try { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); } catch {}
+      detachPreUpgradeError();
       socket.destroy();
       return;
     }
@@ -273,20 +369,30 @@ export function attachNodeWebSocket(
       let extra: { query?: any; headers?: any } | undefined;
       if (matched.handler.__validateUpgrade) {
         const vr = await matched.handler.__validateUpgrade(req.url || '/', req.headers as Record<string, string>);
+        if (socket.destroyed) {
+          detachPreUpgradeError();
+          return;
+        }
         if (!vr?.ok) {
           try {
             socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
           } catch {}
+          detachPreUpgradeError();
           socket.destroy();
           return;
         }
         extra = { query: vr.query, headers: vr.headers };
       }
       const wss = await getWss();
+      if (socket.destroyed) {
+        detachPreUpgradeError();
+        return;
+      }
       const data =
         matched.params || extra
           ? { ...matched.handler, ...(matched.params ? { params: matched.params } : {}), ...(extra || {}) }
           : matched.handler;
+      detachPreUpgradeError();
       if (!wss) {
         handleNativeWsUpgrade(req, socket, head, data);
         return;
@@ -318,6 +424,7 @@ export function attachNodeWebSocket(
       });
     } catch (err) {
       console.error(err);
+      detachPreUpgradeError();
       socket.destroy();
     }
   });

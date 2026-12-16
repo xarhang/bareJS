@@ -83,15 +83,86 @@ export const toSSG = async (app: FetchableApp, options: ToSSGOptions = {}): Prom
 
   try {
     let writer: SSGFileWriter;
+    let nodeFs: typeof import('node:fs/promises') | null = null;
+    let nodePath: typeof import('node:path') | null = null;
+    let resolvedBaseDir = '';
+    let realDir = '';
+    let realDirPrefix = '';
+
     if (options.fs) {
       writer = options.fs;
     } else {
-      const nodeFs = await import('node:fs/promises');
+      nodeFs = await import('node:fs/promises');
+      nodePath = await import('node:path');
+      resolvedBaseDir = nodePath.resolve(dir);
       writer = {
-        mkdir: (p, o) => nodeFs.mkdir(p, o),
-        writeFile: (p, d) => nodeFs.writeFile(p, d)
+        mkdir: (p, o) => nodeFs!.mkdir(p, o),
+        writeFile: (p, d) => nodeFs!.writeFile(p, d)
       };
     }
+
+    const ensureRealDir = async (): Promise<void> => {
+      if (!nodeFs || !nodePath || realDir) return;
+      await nodeFs.mkdir(resolvedBaseDir, { recursive: true });
+      realDir = await nodeFs.realpath(resolvedBaseDir);
+      realDirPrefix = realDir.endsWith(nodePath.sep) ? realDir : realDir + nodePath.sep;
+    };
+
+    const verifyBeforeMkdir = async (outPath: string, parentDir: string): Promise<void> => {
+      if (!nodeFs || !nodePath) return;
+      await ensureRealDir();
+      const basePrefix = resolvedBaseDir.endsWith(nodePath.sep) ? resolvedBaseDir : resolvedBaseDir + nodePath.sep;
+      const absOut = nodePath.resolve(outPath);
+      const absParent = nodePath.resolve(parentDir);
+      if (absOut !== resolvedBaseDir && !absOut.startsWith(basePrefix)) {
+        throw new Error(`[BareJS SSG] Output path escapes output directory: ${outPath}`);
+      }
+      if (absParent !== resolvedBaseDir && !absParent.startsWith(basePrefix)) {
+        throw new Error(`[BareJS SSG] Parent directory escapes output directory: ${parentDir}`);
+      }
+      const relParent = nodePath.relative(resolvedBaseDir, absParent);
+      if (relParent.startsWith('..') || nodePath.isAbsolute(relParent)) {
+        throw new Error(`[BareJS SSG] Parent directory escapes output directory: ${parentDir}`);
+      }
+      if (relParent) {
+        const parts = relParent.split(nodePath.sep).filter(Boolean);
+        let cur = realDir;
+        for (let i = 0; i < parts.length; i++) {
+          cur = nodePath.join(cur, parts[i]!);
+          try {
+            const lst = await nodeFs.lstat(cur);
+            if (lst.isSymbolicLink()) {
+              throw new Error(`[BareJS SSG] Refusing to traverse symlink inside output directory: ${cur}`);
+            }
+          } catch (e: any) {
+            if (e?.code === 'ENOENT') break;
+            throw e;
+          }
+        }
+      }
+    };
+
+    const verifyBeforeWrite = async (outPath: string, parentDir: string): Promise<void> => {
+      if (!nodeFs || !nodePath) return;
+      await ensureRealDir();
+      const targetParent = parentDir || resolvedBaseDir;
+      const realParent = await nodeFs.realpath(targetParent);
+      if (realParent !== realDir && !realParent.startsWith(realDirPrefix)) {
+        throw new Error(`[BareJS SSG] Resolved parent directory escapes output directory: ${parentDir}`);
+      }
+      try {
+        const lst = await nodeFs.lstat(outPath);
+        if (lst.isSymbolicLink()) {
+          throw new Error(`[BareJS SSG] Refusing to write through symlink: ${outPath}`);
+        }
+        const realOut = await nodeFs.realpath(outPath);
+        if (!realOut.startsWith(realDirPrefix)) {
+          throw new Error(`[BareJS SSG] Resolved output path escapes output directory: ${outPath}`);
+        }
+      } catch (e: any) {
+        if (e?.code !== 'ENOENT') throw e;
+      }
+    };
 
     const targets = new Set<string>();
     if (Array.isArray(app.routes)) {
@@ -119,9 +190,11 @@ export const toSSG = async (app: FetchableApp, options: ToSSGOptions = {}): Prom
       const ct = res.headers.get('content-type') ?? 'text/html';
       const outPath = routeToFilePath(dir, routePath, ct, dirIndex);
       const parentDir = outPath.slice(0, outPath.lastIndexOf('/'));
+      await verifyBeforeMkdir(outPath, parentDir || dir);
       if (parentDir) {
         await writer.mkdir(parentDir, { recursive: true });
       }
+      await verifyBeforeWrite(outPath, parentDir || dir);
       const bytes = new Uint8Array(await res.arrayBuffer());
       await writer.writeFile(outPath, bytes);
       files.push(outPath);

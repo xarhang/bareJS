@@ -70,6 +70,8 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     return bestEnc;
   };
 
+  const STREAMING_BRAND = Symbol.for('barejs.streaming');
+
   const applyCompress = (ctx: Context, res: any): any => {
     if (ctx.req.method === 'HEAD') return res;
     const accept = ctx.req.headers.get('accept-encoding');
@@ -77,6 +79,7 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     const chosen = negotiate(accept);
     if (!chosen) return res;
     if (!(res instanceof Response)) return res;
+    if ((res as any)[STREAMING_BRAND] === true) return res;
     if (res.status === 204 || res.status === 206 || res.status === 304) return res;
     if (res.headers.has('content-encoding')) return res;
 
@@ -95,12 +98,70 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     }
 
     return (async () => {
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength < minSize || buf.byteLength > maxSize) {
-        return new Response(buf, { status: res.status, headers: res.headers });
+      let raw: Uint8Array;
+      if (res.body) {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            chunks.push(value);
+            received += value.byteLength;
+            if (received > maxSize) {
+              const passthrough = new ReadableStream<Uint8Array>({
+                start(controller) {
+                  for (let i = 0; i < chunks.length; i++) {
+                    controller.enqueue(chunks[i]!);
+                  }
+                  chunks.length = 0;
+                },
+                async pull(controller) {
+                  try {
+                    const nextChunk = await reader.read();
+                    if (nextChunk.done) {
+                      controller.close();
+                    } else if (nextChunk.value) {
+                      controller.enqueue(nextChunk.value);
+                    }
+                  } catch (err) {
+                    controller.error(err);
+                  }
+                },
+                cancel(reason) {
+                  return reader.cancel(reason);
+                }
+              });
+              return new Response(passthrough, {
+                status: res.status,
+                statusText: res.statusText,
+                headers: res.headers
+              });
+            }
+          }
+        }
+        if (chunks.length === 0) {
+          raw = new Uint8Array(0);
+        } else if (chunks.length === 1) {
+          raw = chunks[0]!;
+        } else {
+          raw = new Uint8Array(received);
+          let offset = 0;
+          for (let i = 0; i < chunks.length; i++) {
+            const c = chunks[i]!;
+            raw.set(c, offset);
+            offset += c.byteLength;
+          }
+        }
+      } else {
+        raw = new Uint8Array(await res.arrayBuffer());
       }
 
-      const raw = new Uint8Array(buf);
+      if (raw.byteLength < minSize || raw.byteLength > maxSize) {
+        return new Response(raw as any, { status: res.status, statusText: res.statusText, headers: res.headers });
+      }
+
       let compressed: Uint8Array;
       if (chosen === 'zstd') {
         compressed = runtime.zstd!(raw);

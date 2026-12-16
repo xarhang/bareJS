@@ -106,10 +106,12 @@ export function wrapWsHandlerWithValidation(handler: WebSocketRouteHandler): Web
       };
 
       if (queryCheck) {
-        const qIdx = urlStr.indexOf('?');
+        const hashIdx = urlStr.indexOf('#');
+        const cleanUrl = hashIdx === -1 ? urlStr : urlStr.slice(0, hashIdx);
+        const qIdx = cleanUrl.indexOf('?');
         const qObj: Record<string, string> = {};
         if (qIdx !== -1) {
-          const sp = new URLSearchParams(urlStr.slice(qIdx + 1));
+          const sp = new URLSearchParams(cleanUrl.slice(qIdx + 1));
           sp.forEach((v, k) => {
             if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') qObj[k] = v;
           });

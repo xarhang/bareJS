@@ -48,7 +48,6 @@ export interface OpenAIStreamChunk {
 }
 
 const _enc = new TextEncoder();
-const _dec = new TextDecoder();
 
 /**
  * Zero-dependency AI/LLM SSE streaming helper.
@@ -237,51 +236,75 @@ export async function* parseOpenAISSE(
 ): AsyncGenerator<OpenAIStreamChunk, void, unknown> {
   if (!body) return;
   const reader = body.getReader();
+  const dec = new TextDecoder();
   let buffer = '';
+
+  const parseLine = (rawLine: string): { done: true } | { chunk: OpenAIStreamChunk } | null => {
+    const line = rawLine.trim();
+    if (!line || !line.startsWith('data:')) return null;
+    const data = line.slice(5).trim();
+    if (data === '[DONE]') return { done: true };
+    let parsed: any;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return null;
+    }
+    const choice = parsed?.choices?.[0];
+    const delta = choice?.delta;
+    const chunk: OpenAIStreamChunk = {};
+    if (typeof delta?.content === 'string' && delta.content.length > 0) {
+      chunk.text = delta.content;
+    }
+    if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length > 0) {
+      chunk.toolCalls = delta.tool_calls.map((tc: any) => ({
+        index: tc.index,
+        id: tc.id,
+        name: tc.function?.name,
+        arguments: tc.function?.arguments
+      }));
+    }
+    if (choice?.finish_reason !== undefined) {
+      chunk.finishReason = choice.finish_reason;
+    }
+    if (parsed?.usage) {
+      chunk.usage = {
+        promptTokens: parsed.usage.prompt_tokens,
+        completionTokens: parsed.usage.completion_tokens,
+        totalTokens: parsed.usage.total_tokens
+      };
+    }
+    if (chunk.text !== undefined || chunk.toolCalls || chunk.finishReason !== undefined || chunk.usage) {
+      return { chunk };
+    }
+    return null;
+  };
+
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      buffer += _dec.decode(value, { stream: true });
+      if (done) {
+        buffer += dec.decode();
+        break;
+      }
+      buffer += dec.decode(value, { stream: true });
       let nl: number;
       while ((nl = buffer.indexOf('\n')) !== -1) {
-        const line = buffer.slice(0, nl).trim();
+        const line = buffer.slice(0, nl);
         buffer = buffer.slice(nl + 1);
-        if (!line || !line.startsWith('data:')) continue;
-        const data = line.slice(5).trim();
-        if (data === '[DONE]') return;
-        let parsed: any;
-        try {
-          parsed = JSON.parse(data);
-        } catch {
-          continue;
+        const res = parseLine(line);
+        if (res) {
+          if ('done' in res) return;
+          yield res.chunk;
         }
-        const choice = parsed?.choices?.[0];
-        const delta = choice?.delta;
-        const chunk: OpenAIStreamChunk = {};
-        if (typeof delta?.content === 'string' && delta.content.length > 0) {
-          chunk.text = delta.content;
-        }
-        if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length > 0) {
-          chunk.toolCalls = delta.tool_calls.map((tc: any) => ({
-            index: tc.index,
-            id: tc.id,
-            name: tc.function?.name,
-            arguments: tc.function?.arguments
-          }));
-        }
-        if (choice?.finish_reason !== undefined) {
-          chunk.finishReason = choice.finish_reason;
-        }
-        if (parsed?.usage) {
-          chunk.usage = {
-            promptTokens: parsed.usage.prompt_tokens,
-            completionTokens: parsed.usage.completion_tokens,
-            totalTokens: parsed.usage.total_tokens
-          };
-        }
-        if (chunk.text !== undefined || chunk.toolCalls || chunk.finishReason !== undefined || chunk.usage) {
-          yield chunk;
+      }
+    }
+    if (buffer.length > 0) {
+      for (const trailing of buffer.split('\n')) {
+        const res = parseLine(trailing);
+        if (res) {
+          if ('done' in res) return;
+          yield res.chunk;
         }
       }
     }

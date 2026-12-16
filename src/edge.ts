@@ -45,6 +45,8 @@ export type { BareJwk };
 export interface BareEdgeOptions {
   /** Base path prefix applied to all registered routes (e.g. '/api'). */
   prefix?: string;
+  /** Trust reverse proxy IP headers (`false` by default, `true`, or array of trusted IPs/CIDRs). */
+  trustProxy?: boolean | string[];
 }
 
 /**
@@ -53,6 +55,7 @@ export interface BareEdgeOptions {
  */
 export class BareEdge<Env = Record<string, any>> {
   private prefix: string = '';
+  private _trustProxy: boolean | string[] = false;
   private staticRoutes: Map<string, EdgeRouteEntry<Env>> = new Map();
   private dynamicTrees: Map<string, EdgeRadixNode<Env>> = new Map();
   private middlewares: EdgeMiddleware<Env>[] = [];
@@ -64,6 +67,18 @@ export class BareEdge<Env = Record<string, any>> {
     if (options?.prefix) {
       this.prefix = ('/' + options.prefix).replace(/\/+/g, '/').replace(/\/$/, '');
     }
+    if (options?.trustProxy !== undefined) {
+      this._trustProxy = options.trustProxy;
+    }
+  }
+
+  /**
+   * Configure whether `ctx.ip` trusts reverse proxy headers (`X-Forwarded-For`, `CF-Connecting-IP`, `X-Real-IP`).
+   * Defaults to `false`. Pass `true` to trust all proxies or an array of trusted proxy IPs / IPv4 CIDRs.
+   */
+  public trustProxy(val: boolean | string[] = true): this {
+    this._trustProxy = val;
+    return this;
   }
 
   /**
@@ -216,29 +231,61 @@ export class BareEdge<Env = Record<string, any>> {
 
   private applyCtxHeaders(res: Response, ctx: EdgeContext<Env>): Response {
     if (!ctx._headers && !ctx._setCookies) return res;
+    const mergeVary = (h: Headers, val: string): void => {
+      const existing = h.get('vary') || '';
+      const parts = existing.toLowerCase().split(',').map((v) => v.trim()).filter(Boolean);
+      const toAdd = val.split(',').map((v) => v.trim()).filter((v) => v && !parts.includes(v.toLowerCase()));
+      if (toAdd.length > 0) {
+        h.set('vary', existing ? `${existing}, ${toAdd.join(', ')}` : toAdd.join(', '));
+      }
+    };
+    let cookiesApplied = 0;
     try {
       if (ctx._headers) {
         for (const k in ctx._headers) {
-          if (!res.headers.has(k)) res.headers.set(k, ctx._headers[k]!);
+          const val = ctx._headers[k];
+          if (val === undefined) continue;
+          if (!res.headers.has(k)) {
+            res.headers.set(k, val);
+          } else if (k === 'vary' || k.toLowerCase() === 'vary') {
+            mergeVary(res.headers, val);
+          }
         }
       }
       if (ctx._setCookies) {
         for (let i = 0; i < ctx._setCookies.length; i++) {
           res.headers.append('set-cookie', ctx._setCookies[i]!);
+          cookiesApplied = i + 1;
         }
+        ctx._setCookies = undefined;
       }
       return res;
     } catch {
       const h = new Headers(res.headers);
       if (ctx._headers) {
         for (const k in ctx._headers) {
-          if (!h.has(k)) h.set(k, ctx._headers[k]!);
+          const val = ctx._headers[k];
+          if (val === undefined) continue;
+          try {
+            if (!h.has(k)) {
+              h.set(k, val);
+            } else if (k === 'vary' || k.toLowerCase() === 'vary') {
+              mergeVary(h, val);
+            }
+          } catch {
+            // ignore invalid header names/values so they never escape app.fetch()
+          }
         }
       }
       if (ctx._setCookies) {
-        for (let i = 0; i < ctx._setCookies.length; i++) {
-          h.append('set-cookie', ctx._setCookies[i]!);
+        for (let i = cookiesApplied; i < ctx._setCookies.length; i++) {
+          try {
+            h.append('set-cookie', ctx._setCookies[i]!);
+          } catch {
+            // ignore invalid cookie values so they never escape app.fetch()
+          }
         }
+        ctx._setCookies = undefined;
       }
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
     }
@@ -260,11 +307,28 @@ export class BareEdge<Env = Record<string, any>> {
   public fetch = async (req: Request, env?: Env, executionCtx?: any): Promise<Response> => {
     const url = req.url;
     const pathStart = url.indexOf('/', 8);
-    const qStart = pathStart === -1 ? -1 : url.indexOf('?', pathStart);
-    const rawPathname = pathStart === -1 ? '/' : (qStart === -1 ? url.slice(pathStart) : url.slice(pathStart, qStart));
-    const collapsed = rawPathname.indexOf('//') !== -1 ? rawPathname.replace(/\/+/g, '/') : rawPathname;
+    let pathEnd = url.length;
+    if (pathStart !== -1) {
+      const qStart = url.indexOf('?', pathStart);
+      const hStart = url.indexOf('#', pathStart);
+      if (qStart !== -1 && qStart < pathEnd) pathEnd = qStart;
+      if (hStart !== -1 && hStart < pathEnd) pathEnd = hStart;
+    }
+    const rawPathname = pathStart === -1 ? '/' : url.slice(pathStart, pathEnd);
+    const hasDoubleSlash = rawPathname.indexOf('//') !== -1;
+    const collapsed = hasDoubleSlash ? rawPathname.replace(/\/+/g, '/') : rawPathname;
     const pathname = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
-    const method = req.method;
+    const method = req.method.toUpperCase();
+
+    const ctxReq: Request = hasDoubleSlash && pathStart !== -1
+      ? new Proxy(req, {
+          get(target, prop) {
+            if (prop === 'url') return url.slice(0, pathStart) + collapsed + url.slice(pathEnd);
+            const val = Reflect.get(target, prop, target);
+            return typeof val === 'function' ? val.bind(target) : val;
+          }
+        })
+      : req;
 
     let entry: EdgeRouteEntry<Env> | undefined = this.staticRoutes.get(`${method}:${pathname}`);
     let params: Record<string, string> = EMPTY_PARAMS;
@@ -294,7 +358,7 @@ export class BareEdge<Env = Record<string, any>> {
       }
     }
 
-    const ctx = new EdgeContext<Env>(req, params, env ?? ({} as Env), executionCtx);
+    const ctx = new EdgeContext<Env>(ctxReq, params, env ?? ({} as Env), executionCtx, this._trustProxy);
 
     try {
       for (let i = 0; i < this.requestHooks.length; i++) {
@@ -357,6 +421,10 @@ export class BareEdge<Env = Record<string, any>> {
           { status, headers: { 'content-type': 'application/json; charset=utf-8' } }
         );
         errFinal = this.applyCtxHeaders(fallback, ctx);
+      }
+      if (method === 'HEAD') {
+        try { errFinal.body?.cancel?.().catch?.(() => {}); } catch {}
+        errFinal = new Response(null, { status: errFinal.status, statusText: errFinal.statusText, headers: errFinal.headers });
       }
       for (let i = 0; i < this.responseHooks.length; i++) {
         try {

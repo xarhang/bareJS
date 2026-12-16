@@ -112,6 +112,7 @@ export const cache = (options: CacheOptions = {}): Middleware => {
       const hasAuthOrCookie = !keyGenerator && (ctx.req.headers.has('authorization') || ctx.req.headers.has('cookie'));
       const webCache = (hasAuthOrCookie || varyStar) ? null : await getWebCache();
       let cacheReq: Request | null = null;
+      let effectiveVary: string[] = varyHeaders;
 
       if (webCache) {
         let cacheKey = keyGenerator ? keyGenerator(ctx) : ctx.req.url;
@@ -121,7 +122,7 @@ export const cache = (options: CacheOptions = {}): Middleware => {
           !varyHeaders.includes('origin') &&
           ctxVary.toLowerCase().split(',').some((v) => v.trim() === 'origin')
         );
-        const effectiveVary = hasCtxOriginVary ? [...varyHeaders, 'origin'].sort() : varyHeaders;
+        effectiveVary = hasCtxOriginVary ? [...varyHeaders, 'origin'].sort() : varyHeaders;
         let reqHeaders: Headers | undefined;
         if (effectiveVary.length > 0) {
           reqHeaders = new Headers();
@@ -130,7 +131,7 @@ export const cache = (options: CacheOptions = {}): Middleware => {
             const hk = effectiveVary[i]!;
             const hv = (ctx.req.headers.get(hk) ?? '').trim();
             if (hv) reqHeaders.set(hk, hv);
-            parts.push(`${hk}=${hv}`);
+            parts.push(`${encodeURIComponent(hk)}=${encodeURIComponent(hv)}`);
           }
           if (!keyGenerator) {
             const sep = cacheKey.includes('?') ? '&' : '?';
@@ -166,9 +167,26 @@ export const cache = (options: CacheOptions = {}): Middleware => {
 
       if (webCache && cacheReq && method === 'GET') {
         const cc = (out.headers.get('cache-control') || '').toLowerCase();
+        const respVaryRaw = out.headers.get('vary');
+        let varyUncacheable = false;
+        if (respVaryRaw) {
+          const respVaryList = respVaryRaw
+            .split(',')
+            .map((v) => v.trim().toLowerCase())
+            .filter(Boolean);
+          for (let i = 0; i < respVaryList.length; i++) {
+            const vh = respVaryList[i]!;
+            if (vh === '*' || !effectiveVary.includes(vh)) {
+              varyUncacheable = true;
+              break;
+            }
+          }
+        }
         const uncacheable =
+          varyUncacheable ||
           out.headers.has('set-cookie') ||
           cc.includes('no-store') ||
+          cc.includes('no-cache') ||
           cc.includes('private');
         if (!uncacheable) {
           const putPromise = webCache.put(cacheReq, out.clone() as any).catch(() => {});

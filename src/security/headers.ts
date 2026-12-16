@@ -74,6 +74,30 @@ export const securityHeaders = (options: SecurityHeadersOptions = {}): Middlewar
     return o;
   })());
 
+  const applySecurityHeaders = (r: Response): Response => {
+    try {
+      for (let i = 0; i < len; i++) {
+        const pair = headersToSet[i]!;
+        if (!r.headers.has(pair[0])) r.headers.set(pair[0], pair[1]);
+      }
+      return r;
+    } catch (err) {
+      if (err instanceof TypeError) {
+        const headers = new Headers(r.headers);
+        for (let i = 0; i < len; i++) {
+          const pair = headersToSet[i]!;
+          if (!headers.has(pair[0])) headers.set(pair[0], pair[1]);
+        }
+        return new Response(r.body, {
+          status: r.status,
+          statusText: r.statusText,
+          headers
+        });
+      }
+      throw err;
+    }
+  };
+
   const mw: Middleware = (ctx, next) => {
     if (!ctx._headers) {
       ctx._headers = headersObj;
@@ -85,19 +109,13 @@ export const securityHeaders = (options: SecurityHeadersOptions = {}): Middlewar
     if (res && typeof (res as any).then === 'function') {
       return (res as Promise<any>).then((r) => {
         if (r instanceof Response) {
-          for (let i = 0; i < len; i++) {
-            const pair = headersToSet[i]!;
-            if (!r.headers.has(pair[0])) r.headers.set(pair[0], pair[1]);
-          }
+          return applySecurityHeaders(r);
         }
         return r;
       });
     }
     if (res instanceof Response) {
-      for (let i = 0; i < len; i++) {
-        const pair = headersToSet[i]!;
-        if (!res.headers.has(pair[0])) res.headers.set(pair[0], pair[1]);
-      }
+      return applySecurityHeaders(res);
     }
     return res;
   };

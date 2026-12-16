@@ -57,6 +57,13 @@ export function createSseResponse<T = any>(
 
     let closed = false;
     let activeIter: AsyncIterator<any> | null = null;
+    const cleanupIter = async () => {
+      if (activeIter) {
+        const it = activeIter;
+        activeIter = null;
+        try { await it.return?.(); } catch {}
+      }
+    };
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const safeClose = () => {
@@ -65,11 +72,27 @@ export function createSseResponse<T = any>(
             try { controller.close(); } catch { /* already closed */ }
           }
         };
-        try {
-          if (typeof source === 'function') {
+        const safeError = (err: unknown) => {
+          if (!closed) {
+            closed = true;
+            try { controller.error(err); } catch { /* already closed */ }
+          }
+        };
+        if (typeof source === 'function') {
+          try {
             const send = (data: any, event?: string, id?: string) => {
-              if (!closed) {
-                try { controller.enqueue(formatChunk({ data, event, id })); } catch { closed = true; }
+              if (closed) return;
+              let encoded: Uint8Array;
+              try {
+                encoded = formatChunk({ data, event, id });
+              } catch (err) {
+                safeError(err);
+                return;
+              }
+              try {
+                controller.enqueue(encoded);
+              } catch {
+                closed = true;
               }
             };
             const maybePromise = source(send, safeClose);
@@ -77,25 +100,45 @@ export function createSseResponse<T = any>(
               await maybePromise;
               safeClose();
             }
-          } else {
+          } catch (err) {
+            safeError(err);
+          }
+        } else {
+          try {
             activeIter = source[Symbol.asyncIterator]();
-            while (!closed) {
-              const step = await activeIter.next();
-              if (step.done || closed) break;
-              try { controller.enqueue(formatChunk(step.value)); } catch { closed = true; break; }
+          } catch (err) {
+            safeError(err);
+          }
+        }
+      },
+      async pull(controller) {
+        if (typeof source === 'function' || closed || !activeIter) return;
+        try {
+          const step = await activeIter.next();
+          if (closed) {
+            await cleanupIter();
+            return;
+          }
+          if (step.done) {
+            await cleanupIter();
+            if (!closed) {
+              closed = true;
+              try { controller.close(); } catch { /* already closed */ }
             }
-            safeClose();
+            return;
+          }
+          const encoded = formatChunk(step.value);
+          try {
+            controller.enqueue(encoded);
+          } catch {
+            closed = true;
+            await cleanupIter();
           }
         } catch (err) {
+          await cleanupIter();
           if (!closed) {
             closed = true;
             try { controller.error(err); } catch { /* already closed */ }
-          }
-        } finally {
-          if (activeIter) {
-            const it = activeIter;
-            activeIter = null;
-            try { await it.return?.(); } catch {}
           }
         }
       },

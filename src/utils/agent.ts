@@ -133,10 +133,10 @@ export interface BareAgent {
 
 type Exec = {
   model: (n: number, fn: () => Promise<AgentModelResponse>) => Promise<AgentModelResponse>;
-  tool: (n: number, id: string, fn: () => Promise<string>) => Promise<string>;
+  tool: (n: number, idx: number, id: string, fn: () => Promise<string>) => Promise<string>;
 };
 
-const passthrough: Exec = { model: (_n, fn) => fn(), tool: (_n, _id, fn) => fn() };
+const passthrough: Exec = { model: (_n, fn) => fn(), tool: (_n, _idx, _id, fn) => fn() };
 const zeroUsage = (): Required<AiUsage> => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0 });
 
 const serialize = (v: unknown, max: number): string => {
@@ -204,7 +204,8 @@ export const createAgent = (options: AgentOptions): BareAgent => {
       }
       if (calls.length === 0) return done('stop', step, res.text);
 
-      for (const original of calls) {
+      for (let i = 0; i < calls.length; i++) {
+        const original = calls[i]!;
         if (ro.signal?.aborted) return done('cancelled', step, lastText);
         let call = original;
         emit({ type: 'tool_call', call });
@@ -221,7 +222,7 @@ export const createAgent = (options: AgentOptions): BareAgent => {
           const tool = toolMap.get(call.name);
           const c = call;
           result = tool
-            ? await exec.tool(step, c.id, async () => {
+            ? await exec.tool(step, i, c.id, async () => {
                 try {
                   return serialize(await tool.execute(c.arguments, { signal: ro.signal, context }), maxResult);
                 } catch (err: any) {
@@ -276,7 +277,7 @@ export const createAgent = (options: AgentOptions): BareAgent => {
         (data, step) =>
           loop(data.input, { history: data.history }, {
             model: (n, fn) => step.run(`model:${n}`, fn),
-            tool: (n, id, fn) => step.run(`tool:${n}:${id}`, fn)
+            tool: (n, i, id, fn) => step.run(`tool:${n}:${i}:${id}`, fn)
           }),
         wo
       );
@@ -304,22 +305,27 @@ export const toolApprovalInterceptor = (o: {
 
 // ── Provider adapters ───────────────────────────────────────────────────────
 
+const safeJsonReviver = (k: string, v: unknown): unknown =>
+  k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v;
+
 const sanitizeObj = (raw: unknown, depth = 0): any => {
-  if (depth > 16 || !raw || typeof raw !== 'object') return raw;
+  if (!raw || typeof raw !== 'object') return raw;
+  if (depth > 16) return undefined;
   if (Array.isArray(raw)) return raw.map((x) => sanitizeObj(x, depth + 1));
   const safe: Record<string, any> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    safe[k] = sanitizeObj(v, depth + 1);
+    const sv = sanitizeObj(v, depth + 1);
+    if (sv !== undefined) safe[k] = sv;
   }
   return safe;
 };
 
 const parseArgs = (raw: unknown): Record<string, any> => {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return sanitizeObj(raw);
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return sanitizeObj(raw) ?? {};
   try {
-    const v = JSON.parse(String(raw || '{}'));
-    return v && typeof v === 'object' && !Array.isArray(v) ? sanitizeObj(v) : {};
+    const v = JSON.parse(String(raw || '{}'), safeJsonReviver);
+    return v && typeof v === 'object' && !Array.isArray(v) ? (sanitizeObj(v) ?? {}) : {};
   } catch {
     return {};
   }

@@ -88,18 +88,46 @@ const MIME_MAP: Record<string, string> = {
 
 function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortSignal, isTls = false): { request?: Request; errorStatus?: number } {
   const rawUrl = req.url || '/';
-  const host = (req.headers.host || 'localhost').trim();
+  const rawHost = req.headers.host;
+  const hasHostHeader = rawHost !== undefined;
+  if (hasHostHeader && (typeof rawHost !== 'string' || rawHost.trim() === '')) {
+    return { errorStatus: 400 };
+  }
+  let host = hasHostHeader ? rawHost.trim() : 'localhost';
   if (!isValidHostHeader(host)) {
     return { errorStatus: 400 };
   }
   const method = req.method || 'GET';
+  const scheme = isTls ? 'https' : 'http';
   let url: string;
   if (/^https?:\/\//i.test(rawUrl)) {
-    url = rawUrl;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return { errorStatus: 400 };
+    }
+    if (parsed.protocol !== `${scheme}:` || parsed.username || parsed.password || !isValidHostHeader(parsed.host)) {
+      return { errorStatus: 400 };
+    }
+    if (hasHostHeader) {
+      let headerHostNormalized = host.toLowerCase();
+      if (!isTls && headerHostNormalized.endsWith(':80')) {
+        headerHostNormalized = headerHostNormalized.slice(0, -3);
+      } else if (isTls && headerHostNormalized.endsWith(':443')) {
+        headerHostNormalized = headerHostNormalized.slice(0, -4);
+      }
+      if (headerHostNormalized !== parsed.host.toLowerCase()) {
+        return { errorStatus: 400 };
+      }
+    } else {
+      host = parsed.host;
+    }
+    url = `${scheme}://${host}${parsed.pathname}${parsed.search}`;
   } else if (rawUrl === '*' && method.toUpperCase() === 'OPTIONS') {
-    url = `${isTls ? 'https' : 'http'}://${host}/`;
+    url = `${scheme}://${host}/`;
   } else if (rawUrl.startsWith('/')) {
-    url = `${isTls ? 'https' : 'http'}://${host}${rawUrl}`;
+    url = `${scheme}://${host}${rawUrl}`;
   } else {
     return { errorStatus: 400 };
   }
@@ -220,7 +248,19 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
   }
 
   const reader = webRes.body.getReader();
+  const sock = res.socket;
+  const onClientClose = () => {
+    if (!res.writableFinished) {
+      reader.cancel().catch(() => {});
+    }
+  };
+  res.once('close', onClientClose);
+  sock?.once('close', onClientClose);
   try {
+    if (res.destroyed || res.writableEnded) {
+      await reader.cancel().catch(() => {});
+      return;
+    }
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -241,6 +281,8 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
       }
     }
   } finally {
+    res.off('close', onClientClose);
+    sock?.off('close', onClientClose);
     try { reader.releaseLock(); } catch {}
     if (!res.writableEnded && !res.destroyed) {
       res.end();
@@ -415,7 +457,14 @@ export const nodeDriver: RuntimeDriver = {
         return Readable.toWeb(createReadStream(path));
       },
       slice(start: number, endExclusive: number) {
-        const endInclusive = Math.max(start, endExclusive - 1);
+        if (endExclusive <= start) {
+          return new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.close();
+            }
+          });
+        }
+        const endInclusive = endExclusive - 1;
         return Readable.toWeb(createReadStream(path, { start, end: endInclusive }));
       }
     };
@@ -467,6 +516,9 @@ export const nodeDriver: RuntimeDriver = {
           );
         }
         return bcrypt.default ? bcrypt.default.compare(data, hash) : bcrypt.compare(data, hash);
+      }
+      if (!hash.startsWith('$argon2')) {
+        return false;
       }
       let argon2: any;
       try {

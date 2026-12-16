@@ -23,23 +23,26 @@ export type JSXChild =
 /** Type definition for `Component`. */
 export type Component<P = any> = (props: P) => JSXChild | Promise<JSXChild>;
 
+/** BareJS exported `JSX_BRAND`. */
+export const JSX_BRAND = Symbol.for('barejs.jsx');
+
 /** Configuration and type contract for `JSXNode`. */
 export interface JSXNode {
-  readonly $$bareJsx: true;
+  readonly [JSX_BRAND]: true;
   type: string | typeof Fragment | typeof Suspense | Component<any>;
   props: Record<string, any>;
 }
 
 /** BareJS exported `Fragment`. */
 export const Fragment = (props: { children?: JSXChild }): JSXNode => ({
-  $$bareJsx: true,
+  [JSX_BRAND]: true,
   type: Fragment,
   props: props ?? {}
 });
 
 /** BareJS exported `Suspense`. */
 export const Suspense = (props: { fallback?: JSXChild; children?: JSXChild }): JSXNode => ({
-  $$bareJsx: true,
+  [JSX_BRAND]: true,
   type: Suspense,
   props: props ?? {}
 });
@@ -61,7 +64,7 @@ export const jsx = (
   type: JSXNode['type'],
   props: Record<string, any> | null
 ): JSXNode => ({
-  $$bareJsx: true,
+  [JSX_BRAND]: true,
   type,
   props: props ?? {}
 });
@@ -72,7 +75,7 @@ export const jsxs = jsx;
 export const jsxDEV = jsx;
 
 const isJsxNode = (v: unknown): v is JSXNode =>
-  typeof v === 'object' && v !== null && (v as any).$$bareJsx === true;
+  typeof v === 'object' && v !== null && (v as any)[JSX_BRAND] === true;
 
 const RAW_BRAND = Symbol.for('BareRawHtml');
 
@@ -158,6 +161,7 @@ const renderNodeInternal = async (
       const id = state.nextId++;
       const fallbackHtml = await renderNodeInternal(props.fallback ?? '', undefined);
       const childPromise = renderNodeInternal(props.children, state);
+      childPromise.catch(() => {});
       state.pending.push({ id, promise: childPromise });
       return `<template id="B:${id}"></template>${fallbackHtml}<!--/B:${id}-->`;
     }
@@ -239,6 +243,8 @@ export const htmlResponse = async (
   return new Response(await renderToString(node), { status, headers: h });
 };
 
+const STREAMING_BRAND = Symbol.for('barejs.streaming');
+
 /** Convenience helper returning a streaming `text/html; charset=utf-8` Response with `<Suspense>` support. */
 export const streamResponse = (
   node: JSXChild,
@@ -247,7 +253,9 @@ export const streamResponse = (
 ): Response => {
   const h = new Headers(headers as any);
   if (!h.has('content-type')) h.set('content-type', 'text/html; charset=utf-8');
-  return new Response(renderToReadableStream(node), { status, headers: h });
+  const res = new Response(renderToReadableStream(node), { status, headers: h });
+  (res as any)[STREAMING_BRAND] = true;
+  return res;
 };
 
 /** BareJS public export. */

@@ -50,6 +50,16 @@ export function createProjectorEngine(deps: ProjectorDeps) {
   const { compileSingleSchema, unwrapSchema } = deps;
   type CheckResult = ProjectorCheckResult;
 
+const isArraySchema = (s: any): boolean =>
+  Boolean(
+    s &&
+    typeof s === 'object' &&
+    s.items &&
+    (s.type === 'array' ||
+      (Array.isArray(s.type) && s.type.includes('array')) ||
+      s.type === undefined)
+  );
+
 const buildArrayProjectorStmts = (
   itemsSchema: any,
   srcArrVar: string,
@@ -57,11 +67,11 @@ const buildArrayProjectorStmts = (
   depth: number,
   idx: number
 ): string | null => {
-  if (!itemsSchema) return null;
+  if (!itemsSchema || depth > 20) return null;
   const arrOut = `ar_${depth}_${idx}`;
   const arrIdx = `j_${depth}_${idx}`;
   const itemVar = `ai_${depth}_${idx}`;
-  if (itemsSchema.type === 'array' && itemsSchema.items) {
+  if (isArraySchema(itemsSchema)) {
     const innerStmts = buildArrayProjectorStmts(itemsSchema.items, itemVar, `${arrOut}[${arrIdx}] = `, depth + 1, idx + 1);
     if (innerStmts === null) return null;
     return `if (Array.isArray(${srcArrVar})) {\n` +
@@ -101,7 +111,7 @@ const buildProjectorStatements = (schema: any, srcVar: string, dstVar: string, d
     const nestedDst = `d_${depth}_${idx}`;
     stmts += `const ${valVar} = Object.hasOwn(${srcVar}, ${keyLit}) ? ${srcVar}[${keyLit}] : undefined;\n`;
 
-    if (subSchema?.type === 'array' && subSchema?.items) {
+    if (isArraySchema(subSchema)) {
       const arrBlock = buildArrayProjectorStmts(subSchema.items, valVar, `${dstVar}[${keyLit}] = `, depth, idx);
       if (arrBlock !== null) {
         stmts += `if (${valVar} !== undefined) {\n${arrBlock}\n}\n`;
@@ -123,32 +133,20 @@ const buildProjectorStatements = (schema: any, srcVar: string, dstVar: string, d
 };
 
 const schemaNeedsFallbackProjector = (schema: any, depth = 0): boolean => {
-  if (!schema || typeof schema !== 'object' || depth > 20) return false;
+  if (!schema || typeof schema !== 'object') return false;
+  if (depth > 20) return true;
   if (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf) || Array.isArray(schema.allOf)) return true;
   if (schema.additionalProperties && typeof schema.additionalProperties === 'object') return true;
   if (schema.patternProperties && typeof schema.patternProperties === 'object') return true;
   if (Array.isArray(schema.items)) return true;
-  if (schema.type === 'array' && schema.items) return schemaNeedsFallbackProjector(schema.items, depth + 1);
+  if (schema.items && schema.properties) return true;
+  if (isArraySchema(schema)) return schemaNeedsFallbackProjector(schema.items, depth + 1);
   if (schema.properties && typeof schema.properties === 'object') {
     for (const sub of Object.values<any>(schema.properties)) {
       if (schemaNeedsFallbackProjector(sub, depth + 1)) return true;
     }
   }
   return false;
-};
-
-const collectAllOfObjectProps = (schema: any, outProps: Record<string, any>): boolean => {
-  let hasProps = false;
-  if (schema?.properties && typeof schema.properties === 'object') {
-    Object.assign(outProps, schema.properties);
-    hasProps = true;
-  }
-  if (Array.isArray(schema?.allOf)) {
-    for (const sub of schema.allOf) {
-      if (collectAllOfObjectProps(sub, outProps)) hasProps = true;
-    }
-  }
-  return hasProps;
 };
 
 const _branchValidatorCache = new WeakMap<object, (val: any) => CheckResult>();
@@ -161,31 +159,108 @@ const getCachedBranchValidator = (branch: object): ((val: any) => CheckResult) =
   return fn;
 };
 
+const branchMatches = (branch: any, val: any): boolean => {
+  if (!branch || typeof branch !== 'object') return false;
+  const r = getCachedBranchValidator(branch)(val);
+  return Boolean(r && typeof r === 'object' && (r as CheckResult).ok === true);
+};
+
+const mergePropSchemas = (outProps: Record<string, any>, srcProps: Record<string, any>): void => {
+  for (const [k, v] of Object.entries<any>(srcProps)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (Object.hasOwn(outProps, k) && outProps[k] && typeof outProps[k] === 'object' && v && typeof v === 'object') {
+      outProps[k] = { allOf: [outProps[k], v] };
+    } else {
+      outProps[k] = v;
+    }
+  }
+};
+
+const collectAllOfObjectProps = (
+  schema: any,
+  val: any,
+  outProps: Record<string, any>,
+  state: { invalidOneOf: boolean }
+): boolean => {
+  if (!schema || typeof schema !== 'object') return false;
+  let hasProps = false;
+  if (schema.properties && typeof schema.properties === 'object') {
+    mergePropSchemas(outProps, schema.properties);
+    hasProps = true;
+  }
+  if (Array.isArray(schema.allOf)) {
+    for (const sub of schema.allOf) {
+      if (collectAllOfObjectProps(sub, val, outProps, state)) hasProps = true;
+      if (state.invalidOneOf) return false;
+    }
+  }
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    for (const b of schema.anyOf) {
+      if (branchMatches(b, val)) {
+        if (collectAllOfObjectProps(b, val, outProps, state)) hasProps = true;
+        if (state.invalidOneOf) return false;
+      }
+    }
+  }
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    const matched: any[] = [];
+    for (const b of schema.oneOf) {
+      if (branchMatches(b, val)) matched.push(b);
+    }
+    if (matched.length !== 1) {
+      state.invalidOneOf = true;
+      return false;
+    }
+    if (collectAllOfObjectProps(matched[0], val, outProps, state)) hasProps = true;
+  }
+  return hasProps;
+};
+
 const projectWithSchema = (val: any, schema: any): any => {
   if (!schema || typeof schema !== 'object' || val === null || typeof val !== 'object') return val;
 
-  if (Array.isArray(val)) {
-    if (Array.isArray(schema.items)) {
-      return val.map((item, i) => (schema.items[i] ? projectWithSchema(item, schema.items[i]) : item));
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    const matchingBranches: any[] = [];
+    for (const b of schema.oneOf) {
+      if (branchMatches(b, val)) matchingBranches.push(b);
     }
-    if (schema.items && typeof schema.items === 'object') {
-      return val.map((item) => projectWithSchema(item, schema.items));
+    if (matchingBranches.length !== 1) {
+      return val;
     }
-    return val;
+    const matchedBranch = matchingBranches[0];
+    if (!Array.isArray(val) && schema.properties && typeof schema.properties === 'object') {
+      const merged: Record<string, any> = {};
+      const state = { invalidOneOf: false };
+      mergePropSchemas(merged, schema.properties);
+      collectAllOfObjectProps(matchedBranch, val, merged, state);
+      if (state.invalidOneOf) return val;
+      const out: Record<string, any> = {};
+      for (const [k, sub] of Object.entries<any>(merged)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        if (Object.hasOwn(val, k) && val[k] !== undefined) {
+          out[k] = projectWithSchema(val[k], sub);
+        }
+      }
+      return out;
+    }
+    return projectWithSchema(val, matchedBranch);
   }
 
-  const branches = schema.anyOf || schema.oneOf;
-  if (Array.isArray(branches) && branches.length > 0) {
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
     let matchedBranch: any = null;
-    for (const b of branches) {
-      if (b && typeof b === 'object' && getCachedBranchValidator(b)(val).ok) {
+    for (const b of schema.anyOf) {
+      if (branchMatches(b, val)) {
         matchedBranch = b;
         break;
       }
     }
     if (matchedBranch) {
-      if (schema.properties && typeof schema.properties === 'object') {
-        const merged = { ...schema.properties, ...(matchedBranch.properties || {}) };
+      if (!Array.isArray(val) && schema.properties && typeof schema.properties === 'object') {
+        const merged: Record<string, any> = {};
+        const state = { invalidOneOf: false };
+        mergePropSchemas(merged, schema.properties);
+        collectAllOfObjectProps(matchedBranch, val, merged, state);
+        if (state.invalidOneOf) return val;
         const out: Record<string, any> = {};
         for (const [k, sub] of Object.entries<any>(merged)) {
           if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
@@ -197,12 +272,39 @@ const projectWithSchema = (val: any, schema: any): any => {
       }
       return projectWithSchema(val, matchedBranch);
     }
-    if (!schema.properties) return val;
+    if (!schema.properties && !Array.isArray(val)) return val;
   }
 
   if (Array.isArray(schema.allOf)) {
+    if (Array.isArray(val)) {
+      const itemSchemas: any[] = [];
+      if (schema.items) itemSchemas.push(schema.items);
+      const collectAllOfItems = (s: any): void => {
+        if (!s || typeof s !== 'object') return;
+        if (s.items) itemSchemas.push(s.items);
+        if (Array.isArray(s.allOf)) {
+          for (const sub of s.allOf) collectAllOfItems(sub);
+        }
+      };
+      for (const sub of schema.allOf) collectAllOfItems(sub);
+      if (itemSchemas.length === 1) {
+        return projectWithSchema(val, { type: 'array', items: itemSchemas[0] });
+      }
+      if (itemSchemas.length > 1) {
+        const allNonTuple = itemSchemas.every((it) => it && typeof it === 'object' && !Array.isArray(it));
+        if (allNonTuple) {
+          return val.map((item) => projectWithSchema(item, { allOf: itemSchemas }));
+        }
+        return projectWithSchema(val, { type: 'array', items: itemSchemas[0] });
+      }
+      return val;
+    }
+
     const mergedProps: Record<string, any> = {};
-    if (collectAllOfObjectProps(schema, mergedProps)) {
+    const state = { invalidOneOf: false };
+    const hasProps = collectAllOfObjectProps(schema, val, mergedProps, state);
+    if (state.invalidOneOf) return val;
+    if (hasProps) {
       const out: Record<string, any> = {};
       for (const [k, sub] of Object.entries<any>(mergedProps)) {
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
@@ -212,6 +314,16 @@ const projectWithSchema = (val: any, schema: any): any => {
       }
       return out;
     }
+  }
+
+  if (Array.isArray(val)) {
+    if (Array.isArray(schema.items)) {
+      return val.map((item, i) => (schema.items[i] ? projectWithSchema(item, schema.items[i]) : item));
+    }
+    if (schema.items && typeof schema.items === 'object') {
+      return val.map((item) => projectWithSchema(item, schema.items));
+    }
+    return val;
   }
 
   const hasProps = Boolean(schema.properties && typeof schema.properties === 'object');
@@ -229,9 +341,16 @@ const projectWithSchema = (val: any, schema: any): any => {
       }
     }
     if (hasPatProps || hasAddProps) {
-      const patterns = hasPatProps
-        ? Object.entries<any>(schema.patternProperties).map(([pat, sub]) => ({ re: new RegExp(pat), sub }))
-        : [];
+      const patterns: Array<{ re: RegExp; sub: any }> = [];
+      if (hasPatProps) {
+        for (const [pat, sub] of Object.entries<any>(schema.patternProperties)) {
+          try {
+            patterns.push({ re: new RegExp(pat), sub });
+          } catch {
+            /* ignore invalid pattern regex */
+          }
+        }
+      }
       for (const k of Object.keys(val)) {
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
         if (val[k] === undefined || (props && Object.hasOwn(props, k))) continue;
@@ -271,8 +390,8 @@ const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
   if (schemaNeedsFallbackProjector(schema)) {
     return (val: any) => projectWithSchema(val, schema);
   }
-  if (schema.type === 'array' && schema.items) {
-    if (schema.items.type === 'array') {
+  if (isArraySchema(schema)) {
+    if (isArraySchema(schema.items)) {
       return (val: any) => projectWithSchema(val, schema);
     }
     const itemStmts = buildProjectorStatements(schema.items, 'item', 'outItem');

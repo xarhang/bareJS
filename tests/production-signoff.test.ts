@@ -539,7 +539,7 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     expect(seen.size).toBe(1);
   });
 
-  test("23. redisStore pop() releases active live lock after an earlier expired acquisition on same store", async () => {
+  test("23. redisStore releases active live lock via CAS token without stealing locks after earlier expired acquisition", async () => {
     const kv = new Map<string, string>();
     const mockRedis = {
       get: async (k: string) => kv.get(k) ?? null,
@@ -551,11 +551,17 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
       }
     };
     const store = redisStore(mockRedis);
-    expect(await store.acquire("k", 20)).toBe(true);
+    const tok1 = await store.acquireToken!("k", 20);
+    expect(tok1).toBeTruthy();
     kv.delete("barejs:idem:lock:k"); // simulate TTL expiry of first lock
-    expect(await store.acquire("k", 5000)).toBe(true);
-    await store.release("k"); // normal release of live lock
-    expect(await store.acquire("k", 5000)).toBe(true);
+    const tok2 = await store.acquireToken!("k", 5000);
+    expect(tok2).toBeTruthy();
+    // Stale Caller 1 releasing tok1 must NOT steal Caller 2's live lock
+    await store.release("k", tok1!);
+    expect(await store.acquireToken!("k", 5000)).toBeNull();
+    // Caller 2 releasing tok2 cleanly releases the live lock
+    await store.release("k", tok2!);
+    expect(await store.acquireToken!("k", 5000)).toBeTruthy();
   });
 
   test("24. idempotency releases in-flight lock if Response.clone() throws (disturbed body)", async () => {

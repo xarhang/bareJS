@@ -87,7 +87,7 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
     const q = s === -1 ? -1 : rawUrl.indexOf('?', s);
     const path = s === -1 ? '/' : (q === -1 ? rawUrl.slice(s) : rawUrl.slice(s, q));
     const scope = (await keyScope(ctx)) || '';
-    const key = `${ctx.req.method}:${path}:${scope}:${rawKey}`;
+    const key = `${encodeURIComponent(ctx.req.method)}:${encodeURIComponent(path).replace(/%2F/g, '/')}:${encodeURIComponent(scope)}:${encodeURIComponent(rawKey)}`;
 
     if (externalStore) {
       const existing = await externalStore.get(key);
@@ -123,27 +123,35 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
         if (res instanceof Response && res.status >= 200 && res.status < 300) {
           const isStream = (res.headers.get('content-type') || '').includes('text/event-stream');
           if (!isStream) {
-            if (isNullBodyStatus(res.status)) {
-              await externalStore.set(key, { status: res.status, body: null, headers: pickReplayHeaders(res), expiresAt: Date.now() + ttlMs }, ttlMs);
-            } else if (!res.bodyUsed) {
-              const buf = await res.clone().arrayBuffer();
-              await externalStore.set(
-                key,
-                {
-                  status: res.status,
-                  rawBody: buf,
-                  contentType: res.headers.get('content-type') || 'application/json',
-                  headers: pickReplayHeaders(res),
-                  expiresAt: Date.now() + ttlMs
-                },
-                ttlMs
-              );
+            try {
+              if (isNullBodyStatus(res.status)) {
+                await externalStore.set(key, { status: res.status, body: null, headers: pickReplayHeaders(res), expiresAt: Date.now() + ttlMs }, ttlMs);
+              } else if (!res.bodyUsed) {
+                const buf = await res.clone().arrayBuffer();
+                await externalStore.set(
+                  key,
+                  {
+                    status: res.status,
+                    rawBody: buf,
+                    contentType: res.headers.get('content-type') || 'application/json',
+                    headers: pickReplayHeaders(res),
+                    expiresAt: Date.now() + ttlMs
+                  },
+                  ttlMs
+                );
+              }
+            } catch {
+              // Best-effort cache write: handler already executed; never turn a 2xx response into a 500
             }
           }
         }
         return res;
       } finally {
-        await externalStore.release(key, lockToken);
+        try {
+          await externalStore.release(key, lockToken);
+        } catch {
+          // Best-effort lock release: do not mask handler response or error
+        }
       }
     }
 
@@ -170,18 +178,22 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
       if (res instanceof Response && res.status >= 200 && res.status < 300) {
         const isStream = (res.headers.get('content-type') || '').includes('text/event-stream');
         if (!isStream) {
-          evictIfNeeded();
-          if (isNullBodyStatus(res.status)) {
-            memCache.set(key, { status: res.status, body: null, headers: pickReplayHeaders(res), expiresAt: Date.now() + ttlMs });
-          } else if (!res.bodyUsed) {
-            const buf = await res.clone().arrayBuffer();
-            memCache.set(key, {
-              status: res.status,
-              rawBody: buf,
-              contentType: res.headers.get('content-type') || 'application/json',
-              headers: pickReplayHeaders(res),
-              expiresAt: Date.now() + ttlMs
-            });
+          try {
+            evictIfNeeded();
+            if (isNullBodyStatus(res.status)) {
+              memCache.set(key, { status: res.status, body: null, headers: pickReplayHeaders(res), expiresAt: Date.now() + ttlMs });
+            } else if (!res.bodyUsed) {
+              const buf = await res.clone().arrayBuffer();
+              memCache.set(key, {
+                status: res.status,
+                rawBody: buf,
+                contentType: res.headers.get('content-type') || 'application/json',
+                headers: pickReplayHeaders(res),
+                expiresAt: Date.now() + ttlMs
+              });
+            }
+          } catch {
+            // Best-effort cache write
           }
         }
       }

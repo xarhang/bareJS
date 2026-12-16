@@ -18,6 +18,9 @@ export const base64UrlEncode = (input: Uint8Array | string): string => {
 
 /** BareJS exported `base64UrlDecode`. */
 export const base64UrlDecode = (b64url: string): Uint8Array => {
+  if (typeof b64url !== 'string' || b64url.length % 4 === 1 || !/^[A-Za-z0-9_-]*$/.test(b64url)) {
+    throw new Error('Invalid Base64URL string');
+  }
   const pad = b64url.length % 4 === 0 ? '' : '='.repeat(4 - (b64url.length % 4));
   const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/') + pad;
   const bin = atob(b64);

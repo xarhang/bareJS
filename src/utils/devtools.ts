@@ -249,7 +249,37 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
         requests: entries
       }));
 
-      app.post(`${basePath}/api/clear`, () => {
+      const checkSameOrigin = (ctx: Context): Response | null => {
+        const fetchSite = ctx.req.headers.get('sec-fetch-site')?.trim().toLowerCase();
+        if (fetchSite === 'cross-site') {
+          return ctx.problem(403, 'Cross-site request to DevTools endpoint blocked');
+        }
+        const origin = ctx.req.headers.get('origin')?.trim();
+        if (origin) {
+          if (origin === 'null') {
+            return ctx.problem(403, 'Cross-origin request to DevTools endpoint blocked');
+          }
+          try {
+            const originUrl = new URL(origin);
+            const reqUrl = new URL(ctx.req.url);
+            const hostHdr = ctx.req.headers.get('host')?.trim().toLowerCase();
+            if (hostHdr) {
+              if (originUrl.host.toLowerCase() !== hostHdr) {
+                return ctx.problem(403, 'Cross-origin request to DevTools endpoint blocked');
+              }
+            } else if (originUrl.origin.toLowerCase() !== reqUrl.origin.toLowerCase()) {
+              return ctx.problem(403, 'Cross-origin request to DevTools endpoint blocked');
+            }
+          } catch {
+            return ctx.problem(403, 'Invalid Origin header');
+          }
+        }
+        return null;
+      };
+
+      app.post(`${basePath}/api/clear`, (ctx: Context) => {
+        const denied = checkSameOrigin(ctx);
+        if (denied) return denied;
         entries.length = 0;
         latencies.clear();
         return Response.json({ cleared: true });
@@ -257,6 +287,8 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
 
       if (allowReplay) {
         app.post(`${basePath}/api/replay`, async (ctx: Context) => {
+          const denied = checkSameOrigin(ctx);
+          if (denied) return denied;
           const body = await ctx.jsonBody();
           const method = typeof body?.method === 'string' ? body.method.toUpperCase() : 'GET';
           if (!ALLOWED_REPLAY_METHODS.has(method)) {
@@ -273,12 +305,20 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
           ) {
             return ctx.problem(400, 'Replay path must be a relative path starting with /');
           }
-          const qIdx = path.indexOf('?');
-          const cleanPath = (qIdx === -1 ? path : path.slice(0, qIdx)).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+          let resolvedUrl: URL;
+          try {
+            resolvedUrl = new URL(`http://localhost${path}`);
+          } catch {
+            return ctx.problem(400, 'Replay path must be a relative path starting with /');
+          }
+          if (resolvedUrl.origin !== 'http://localhost') {
+            return ctx.problem(400, 'Replay path must be a relative path starting with /');
+          }
+          const cleanPath = resolvedUrl.pathname.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
           if (cleanPath === fullBase || cleanPath.startsWith(fullBase + '/')) {
             return ctx.problem(400, 'Replay cannot target DevTools endpoints');
           }
-          const res: Response = await app.fetch(new Request(`http://localhost${path}`, { method }));
+          const res: Response = await app.fetch(new Request(resolvedUrl.href, { method }));
           return Response.json({ replayed: true, status: res.status });
         });
       }

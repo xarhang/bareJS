@@ -5,7 +5,7 @@ import { Type as typebox, Type as t } from '@sinclair/typebox';
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { bootstrapConfig } from "./loader";
-import { BARE_CONFIG } from "./config";
+import { BARE_CONFIG, DEFAULT_CONFIG } from "./config";
 import { generateOpenAPISpec, renderDocsHTML, type OpenAPIOptions } from "../utils/openapi";
 import type { RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
@@ -394,6 +394,7 @@ export class BareJS<
   }
   private static readonly DEFAULT_POOL_SIZE = 1024;
   private static readonly MAX_POOL_SIZE = 65_536;
+  private static _skipBootstrap = false;
 
   constructor(poolSizeOrOptions: number | BareJSOptions = BareJS.DEFAULT_POOL_SIZE) {
     const opts: BareJSOptions = typeof poolSizeOrOptions === 'object' && poolSizeOrOptions !== null
@@ -405,7 +406,9 @@ export class BareJS<
     super(normalizedPrefix);
     this.pluginName = opts.name;
     this.pluginSeed = opts.seed;
-    bootstrapConfig();
+    if (!BareJS._skipBootstrap && BARE_CONFIG === DEFAULT_CONFIG) {
+      bootstrapConfig();
+    }
     this.maxPool = normalizePoolSize(
       opts.poolSize ?? BareJS.DEFAULT_POOL_SIZE,
       BareJS.DEFAULT_POOL_SIZE,
@@ -597,8 +600,15 @@ export class BareJS<
   public override use(mw: (ctx: Context & Derived, next: () => any) => any): BareJS<Derived, Routes, Macros>;
   public override use(...mws: any[]): BareJS<Derived, Routes, Macros>;
   public override use(prefixOrMw: any, ...rest: any[]): any {
+    const isPrefixed = typeof prefixOrMw === 'string';
+    const prevRouteLen = this.routes.length;
+    const out = super.use(prefixOrMw, ...rest);
+
     const mergePluginFrom = (candidate: any) => {
       if (candidate && typeof candidate === 'object') {
+        if (candidate._hasDerive) {
+          this._hasDerive = true;
+        }
         if (candidate.macros && typeof candidate.macros === 'object') {
           for (const [k, def] of Object.entries(candidate.macros)) {
             if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
@@ -608,17 +618,49 @@ export class BareJS<
         if (Array.isArray(candidate.groupMiddleware)) {
           for (let j = 0; j < candidate.groupMiddleware.length; j++) {
             const mw = candidate.groupMiddleware[j];
-            if (mw && (mw as any).__isDerive && !this.groupMiddleware.includes(mw)) {
-              this.groupMiddleware.push(mw);
+            if (mw && (mw as any).__isDerive) {
               this._hasDerive = true;
+              if (!isPrefixed && !this.groupMiddleware.includes(mw)) {
+                this.groupMiddleware.push(mw);
+              }
             }
           }
         }
       }
     };
-    mergePluginFrom(prefixOrMw);
+    if (!isPrefixed) mergePluginFrom(prefixOrMw);
     for (let i = 0; i < rest.length; i++) mergePluginFrom(rest[i]);
-    return super.use(prefixOrMw, ...rest);
+
+    if (this.routes.length > prevRouteLen) {
+      for (let i = prevRouteLen; i < this.routes.length; i++) {
+        const hs = this.routes[i].handlers;
+        if (hs.length > 1) {
+          const seenDerive = new Set<any>();
+          let hasDup = false;
+          for (let j = 0; j < hs.length; j++) {
+            const h = hs[j];
+            if (h && (h as any).__isDerive) {
+              if (seenDerive.has(h)) { hasDup = true; break; }
+              seenDerive.add(h);
+            }
+          }
+          if (hasDup) {
+            const deduped: any[] = [];
+            const kept = new Set<any>();
+            for (let j = 0; j < hs.length; j++) {
+              const h = hs[j];
+              if (h && (h as any).__isDerive) {
+                if (kept.has(h)) continue;
+                kept.add(h);
+              }
+              deduped.push(h);
+            }
+            this.routes[i].handlers = deduped;
+          }
+        }
+      }
+    }
+    return out;
   }
 
   /**
@@ -644,7 +686,13 @@ export class BareJS<
   }
 
   protected override _createGroupRouter(prefix: string, middleware: any[]): BareRouter<any> {
-    const sub = new BareJS({ prefix });
+    BareJS._skipBootstrap = true;
+    let sub: BareJS<any, any, any>;
+    try {
+      sub = new BareJS({ prefix });
+    } finally {
+      BareJS._skipBootstrap = false;
+    }
     sub.groupMiddleware = middleware;
     sub.macros = { ...this.macros };
     return sub;
@@ -747,7 +795,7 @@ export class BareJS<
     '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
     '_requestId', '_peerIp', '_trustProxy', '_detached', '_poolDetached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight',
-    '_rFilter', '_aborted', '_abortController', '_triggerAbort', '_isStaticFallback'
+    '_rFilter', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
   ]);
   public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes, Macros> {
     this._hasDerive = true;
@@ -1003,19 +1051,22 @@ export class BareJS<
       const stream = new ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
-            const step = await gen.next();
-            if (step.done) {
-              controller.close();
+            while (true) {
+              const step = await gen.next();
+              if (step.done) {
+                controller.close();
+                return;
+              }
+              const val = step.value;
+              if (val === undefined || val === null) continue;
+              if (val instanceof Uint8Array) {
+                controller.enqueue(val);
+              } else if (typeof val === 'string') {
+                controller.enqueue(genEncoder.encode(val));
+              } else {
+                controller.enqueue(genEncoder.encode(JSON.stringify(val) + '\n'));
+              }
               return;
-            }
-            const val = step.value;
-            if (val === undefined || val === null) return;
-            if (val instanceof Uint8Array) {
-              controller.enqueue(val);
-            } else if (typeof val === 'string') {
-              controller.enqueue(genEncoder.encode(val));
-            } else {
-              controller.enqueue(genEncoder.encode(JSON.stringify(val) + '\n'));
             }
           } catch (err) {
             controller.error(err);
@@ -1155,12 +1206,6 @@ export class BareJS<
           if (isLog && doLog && !ctx._detached) doLog(res.status);
           return res;
         }
-        if (res !== null && typeof res === 'object' && (typeof (res as any)[Symbol.asyncIterator] === 'function' || typeof (res as any)[Symbol.iterator] === 'function') && !Array.isArray(res)) {
-          ctx.detach();
-          const streamRes = generatorToResponse(res, ctx._status || 200, ctx._headers);
-          if (isLog && doLog && !ctx._detached) doLog(streamRes.status);
-          return streamRes;
-        }
         const finalStatus = ctx._status || 200;
         if (idemCommit) await idemCommit(ctx, res, finalStatus);
         const savedFilter = ctx._rFilter;
@@ -1169,10 +1214,32 @@ export class BareJS<
         try {
           if (finalStatus === 204 || finalStatus === 205 || finalStatus === 304) {
             outRes = applyCtxHeadersToRes(new Response(null, { status: finalStatus }), ctx);
+          } else if (typeof res === 'string') {
+            if (finalStatus === 200 && !ctx._headers) {
+              outRes = new Response(res, text200);
+            } else {
+              outRes = new Response(res, {
+                status: finalStatus,
+                headers: ctx._headers || text200.headers
+              });
+            }
+            if (ctx._setCookies) {
+              for (let i = 0; i < ctx._setCookies.length; i++) {
+                try { outRes.headers.append('Set-Cookie', ctx._setCookies[i]!); } catch {}
+              }
+              ctx._setCookies = undefined;
+            }
+          } else if (res !== null && typeof res === 'object' && typeof (res as any).next === 'function') {
+            ctx.detach();
+            outRes = generatorToResponse(res, finalStatus, ctx._headers);
+            if (ctx._setCookies) {
+              for (let i = 0; i < ctx._setCookies.length; i++) {
+                try { outRes.headers.append('Set-Cookie', ctx._setCookies[i]!); } catch {}
+              }
+              ctx._setCookies = undefined;
+            }
           } else {
-            outRes = typeof res === 'string'
-              ? ctx.text(res, finalStatus)
-              : ctx.status(finalStatus).json(res === undefined ? null : res);
+            outRes = ctx.status(finalStatus).json(res === undefined ? null : res);
           }
         } finally {
           ctx._rFilter = savedFilter;
@@ -1375,6 +1442,9 @@ export class BareJS<
     });
 
     this.server = server;
+    this._draining = false;
+    this._stopped = false;
+    this._shutdownController = undefined;
     for (const hook of this.startHooks) {
       Promise.resolve(hook()).catch((e) => console.error(`[${this.name}] onStart error:`, e));
     }
@@ -1397,8 +1467,6 @@ export class BareJS<
       process.exit(0);
     };
 
-    this._draining = false;
-    this._stopped = false;
     this.shutdownHandler = shutdown;
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);

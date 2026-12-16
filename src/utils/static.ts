@@ -24,6 +24,7 @@ export interface StaticOptions {
 }
 
 interface StaticMetaEntry {
+  sourcePath: string;
   realFile: string;
   fileSize: number;
   mtimeMs: number;
@@ -131,49 +132,62 @@ export const staticFile = (
     let cacheValidated = false;
     if (cached && Date.now() < cached.expiresAt) {
       try {
-        const st = await stat(cached.realFile);
-        if (!st.isFile()) {
+        const [realRoot, liveReal] = await Promise.all([
+          getRealRoot(),
+          realpath(cached.sourcePath)
+        ]);
+        const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+        if (liveReal !== realRoot && !liveReal.startsWith(realPrefix)) {
           metaCache!.delete(filePath);
-          return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+          return ctx.status(403).send('Forbidden');
         }
-        const liveSize = Number(st.size);
-        const liveMtime = Math.floor(Number(st.mtimeMs));
-        metaCache!.delete(filePath);
-        if (liveSize !== cached.fileSize || liveMtime !== cached.mtimeMs) {
-          realFile = cached.realFile;
-          fileSize = liveSize;
-          mtimeMs = liveMtime;
-          etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
-          metaCache!.set(filePath, {
-            realFile,
-            fileSize,
-            mtimeMs,
-            etag,
-            expiresAt: Date.now() + cacheTtl
-          });
+        if (liveReal !== cached.realFile) {
+          metaCache!.delete(filePath);
         } else {
-          metaCache!.set(filePath, cached);
-          realFile = cached.realFile;
-          fileSize = cached.fileSize;
-          mtimeMs = cached.mtimeMs;
-          etag = cached.etag;
+          const st = await stat(liveReal);
+          if (!st.isFile()) {
+            metaCache!.delete(filePath);
+            return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+          }
+          const liveSize = Number(st.size);
+          const liveMtime = Math.floor(Number(st.mtimeMs));
+          metaCache!.delete(filePath);
+          if (liveSize !== cached.fileSize || liveMtime !== cached.mtimeMs) {
+            realFile = liveReal;
+            fileSize = liveSize;
+            mtimeMs = liveMtime;
+            etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
+            metaCache!.set(filePath, {
+              sourcePath: cached.sourcePath,
+              realFile,
+              fileSize,
+              mtimeMs,
+              etag,
+              expiresAt: Date.now() + cacheTtl
+            });
+          } else {
+            metaCache!.set(filePath, cached);
+            realFile = cached.realFile;
+            fileSize = cached.fileSize;
+            mtimeMs = cached.mtimeMs;
+            etag = cached.etag;
+          }
+          cacheValidated = true;
         }
-        cacheValidated = true;
       } catch {
         metaCache!.delete(filePath);
-        return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
       }
     }
     if (!cacheValidated) {
       try {
         const realRoot = await getRealRoot();
         const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
-        const resolveSafeFile = async (candidate: string): Promise<{ resolved: string; st: Awaited<ReturnType<typeof stat>> } | null> => {
+        const resolveSafeFile = async (candidate: string): Promise<{ sourcePath: string; resolved: string; st: Awaited<ReturnType<typeof stat>> } | null> => {
           try {
             const r = await realpath(candidate);
             if (r !== realRoot && !r.startsWith(realPrefix)) return null;
             const s = await stat(r);
-            return { resolved: r, st: s };
+            return { sourcePath: candidate, resolved: r, st: s };
           } catch {
             return null;
           }
@@ -182,7 +196,7 @@ export const staticFile = (
         let found = await resolveSafeFile(filePath);
         if (found && found.st.isDirectory()) {
           // Serve directory index.html if present (e.g. GET / or GET /docs/)
-          const idxFile = await resolveSafeFile(resolve(found.resolved, 'index.html'));
+          const idxFile = await resolveSafeFile(resolve(filePath, 'index.html'));
           found = idxFile && idxFile.st.isFile() ? idxFile : null;
         } else if (!found && !filePath.endsWith('.html')) {
           // Clean URL fallback for SSG output (e.g. GET /docs/intro -> docs/intro.html)
@@ -212,6 +226,7 @@ export const staticFile = (
             if (oldest !== undefined) metaCache.delete(oldest);
           }
           metaCache.set(filePath, {
+            sourcePath: found.sourcePath,
             realFile,
             fileSize,
             mtimeMs,
@@ -235,7 +250,11 @@ export const staticFile = (
       headers['ETag'] = etag;
       const ifNoneMatch = ctx.req.headers?.get?.('if-none-match')?.trim();
       if (ifNoneMatch) {
-        const matched = ifNoneMatch === '*' || ifNoneMatch.split(',').some((t: string) => t.trim() === etag);
+        const stripWeak = (t: string): string => (t.startsWith('W/') ? t.slice(2) : t);
+        const target = stripWeak(etag);
+        const matched =
+          ifNoneMatch === '*' ||
+          ifNoneMatch.split(',').some((t: string) => stripWeak(t.trim()) === target);
         if (matched) {
           return new Response(null, { status: 304, headers });
         }

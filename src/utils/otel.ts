@@ -38,7 +38,12 @@ export interface OtlpExporter {
   readonly buffered: number;
 }
 
-function toOtlpPayload(spans: TracingSpan[], serviceName: string, serviceVersion?: string) {
+interface BufferedSpan {
+  span: TracingSpan;
+  endTimeMs: number;
+}
+
+function toOtlpPayload(entries: BufferedSpan[], serviceName: string, serviceVersion?: string) {
   const resourceAttrs: Array<{ key: string; value: { stringValue: string } }> = [
     { key: 'service.name', value: { stringValue: serviceName } }
   ];
@@ -53,10 +58,15 @@ function toOtlpPayload(spans: TracingSpan[], serviceName: string, serviceVersion
         scopeSpans: [
           {
             scope: { name: 'barejs/otel', version: '1.0.0' },
-            spans: spans.map((s) => {
-              const endMs = Date.now();
-              const startNs = BigInt(Math.max(0, Math.round((endMs - s.durationMs) * 1_000_000))).toString();
-              const endNs = BigInt(Math.max(0, Math.round(endMs * 1_000_000))).toString();
+            spans: entries.map(({ span: s, endTimeMs }) => {
+              const safeEndMs = Math.max(0, Number.isFinite(endTimeMs) ? endTimeMs : 0);
+              const wholeMs = Math.floor(safeEndMs);
+              const fracNs = Math.round((safeEndMs - wholeMs) * 1_000_000);
+              const endNsBig = BigInt(wholeMs) * 1_000_000n + BigInt(fracNs);
+              const durNsBig = BigInt(Math.max(0, Math.round((Number.isFinite(s.durationMs) ? s.durationMs : 0) * 1_000_000)));
+              const startNsBig = endNsBig > durNsBig ? endNsBig - durNsBig : 0n;
+              const startNs = startNsBig.toString();
+              const endNs = endNsBig.toString();
               return {
                 traceId: s.traceId,
                 spanId: s.spanId,
@@ -97,7 +107,7 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
   const fetchImpl = options.fetchImpl ?? fetch;
   const onError = options.onError;
 
-  let buffer: TracingSpan[] = [];
+  let buffer: BufferedSpan[] = [];
   let timer: ReturnType<typeof setInterval> | undefined;
 
   const flush = async (): Promise<boolean> => {
@@ -132,7 +142,7 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
 
   return {
     record(span: TracingSpan) {
-      buffer.push(span);
+      buffer.push({ span, endTimeMs: Date.now() });
       if (buffer.length >= batchSize) {
         void flush();
       }

@@ -2,6 +2,33 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.2.28] - 2026-12-17
+
+### Security & Hardening (Full 74-File Codebase Audit — Phases 12–14 + Post-Fix Red-Team)
+- **Core, JIT & Immutable Response Header Integrity (`src/core/{bare,jit-compiler,context,radix,native-routes,proxy-ip}.ts`)**:
+  - Deferred `Context` pool recycling until `ctx.defer()` hooks settle (preserving sync fast path when no defers exist) and ensured `Context.signal` reflects `_aborted`.
+  - Fixed immutable `Response` header merging (e.g. `Response.redirect()`, `fetch()` upstream responses, immutable `204`/`304`): clones `Headers`/`Response` on `TypeError` instead of silently dropping `cors()`, `securityHeaders()`, or `Set-Cookie` headers while preserving null-body statuses.
+  - Hardened `isTrustedProxyIp()` IPv4-mapped IPv6 CIDR matching (e.g. `::ffff:10.0.0.0/104`, `::ffff:0:0/96`) and rejected dot-only / empty-label `Host` headers (`.`, `..`, `foo..bar`) in `isValidHostHeader()`.
+- **Edge, Adapters & Client SDK (`src/edge.ts`, `src/edge/*`, `src/adapters/aws-lambda.ts`, `src/client/*`)**:
+  - Added `trustProxy` option & `.trustProxy()` method to `BareEdge` (default `false`); `EdgeContext.ip` ignores `X-Forwarded-For` / `cf-connecting-ip` unless trusted and walks `X-Forwarded-For` right-to-left for CIDR allowlists.
+  - Normalized double-slash URLs in `BareEdge` while preserving the normalized URL across `c.req.clone()`.
+  - Replaced `bareTransformer` regex filter with a static stack-based ReDoS guard blocking exponential (`(a|aa)+$`, `(a?){25}a{25}`, `(?=a+)+$`) and polynomial (`a*a*a*a*b`, `.*a.*b.*c`, adjacent repeating quantifiers) ReDoS patterns.
+  - Hardened `awsLambda()` against invalid `Host` headers and preserved multi-value `Set-Cookie`.
+- **Auth, CORS, Security Headers & Idempotency (`src/security/{auth,edge-auth,jwt-algs,cors,headers,store,idempotency,edge-idempotency,validators,native-schema,response-projector}.ts`)**:
+  - Added pure-JS ECDSA malleable twin token revocation (`getEcdsaTwinToken`) across ES256 (P-256), ES384 (P-384), and ES512 (P-521), plus `validateCryptoKeyForAlg` and canonical base64url signature enforcement across Node & Edge auth.
+  - Encoded idempotency key components with `encodeURIComponent` to prevent `:` / `%3A` delimiter collisions across method, path, scope, and key; moved `toIdempotencyStore` data keys to `idem:data:` and switched `redisStore` release to FIFO.
+  - Hardened `sqliteStore` case-sensitive keys & `tableName` validation, `native-schema` prototype key rejection, and `response-projector` nested/array/union secret stripping.
+- **Runtimes, WebSockets, Streaming, Files & Web Utils (`src/runtime/*`, `src/core/{multipart,sse,web-crypto,ws-adapter,ws-match,cluster}.ts`, `src/utils/*`)**:
+  - Hardened `attachNodeWebSocket` RFC 6455 close code validation, multi-frame split UTF-8 decoding, and fragment count caps (`1024`).
+  - Hardened `sendWebhook()` SSRF protection: defaults to `redirect: 'manual'`, restricts to `http:`/`https:`, and blocks private/loopback/metadata/CGNAT/ULA plus exotic IPv6 ranges (SIIT `::ffff:0:0:0/96`, NAT64 `64:ff9b::/96` & `64:ff9b:1::/48`, discard `100::/64`, 6to4, Teredo) unless `allowPrivateIps: true` or a custom `fetchImpl` is provided.
+  - Hardened `compress()` / `etag()` `maxSize` pass-through streaming, `staticFile()` / `file()` symlink & traversal guards, `barejs/jsx` `Symbol.for('barejs.jsx')` brand & attribute-name sanitization, `devtools()` percent-encoded/case-variant replay self-target guard, `mcp()` multi-encoded traversal guard & `exclude` normalization, and `queue.drain()` persistence awaiting.
+
+### Added & Examples
+- **AI-Native Full-Stack & SQLite Auth CRUD Examples (`examples/ai-fullstack-demo`, `examples/sqlite-auth-crud`)**: Zero-config demos showcasing `barejs/client`, `barejs/ai`, `barejs/memory`, MCP OAuth 2.1, and IDOR-safe SQLite Auth CRUD.
+
+### Tests & Verification
+- Added **Phase 12–14 security & post-fix adversarial regression suites** (`tests/phase12-sql-blind-audit.test.ts`, `tests/phase13-core-redteam-audit.test.ts`, `tests/phase14-squad1..6.test.ts`, `tests/phase14-redteam-followup.test.ts`) — **893 tests across 71 files on Bun**, **890 tests across 70 files on Node.js 22/24**, and **Deno 2.x** verified green in CI.
+
 ## [0.2.27] - 2026-12-14
 
 ### Improved

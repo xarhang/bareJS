@@ -307,14 +307,19 @@ const isPrivateOrReservedHost = (rawHostname: string): boolean => {
     if ((g[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
     if ((g[0]! & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
     if ((g[0]! & 0xff00) === 0xff00) return true; // ff00::/8 multicast
-    // ::ffff:0:0/96 IPv4-mapped or ::0:0/96 IPv4-compatible
-    if ((isZero(0, 5) && g[5] === 0xffff) || isZero(0, 6)) {
+    // ::ffff:0:0/96 IPv4-mapped, ::0:0/96 IPv4-compatible, or ::ffff:0:0:0/96 SIIT IPv4-translated (RFC 2765)
+    if ((isZero(0, 5) && g[5] === 0xffff) || isZero(0, 6) || (isZero(0, 4) && g[4] === 0xffff && g[5] === 0)) {
       return isPrivateIpv4(g[6]! >> 8, g[6]! & 0xff, g[7]! >> 8, g[7]! & 0xff);
     }
-    // 64:ff9b::/96 NAT64
-    if (g[0] === 0x0064 && g[1] === 0xff9b && isZero(2, 6)) {
-      return isPrivateIpv4(g[6]! >> 8, g[6]! & 0xff, g[7]! >> 8, g[7]! & 0xff);
+    // 64:ff9b::/96 NAT64 (RFC 6052) and 64:ff9b:1::/48 local-use NAT64 (RFC 8215)
+    if (g[0] === 0x0064 && g[1] === 0xff9b) {
+      if (g[2] === 0x0001) return true;
+      if (isZero(2, 6)) {
+        return isPrivateIpv4(g[6]! >> 8, g[6]! & 0xff, g[7]! >> 8, g[7]! & 0xff);
+      }
     }
+    // 100::/64 discard-only prefix (RFC 6666)
+    if (g[0] === 0x0100 && isZero(1, 4)) return true;
     // 2002::/16 6to4
     if (g[0] === 0x2002) {
       return isPrivateIpv4(g[1]! >> 8, g[1]! & 0xff, g[2]! >> 8, g[2]! & 0xff);

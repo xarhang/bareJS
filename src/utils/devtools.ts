@@ -314,8 +314,24 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
           if (resolvedUrl.origin !== 'http://localhost') {
             return ctx.problem(400, 'Replay path must be a relative path starting with /');
           }
-          const cleanPath = resolvedUrl.pathname.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-          if (cleanPath === fullBase || cleanPath.startsWith(fullBase + '/')) {
+          let decodedPathname: string;
+          try {
+            decodedPathname = decodeURIComponent(resolvedUrl.pathname);
+          } catch {
+            return ctx.problem(400, 'Invalid percent-encoding in replay path');
+          }
+          if (/[\\\r\n\x00-\x1f\x7f]/.test(decodedPathname)) {
+            return ctx.problem(400, 'Replay path contains invalid characters');
+          }
+          let canonicalDecoded: string;
+          try {
+            canonicalDecoded = new URL(`http://localhost${decodedPathname.startsWith('/') ? decodedPathname : '/' + decodedPathname}`).pathname;
+          } catch {
+            return ctx.problem(400, 'Replay path must be a relative path starting with /');
+          }
+          const cleanPath = (canonicalDecoded.replace(/\/+/g, '/').replace(/\/$/, '') || '/').toLowerCase();
+          const baseLower = fullBase.toLowerCase();
+          if (cleanPath === baseLower || cleanPath.startsWith(baseLower + '/')) {
             return ctx.problem(400, 'Replay cannot target DevTools endpoints');
           }
           const res: Response = await app.fetch(new Request(resolvedUrl.href, { method }));

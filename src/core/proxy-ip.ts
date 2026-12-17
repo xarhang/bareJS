@@ -104,6 +104,11 @@ export function isValidHostHeader(host: string): boolean {
   }
   const m = NAME_HOST_RE.exec(host);
   if (!m) return false;
+  const colonIdx = host.indexOf(':');
+  const namePart = colonIdx === -1 ? host : host.slice(0, colonIdx);
+  if (namePart.length === 0 || namePart.charCodeAt(0) === 46 /* '.' */ || namePart.indexOf('..') !== -1) {
+    return false;
+  }
   if (m[1] !== undefined) {
     const port = Number(m[1]);
     if (!Number.isInteger(port) || port < 0 || port > 65535) return false;
@@ -136,7 +141,13 @@ export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean
   const getPeerV6Big = (): bigint | null => {
     if (peerV6Big === undefined) {
       const g = getPeerV6Groups();
-      peerV6Big = g ? ipv6ToBigInt(g) : null;
+      if (g) {
+        peerV6Big = ipv6ToBigInt(g);
+      } else if (peerInt !== null) {
+        peerV6Big = (0xffffn << 32n) | BigInt(peerInt);
+      } else {
+        peerV6Big = null;
+      }
     }
     return peerV6Big;
   };
@@ -146,21 +157,13 @@ export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean
     if (typeof rawRule !== 'string' || !rawRule) continue;
     const ruleLower = rawRule.trim().toLowerCase();
     if (!ruleLower) continue;
-    const normRule = ruleLower.startsWith('::ffff:') ? ruleLower.slice(7) : ruleLower;
+    const slash = ruleLower.indexOf('/');
+    const normRule = slash === -1 && ruleLower.startsWith('::ffff:') ? ruleLower.slice(7) : ruleLower;
     if (normRule === normalized || ruleLower === peerLower) return true;
 
-    const slash = normRule.indexOf('/');
     if (slash !== -1) {
-      const baseStr = normRule.slice(0, slash);
-      const bitsStr = normRule.slice(slash + 1);
-      if (peerInt !== null) {
-        const bits = parseNonNegativeDigits(bitsStr, 2);
-        const baseInt = ipv4ToInt(baseStr);
-        if (baseInt !== null && bits !== null && bits >= 0 && bits <= 32) {
-          const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-          if ((peerInt & mask) === (baseInt & mask)) return true;
-        }
-      }
+      const baseStr = ruleLower.slice(0, slash);
+      const bitsStr = ruleLower.slice(slash + 1);
       if (baseStr.indexOf(':') !== -1) {
         const peerBig = getPeerV6Big();
         if (peerBig !== null) {
@@ -171,6 +174,13 @@ export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean
             const shift = BigInt(128 - bits);
             if ((peerBig >> shift) === (ipv6ToBigInt(baseGroups) >> shift)) return true;
           }
+        }
+      } else if (peerInt !== null) {
+        const bits = parseNonNegativeDigits(bitsStr, 2);
+        const baseInt = ipv4ToInt(baseStr);
+        if (baseInt !== null && bits !== null && bits >= 0 && bits <= 32) {
+          const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+          if ((peerInt & mask) === (baseInt & mask)) return true;
         }
       }
     } else if (ruleLower.indexOf(':') !== -1) {

@@ -648,7 +648,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             const rawVal = args[pName];
             if (isWildcardRoute && pName === 'wildcard') {
               const rawStr = rawVal !== undefined && rawVal !== null ? String(rawVal) : '';
-              if (/[\0\\]/.test(rawStr) || /%2e|%2f|%5c/i.test(rawStr)) {
+              if (/[\0\\]/.test(rawStr) || /%(?:25)*(?:2e|2f|5c)/i.test(rawStr)) {
                 return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
               }
               const trimmed = rawStr.replace(/^\/+/, '');
@@ -674,7 +674,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
                 rawStr === '.' ||
                 rawStr === '..' ||
                 /[\0/\\]/.test(rawStr) ||
-                /%2e|%2f|%5c/i.test(rawStr)
+                /%(?:25)*(?:2e|2f|5c)/i.test(rawStr)
               ) {
                 return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
               }

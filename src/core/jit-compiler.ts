@@ -92,28 +92,50 @@ export function compileBareApp(host: BareCompilerHost): void {
     const hNotFound = host.notFoundHandler;
     const customError = host.errorHandler;
     const applyCtxHeaders = (res: Response, ctx: Context): Response => {
-      if (ctx._headers) {
-        for (const k in ctx._headers) {
-          const val = ctx._headers[k];
-          if (val === undefined) continue;
-          if (!res.headers.has(k)) {
-            try { res.headers.set(k, val); } catch { /* ignore invalid header values on error path */ }
-          } else if (k.toLowerCase() === 'vary') {
-            const existing = res.headers.get('vary') || '';
-            const parts = existing.toLowerCase().split(',').map((v) => v.trim());
-            const toAdd = val.split(',').map((v) => v.trim()).filter((v) => v && !parts.includes(v.toLowerCase()));
-            if (toAdd.length > 0) {
-              try { res.headers.set('vary', existing ? `${existing}, ${toAdd.join(', ')}` : toAdd.join(', ')); } catch { /* ignore */ }
+      if (!ctx._headers && !ctx._setCookies) return res;
+      const applyTo = (headers: Headers, strict: boolean) => {
+        if (ctx._headers) {
+          for (const k in ctx._headers) {
+            const val = ctx._headers[k];
+            if (val === undefined) continue;
+            if (!headers.has(k)) {
+              if (strict) headers.set(k, val);
+              else { try { headers.set(k, val); } catch { /* ignore invalid header values on error path */ } }
+            } else if (k.toLowerCase() === 'vary') {
+              const existing = headers.get('vary') || '';
+              const parts = existing.toLowerCase().split(',').map((v) => v.trim());
+              const toAdd = val.split(',').map((v) => v.trim()).filter((v) => v && !parts.includes(v.toLowerCase()));
+              if (toAdd.length > 0) {
+                const nextVary = existing ? `${existing}, ${toAdd.join(', ')}` : toAdd.join(', ');
+                if (strict) headers.set('vary', nextVary);
+                else { try { headers.set('vary', nextVary); } catch { /* ignore */ } }
+              }
             }
           }
         }
-      }
-      if (ctx._setCookies) {
-        for (let i = 0; i < ctx._setCookies.length; i++) {
-          try { res.headers.append('Set-Cookie', ctx._setCookies[i]!); } catch { /* ignore */ }
+        if (ctx._setCookies) {
+          for (let i = 0; i < ctx._setCookies.length; i++) {
+            if (strict) headers.append('Set-Cookie', ctx._setCookies[i]!);
+            else { try { headers.append('Set-Cookie', ctx._setCookies[i]!); } catch { /* ignore */ } }
+          }
         }
+      };
+      try {
+        applyTo(res.headers, true);
+        return res;
+      } catch (err) {
+        if (err instanceof TypeError) {
+          const headers = new Headers(res.headers);
+          applyTo(headers, false);
+          const isNullBody = res.status === 204 || res.status === 205 || res.status === 304;
+          return new Response(isNullBody ? null : res.body, {
+            status: res.status,
+            statusText: res.statusText,
+            headers
+          });
+        }
+        return res;
       }
-      return res;
     };
 
     const formatCustomError = (res: any, ctx: Context): Response => {

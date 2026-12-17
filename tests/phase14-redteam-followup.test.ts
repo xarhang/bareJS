@@ -17,6 +17,12 @@ import {
 } from '../src/security/edge-auth';
 import { idempotency } from '../src/security/idempotency';
 import { idempotency as edgeIdempotency } from '../src/security/edge-idempotency';
+import { cors } from '../src/security/cors';
+import { securityHeaders } from '../src/security/headers';
+import { isTrustedProxyIp, isValidHostHeader } from '../src/core/proxy-ip';
+import { sendWebhook } from '../src/utils/webhooks';
+import { devtools } from '../src/utils/devtools';
+import { mcp } from '../src/utils/mcp';
 
 function buildMaskedFrame(
   fin: boolean,
@@ -357,6 +363,171 @@ describe('Phase 14 Post-Fix Adversarial Red-Team Follow-up', () => {
         );
         expect(await replay.text()).toBe('hit-1');
         expect(replay.headers.get('x-idempotent-replayed')).toBe('true');
+      }
+    });
+  });
+
+  describe('7. Immutable Response header merging (Response.redirect, immutable 204, multi Set-Cookie)', () => {
+    it('clones immutable Responses instead of dropping CORS, securityHeaders, and Set-Cookie', async () => {
+      const makeImmutable = (r: Response): Response => {
+        Object.defineProperty(r, 'headers', {
+          value: new Proxy(r.headers, {
+            get(t, p) {
+              if (p === 'set' || p === 'append' || p === 'delete') {
+                return () => { throw new TypeError('Headers are immutable'); };
+              }
+              const v = Reflect.get(t, p, t);
+              return typeof v === 'function' ? v.bind(t) : v;
+            }
+          })
+        });
+        return r;
+      };
+
+      const app = new BareJS();
+      app.use(cors({ origin: 'https://ok.test', credentials: true }));
+      app.use(securityHeaders());
+      app.get('/redir', () => Response.redirect('https://example.com/x', 302));
+      app.get('/imm204', (c) => {
+        c.setCookie('s', '1');
+        return makeImmutable(new Response(null, { status: 204 }));
+      });
+      app.get('/immCookies', (c) => {
+        c.setCookie('c3', '3');
+        const h = new Headers();
+        h.append('set-cookie', 'a=1; Path=/');
+        h.append('set-cookie', 'b=2; HttpOnly');
+        return makeImmutable(new Response('ok', { status: 200, headers: h }));
+      });
+
+      const rRedir = await app.fetch(new Request('http://x/redir', { headers: { origin: 'https://ok.test' } }));
+      expect(rRedir.status).toBe(302);
+      expect(rRedir.headers.get('access-control-allow-origin')).toBe('https://ok.test');
+      expect(rRedir.headers.get('x-content-type-options')).toBe('nosniff');
+
+      const r204 = await app.fetch(new Request('http://x/imm204', { headers: { origin: 'https://ok.test' } }));
+      expect(r204.status).toBe(204);
+      expect(r204.headers.get('access-control-allow-origin')).toBe('https://ok.test');
+      expect(r204.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(r204.headers.get('set-cookie')).toContain('s=1');
+
+      const rCk = await app.fetch(new Request('http://x/immCookies', { headers: { origin: 'https://ok.test' } }));
+      expect(rCk.status).toBe(200);
+      expect(rCk.headers.get('access-control-allow-origin')).toBe('https://ok.test');
+      expect(rCk.headers.get('x-content-type-options')).toBe('nosniff');
+      const cookies: string[] = (rCk.headers as any).getSetCookie ? (rCk.headers as any).getSetCookie() : [rCk.headers.get('set-cookie') || ''];
+      expect(cookies.join('; ')).toContain('a=1');
+      expect(cookies.join('; ')).toContain('b=2');
+      expect(cookies.join('; ')).toContain('c3=3');
+    });
+  });
+
+  describe('8. proxy-ip IPv4-mapped IPv6 CIDR & Host header validation', () => {
+    it('matches IPv4-mapped IPv6 CIDRs against both IPv4 and ::ffff: peers and rejects dot-only/empty-label Host headers', () => {
+      expect(isTrustedProxyIp('::ffff:10.0.0.5', ['::ffff:10.0.0.0/104'])).toBe(true);
+      expect(isTrustedProxyIp('10.0.0.5', ['::ffff:10.0.0.0/104'])).toBe(true);
+      expect(isTrustedProxyIp('10.0.0.5', ['::ffff:0:0/96'])).toBe(true);
+      expect(isTrustedProxyIp('192.168.1.1', ['::ffff:10.0.0.0/104'])).toBe(false);
+      expect(isTrustedProxyIp('2001:db8::1', ['2001:db8::/32'])).toBe(true);
+      expect(isTrustedProxyIp('2001:db8::1', ['2001:db8::/129'])).toBe(false);
+
+      expect(isValidHostHeader('.')).toBe(false);
+      expect(isValidHostHeader('..')).toBe(false);
+      expect(isValidHostHeader('foo..bar')).toBe(false);
+      expect(isValidHostHeader('.example.com')).toBe(false);
+      expect(isValidHostHeader(':80')).toBe(false);
+      expect(isValidHostHeader('[::1::2]')).toBe(false);
+      expect(isValidHostHeader('[::1]:65536')).toBe(false);
+      expect(isValidHostHeader('example.com:443')).toBe(true);
+      expect(isValidHostHeader('example.com.')).toBe(true);
+      expect(isValidHostHeader('[::1]:8080')).toBe(true);
+    });
+  });
+
+  describe('9. sendWebhook exotic IPv6 SSRF ranges', () => {
+    it('blocks SIIT IPv4-translated, RFC 8215 local-use NAT64, and RFC 6666 discard-only IPv6 addresses', async () => {
+      for (const u of [
+        'http://[::ffff:0:127.0.0.1]/',
+        'http://[64:ff9b:1::127.0.0.1]/',
+        'http://[100::1]/',
+        'http://[0:0:0:0:0:ffff:7f00:1]/',
+        'http://[::ffff:169.254.169.254]/',
+        'http://[2002:7f00:0001::]/'
+      ]) {
+        let threw = false;
+        try {
+          await sendWebhook(u, { a: 1 }, { secret: 's', retries: 0, timeoutMs: 250 });
+        } catch (err: any) {
+          threw = String(err?.message || '').includes('Blocked');
+        }
+        expect(threw).toBe(true);
+      }
+    });
+  });
+
+  describe('10. DevTools percent-encoded & case-variant self-target replay guard', () => {
+    it('rejects percent-encoded and case-variant DevTools replay paths with 400', async () => {
+      const app = new BareJS();
+      app.use(devtools({ enabled: true, allowReplay: true }));
+      app.get('/ping', () => 'pong');
+      await app.fetch(new Request('http://localhost/ping'));
+
+      for (const badPath of [
+        '/__bare/api/clear',
+        '/%5f%5fbare/api/clear',
+        '/%5F%5Fbare/api/state',
+        '/a/../%5f%5fbare/api/clear',
+        '/__BARE/api/clear',
+        '/%2e%2e/__bare/api/clear'
+      ]) {
+        const res = await app.fetch(
+          new Request('http://localhost/__bare/api/replay', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', host: 'localhost', origin: 'http://localhost' },
+            body: JSON.stringify({ method: 'POST', path: badPath })
+          })
+        );
+        expect(res.status).toBe(400);
+      }
+    });
+  });
+
+  describe('11. MCP double-encoded traversal guard & exclude without leading slash', () => {
+    it('excludes routes without leading slash and rejects double-encoded traversal params', async () => {
+      const app = new BareJS();
+      app.get('/admin/secret', () => ({ secret: 'TOP_SECRET' }));
+      app.get('/files/*', (c) => ({ path: c.params['*'] }));
+      app.get('/users/:id', (c) => ({ id: c.params.id }));
+      app.use(mcp({ exclude: ['admin'] }));
+
+      const listRes: any = await (
+        await app.fetch(
+          new Request('http://localhost/mcp', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+          })
+        )
+      ).json();
+      const names = listRes.result.tools.map((t: any) => t.name);
+      expect(names.some((n: string) => n.includes('admin'))).toBe(false);
+
+      for (const w of ['../admin/secret', '%2e%2e/admin/secret', '%252e%252e/admin/secret']) {
+        const res: any = await (
+          await app.fetch(
+            new Request('http://localhost/mcp', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 2,
+                method: 'tools/call',
+                params: { name: 'get_files_wildcard', arguments: { wildcard: w } }
+              })
+            })
+          )
+        ).json();
+        expect(res.error).toBeDefined();
       }
     });
   });

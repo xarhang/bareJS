@@ -28,7 +28,8 @@ const mutateResponseHeaders = (r: Response, apply: (h: Headers) => void): Respon
     if (err instanceof TypeError) {
       const headers = new Headers(r.headers);
       apply(headers);
-      return new Response(r.body, {
+      const isNullBody = r.status === 204 || r.status === 205 || r.status === 304;
+      return new Response(isNullBody ? null : r.body, {
         status: r.status,
         statusText: r.statusText,
         headers

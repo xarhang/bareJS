@@ -88,7 +88,8 @@ export const securityHeaders = (options: SecurityHeadersOptions = {}): Middlewar
           const pair = headersToSet[i]!;
           if (!headers.has(pair[0])) headers.set(pair[0], pair[1]);
         }
-        return new Response(r.body, {
+        const isNullBody = r.status === 204 || r.status === 205 || r.status === 304;
+        return new Response(isNullBody ? null : r.body, {
           status: r.status,
           statusText: r.statusText,
           headers

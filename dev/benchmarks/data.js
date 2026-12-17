@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797472882758,
+  "lastUpdate": 1797473930321,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9783,6 +9783,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5630.559787751791,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "3a83a894188430d41bc1c33c773ff70524ad79bb",
+          "message": "security: fix immutable Response header loss, IPv6 CIDR/SSRF edge cases, and DevTools/MCP encoding guards",
+          "timestamp": "2026-12-17T02:17:54Z",
+          "tree_id": "bb7de9dbb39cb86d254ea035fc62cdf47314089c",
+          "url": "https://github.com/xarhang/bareJS/commit/3a83a894188430d41bc1c33c773ff70524ad79bb"
+        },
+        "date": 1797473929796,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 821.4666437610949,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1064.5186032856818,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4966.867993188133,
             "unit": "undefined"
           }
         ]

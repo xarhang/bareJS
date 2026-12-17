@@ -320,15 +320,19 @@ export class BareEdge<Env = Record<string, any>> {
     const pathname = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
     const method = req.method.toUpperCase();
 
-    const ctxReq: Request = hasDoubleSlash && pathStart !== -1
-      ? new Proxy(req, {
-          get(target, prop) {
-            if (prop === 'url') return url.slice(0, pathStart) + collapsed + url.slice(pathEnd);
-            const val = Reflect.get(target, prop, target);
-            return typeof val === 'function' ? val.bind(target) : val;
-          }
-        })
-      : req;
+    const normalizedUrl = hasDoubleSlash && pathStart !== -1
+      ? url.slice(0, pathStart) + collapsed + url.slice(pathEnd)
+      : null;
+    const wrapNormalizedReq = (r: Request): Request =>
+      new Proxy(r, {
+        get(target, prop) {
+          if (prop === 'url') return normalizedUrl!;
+          if (prop === 'clone') return () => wrapNormalizedReq(target.clone() as unknown as Request);
+          const val = Reflect.get(target, prop, target);
+          return typeof val === 'function' ? val.bind(target) : val;
+        }
+      });
+    const ctxReq: Request = normalizedUrl !== null ? wrapNormalizedReq(req) : req;
 
     let entry: EdgeRouteEntry<Env> | undefined = this.staticRoutes.get(`${method}:${pathname}`);
     let params: Record<string, string> = EMPTY_PARAMS;

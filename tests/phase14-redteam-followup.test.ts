@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { gunzipSync } from 'node:zlib';
 import { BareJS } from '../src/index';
@@ -238,7 +238,7 @@ describe('Phase 14 Post-Fix Adversarial Red-Team Follow-up', () => {
 
       for (const pat of evilPatterns) {
         const out = bareTransformer.deserialize({ $bare: 'regexp', v: [pat, ''] });
-        expect(out instanceof RegExp, `Expected ReDoS pattern to be rejected: ${pat}`).toBe(false);
+        expect(out instanceof RegExp).toBe(false);
       }
 
       const safePatterns: Array<[string, string]> = [
@@ -258,7 +258,7 @@ describe('Phase 14 Post-Fix Adversarial Red-Team Follow-up', () => {
 
       for (const [pat, flags] of safePatterns) {
         const out = bareTransformer.deserialize({ $bare: 'regexp', v: [pat, flags] });
-        expect(out instanceof RegExp, `Expected safe pattern to be accepted: ${pat}`).toBe(true);
+        expect(out instanceof RegExp).toBe(true);
       }
     });
   });

@@ -446,14 +446,60 @@ export interface McpClientOptions {
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  /** Optional predicate to filter discovered tools before handing them to an agent (prevents context bloat). */
+  filter?: (tool: AgentToolSpec) => boolean;
+  /** Tool names to omit from the discovered list. */
+  exclude?: string[];
+  /** Optional cap on the number of discovered tools returned. */
+  maxTools?: number;
 }
+
+/** Options for `toolsFromApp`. */
+export interface ToolsFromAppOptions {
+  path?: string;
+  headers?: Record<string, string>;
+  /** Optional predicate to filter discovered tools before handing them to an agent. */
+  filter?: (tool: AgentToolSpec) => boolean;
+  /** Tool names to omit from the discovered list. */
+  exclude?: string[];
+  /** Optional cap on the number of discovered tools returned. */
+  maxTools?: number;
+}
+
+const resolveDepthHeader = (baseHeaders: Record<string, string> | undefined, ctx?: AgentToolContext): string | undefined => {
+  const c = ctx?.context;
+  if (c) {
+    if (typeof c.mcpDepth === 'number' && Number.isFinite(c.mcpDepth) && c.mcpDepth >= 0) {
+      return String(Math.floor(c.mcpDepth));
+    }
+    const reqHdr = c.req?.headers?.get?.('x-bare-mcp-depth');
+    if (typeof reqHdr === 'string' && reqHdr.trim() !== '') return reqHdr.trim();
+    const h = c.headers;
+    if (h) {
+      const v = typeof h.get === 'function' ? h.get('x-bare-mcp-depth') : (h['x-bare-mcp-depth'] ?? h['X-Bare-Mcp-Depth']);
+      if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+    }
+  }
+  if (baseHeaders) {
+    for (const [k, v] of Object.entries(baseHeaders)) {
+      if (k.toLowerCase() === 'x-bare-mcp-depth' && v.trim() !== '') return v.trim();
+    }
+  }
+  return undefined;
+};
 
 /** Discovers the tools of a Streamable HTTP MCP server and returns them as executable agent tools. */
 export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promise<AgentTool[]> => {
   const f = o.fetchImpl ?? fetch;
   let sessionId: string | undefined;
   let nextId = 1;
-  const rpc = async (method: string, params?: unknown, notify = false, callSignal?: AbortSignal): Promise<any> => {
+  const rpc = async (
+    method: string,
+    params?: unknown,
+    notify = false,
+    callSignal?: AbortSignal,
+    extraHeaders?: Record<string, string>
+  ): Promise<any> => {
     const id = notify ? undefined : nextId++;
     const signal = o.signal && callSignal ? AbortSignal.any([o.signal, callSignal]) : (callSignal ?? o.signal);
     const res = await f(url, {
@@ -463,7 +509,8 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
         ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
-        ...(o.headers ?? {})
+        ...(o.headers ?? {}),
+        ...(extraHeaders ?? {})
       },
       body: JSON.stringify({ jsonrpc: '2.0', ...(id !== undefined ? { id } : {}), method, ...(params ? { params } : {}) })
     });
@@ -497,29 +544,48 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
   });
   await rpc('notifications/initialized', undefined, true);
   const listed = await rpc('tools/list');
-  return (listed?.tools ?? []).map((t: any): AgentTool => ({
+  const excluded = o.exclude?.length ? new Set(o.exclude) : null;
+  let tools: AgentTool[] = (listed?.tools ?? []).map((t: any): AgentTool => ({
     name: String(t.name),
     description: String(t.description ?? ''),
     inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
     execute: async (args, ctx) => {
-      const r = await rpc('tools/call', { name: t.name, arguments: args }, false, ctx?.signal);
+      const depth = resolveDepthHeader(o.headers, ctx);
+      const r = await rpc(
+        'tools/call',
+        { name: t.name, arguments: args },
+        false,
+        ctx?.signal,
+        depth !== undefined ? { 'x-bare-mcp-depth': depth } : undefined
+      );
       const text = (r?.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
       if (r?.isError) throw new Error(text || 'MCP tool error');
       return text;
     }
   }));
+  if (excluded) tools = tools.filter((t) => !excluded.has(t.name));
+  if (o.filter) tools = tools.filter((t) => o.filter!({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+  if (o.maxTools !== undefined && Number.isFinite(o.maxTools)) {
+    tools = tools.slice(0, Math.max(0, Math.floor(o.maxTools)));
+  }
+  return tools;
 };
 
 /**
  * Exposes an in-process BareJS app's routes as agent tools. Requires `mcp()` to be installed on the app:
  * schema discovery, route filters and header forwarding are reused, and every call runs through
  * `app.fetch()` so validation, auth and middleware all apply.
+ * Pass `{ context: { req: ctx.req } }` to `agent.run()` when invoking an agent inside an HTTP handler
+ * so `x-bare-mcp-depth` propagates automatically and enforces `mcp({ maxDepth })`.
  */
 export const toolsFromApp = (
   app: { fetch: (req: Request, ...rest: any[]) => Promise<Response> | Response },
-  o: { path?: string; headers?: Record<string, string> } = {}
+  o: ToolsFromAppOptions = {}
 ): Promise<AgentTool[]> =>
   toolsFromMcp(`http://localhost${o.path ?? '/mcp'}`, {
     headers: o.headers,
+    filter: o.filter,
+    exclude: o.exclude,
+    maxTools: o.maxTools,
     fetchImpl: ((u: any, init: any) => Promise.resolve(app.fetch(new Request(u, init)))) as typeof fetch
   });

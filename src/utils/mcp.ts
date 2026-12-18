@@ -119,6 +119,19 @@ export interface McpOptions {
   prompts?: McpPrompt[];
   /** Maximum JSON-RPC request body size in bytes (default: `1_048_576` / 1 MB). */
   maxBodyBytes?: number;
+  /**
+   * Maximum re-entrant `app.fetch()` recursion depth permitted for `tools/call` via the
+   * `x-bare-mcp-depth` header (default: `1` — blocks MCP -> route -> MCP self-recursion loops).
+   */
+  maxDepth?: number;
+  /**
+   * Controls which BareJS routes are auto-exposed as MCP tools (default: `'all'`).
+   * Set `'annotated'` to expose only routes marked with `detail: { mcp: true }` (prevents LLM context bloat on large apps).
+   * Routes with `detail: { mcp: false }` are always excluded regardless of mode.
+   */
+  expose?: 'all' | 'annotated';
+  /** Optional hard cap on the number of auto-discovered route tools exposed (custom `tools` are always kept). */
+  maxTools?: number;
 }
 
 interface DiscoveredTool {
@@ -197,6 +210,11 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
   const serverVersion = options.version ?? '1.0.0';
   const forwardHeaders = (options.forwardHeaders ?? DEFAULT_FORWARD_HEADERS).map((h) => h.toLowerCase());
   const customTools = options.tools ?? [];
+  const maxDepth = Math.max(1, Math.floor(options.maxDepth ?? 1));
+  const exposeMode = options.expose ?? 'all';
+  const maxTools = options.maxTools !== undefined && Number.isFinite(options.maxTools)
+    ? Math.max(0, Math.floor(options.maxTools))
+    : undefined;
   const resourceMap = new Map<string, McpResource>();
   for (let i = 0; i < (options.resources?.length ?? 0); i++) {
     const r = options.resources![i]!;
@@ -357,13 +375,27 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
 
         const tools: DiscoveredTool[] = [];
         const usedNames = new Set<string>();
+        let routeToolCount = 0;
 
         for (let i = 0; i < routes.length; i++) {
+          if (maxTools !== undefined && routeToolCount >= maxTools) break;
           const r = routes[i]!;
           const method = r.method.toUpperCase();
           if (method === 'OPTIONS' || method === 'HEAD') continue;
           const normPath = normPrefix(r.path);
           if (isExcludedPath(normPath)) continue;
+
+          let routeMcpFlag: boolean | undefined;
+          if (Array.isArray(r.handlers)) {
+            for (let hi = 0; hi < r.handlers.length; hi++) {
+              const rs = (r.handlers[hi] as any)?.__routeSchemas;
+              if (rs?.detail && typeof rs.detail.mcp === 'boolean') {
+                routeMcpFlag = rs.detail.mcp;
+              }
+            }
+          }
+          if (routeMcpFlag === false) continue;
+          if (exposeMode === 'annotated' && routeMcpFlag !== true) continue;
           if (options.include && !options.include({ method, path: normPath })) continue;
 
           const openApiPath = normPath
@@ -454,6 +486,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             queryKeys,
             hasBody
           });
+          routeToolCount++;
         }
 
         // Append custom tools
@@ -608,6 +641,18 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         }
 
         if (rpcMethod === 'tools/call') {
+          const rawDepth = ctx.req.headers.get('x-bare-mcp-depth');
+          let incomingDepth = 0;
+          if (rawDepth !== null && rawDepth.trim() !== '') {
+            const parsedDepth = Number(rawDepth.trim());
+            if (!Number.isInteger(parsedDepth) || parsedDepth < 0) {
+              return jsonRpcErr(id, -32600, 'Invalid x-bare-mcp-depth header');
+            }
+            incomingDepth = parsedDepth;
+          }
+          if (incomingDepth >= maxDepth) {
+            return jsonRpcErr(id, -32000, `Max MCP recursion depth (${maxDepth}) exceeded`);
+          }
           const toolName = rpc.params?.name;
           const args: Record<string, any> = (rpc.params?.arguments && typeof rpc.params.arguments === 'object' && !Array.isArray(rpc.params.arguments))
             ? sanitizeToolArgs(rpc.params.arguments)
@@ -732,6 +777,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             const hv = ctx.req.headers.get(hk);
             if (hv !== null) headers.set(hk, hv);
           }
+          headers.set('x-bare-mcp-depth', String(incomingDepth + 1));
 
           const init: RequestInit = { method: tool.method, headers };
           if (tool.hasBody && tool.method !== 'GET' && tool.method !== 'HEAD') {

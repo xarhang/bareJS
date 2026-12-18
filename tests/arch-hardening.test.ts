@@ -1,0 +1,373 @@
+import { describe, expect, it } from 'bun:test';
+import { BareJS, Type } from '../src/index';
+import { BareEdge } from '../src/edge';
+import { mcp } from '../src/utils/mcp';
+import { createAgent, toolsFromApp, type AgentModel } from '../src/utils/agent';
+import { defineWorkflow } from '../src/utils/workflow';
+import { createQueue } from '../src/utils/queue';
+import { memoryStore } from '../src/utils/store';
+
+describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () => {
+  // ── 1. MCP & Agent: Recursion Guard + Exposure / Context Bloat Controls ──
+  describe('1. barejs/mcp & barejs/agent recursion guard & tool filtering', () => {
+    it('blocks re-entrant app.fetch() self-recursion via x-bare-mcp-depth (maxDepth default 1)', async () => {
+      let agentCalls = 0;
+
+      const app = new BareJS();
+      app.get('/orders/:id', { detail: { summary: 'Get order', mcp: true } }, (ctx) => ({
+        orderId: ctx.params.id,
+        depth: ctx.req.headers.get('x-bare-mcp-depth')
+      }));
+
+      // Intentionally forget to exclude /ai/chat so the LLM can try calling post_ai_chat recursively
+      app.post('/ai/chat', async (ctx) => {
+        agentCalls++;
+        const tools = await toolsFromApp(app);
+        let turn = 0;
+        const model: AgentModel = {
+          async generate() {
+            if (turn++ === 0) {
+              return { text: '', toolCalls: [{ id: 'c1', name: 'post_ai_chat', arguments: {} }] };
+            }
+            return { text: 'done', toolCalls: [] };
+          }
+        };
+        const agent = createAgent({ model, tools });
+        const result = await agent.run('recurse', { context: { req: ctx.req } });
+        return {
+          text: result.text,
+          toolResult: result.messages.find((m) => m.role === 'tool')?.content ?? ''
+        };
+      });
+
+      app.use(mcp({ path: '/mcp' }));
+
+      // Depth 0 -> /ai/chat -> MCP tools/call (depth 0 -> sets depth 1) -> /ai/chat -> MCP tools/call (depth 1 >= maxDepth 1 -> BLOCKED!)
+      const res = await app.request('/ai/chat', { method: 'POST' });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(agentCalls).toBe(2); // outer + 1 inner call; inner tool call blocked by maxDepth
+      expect(body.toolResult).toContain('Max MCP recursion depth (1) exceeded');
+
+      // Normal non-recursive route call still receives x-bare-mcp-depth: 1 and succeeds
+      const tools = await toolsFromApp(app);
+      const getOrder = tools.find((t) => t.name === 'get_orders_by_id')!;
+      expect(getOrder).toBeDefined();
+      const orderRes = JSON.parse(String(await getOrder.execute({ id: '42' }, { context: {} })));
+      expect(orderRes).toEqual({ orderId: '42', depth: '1' });
+    });
+
+    it('rejects malformed x-bare-mcp-depth headers fail-closed', async () => {
+      const app = new BareJS()
+        .get('/ping', () => ({ ok: true }))
+        .use(mcp());
+
+      const res = await app.request('/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-bare-mcp-depth': '-5' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_ping', arguments: {} } })
+      });
+      const json = await res.json();
+      expect(json.error?.code).toBe(-32600);
+      expect(json.error?.message).toContain('Invalid x-bare-mcp-depth');
+    });
+
+    it('supports detail.mcp opt-in/opt-out, expose: "annotated", maxTools, and toolsFromApp filter/exclude', async () => {
+      const app = new BareJS()
+        .get('/public-a', { detail: { summary: 'A', mcp: true } }, () => ({ a: 1 }))
+        .get('/public-b', { detail: { summary: 'B', mcp: true } }, () => ({ b: 2 }))
+        .get('/hidden', { detail: { summary: 'Hidden', mcp: false } }, () => ({ h: 1 }))
+        .get('/unannotated', () => ({ u: 1 }))
+        .post('/items', { body: Type.Object({ name: Type.String() }), detail: { mcp: true } }, (ctx) => ctx.body);
+
+      app.use(mcp({
+        path: '/mcp-annotated',
+        expose: 'annotated',
+        tools: [{ name: 'custom_ping', description: 'Custom', inputSchema: { type: 'object', properties: {} }, handler: () => 'pong' }]
+      }));
+
+      // Annotated mode exposes ONLY detail.mcp === true routes + custom tools (never /hidden or /unannotated)
+      const annotatedTools = await toolsFromApp(app, { path: '/mcp-annotated' });
+      const names = annotatedTools.map((t) => t.name);
+      expect(names).toContain('get_public_a');
+      expect(names).toContain('get_public_b');
+      expect(names).toContain('post_items');
+      expect(names).toContain('custom_ping');
+      expect(names).not.toContain('get_hidden');
+      expect(names).not.toContain('get_unannotated');
+
+      // toolsFromApp filter, exclude, and maxTools cap prevent context bloat
+      const filtered = await toolsFromApp(app, {
+        path: '/mcp-annotated',
+        exclude: ['get_public_b'],
+        filter: (t) => t.name.startsWith('get_') || t.name === 'custom_ping',
+        maxTools: 1
+      });
+      expect(filtered.length).toBe(1);
+      expect(filtered[0]!.name).toBe('get_public_a');
+
+      // mcp({ maxTools }) caps discovered route tools while preserving custom tools
+      const app2 = new BareJS()
+        .get('/r1', () => 1)
+        .get('/r2', () => 2)
+        .get('/r3', () => 3)
+        .get('/secret', { detail: { mcp: false } }, () => 4)
+        .use(mcp({
+          maxTools: 2,
+          tools: [{ name: 'always_kept', description: 'kept', inputSchema: { type: 'object', properties: {} }, handler: () => true }]
+        }));
+
+      const capped = await toolsFromApp(app2);
+      expect(capped.map((t) => t.name)).toEqual(['get_r1', 'get_r2', 'always_kept']);
+    });
+  });
+
+  // ── 2. Workflow: Multi-Node Lock, Dedicated Event Keys, Early Buffer, resumeDue() ──
+  describe('2. barejs/workflow distributed lock, dedicated event keys & resumeDue()', () => {
+    it('prevents multi-node lost event updates when Pod B calls sendEvent() while Pod A is inside step.run()', async () => {
+      const sharedStore = memoryStore();
+      let chargeCount = 0;
+
+      const makePodWorkflow = () =>
+        defineWorkflow(
+          'race-order',
+          async (input: { orderId: string }, step) => {
+            const charge = await step.run('charge', async () => {
+              chargeCount++;
+              // Simulate slow payment API call on Pod A
+              await new Promise((r) => setTimeout(r, 80));
+              return { charged: true, id: input.orderId };
+            });
+            const approval = await step.waitForEvent<{ approvedBy: string }>('wait-approval', 'order.approved');
+            const ship = await step.run('ship', () => ({ shippedBy: approval.approvedBy }));
+            return { charge, ship };
+          },
+          { store: sharedStore, lockTtlMs: 5_000, lockRetryMs: 10, lockTimeoutMs: 2_000 }
+        );
+
+      // Two separate workflow instances (simulating Pod A and Pod B sharing Redis/Upstash)
+      const podA = makePodWorkflow();
+      const podB = makePodWorkflow();
+
+      const startPromise = podA.start({ orderId: 'ORD-RACE' }, { runId: 'ORD-RACE' });
+      // Webhook arrives on Pod B while Pod A is still inside step.run('charge')!
+      await new Promise((r) => setTimeout(r, 20));
+      const eventPromise = podB.sendEvent('ORD-RACE', 'order.approved', { approvedBy: 'fast-gateway' });
+
+      const [resA, resB] = await Promise.all([startPromise, eventPromise]);
+      expect(chargeCount).toBe(1); // NEVER double-charged across pods!
+      expect(resA.status).toBe('completed');
+      expect(resB.status).toBe('completed');
+      expect(resA.output).toEqual({
+        charge: { charged: true, id: 'ORD-RACE' },
+        ship: { shippedBy: 'fast-gateway' }
+      });
+    });
+
+    it('supports buffering webhooks arriving before start() with bufferIfNotFound: true', async () => {
+      const store = memoryStore();
+      const wf = defineWorkflow(
+        'early-event-flow',
+        async (input: { id: string }, step) => {
+          const evt = await step.waitForEvent<{ ok: boolean }>('wait-hook', 'payment.settled');
+          return { id: input.id, settled: evt.ok };
+        },
+        { store }
+      );
+
+      // Default sendEvent on unknown run still fails fast
+      await expect(wf.sendEvent('missing-run', 'payment.settled', { ok: true })).rejects.toThrow(/not found/);
+
+      // With bufferIfNotFound: true, early webhook is buffered cleanly
+      const buffered = await wf.sendEvent('ORD-EARLY', 'payment.settled', { ok: true }, { bufferIfNotFound: true });
+      expect(buffered.status).toBe('waiting');
+
+      // When start() runs afterwards, it consumes the pre-buffered event immediately without pausing
+      const done = await wf.start({ id: 'ORD-EARLY' }, { runId: 'ORD-EARLY' });
+      expect(done.status).toBe('completed');
+      expect(done.output).toEqual({ id: 'ORD-EARLY', settled: true });
+    });
+
+    it('resumeDue() wakes only due suspendOnSleep runs for serverless/cron schedulers', async () => {
+      const store = memoryStore();
+      const wf = defineWorkflow(
+        'sleep-scheduler',
+        async (input: { label: string; delayMs: number }, step) => {
+          await step.sleep('cooldown', input.delayMs);
+          return { done: input.label };
+        },
+        { store, suspendOnSleep: true }
+      );
+
+      const sShort = await wf.start({ label: 'short', delayMs: 20 }, { runId: 'run-short' });
+      const sLong = await wf.start({ label: 'long', delayMs: 60_000 }, { runId: 'run-long' });
+      expect(sShort.status).toBe('waiting');
+      expect(typeof sShort.wakeAt).toBe('number');
+      expect(sLong.status).toBe('waiting');
+
+      await new Promise((r) => setTimeout(r, 35));
+      const resumed = await wf.resumeDue();
+      expect(resumed.length).toBe(1);
+      expect(resumed[0]!.runId).toBe('run-short');
+      expect(resumed[0]!.status).toBe('completed');
+      expect(resumed[0]!.output).toEqual({ done: 'short' });
+
+      // Long run is still waiting until its wakeAt
+      const stillWaiting = await wf.status('run-long');
+      expect(stillWaiting?.status).toBe('waiting');
+
+      // Calling resumeDue again right away does nothing (short was removed from sleep index)
+      expect(await wf.resumeDue()).toEqual([]);
+    });
+
+    it('throws when distributed run lock cannot be acquired within lockTimeoutMs', async () => {
+      const store = memoryStore();
+      const podA = defineWorkflow(
+        'locked-wf',
+        async (_in: any, step) => {
+          await step.run('slow', () => new Promise((r) => setTimeout(() => r('ok'), 120)));
+          return 'ok';
+        },
+        { store, lockTtlMs: 5_000, lockRetryMs: 10, lockTimeoutMs: 40 }
+      );
+      const podB = defineWorkflow(
+        'locked-wf',
+        async (_in: any, step) => {
+          await step.run('slow', () => 'ok');
+          return 'ok';
+        },
+        { store, lockTtlMs: 5_000, lockRetryMs: 10, lockTimeoutMs: 40 }
+      );
+
+      const pA = podA.start({}, { runId: 'busy-1' });
+      await new Promise((r) => setTimeout(r, 15));
+      await expect(podB.resume('busy-1')).rejects.toThrow(/locked by another worker/);
+      expect((await pA).status).toBe('completed');
+    });
+  });
+
+  // ── 3. Queue: Claim-Locked restore() Prevents Multi-Pod Duplicate Execution ──
+  describe('3. barejs/queue claim-locked restore() against concurrent pod boots', () => {
+    it('ensures only 1 pod claims persisted jobs when 3 pods call restore() simultaneously', async () => {
+      const sharedStore = memoryStore();
+      const storeKey = 'app:queue:welcome';
+
+      // Seed persisted jobs from a prior stopped instance
+      await sharedStore.set(storeKey, {
+        pending: [
+          { id: 'j1', name: 'email', payload: 'alice@example.com', attempts: 0, maxRetries: 2, createdAt: Date.now() },
+          { id: 'j2', name: 'email', payload: 'bob@example.com', attempts: 0, maxRetries: 2, createdAt: Date.now() }
+        ],
+        delayed: [],
+        deadLetters: []
+      });
+
+      const delivered: string[] = [];
+      const makePodQueue = () =>
+        createQueue({ concurrency: 2, store: sharedStore, storeKey }).process('email', async (to: string) => {
+          await new Promise((r) => setTimeout(r, 15));
+          delivered.push(to);
+        });
+
+      const pod1 = makePodQueue();
+      const pod2 = makePodQueue();
+      const pod3 = makePodQueue();
+
+      // All 3 pods boot and call restore() concurrently
+      const counts = await Promise.all([pod1.restore(), pod2.restore(), pod3.restore()]);
+      expect(counts.filter((c) => c > 0)).toEqual([2]);
+      expect(counts.filter((c) => c === 0).length).toBe(2);
+
+      await Promise.all([pod1.drain(), pod2.drain(), pod3.drain()]);
+      expect(delivered.sort()).toEqual(['alice@example.com', 'bob@example.com']); // Executed ONCE, not 3x!
+
+      await Promise.all([pod1.stop(), pod2.stop(), pod3.stop()]);
+    });
+
+    it('clears restore-lock on graceful stop() so a replacement pod restores immediately', async () => {
+      const store = memoryStore();
+      const storeKey = 'app:queue:rolling';
+
+      let release!: () => void;
+      const hold = new Promise<void>((r) => { release = r; });
+      const q1 = createQueue({ concurrency: 1, store, storeKey }).process('job', async (p: string) => {
+        if (p === 'first') await hold;
+      });
+      q1.enqueue('job', 'first');
+      q1.enqueue('job', 'second');
+      await q1.restore(); // acquires restore-lock on q1
+
+      const stopP = q1.stop();
+      release();
+      await stopP; // graceful stop clears restore-lock and persists remaining 'second'
+
+      const ran: string[] = [];
+      const q2 = createQueue({ concurrency: 1, store, storeKey }).process('job', (p: string) => {
+        ran.push(p);
+      });
+      const restored = await q2.restore();
+      expect(restored).toBe(1);
+      await q2.drain();
+      expect(ran).toEqual(['second']);
+    });
+  });
+
+  // ── 4. BareEdge API Parity: group(prefix, ...mws, cb) & setNotFound() ──
+  describe('4. barejs/edge group(...middlewares, cb) and setNotFound() parity', () => {
+    it('supports group(prefix, ...middlewares, cb) scoped strictly to the group', async () => {
+      const trace: string[] = [];
+      const mw1 = async (ctx: any, next: any) => {
+        trace.push('mw1');
+        ctx.setHeader('x-mw1', 'yes');
+        return next();
+      };
+      const mw2 = async (ctx: any, next: any) => {
+        trace.push('mw2');
+        if (ctx.req.headers.get('x-admin') !== '1') {
+          return ctx.status(403).json({ error: 'Forbidden' });
+        }
+        return next();
+      };
+
+      const app = new BareEdge()
+        .get('/public', () => ({ ok: true }))
+        .group('/admin', mw1, mw2, (g) => {
+          g.get('/stats', () => ({ secret: 42 }));
+        });
+
+      // Public route does NOT run admin group middlewares
+      const pubRes = await app.request('/public');
+      expect(pubRes.status).toBe(200);
+      expect(pubRes.headers.get('x-mw1')).toBeNull();
+      expect(trace).toEqual([]);
+
+      // Admin route blocked by mw2
+      const denied = await app.request('/admin/stats');
+      expect(denied.status).toBe(403);
+      expect(denied.headers.get('x-mw1')).toBe('yes');
+      expect(trace).toEqual(['mw1', 'mw2']);
+
+      // Admin route allowed with header
+      trace.length = 0;
+      const allowed = await app.request('/admin/stats', { headers: { 'x-admin': '1' } });
+      expect(allowed.status).toBe(200);
+      expect(await allowed.json()).toEqual({ secret: 42 });
+      expect(trace).toEqual(['mw1', 'mw2']);
+    });
+
+    it('supports custom setNotFound() on BareEdge while preserving global middleware headers', async () => {
+      const app = new BareEdge()
+        .use(async (ctx, next) => {
+          ctx.setHeader('x-edge-mw', 'active');
+          return next();
+        })
+        .setNotFound((ctx) => ctx.status(404).json({ custom404: true, path: new URL(ctx.req.url).pathname }))
+        .get('/exists', () => ({ ok: true }));
+
+      const res = await app.request('/nope');
+      expect(res.status).toBe(404);
+      expect(res.headers.get('x-edge-mw')).toBe('active');
+      expect(await res.json()).toEqual({ custom404: true, path: '/nope' });
+    });
+  });
+});

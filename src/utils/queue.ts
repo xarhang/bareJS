@@ -9,6 +9,8 @@ export interface QueuePersistStore {
   get<T = any>(key: string): Promise<T | undefined>;
   set<T = any>(key: string, value: T, ttlMs?: number): Promise<void>;
   del(key: string): Promise<void>;
+  /** Optional atomic increment (present on all `BareStore` implementations) used to guard `restore()` against duplicate claims across rolling-restart instances. */
+  incr?(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }>;
 }
 
 /** Configuration and type contract for `QueueOptions`. */
@@ -25,7 +27,11 @@ export interface QueueOptions {
   maxQueueSize?: number;
   /** Optional hook called when a job exhausts all retries and moves to the dead-letter queue. */
   onDeadLetter?: (job: DeadLetterJob) => void;
-  /** Optional persistent `BareStore` (e.g. `sqliteStore()` or `upstashStore()`) so pending & DLQ jobs survive restarts. */
+  /**
+   * Optional persistent `BareStore` (e.g. `sqliteStore()` or `upstashStore()`) so pending & DLQ jobs survive restarts.
+   * Note: `barejs/queue` is an **in-process** queue (not a multi-pod distributed broker). When running multiple pods/workers,
+   * scope `storeKey` per instance (e.g. `app:queue:${workerId}`) or use a dedicated distributed broker (BullMQ / QStash / SQS).
+   */
   store?: QueuePersistStore;
   /** Storage key prefix when `store` is configured (default: `'bare:queue'`). */
   storeKey?: string;
@@ -90,8 +96,12 @@ export interface BareQueue<Jobs extends Record<string, any> = {}> {
     payload: K extends keyof Jobs ? Jobs[K] : any,
     options?: EnqueueOptions
   ): string;
-  /** Restores persisted pending & dead-letter jobs from the configured `store` and resumes processing. */
-  restore(): Promise<number>;
+  /**
+   * Restores persisted pending & dead-letter jobs from the configured `store` and resumes processing.
+   * When `store.incr` is available, acquires a short claim lock (`claimLockMs`, default `15_000`; set `0` to disable)
+   * so concurrent booting instances sharing a `storeKey` do not double-claim the same snapshot.
+   */
+  restore(options?: { claimLockMs?: number }): Promise<number>;
   stats(): QueueStats;
   deadLetter(): DeadLetterJob[];
   retryDeadLetter(id?: string): number;
@@ -260,8 +270,14 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       return id;
     },
 
-    async restore() {
+    async restore(opts?: { claimLockMs?: number }) {
       if (!persistStore) return 0;
+      const claimLockMs = opts?.claimLockMs === undefined ? 15_000 : Math.max(0, Math.floor(opts.claimLockMs));
+      const lockKey = `${storeKey}:restore-lock`;
+      if (claimLockMs > 0 && typeof persistStore.incr === 'function') {
+        const { count } = await persistStore.incr(lockKey, claimLockMs);
+        if (count > 1) return 0;
+      }
       const snap = await persistStore.get<{
         pending?: QueueJob[];
         delayed?: Array<{ job: QueueJob; runAt: number }>;
@@ -303,8 +319,8 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
           restored++;
         }
       }
-      if (restored > 0) persistSnapshot();
       if (pending.length > 0) pump();
+      if (restored > 0) await persistSnapshot();
       return restored;
     },
 
@@ -386,6 +402,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       await api.drain(5000);
       if (persistStore) {
         await persistSnapshot();
+        await persistStore.del(`${storeKey}:restore-lock`).catch(() => {});
       }
     }
   };

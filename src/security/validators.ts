@@ -278,6 +278,8 @@ export interface RouteDetail {
   summary?: string;
   description?: string;
   tags?: string[];
+  /** Controls `barejs/mcp` auto-discovery: set `false` to always hide a route, or `true` to opt in under `mcp({ expose: 'annotated' })`. */
+  mcp?: boolean;
 }
 
 /** Configuration and type contract for `RouteSchemas`. */

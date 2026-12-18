@@ -62,6 +62,7 @@ export class BareEdge<Env = Record<string, any>> {
   private requestHooks: Array<(ctx: EdgeContext<Env>) => Promise<void> | void> = [];
   private responseHooks: Array<(ctx: EdgeContext<Env>, res: Response) => Promise<void> | void> = [];
   private errorHandler: ((err: any, ctx: EdgeContext<Env>) => Response | Promise<Response>) | null = null;
+  private notFoundHandler: ((ctx: EdgeContext<Env>) => any) | null = null;
 
   constructor(options?: BareEdgeOptions) {
     if (options?.prefix) {
@@ -136,6 +137,12 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
+  /** Registers a custom 404 Not Found handler (chainable, parity with `BareJS.setNotFound`). */
+  public setNotFound(fn: (ctx: EdgeContext<Env>) => any): this {
+    this.notFoundHandler = fn;
+    return this;
+  }
+
   private registeredRoutes: Array<{ method: string; path: string; middlewares: EdgeMiddleware<Env>[]; handler: EdgeHandler<Env> }> = [];
 
   /** Mounts a sub-BareEdge router under `prefix`, inheriting its routes and middlewares. */
@@ -150,9 +157,21 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
-  /** Groups routes and middlewares under a shared path prefix. */
-  public group(prefix: string, fn: (sub: BareEdge<Env>) => void): this {
+  /** Groups routes and middlewares under a shared path prefix (`group(prefix, cb)` or `group(prefix, ...mws, cb)`). */
+  public group(prefix: string, fn: (sub: BareEdge<Env>) => void): this;
+  public group(
+    prefix: string,
+    ...args: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, (sub: BareEdge<Env>) => void]
+  ): this;
+  public group(
+    prefix: string,
+    ...args: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | ((sub: BareEdge<Env>) => void)>
+  ): this {
+    const fn = args[args.length - 1] as ((sub: BareEdge<Env>) => void) | undefined;
+    if (typeof fn !== 'function') return this;
+    const groupMws = args.slice(0, -1) as Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>;
     const sub = new BareEdge<Env>();
+    if (groupMws.length > 0) sub.use(...groupMws);
     fn(sub);
     return this.route(prefix, sub);
   }
@@ -384,10 +403,18 @@ export class BareEdge<Env = Record<string, any>> {
                   : this.normalizeResponse(c, out);
               }
             ]
-          : [...this.middlewares, () => new Response(JSON.stringify({ status: 404, message: 'Not Found' }), {
-              status: 404,
-              headers: { 'content-type': 'application/json; charset=utf-8' }
-            })];
+          : [...this.middlewares, (c) => {
+              if (this.notFoundHandler) {
+                const out = this.notFoundHandler(c);
+                return out && typeof out.then === 'function'
+                  ? out.then((v: any) => this.normalizeResponse(c, v))
+                  : this.normalizeResponse(c, out);
+              }
+              return new Response(JSON.stringify({ status: 404, message: 'Not Found' }), {
+                status: 404,
+                headers: { 'content-type': 'application/json; charset=utf-8' }
+              });
+            }];
 
         let idx = -1;
         const dispatch = async (i: number): Promise<any> => {

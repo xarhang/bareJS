@@ -2,6 +2,27 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.3.0] - 2026-12-18
+
+### Architectural Hardening & Parity
+- **MCP & AI Agent Guards (`barejs/mcp`, `barejs/agent`, `RouteDetail`)**:
+  - Added fail-closed re-entrant `app.fetch()` recursion depth guard (`maxDepth`, default `1`) using the `x-bare-mcp-depth` header on `tools/call` (rejects malformed depth headers with `-32600` and blocks nested MCP → route → MCP self-recursion with `-32000`).
+  - Added `expose: 'all' | 'annotated'`, `maxTools`, and `RouteDetail.mcp?: boolean` (`detail: { mcp: true | false }`) to prevent LLM context bloat on large apps.
+  - Added `filter`, `exclude`, and `maxTools` options to `toolsFromApp()` and `toolsFromMcp()`, plus automatic `x-bare-mcp-depth` propagation when passing `{ context: { req: ctx.req } }` into `agent.run()`.
+- **Multi-Node & Serverless Durable Workflows (`barejs/workflow`)**:
+  - Added distributed per-run locking via `store.incr()` (`lockTtlMs`, `lockRetryMs`, `lockTimeoutMs`) with owner-token verification to prevent concurrent pods/workers from double-executing steps.
+  - Separated incoming event storage into dedicated per-event keys (`wf:evt:...`) written before acquiring the run lock, preventing multi-node lost event updates during active `step.run()` calls; added `sendEvent(..., { bufferIfNotFound: true })` for webhooks arriving before `start()`.
+  - Added `wakeAt` tracking and `workflow.resumeDue()` so `suspendOnSleep: true` workflows can be woken in 1 line from `app.cron()` or Cloudflare Cron Triggers.
+- **Queue Rolling-Restart Claim Lock & Multi-Pod Docs (`barejs/queue`, `docs/cookbook.md`)**:
+  - Added atomic `restore({ claimLockMs? })` claim locking via `store.incr()` (default `15_000ms`, released automatically on graceful `stop()`) to prevent duplicate job execution when multiple instances boot concurrently against a shared store.
+  - Clarified `docs/cookbook.md` (Cookbook 5, 5.1, 7), `docs/reference.md`, `llms.txt`, and `skills/barejs/SKILL.md` on in-process queue scoping (`storeKey` per worker vs BullMQ/QStash/SQS) and `sqliteStore` (single-node) vs `upstashStore`/`kvStore` (multi-node/serverless).
+- **`BareEdge` API Parity (`barejs/edge`)**:
+  - Upgraded `BareEdge.group()` to support `group(prefix, ...middlewares, cb)` in addition to `group(prefix, cb)`, matching `BareJS.group()`.
+  - Added chainable `BareEdge.setNotFound(fn)` with full global middleware header preservation.
+
+### Tests & Verification
+- Added `tests/arch-hardening.test.ts` (11 tests, 52 assertions) covering all 4 hardening areas — **904 tests across 72 files on Bun** passing with 0 errors.
+
 ## [0.2.28] - 2026-12-17
 
 ### Security & Hardening (Full 74-File Codebase Audit — Phases 12–14 + Post-Fix Red-Team)

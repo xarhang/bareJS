@@ -199,34 +199,43 @@ const app = new BareJS()
 
 ## 5. Durable Multi-Step Order Workflow + Signed Webhooks
 
-Persist completed steps so a server crash never double-charges a customer:
+Persist completed steps so a server crash never double-charges a customer. Events are stored under dedicated keys (safe against multi-node overwrites) and per-run execution is serialized with a distributed `BareStore` lock. On serverless/edge, enable `suspendOnSleep: true` and wake sleeping runs via `app.cron()` or a Cloudflare Cron Trigger calling `orderWorkflow.resumeDue()`:
 
 ```typescript
 import { BareJS } from 'barejs';
-import { memoryStore } from 'barejs/store';
+import { upstashStore } from 'barejs/store';
 import { defineWorkflow } from 'barejs/workflow';
 import { verifyWebhook } from 'barejs/webhooks';
 
-const store = memoryStore(); // swap for sqliteStore(db) or upstashStore(...) in production
+// Use sqliteStore(db) for single-node persistent disk, or upstashStore(...) for multi-node/serverless
+const store = upstashStore({
+  url: process.env.UPSTASH_REDIS_REST_URL!,
+  token: process.env.UPSTASH_REDIS_REST_TOKEN!
+});
 
 const orderWorkflow = defineWorkflow('order-fulfillment', async (input: { orderId: string }, step) => {
   const receipt = await step.run('charge-card', () => ({ receiptId: `rcpt_${input.orderId}` }));
+  await step.sleep('fraud-cooldown', 60_000); // Suspends cleanly instead of holding a timer
   const approval = await step.waitForEvent<{ approvedBy: string }>('wait-fraud-check', 'fraud.cleared');
   const tracking = await step.run('dispatch', () => ({ trackingId: `TRK_${input.orderId}`, by: approval.approvedBy }));
   return { receipt, tracking };
-}, { store });
+}, { store, suspendOnSleep: true });
 
 const app = new BareJS()
+  .cron('wake-orders', 10_000, async () => { await orderWorkflow.resumeDue(); }, { store })
   .post('/orders/:id', (ctx) => orderWorkflow.start({ orderId: ctx.params.id }, { runId: ctx.params.id }))
   .post('/webhooks/fraud', verifyWebhook({ secret: process.env.WEBHOOK_SECRET! }), async (ctx) => {
     const { orderId, approvedBy } = ctx.body;
-    return orderWorkflow.sendEvent(orderId, 'fraud.cleared', { approvedBy });
+    // bufferIfNotFound: true buffers webhooks that arrive before start() finishes creating the run
+    return orderWorkflow.sendEvent(orderId, 'fraud.cleared', { approvedBy }, { bufferIfNotFound: true });
   });
 ```
 
 ---
 
 ## 5.1 Multi-Tenant AI Agent with Memory over an OAuth-Protected MCP Server
+
+Use `expose: 'annotated'` (opt-in via `detail: { mcp: true }`) or `include`/`exclude` + `maxTools` to avoid LLM context bloat on large apps. `mcp()` automatically blocks re-entrant `app.fetch()` recursion loops (`maxDepth: 1` by default) when you forward `{ context: { req: ctx.req } }` to `agent.run()`:
 
 ```typescript
 import { BareJS } from 'barejs';
@@ -235,9 +244,11 @@ import { createMemory } from 'barejs/memory';
 import { toMcpTools } from 'barejs/memory';
 import { createAgent, openaiModel, toolsFromMcp, tokenBudgetInterceptor } from 'barejs/agent';
 
-const memory = createMemory(); // use storeMemoryDriver(sqliteStore(db)) in production
+const memory = createMemory(); // use storeMemoryDriver(sqliteStore(db)) on single-node, or upstashStore(...) for multi-node
 
 const app = new BareJS().use(mcp({
+  expose: 'annotated', // Only expose routes with detail: { mcp: true } + explicit custom tools
+  maxDepth: 1,         // Rejects nested MCP -> route -> MCP self-recursion
   auth: {
     resource: 'https://api.example.com/mcp',
     authorizationServers: ['https://auth.example.com'],
@@ -249,7 +260,10 @@ const app = new BareJS().use(mcp({
 
 // Any MCP client (Claude Code, Cursor, ChatGPT) can now sign in via OAuth and call memory_* tools.
 // Or drive the same server from your own agent:
-const tools = await toolsFromMcp('https://api.example.com/mcp', { headers: { authorization: `Bearer ${userToken}` } });
+const tools = await toolsFromMcp('https://api.example.com/mcp', {
+  headers: { authorization: `Bearer ${userToken}` },
+  maxTools: 20
+});
 const agent = createAgent({
   model: openaiModel({ apiKey: process.env.OPENAI_API_KEY!, model: 'gpt-4.1-mini' }),
   tools,
@@ -282,7 +296,9 @@ const app = new BareJS()
 
 ---
 
-## 7. Multi-Core Cluster, Distributed Cron/Queue & Graceful Shutdown
+## 7. Multi-Core Cluster, Distributed Cron, Restart-Safe In-Process Queue & Graceful Shutdown
+
+> **Scaling note:** `app.cron({ store })` uses a distributed lock across all cluster workers and Kubernetes pods so only **one** instance executes per tick. `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per worker/pod (e.g. `process.env.POD_NAME`) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()` or `kvStore()` for shared multi-node state.
 
 ```typescript
 import { BareJS, healthcheck } from 'barejs';
@@ -294,9 +310,11 @@ const store = upstashStore({
   token: process.env.UPSTASH_REDIS_REST_TOKEN!,
 });
 
-const jobs = createQueue({ concurrency: 4, store, storeKey: 'app:queue:email' })
+// Scope storeKey per worker/pod in multi-instance deployments (single-node can use a static key)
+const workerId = process.env.POD_NAME || process.env.BARE_WORKER_ID || 'primary';
+const jobs = createQueue({ concurrency: 4, store, storeKey: `app:queue:email:${workerId}` })
   .process('welcome', async (p: { to: string }) => { /* send email */ });
-await jobs.restore(); // Resume any pending jobs after a rolling restart
+await jobs.restore(); // Resume any pending jobs after a restart (claim-locked against concurrent boots)
 
 const app = new BareJS()
   .use(healthcheck({ path: '/healthz' }))

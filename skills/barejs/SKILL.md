@@ -176,18 +176,18 @@ const app = new BareJS()
 - **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);`
 - **Cloudflare Pages:** `import { handle } from 'barejs/cloudflare-pages'; export const onRequest = handle(app);`
 - **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
-- **MCP Server (AI Agents):** `import { mcp } from 'barejs/mcp'; app.use(mcp({ path: '/mcp', name: 'my-mcp' }));` — auto-exposes routes & schemas as MCP tools.
+- **MCP Server (AI Agents):** `import { mcp } from 'barejs/mcp'; app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1 }));` — auto-exposes routes & schemas as MCP tools (supports `detail: { mcp: true | false }` and `x-bare-mcp-depth` recursion guard).
 - **Live Visual DevTools:** `import { devtools } from 'barejs/devtools'; app.use(devtools());` — live UI at `/__bare` (auto-disabled in `NODE_ENV=production`).
-- **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore();` (optional `BareStore` persistence; drain in `app.onDrain(() => q.stop())`).
+- **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore();` (in-process queue with claim-locked `BareStore` restart recovery; scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues; drain in `app.onDrain(() => q.stop())`).
 - **Signed Webhooks:** `import { verifyWebhook, sendWebhook } from 'barejs/webhooks';` — HMAC-SHA256 verification, replay window, secret rotation, and retrying dispatcher.
 - **Prometheus Metrics:** `import { metrics } from 'barejs/metrics'; app.use(metrics('/metrics'));` — exports Prometheus counters & histograms with ID/UUID path normalization.
 - **AI / LLM Streaming:** `import { aiStream, parseOpenAISSE } from 'barejs/ai';` — typed SSE streaming (`text`, `tool_call`, `usage`, `done`) with automatic `AbortSignal` on disconnect.
 - **Client Disconnect & Typed SSE/Transformer RPC:** `ctx.signal` / `ctx.onAbort(cb)`; `bareRpc(app, { transformer: bareTransformer })` preserves `Date`/`Map`/`Set`/`BigInt` and decodes SSE as `AsyncIterable<T>`.
 - **OpenTelemetry OTLP:** `import { otel, createOtlpExporter } from 'barejs/otel';` — zero-dep OTLP/HTTP JSON trace exporter for Grafana/Datadog/Honeycomb.
-- **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` for `rateLimit()`, `cache()`, `idempotency()`, `app.cron()`, `barejs/queue`, and durable workflows.
-- **Durable Workflows:** `import { defineWorkflow } from 'barejs/workflow';` — crash-resumable `step.run()`, `step.sleep()`, and `step.waitForEvent()` backed by `BareStore`.
+- **Distributed Store:** `import { memoryStore, sqliteStore, upstashStore, kvStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';` — unified `BareStore` (`sqliteStore` for single-node disk; `upstashStore`/`kvStore` for multi-node/serverless).
+- **Durable Workflows:** `import { defineWorkflow } from 'barejs/workflow';` — crash-resumable `step.run()`, `step.sleep()`, and `step.waitForEvent()` with distributed per-run locks, dedicated event keys (`sendEvent(..., { bufferIfNotFound: true })`), and `resumeDue()` for cron/serverless wake-ups.
 - **MCP OAuth 2.1:** `mcp({ auth: { resource, authorizationServers, verifyToken } })` serves RFC 9728 `/.well-known/oauth-protected-resource`, answers `401`/`403` with `WWW-Authenticate`, read the user with `getMcpAuth(ctx)`.
-- **Agents:** `import { createAgent, openaiModel, toolsFromApp } from 'barejs/agent';` — `agent.run()`, `agent.stream({ format: 'sse' | 'vercel' })`, `agent.asWorkflow()`; guard with `tokenBudgetInterceptor` / `toolApprovalInterceptor`. `toolsFromApp(app)` needs `mcp()` installed.
+- **Agents:** `import { createAgent, openaiModel, toolsFromApp } from 'barejs/agent';` — `agent.run(input, { context: { req: ctx.req } })`, `agent.stream({ format: 'sse' | 'vercel' })`, `agent.asWorkflow()`; guard with `tokenBudgetInterceptor` / `toolApprovalInterceptor` and `toolsFromApp(app, { filter?, exclude?, maxTools? })`. `toolsFromApp(app)` needs `mcp()` installed.
 - **Agent Memory:** `import { createMemory, toMcpTools, toAgentTools } from 'barejs/memory';` — scope `{ tenantId, userId }` always comes from the server (ctx resolver), never from tool arguments.
 
 ## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle

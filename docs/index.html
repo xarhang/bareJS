@@ -262,11 +262,11 @@
 
   <main class="container">
     <section class="hero">
-      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge (20.4 KB gz) · AWS Lambda · JSR 100% · 686 Passing Tests</span>
+      <span class="badge">Bun · Node.js (uWebSockets.js) · Deno · Edge (<!-- AUTO:EDGE_SIZE -->25.9 KB gz<!-- /AUTO:EDGE_SIZE -->) · AWS Lambda · JSR 100% · <!-- AUTO:TEST_FILES -->73<!-- /AUTO:TEST_FILES --> Test Suites</span>
       <h1>The <span class="hl">JIT-Specialized</span> Web Framework for Modern TypeScript</h1>
       <p>
         O(1) compiled routing, bounded context pooling, Standard Schema v1 (<code>jsonSchema.output</code>) / TypeBox / Zod validation,
-        <code>bareRpc</code> RPC (<code>barejs/client</code> 3.5 KB gz) + typed SSE, 1-line MCP server (Tools/Resources/Prompts),
+        <code>bareRpc</code> RPC (<code>barejs/client</code> <!-- AUTO:CLIENT_SIZE -->5.6 KB gz<!-- /AUTO:CLIENT_SIZE -->) + typed SSE, 1-line MCP server (Tools/Resources/Prompts),
         Vercel AI Data Stream v1, live DevTools, OpenTelemetry OTLP, durable workflows, OpenAPI 3.1, native TLS, and a complete zero-trust security suite.
       </p>
       <div class="actions">
@@ -347,9 +347,9 @@ app.listen(3000);</pre>
 
       <div id="tab-mcp" class="panel">
 <pre>import { BareJS, Type } from 'barejs';
-import { mcp } from 'barejs/mcp';           // 11 KB — Auto MCP 2025-03-26 Server
-import { devtools } from 'barejs/devtools'; // 8.4 KB — Live UI at /__bare (auto-disabled in prod)
-import { aiStream } from 'barejs/ai';       // 2.5 KB — Typed LLM SSE + AbortSignal
+import { mcp } from 'barejs/mcp';           // Auto MCP 2025-03-26 Server (0 deps)
+import { devtools } from 'barejs/devtools'; // Live UI at /__bare (auto-disabled in prod)
+import { aiStream } from 'barejs/ai';       // Typed LLM SSE + AbortSignal
 
 const app = new BareJS()
   .use(devtools({ path: '/__bare' }))
@@ -369,10 +369,10 @@ const app = new BareJS()
 
       <div id="tab-workflow" class="panel">
 <pre>import { BareJS, rateLimit, idempotency } from 'barejs';
-import { otel } from 'barejs/otel';         // 3.5 KB — OTLP/HTTP Traces (Grafana/Datadog/Honeycomb)
-import { cache } from 'barejs/cache';       // 2.2 KB — HTTP Cache Middleware
+import { otel } from 'barejs/otel';         // OTLP/HTTP Traces (Grafana/Datadog/Honeycomb)
+import { cache } from 'barejs/cache';       // HTTP Cache Middleware
 import { upstashStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';
-import { defineWorkflow } from 'barejs/workflow'; // 5.0 KB — Durable Crash-Resumable Workflows
+import { defineWorkflow } from 'barejs/workflow'; // Durable Crash-Resumable Workflows
 
 const store = upstashStore({ url: process.env.UPSTASH_URL!, token: process.env.UPSTASH_TOKEN! });
 
@@ -457,10 +457,10 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 
       <div id="tab-edge" class="panel">
 <pre>import { BareJS, cors, securityHeaders } from 'barejs/edge';
-import { cache } from 'barejs/cache';          // 1.5 KB gz — Cache-Control + Edge Cache API
-import { etag } from 'barejs/etag';            // 1.5 KB gz — Weak/Strong ETag + 304
-import { html } from 'barejs/html';            // 0.8 KB gz — XSS-safe HTML templates
-import { awsLambda } from 'barejs/aws-lambda'; // 1.6 KB gz — API Gateway v1/v2 &amp; ALB
+import { cache } from 'barejs/cache';          // Cache-Control + Edge Cache API
+import { etag } from 'barejs/etag';            // Weak/Strong ETag + 304
+import { html } from 'barejs/html';            // XSS-safe HTML templates
+import { awsLambda } from 'barejs/aws-lambda'; // API Gateway v1/v2 &amp; ALB
 
 const app = new BareJS&lt;{ API_KEY: string }&gt;()
   .use(securityHeaders(), cors({ origin: '*' }))

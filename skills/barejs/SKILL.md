@@ -15,8 +15,8 @@ Never install redundant third-party packages for features BareJS already ships:
 | :--- | :--- | :--- |
 | `barejs` | Bun, Node.js & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T` & `Z`/`Zod` (builders), `native`, `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
 | `barejs/node` | Node.js `>= 20` (auto-selected on Node) | Same exports + `node:http`, native RFC 6455 WS with pub/sub, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
-| `barejs/edge` | Edge Workers (`20.4 KB gz`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, `EdgeContext` (Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML` |
-| `barejs/client` | Browser-only RPC client (`3.5 KB gz`, zero `node:*`, zero server code) | `bareRpc`, `bareClient`, `bareTransformer` |
+| `barejs/edge` | Edge Workers (zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, `EdgeContext` (Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML` |
+| `barejs/client` | Browser-only RPC client (zero `node:*`, zero server code) | `bareRpc`, `bareClient`, `bareTransformer` |
 | `barejs/mcp` | Streamable HTTP MCP server (`2025-03-26`) | `mcp({ path?, name?, version?, include?, exclude?, forwardHeaders?, tools?, resources?, prompts? })` |
 | `barejs/devtools` | Live profiler & replay UI (`/__bare`) | `devtools({ path?, maxEntries?, redactHeaders?, enabled? })` |
 | `barejs/queue` | Background job queue + DLQ | `createQueue({ concurrency?, retries?, backoffMs?, store?, storeKey?, onDeadLetter? })` |
@@ -77,7 +77,7 @@ const app = new BareJS()
 ## 4. End-to-End Type-Safe RPC (`bareRpc` & `bareClient`)
 
 ```ts
-import { bareRpc, bareClient } from 'barejs'; // or 'barejs/client' (3.5 KB gz, browser-only)
+import { bareRpc, bareClient } from 'barejs'; // or 'barejs/client' (browser-only, zero server code)
 
 // Zero-network in-memory (great for tests & SSR) OR remote URL:
 const api = bareRpc(app); // or bareRpc<typeof app>('https://api.example.com')

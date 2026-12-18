@@ -125,6 +125,7 @@
     "typecheck": "tsc --noEmit",
     "test:consumer": "bun run scripts/verify-consumer.ts",
     "test:docs": "bun run scripts/verify-docs.ts",
+    "docs:sync": "bun run scripts/sync-docs.ts",
     "test:hunt": "bun run scripts/bug-hunter/index.ts",
     "test:mutate": "bun run scripts/bug-hunter/layer5-mutation.ts",
     "audit:security": "bun run scripts/security-audit.ts",

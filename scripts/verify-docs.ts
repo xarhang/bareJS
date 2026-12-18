@@ -5,6 +5,7 @@
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { syncDocs } from './sync-docs';
 
 const DOC_FILES = [
   'README.md',
@@ -176,9 +177,16 @@ for (const file of readdirSync(join(process.cwd(), 'examples')).filter((f) => f.
   }
 }
 
+// 5. Verify auto-synced metrics (Edge/Client gzip sizes, version, test suites) match built dist/
+const { changed: driftedDocs, metrics: syncMetrics } = syncDocs({ checkOnly: true });
+if (driftedDocs.length > 0) {
+  console.error(`❌ Auto-synced docs drifted out of date (${driftedDocs.join(', ')}). Run \`bun run docs:sync\` to auto-update.`);
+  errors++;
+}
+
 if (errors > 0) {
   console.error(`\n❌ Doc verification failed with ${errors} error(s).`);
   process.exit(1);
 }
 
-console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ (0 API drift issues)!`);
+console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ + auto-sync (${syncMetrics.edgeSize} edge, ${syncMetrics.clientSize} client, ${syncMetrics.testFiles} test suites) — 0 drift!`);

@@ -2,6 +2,22 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.3.3] - 2026-12-18
+
+### Bug Fixes (Discovered by Autonomous 5-Layer Bug-Hunter)
+- **Header NUL Byte (`\x00`) Crash Prevention (`src/core/context.ts`, `src/edge/context.ts`)**: `Context.setHeader()`, `EdgeContext.setHeader()`, and `EdgeContext.appendHeader()` now strip NUL bytes (`\0`) alongside `\r`/`\n` (zero-allocation fast path on clean headers), preventing RFC 9110 `Headers` `TypeError` HTTP 500 crashes when untrusted input contains `%00`.
+- **Wildcard Trailing-Slash Parity (`src/core/jit-compiler.ts`, `src/core/interpreted-fetch.ts`)**: Normalized trailing slashes on `urlLen` / `rawPath` in both JIT and Interpreted `BareJS` engines so wildcard routes (`/files/*`) produce identical `ctx.params['*']` values across JIT `BareJS`, Interpreted `BareJS`, and `BareEdge`.
+
+### Testing & Automation
+- **5-Layer Autonomous Bug-Hunter (`scripts/bug-hunter/*`, `tests/autonomous-bug-hunter.test.ts`, `.github/workflows/bug-hunter.yml`)**:
+  - **Layer 1 — Differential Oracle**: Randomized route tables (Standard & Compact JIT) verifying `JIT BareJS === Interpreted BareJS === BareEdge`.
+  - **Layer 2 — Property-Based & Security Fuzzing**: Seeded fuzzing across JSON, schemas, URLs, CRLF/NUL, JWT bit-flips, signed cookies, ReDoS, HTML XSS, MCP, and SSRF webhooks.
+  - **Layer 3 — Stateful Model Checking**: Multi-pod Workflow chaos, Multi-tenant Memory isolation, `memoryStore` vs `sqliteStore` parity, and 4-pod Queue restore races.
+  - **Layer 4 — Concurrency & Context-Pool Isolation Hunter**: Parallel interleaved requests against tight `poolSize: 4` with random mid-flight aborts.
+  - **Layer 5 — Zero-Dep TypeScript AST Mutation Testing (`bun run test:mutate`)**: Isolated sandbox AST mutant runner reporting killed/surviving mutants.
+  - Runs nightly via GitHub Actions with fresh random seeds (`bun run test:hunt`, reproducible via `FUZZ_SEED`).
+- **Automated Documentation Sync (`scripts/sync-docs.ts`, `bun run docs:sync`)**: Removed hardcoded server subpath KB sizes across docs and added CI-verified auto-sync for `barejs/edge` & `barejs/client` gzip sizes, `package.json` → `jsr.json` / `docs/index.html` version, and test suite counts — **908 tests across 73 files** passing across Bun, Node.js 22/24, and Deno 2.x.
+
 ## [0.3.2] - 2026-12-18
 
 ### Architectural Hardening & Parity

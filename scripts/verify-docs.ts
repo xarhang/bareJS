@@ -178,9 +178,10 @@ for (const file of readdirSync(join(process.cwd(), 'examples')).filter((f) => f.
 }
 
 // 5. Verify auto-synced metrics (Edge/Client gzip sizes, version, test suites) match built dist/
-const { changed: driftedDocs, metrics: syncMetrics } = syncDocs({ checkOnly: true });
+const { changed: driftedDocs, details: driftDetails, metrics: syncMetrics } = syncDocs({ checkOnly: true });
 if (driftedDocs.length > 0) {
   console.error(`❌ Auto-synced docs drifted out of date (${driftedDocs.join(', ')}). Run \`bun run docs:sync\` to auto-update.`);
+  for (const d of driftDetails) console.error(`   ↳ ${d}`);
   errors++;
 }
 

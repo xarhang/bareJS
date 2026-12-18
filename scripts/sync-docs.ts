@@ -64,9 +64,19 @@ function replaceAutoMarkers(content: string, map: Record<string, string>): strin
   return out;
 }
 
-export function syncDocs(options: { root?: string; checkOnly?: boolean } = {}): { changed: string[]; metrics: SyncMetrics } {
+function parseKb(val: string): number | null {
+  const m = val.match(/([0-9]+(?:\.[0-9]+)?)\s*KB/i);
+  return m ? Number(m[1]) : null;
+}
+
+export function syncDocs(options: { root?: string; checkOnly?: boolean; sizeToleranceKb?: number } = {}): {
+  changed: string[];
+  details: string[];
+  metrics: SyncMetrics;
+} {
   const root = options.root ?? process.cwd();
   const checkOnly = options.checkOnly === true;
+  const sizeToleranceKb = options.sizeToleranceKb ?? 1.5;
   const metrics = computeMetrics(root);
 
   const markerMap: Record<string, string> = {
@@ -76,16 +86,50 @@ export function syncDocs(options: { root?: string; checkOnly?: boolean } = {}): 
     MINOR: metrics.minor,
     TEST_FILES: metrics.testFiles
   };
+  const sizeKeys = new Set(['EDGE_SIZE', 'CLIENT_SIZE']);
 
   const changed: string[] = [];
+  const details: string[] = [];
 
   // 1. Markdown & HTML files with <!-- AUTO:... --> markers
   for (const rel of ['README.md', 'docs/reference.md', 'docs/index.html']) {
     const abs = join(root, rel);
     if (!existsSync(abs)) continue;
     const before = readFileSync(abs, 'utf8');
-    let after = replaceAutoMarkers(before, markerMap);
 
+    if (checkOnly) {
+      let fileDrifted = false;
+      for (const [key, expected] of Object.entries(markerMap)) {
+        const re = new RegExp(`<!-- AUTO:${key} -->([\\s\\S]*?)<!-- \\/AUTO:${key} -->`, 'g');
+        for (const m of before.matchAll(re)) {
+          const actual = m[1]!.trim();
+          if (actual === expected) continue;
+          if (sizeKeys.has(key)) {
+            const aKb = parseKb(actual);
+            const eKb = parseKb(expected);
+            if (aKb !== null && eKb !== null && Math.abs(aKb - eKb) <= sizeToleranceKb) {
+              continue; // Allow minor Bun bundler/minifier variance across versions
+            }
+          }
+          fileDrifted = true;
+          details.push(`${rel} [AUTO:${key}]: found "${actual}", expected "${expected}"`);
+        }
+      }
+      if (rel === 'docs/index.html') {
+        if (!before.includes(`"softwareVersion": "${metrics.version}"`)) {
+          fileDrifted = true;
+          details.push(`${rel} [softwareVersion]: expected "${metrics.version}"`);
+        }
+        if (!before.includes(`<span class="badge">v${metrics.version}</span>`)) {
+          fileDrifted = true;
+          details.push(`${rel} [badge]: expected "v${metrics.version}"`);
+        }
+      }
+      if (fileDrifted) changed.push(rel);
+      continue;
+    }
+
+    let after = replaceAutoMarkers(before, markerMap);
     if (rel === 'docs/index.html') {
       after = after
         .replace(/"softwareVersion":\s*"[^"]+"/, `"softwareVersion": "${metrics.version}"`)
@@ -94,7 +138,7 @@ export function syncDocs(options: { root?: string; checkOnly?: boolean } = {}): 
 
     if (after !== before) {
       changed.push(rel);
-      if (!checkOnly) writeFileSync(abs, after, 'utf8');
+      writeFileSync(abs, after, 'utf8');
     }
   }
 
@@ -105,20 +149,22 @@ export function syncDocs(options: { root?: string; checkOnly?: boolean } = {}): 
     const after = before.replace(/"version":\s*"[^"]+"/, `"version": "${metrics.version}"`);
     if (after !== before) {
       changed.push('jsr.json');
+      details.push(`jsr.json [version]: expected "${metrics.version}"`);
       if (!checkOnly) writeFileSync(jsrAbs, after, 'utf8');
     }
   }
 
-  return { changed, metrics };
+  return { changed, details, metrics };
 }
 
 if (import.meta.main) {
   const checkOnly = process.argv.includes('--check');
-  const { changed, metrics } = syncDocs({ checkOnly });
+  const { changed, details, metrics } = syncDocs({ checkOnly });
 
   if (checkOnly) {
     if (changed.length > 0) {
       console.error(`❌ Auto-synced docs are out of date (${changed.join(', ')}). Run \`bun run docs:sync\` to update.`);
+      for (const d of details) console.error(`   ↳ ${d}`);
       process.exit(1);
     }
     console.log(

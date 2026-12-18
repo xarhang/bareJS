@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797576728072,
+  "lastUpdate": 1797579181487,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9974,6 +9974,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3771.137443273057,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "61a5e12c13701836e57dc13611d23c28cedb5011",
+          "message": "docs: remove hardcoded server KB sizes & add automated docs:sync for edge/client sizes, version, and test suites",
+          "timestamp": "2026-12-18T07:31:58Z",
+          "tree_id": "83bfaa6c4ee43a575ee7eac0de6affabfa0f6fa5",
+          "url": "https://github.com/xarhang/bareJS/commit/61a5e12c13701836e57dc13611d23c28cedb5011"
+        },
+        "date": 1797579181085,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1489.7006976875034,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1733.1409142532652,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5806.320300238826,
             "unit": "undefined"
           }
         ]

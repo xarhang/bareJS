@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797582056019,
+  "lastUpdate": 1797582182361,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10050,6 +10050,43 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5817.553223935024,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "id": "c179badaa24e31fce4b9ffa9fc42618771971dc4",
+          "message": "fix(docs): tolerate minor Bun bundler variance in docs:sync --check",
+          "timestamp": "2026-12-18T08:22:05Z",
+          "url": "https://github.com/xarhang/bareJS/commit/c179badaa24e31fce4b9ffa9fc42618771971dc4"
+        },
+        "date": 1797582181926,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 584.1644560048261,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 752.4489881196231,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3817.9752767291575,
             "unit": "undefined"
           }
         ]

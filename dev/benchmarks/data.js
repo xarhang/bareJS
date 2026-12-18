@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797579181487,
+  "lastUpdate": 1797582056019,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10013,6 +10013,43 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5806.320300238826,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "id": "6faed84afd643522fc87f3a535d6f6efe756bc66",
+          "message": "release: v0.3.3 — NUL header crash fix, wildcard trailing-slash parity, 5-layer autonomous bug-hunter & auto-synced docs",
+          "timestamp": "2026-12-18T08:19:54Z",
+          "url": "https://github.com/xarhang/bareJS/commit/6faed84afd643522fc87f3a535d6f6efe756bc66"
+        },
+        "date": 1797582055658,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1328.8766590030307,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1801.915445838392,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5817.553223935024,
             "unit": "undefined"
           }
         ]

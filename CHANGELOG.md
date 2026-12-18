@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [0.3.0] - 2026-12-18
+## [0.3.2] - 2026-12-18
 
 ### Architectural Hardening & Parity
 - **MCP & AI Agent Guards (`barejs/mcp`, `barejs/agent`, `RouteDetail`)**:

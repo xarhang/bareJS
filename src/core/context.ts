@@ -588,8 +588,8 @@ export class Context {
   public setHeader(name: string, value: string): this {
     if (!this._headers) this._headers = {};
     else if (Object.isFrozen(this._headers)) this._headers = { ...this._headers };
-    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
-    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
+    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1 || name.indexOf('\0') !== -1) ? name.replace(/[\r\n\0]+/g, '') : name;
+    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1 || value.indexOf('\0') !== -1) ? value.replace(/[\r\n\0]+/g, '') : value;
     const lower = safeName.toLowerCase();
     if (lower === 'vary' && this._headers['vary']) {
       const existing = this._headers['vary'];

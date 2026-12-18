@@ -499,6 +499,7 @@ export function compileBareApp(host: BareCompilerHost): void {
         s = 0;
         urlLen = url.length;
       }
+      if (urlLen > s + 1 && url.charCodeAt(urlLen - 1) === 47) urlLen--;
     }
     ${staticFastPathCode ? "const rawPath = s === -1 ? '/' : (s === 0 ? url : url.slice(s, urlLen));" : ''}
     if (s !== -1) s++;

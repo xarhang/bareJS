@@ -1,0 +1,48 @@
+name: Autonomous Bug-Hunter (Nightly Fuzz + Mutation)
+
+on:
+  schedule:
+    # Run every night at 03:00 UTC with a fresh random seed
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Optional deterministic FUZZ_SEED (leave empty for random)'
+        required: false
+        type: string
+      max_mutants:
+        description: 'Number of AST mutants to execute in Layer 5'
+        required: false
+        default: '36'
+        type: string
+
+jobs:
+  deep-bug-hunt:
+    name: Layers 1–4 Deep Differential, Fuzz, Chaos & Concurrency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - name: Run Layers 1–4 Deep Bug-Hunter
+        env:
+          HUNT_INTENSITY: deep
+          FUZZ_SEED: ${{ inputs.seed }}
+        run: bun run test:hunt
+
+  mutation-audit:
+    name: Layer 5 AST Mutation Testing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - name: Run Layer 5 AST Mutation Engine
+        env:
+          MUTATE_MAX: ${{ inputs.max_mutants || '36' }}
+          FUZZ_SEED: ${{ inputs.seed }}
+        run: bun run test:mutate --min-score=60

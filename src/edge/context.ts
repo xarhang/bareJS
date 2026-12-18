@@ -173,8 +173,8 @@ export class EdgeContext<Env = Record<string, any>> {
     else if (Object.getPrototypeOf(this._headers) === Object.prototype) {
       this._headers = Object.assign(Object.create(null), this._headers);
     }
-    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
-    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
+    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1 || name.indexOf('\0') !== -1) ? name.replace(/[\r\n\0]+/g, '') : name;
+    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1 || value.indexOf('\0') !== -1) ? value.replace(/[\r\n\0]+/g, '') : value;
     const lower = safeName.toLowerCase();
     if (lower === 'vary' && this._headers!['vary']) {
       const existing = this._headers!['vary'];
@@ -190,8 +190,8 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public appendHeader(name: string, value: string): this {
-    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1) ? name.replace(/[\r\n]+/g, '') : name;
-    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1) ? value.replace(/[\r\n]+/g, '') : value;
+    const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1 || name.indexOf('\0') !== -1) ? name.replace(/[\r\n\0]+/g, '') : name;
+    const safeVal = (value.indexOf('\r') !== -1 || value.indexOf('\n') !== -1 || value.indexOf('\0') !== -1) ? value.replace(/[\r\n\0]+/g, '') : value;
     const lower = safeName.toLowerCase();
     if (lower === 'set-cookie') {
       if (!this._setCookies) this._setCookies = [];

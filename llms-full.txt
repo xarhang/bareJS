@@ -15,34 +15,34 @@
 
 # BareJS (`barejs`) — AI Quick Reference (`llms.txt`)
 
-> BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs` / `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno** (`Deno.serve(app.fetch)`), **Edge Workers** (`barejs/edge` — `20.4 KB gz`, zero `node:*` / zero external imports), **Browser RPC** (`barejs/client` — `3.5 KB gz`), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`). Published on both **npm (`barejs`)** and **JSR (`@xarhang/barejs`, 100% JSR Score: `deno add jsr:@xarhang/barejs`)**, with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and **893 tests across 71 files verified in CI (Bun, Node.js 22/24, Deno 2)**.
+> BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs` / `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno** (`Deno.serve(app.fetch)`), **Edge Workers** (`barejs/edge` — zero `node:*` / zero external imports), **Browser RPC** (`barejs/client` — zero `node:*`, zero server code), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`). Published on both **npm (`barejs`)** and **JSR (`@xarhang/barejs`, 100% JSR Score: `deno add jsr:@xarhang/barejs`)**, with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and automated CI verification across **Bun**, **Node.js 22/24**, and **Deno 2** (plus a 5-layer autonomous bug-hunter).
 >
 > *Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*
 
 ## 0. Complete Export & Subpath Index (Check Here First!)
 - `barejs` (core): `BareJS`, `BareRouter`, `Context`, schema builders (`Type`/`T`/`TypeBox`, `Z`/`Zod`, `native`), validator middlewares (`typebox`/`t`, `zod`/`z`, `standard`, `validate`/`v`), `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `type SecurityStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards; `app.fetch(req, info)` auto-extracts peer IP from Deno `ServeHandlerInfo` & Bun `Server.requestIP`)
 - `barejs/node`: Node.js `>= 20` build (same exports + native RFC 6455 WS with pub/sub, `scrypt`, optional `uWebSockets.js` / `ws` / `@node-rs/argon2`; auto-selected when importing `'barejs'` on Node.js)
-- `barejs/edge` (`20.4 KB gz`): Zero-`node:*`, zero-external-dep Edge build (`BareEdge`/`BareJS`, `EdgeContext` with Web Crypto signed cookies, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML`)
-- `barejs/client` (`3.5 KB gz`): Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`; zero `node:*`, zero server code; supports HTTP-method path segments via `rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, and `rpc.api.$('post')({ id: 42 }).get()`)
-- `barejs/html` (`0.8 KB gz`): `html`, `raw`, `escapeHtml`, `type HtmlString`
-- `barejs/etag` (`1.5 KB gz`): `etag`, `type EtagOptions`
-- `barejs/cache` (`1.5 KB gz`): `cache`, `type CacheOptions`
-- `barejs/jsx` / `barejs/jsx-runtime` (`2.1 KB gz`): `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` (auto-merges `class` + `className`)
-- `barejs/ssg` (`1.2 KB gz`): `toSSG`, `type ToSSGOptions`, `type ToSSGResult`
-- `barejs/aws-lambda` (`1.6 KB gz`): `awsLambda`, `handle`, `type LambdaEvent`, `type LambdaResult`
-- `barejs/cloudflare-pages` (`0.5 KB gz`): `handle`, `cloudflarePages` (`export const onRequest = handle(app)`)
-- `barejs/netlify` (`0.5 KB gz`): `handle`, `netlify` (`export default handle(app)`)
-- `barejs/mcp` (`5.6 KB gz`): `mcp`, `getMcpAuth`, `type McpOptions`, `type McpCustomTool`, `type McpResource`, `type McpPrompt` (Streamable HTTP JSON-RPC 2.0 MCP 2025-03-26 server: Tools, Resources & Prompts)
-- `barejs/ai` (`1.5 KB gz`): `aiStream`, `aiDataStream`, `parseOpenAISSE`, `type AiStreamEmitter`, `type AiDataStreamEmitter` (SSE & Vercel AI SDK Data Stream Protocol v1)
-- `barejs/workflow` (`3.6 KB gz`): `defineWorkflow`, `type WorkflowStepContext`, `type WorkflowOptions` (durable memoized workflows with optional `suspendOnSleep`)
-- `barejs/agent` (`7.4 KB gz`): `createAgent`, `openaiModel`, `anthropicModel`, `toolsFromApp`, `toolsFromMcp`, `tokenBudgetInterceptor`, `toolApprovalInterceptor`, `type AgentModel`, `type AgentTool`, `type AgentInterceptor` (zero-dep tool-calling agent loop; `run`/`stream`/`asWorkflow`)
-- `barejs/memory` (`3.5 KB gz`): `createMemory`, `memoryDriver`, `storeMemoryDriver`, `toMcpTools`, `toAgentTools`, `type MemoryScope`, `type MemoryDriver` (tenant/user-isolated agent memory, BM25 + optional vector RRF)
-- `barejs/store` (`2.9 KB gz`): `memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`, `type BareStore` (pluggable KV store)
-- `barejs/webhooks` (`2.0 KB gz`): `verifyWebhook`, `signWebhookPayload`, `sendWebhook` (HMAC-SHA256 verification & retry sender)
-- `barejs/otel` (`1.9 KB gz`): `otel`, `createOtlpExporter`, `type OtelMiddlewareOptions` (W3C `traceparent` + OTLP/HTTP exporter)
-- `barejs/queue` (`1.7 KB gz`): `createQueue`, `type QueueOptions` (persistent background job queue with retries & DLQ)
-- `barejs/metrics` (`1.7 KB gz`): `metrics`, `type MetricsOptions` (Prometheus metrics middleware)
-- `barejs/devtools` (`3.8 KB gz`): `devtools`, `type DevtoolsOptions` (local request inspector UI, auto-disabled in production)
+- `barejs/edge`: Zero-`node:*`, zero-external-dep Edge build (`BareEdge`/`BareJS`, `EdgeContext` with Web Crypto signed cookies, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML`)
+- `barejs/client`: Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`; zero `node:*`, zero server code; supports HTTP-method path segments via `rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, and `rpc.api.$('post')({ id: 42 }).get()`)
+- `barejs/html`: `html`, `raw`, `escapeHtml`, `type HtmlString` (zero deps)
+- `barejs/etag`: `etag`, `type EtagOptions` (zero deps)
+- `barejs/cache`: `cache`, `type CacheOptions` (zero deps)
+- `barejs/jsx` / `barejs/jsx-runtime`: `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` (auto-merges `class` + `className`, zero deps)
+- `barejs/ssg`: `toSSG`, `type ToSSGOptions`, `type ToSSGResult` (zero deps)
+- `barejs/aws-lambda`: `awsLambda`, `handle`, `type LambdaEvent`, `type LambdaResult` (zero deps)
+- `barejs/cloudflare-pages`: `handle`, `cloudflarePages` (`export const onRequest = handle(app)`)
+- `barejs/netlify`: `handle`, `netlify` (`export default handle(app)`)
+- `barejs/mcp`: `mcp`, `getMcpAuth`, `type McpOptions`, `type McpCustomTool`, `type McpResource`, `type McpPrompt` (Streamable HTTP JSON-RPC 2.0 MCP 2025-03-26 server: Tools, Resources, Prompts, OAuth 2.1, `expose: 'annotated'`, `maxDepth` recursion guard)
+- `barejs/ai`: `aiStream`, `aiDataStream`, `parseOpenAISSE`, `type AiStreamEmitter`, `type AiDataStreamEmitter` (SSE & Vercel AI SDK Data Stream Protocol v1)
+- `barejs/workflow`: `defineWorkflow`, `type WorkflowStepContext`, `type WorkflowOptions` (durable memoized workflows with distributed per-run locks, dedicated event keys, `suspendOnSleep`, and `resumeDue()`)
+- `barejs/agent`: `createAgent`, `openaiModel`, `anthropicModel`, `toolsFromApp`, `toolsFromMcp`, `tokenBudgetInterceptor`, `toolApprovalInterceptor`, `type AgentModel`, `type AgentTool`, `type AgentInterceptor` (zero-dep tool-calling agent loop; `run`/`stream`/`asWorkflow`)
+- `barejs/memory`: `createMemory`, `memoryDriver`, `storeMemoryDriver`, `toMcpTools`, `toAgentTools`, `type MemoryScope`, `type MemoryDriver` (tenant/user-isolated agent memory, BM25 + optional vector RRF)
+- `barejs/store`: `memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`, `type BareStore` (pluggable KV store)
+- `barejs/webhooks`: `verifyWebhook`, `signWebhookPayload`, `sendWebhook` (HMAC-SHA256 verification & SSRF-hardened retry sender)
+- `barejs/otel`: `otel`, `createOtlpExporter`, `type OtelMiddlewareOptions` (W3C `traceparent` + OTLP/HTTP exporter)
+- `barejs/queue`: `createQueue`, `type QueueOptions` (in-process persistent background job queue with retries, DLQ & claim-locked `restore()`)
+- `barejs/metrics`: `metrics`, `type MetricsOptions` (Prometheus metrics middleware)
+- `barejs/devtools`: `devtools`, `type DevtoolsOptions` (local request inspector UI, auto-disabled in production)
 - *Node.js ephemeral port tip*: When calling `const srv = await app.listen(0)` on Node.js, await `srv.ready` before reading `srv.port`.
 
 ## 1. Scaffolding (`create-barejs`) & Minimal App (Bun, Node.js, Deno, Edge)
@@ -193,14 +193,14 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 > **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`). If the runtime blocks `new Function` (e.g. Node `--disallow-code-generation-from-strings` or strict CSP), BareJS automatically falls back to interpreted routing, handler pipelines, and response projection.
 
 ## 8. Optional Subpaths, Macros & Observability
-- **Browser-Only Typed RPC Client (`barejs/client`, `3.5 KB gz`)**: `import { bareRpc, bareClient, bareTransformer } from 'barejs/client'` — zero `node:*` imports, zero server code; ideal for React, Vue, Next.js, Vite, and browser bundles (`import type { App } from './server'`).
-- **MCP Server (`barejs/mcp`, `5.8 KB gz`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, tools?, resources?, prompts? }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools (`detail: { mcp: true | false }`, `x-bare-mcp-depth` recursion guard) plus optional Resources and Prompts.
+- **Browser-Only Typed RPC Client (`barejs/client`)**: `import { bareRpc, bareClient, bareTransformer } from 'barejs/client'` — zero `node:*` imports, zero server code; ideal for React, Vue, Next.js, Vite, and browser bundles (`import type { App } from './server'`).
+- **MCP Server (`barejs/mcp`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, tools?, resources?, prompts? }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools (`detail: { mcp: true | false }`, `x-bare-mcp-depth` recursion guard) plus optional Resources and Prompts.
 - **Live Visual DevTools (`barejs/devtools`)**: `app.use(devtools({ path: '/__bare' }))` — live dark-mode dashboard, SSE request waterfall, per-route p50/p95/p99 latency, redacted headers, and SSRF-safe replay (auto-disabled in `NODE_ENV=production`).
 - **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore(); q.process('email', fn); q.enqueue('email', payload, { delayMs });` — in-process queue with exponential backoff, DLQ, claim-locked `BareStore` restart restore, and graceful `q.stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues).
 - **Distributed Cron Lock**: `app.cron('sync', 60_000, fn, { store, lockTtlMs: 55_000 })` — uses `store.incr()` so only 1 worker/pod executes per tick across `listenCluster()` / Kubernetes.
 - **Signed Webhooks (`barejs/webhooks`)**: `app.post('/webhooks', verifyWebhook({ secret, toleranceSec: 300 }), handler)` + `sendWebhook(url, payload, { secret, retries: 3 })` — Web Crypto HMAC-SHA256, replay window, secret rotation.
 - **Prometheus Metrics (`barejs/metrics`)**: `app.use(metrics('/metrics'))` — exports `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, and custom counters/gauges with ID/UUID path normalization.
-- **AI / LLM Streaming (`barejs/ai`, `1.5 KB gz`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` (SSE), `aiDataStream(async (emit) => { emit.text('Hi'); emit.toolCall(...); emit.finish(); })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` — automatic `AbortSignal` cancellation on disconnect & production error masking.
+- **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` (SSE), `aiDataStream(async (emit) => { emit.text('Hi'); emit.toolCall(...); emit.finish(); })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` — automatic `AbortSignal` cancellation on disconnect & production error masking.
 - **Client Disconnect, Pool Detach & Streaming RPC**: `ctx.signal` / `ctx.onAbort(cb)` on `Context` & `EdgeContext`; `ctx.detach()` retires a `Context` from the LIFO pool for safe background tasks; `ctx.json()` automatically strips secret fields on routes with a `response` schema (including Standard Schema v1 libraries exposing `~standard.jsonSchema.output`); `bareRpc(app, { transformer: bareTransformer })` preserves full types even with inline per-route middlewares, round-trips `Date`/`Map`/`Set`/`BigInt`/`RegExp`/`URL`, and decodes SSE as `AsyncIterable<T>`.
 - **OpenTelemetry OTLP (`barejs/otel`)**: `app.use(otel({ url, serviceName, headers }))` — zero-dep OTLP/HTTP JSON (`v1/traces`) batch exporter.
 - **Unified Store (`barejs/store`)**: `memoryStore()`, `sqliteStore(db)` (single-node disk), `upstashStore({ url, token })` (multi-node/serverless), `kvStore(env.KV)` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()` for distributed `rateLimit()`, `cache()`, `idempotency()`, and workflows.
@@ -208,9 +208,9 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - **MCP OAuth 2.1 (`barejs/mcp`)**: `mcp({ auth: { resource: 'https://api.example.com/mcp', authorizationServers: ['https://auth.example.com'], requiredScopes?, toolScopes?, verifyToken: async (token, ctx) => ({ sub, scopes }) | null } })` — serves RFC 9728 `/.well-known/oauth-protected-resource[/path]`, answers `401`/`403` with `WWW-Authenticate: Bearer ... resource_metadata="..."`, exposes the principal via `getMcpAuth(ctx)` (also `ctx.get('mcpAuth')`).
 - **Agents (`barejs/agent`)**: `createAgent({ model: openaiModel({ apiKey, model }) | anthropicModel(...), tools: [...await toolsFromApp(app, { filter?, exclude?, maxTools? }), ...toAgentTools(memory, scope)], interceptors: [tokenBudgetInterceptor({ maxTotalTokens }), toolApprovalInterceptor({ requireApprovalFor: ['delete_x'], approve })], maxSteps })` → `agent.run(text, { context: { req: ctx.req } })`, `agent.stream(text, { format: 'sse' | 'vercel' })`, `agent.asWorkflow(name, { store })` (each model/tool call is a durable step). `toolsFromApp(app)` requires `mcp()` installed on the app.
 - **Agent Memory (`barejs/memory`)**: `createMemory({ driver?, embed? })` → `save/get/update/delete/link/list/search(scope, ...)` where `scope = { tenantId, userId, namespace? }`. `toMcpTools(memory, (ctx) => scope)` exposes `memory_*` tools; scope is resolved from the request, never from tool arguments.
-- **HTML Templates (`barejs/html`, `0.8 KB`)**: `html\`<h1>Hello ${name}</h1>${raw('<span>✓</span>')}\`.toResponse()` — auto-escapes XSS, supports nested `html`, arrays, and falsy values.
-- **Dynamic ETag (`barejs/etag`, `1.5 KB`)**: `app.use(etag())` (weak `Bun.hash`/FNV-1a default) or `etag({ weak: false })` (strong SHA-256) with `304 Not Modified`.
-- **AWS Lambda (`barejs/aws-lambda`, `1.6 KB`)**: `export const handler = awsLambda(app)` (alias `handle`) — supports API Gateway v1, v2, ALB, `Set-Cookie`, and binary base64.
+- **HTML Templates (`barejs/html`)**: `html\`<h1>Hello ${name}</h1>${raw('<span>✓</span>')}\`.toResponse()` — auto-escapes XSS, supports nested `html`, arrays, and falsy values.
+- **Dynamic ETag (`barejs/etag`)**: `app.use(etag())` (weak `Bun.hash`/FNV-1a default) or `etag({ weak: false })` (strong SHA-256) with `304 Not Modified`.
+- **AWS Lambda (`barejs/aws-lambda`)**: `export const handler = awsLambda(app)` (alias `handle`) — supports API Gateway v1, v2, ALB, `Set-Cookie`, and binary base64.
 - **Composable Macros (`app.macro`)**: `const plugin = new BareJS().macro({ auth: { beforeHandle, resolve } }); app.use(plugin).get('/me', { auth: 'admin' }, handler);`
 - **Cookie & Per-Status Response Schemas**: `RouteSchemas` supports `cookies` validation and `response: { 200: OkSchema, 404: ErrSchema }` (reflected in OpenAPI 3.1 & `bareRpc`).
 - **Observability (`tracing`, `serverTiming`)**: `app.use(tracing({ serverTiming: 'app', onSpan }))` — zero-dep W3C `traceparent` + `Server-Timing` header.
@@ -581,7 +581,7 @@ export default app;
 
 Import standalone subpaths individually:
 
-### XSS-Safe HTML Templates (`barejs/html` — `0.8 KB gz`)
+### XSS-Safe HTML Templates (`barejs/html`)
 ```typescript
 import { BareJS } from 'barejs';
 import { html, raw } from 'barejs/html';
@@ -593,7 +593,7 @@ const app = new BareJS().get('/profile', (ctx) => {
 });
 ```
 
-### Dynamic API ETag Middleware (`barejs/etag` — `1.5 KB gz`)
+### Dynamic API ETag Middleware (`barejs/etag`)
 ```typescript
 import { BareJS } from 'barejs';
 import { etag } from 'barejs/etag';
@@ -604,7 +604,7 @@ const app = new BareJS()
   .get('/items', () => ({ items: [1, 2, 3] }));
 ```
 
-### Edge Cache & `Cache-Control` Middleware (`barejs/cache` — `1.6 KB`)
+### Edge Cache & `Cache-Control` Middleware (`barejs/cache`)
 ```typescript
 import { BareJS } from 'barejs/edge';
 import { cache } from 'barejs/cache';
@@ -866,7 +866,7 @@ await server.stop(true);
 ```
 
 ### `BareEdge` (`barejs/edge`) vs `BareJS` (`barejs`)
-- `barejs/edge` (`20 KB gz`, zero `node:*` imports) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
+- `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
 - API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
 
 
@@ -1036,31 +1036,31 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 ---
 
-## 5. Optional Modular Subpaths (0 Bytes in Core When Unused)
+## 5. Optional Modular Subpaths (0 Runtime Dependencies · 0 Bytes in Core When Unused)
 
-| Subpath | Bundle Size (gzip) | Exports & Key Options |
+| Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | `20.4 KB` | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
-| `barejs/mcp` | `5.8 KB` | `mcp({ path?: '/mcp', name?, version?, expose?: 'all' \| 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, forwardHeaders?, tools?, resources?, prompts?, auth?: { resource, authorizationServers, verifyToken, scopesSupported?, requiredScopes?, toolScopes?, resourceDocumentation?, protectDiscovery? } })` + `getMcpAuth(ctx)` (OAuth 2.1 / RFC 9728) — Auto-discovers routes & schemas as MCP `2025-03-26` tools (supports `detail: { mcp: true \| false }`, `x-bare-mcp-depth` recursion guard) plus optional Resources & Prompts. |
-| `barejs/devtools` | `3.8 KB` | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
-| `barejs/workflow` | `4.1 KB` | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs?, suspendOnSleep?, lockTtlMs?, lockRetryMs?, lockTimeoutMs? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `resumeDue()`, `sendEvent(runId, evt, payload, { bufferIfNotFound? })`, `status()` with distributed per-run locks and dedicated event keys. |
-| `barejs/agent` | `7.6 KB` | `createAgent({ model, tools?, system?, interceptors?, maxSteps?, maxToolResultChars? })` → `.run(input, { signal?, context?, history?, onEvent? })`, `.stream(input, { format?: 'sse' \| 'vercel' })`, `.asWorkflow(name, workflowOptions?)`; adapters `openaiModel`, `anthropicModel`; bridges `toolsFromApp(app, { path?, headers?, filter?, exclude?, maxTools? })`, `toolsFromMcp(url, { headers?, filter?, exclude?, maxTools? })`; `tokenBudgetInterceptor`, `toolApprovalInterceptor` |
-| `barejs/memory` | `3.5 KB` | `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save/get/update/delete/link/list/search(scope, …)` with `scope = { tenantId, userId, namespace? }`; `memoryDriver()`, `storeMemoryDriver(BareStore)`, `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)` |
-| `barejs/client` | `3.5 KB` | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
-| `barejs/store` | `2.9 KB` | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })` (single-node disk), `upstashStore({ url, token, prefix? })` (multi-node/serverless), `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
-| `barejs/jsx` | `2.1 KB` | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` (auto-merges `class` + `className`). |
-| `barejs/webhooks` | `2.0 KB` | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', format?: 'timestamped' \| 'hex' \| 'sha256-prefix', toleranceSec?: 300, maxBytes?: 1_048_576 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
-| `barejs/otel` | `1.9 KB` | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |
-| `barejs/queue` | `1.8 KB` | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter?: (job: DeadLetterJob) => void })` — In-process typed background queue with delayed jobs, DLQ, optional `BareStore` restart persistence + claim-locked `await q.restore({ claimLockMs? })`, `drain()`, `stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues). |
-| `barejs/metrics` | `1.7 KB` | `const prom = metrics(pathOrOpts?: string \| { path?: '/metrics', prefix?: 'barejs_', buckets?, maxRoutes? })` — Prometheus exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`); call `prom.incCounter(name, help, labels?, value?)` and `prom.setGauge(name, help, value, labels?)` on the returned plugin instance. |
-| `barejs/aws-lambda` | `1.6 KB` | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
-| `barejs/cache` | `1.5 KB` | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
-| `barejs/etag` | `1.5 KB` | `etag({ weak?: true })` — Weak (`Bun.hash`/FNV-1a) or strong (SHA-256) ETag + `304 Not Modified`. |
-| `barejs/ai` | `1.5 KB` | `aiStream(async (emit) => { ... })` (SSE), `aiDataStream(async (emit) => { ... })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |
-| `barejs/ssg` | `1.2 KB` | `toSSG(app, { dir?, routes?, dirIndex?, fs?, origin? })` — Build-time Static Site Generator with fail-closed path-traversal guard. |
-| `barejs/html` | `0.8 KB` | `html\`...\``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
-| `barejs/cloudflare-pages` | `0.5 KB` | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
-| `barejs/netlify` | `0.5 KB` | `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter. |
+| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->25.9 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->5.6 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
+| `barejs/mcp` | Edge-safe · 0 deps | `mcp({ path?: '/mcp', name?, version?, expose?: 'all' \| 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, forwardHeaders?, tools?, resources?, prompts?, auth?: { resource, authorizationServers, verifyToken, scopesSupported?, requiredScopes?, toolScopes?, resourceDocumentation?, protectDiscovery? } })` + `getMcpAuth(ctx)` (OAuth 2.1 / RFC 9728) — Auto-discovers routes & schemas as MCP `2025-03-26` tools (supports `detail: { mcp: true \| false }`, `x-bare-mcp-depth` recursion guard) plus optional Resources & Prompts. |
+| `barejs/devtools` | Server · 0 deps | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
+| `barejs/workflow` | Edge-safe · 0 deps | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs?, suspendOnSleep?, lockTtlMs?, lockRetryMs?, lockTimeoutMs? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `resumeDue()`, `sendEvent(runId, evt, payload, { bufferIfNotFound? })`, `status()` with distributed per-run locks and dedicated event keys. |
+| `barejs/agent` | Edge-safe · 0 deps | `createAgent({ model, tools?, system?, interceptors?, maxSteps?, maxToolResultChars? })` → `.run(input, { signal?, context?, history?, onEvent? })`, `.stream(input, { format?: 'sse' \| 'vercel' })`, `.asWorkflow(name, workflowOptions?)`; adapters `openaiModel`, `anthropicModel`; bridges `toolsFromApp(app, { path?, headers?, filter?, exclude?, maxTools? })`, `toolsFromMcp(url, { headers?, filter?, exclude?, maxTools? })`; `tokenBudgetInterceptor`, `toolApprovalInterceptor` |
+| `barejs/memory` | Edge-safe · 0 deps | `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save/get/update/delete/link/list/search(scope, …)` with `scope = { tenantId, userId, namespace? }`; `memoryDriver()`, `storeMemoryDriver(BareStore)`, `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)` |
+| `barejs/store` | Edge-safe · 0 deps | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })` (single-node disk), `upstashStore({ url, token, prefix? })` (multi-node/serverless), `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
+| `barejs/jsx` | Edge-safe · 0 deps | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` (auto-merges `class` + `className`). |
+| `barejs/webhooks` | Edge-safe · 0 deps | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', format?: 'timestamped' \| 'hex' \| 'sha256-prefix', toleranceSec?: 300, maxBytes?: 1_048_576 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
+| `barejs/otel` | Edge-safe · 0 deps | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |
+| `barejs/queue` | Edge-safe · 0 deps | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter?: (job: DeadLetterJob) => void })` — In-process typed background queue with delayed jobs, DLQ, optional `BareStore` restart persistence + claim-locked `await q.restore({ claimLockMs? })`, `drain()`, `stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues). |
+| `barejs/metrics` | Edge-safe · 0 deps | `const prom = metrics(pathOrOpts?: string \| { path?: '/metrics', prefix?: 'barejs_', buckets?, maxRoutes? })` — Prometheus exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`); call `prom.incCounter(name, help, labels?, value?)` and `prom.setGauge(name, help, value, labels?)` on the returned plugin instance. |
+| `barejs/aws-lambda` | Serverless · 0 deps | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
+| `barejs/cache` | Edge-safe · 0 deps | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
+| `barejs/etag` | Edge-safe · 0 deps | `etag({ weak?: true })` — Weak (`Bun.hash`/FNV-1a) or strong (SHA-256) ETag + `304 Not Modified`. |
+| `barejs/ai` | Edge-safe · 0 deps | `aiStream(async (emit) => { ... })` (SSE), `aiDataStream(async (emit) => { ... })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |
+| `barejs/ssg` | Build-time · 0 deps | `toSSG(app, { dir?, routes?, dirIndex?, fs?, origin? })` — Build-time Static Site Generator with fail-closed path-traversal guard. |
+| `barejs/html` | Edge-safe · 0 deps | `html\`...\``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
+| `barejs/cloudflare-pages` | Edge · 0 deps | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
+| `barejs/netlify` | Edge · 0 deps | `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter. |
 
 ---
 
@@ -1427,7 +1427,7 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 - **Why did `barejs/devtools` return `404` in production?**
   `devtools()` automatically disables itself when `NODE_ENV=production` for security. Pass `devtools({ enabled: true })` only if you explicitly protect `/__bare` behind auth/VPN.
 - **Why did `barejs/edge` fail to import `node:fs`?**
-  `barejs/edge` is intentionally zero-Node (`20 KB gz`) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
+  `barejs/edge` is intentionally zero-Node (zero `node:*` imports) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
 - **How do I avoid `Context` Use-After-Free in background tasks?**
   `Context` instances are pooled and reset after the response is sent. Either call `ctx.detach()` before handing `ctx` to a background task (`setTimeout`, queue, etc.) so that instance is never recycled, or copy the needed primitives (`const ip = ctx.ip; const body = ctx.body;`) beforehand.
 - **How do I keep TypeScript fast with 100–300+ routes?**
@@ -1483,16 +1483,16 @@ app.listen(3000);
 | Concept | Hono | BareJS |
 | :--- | :--- | :--- |
 | Node / Bun / Deno app | `new Hono()` | `new BareJS()` |
-| Edge Worker app | `new Hono()` | `import { BareJS } from 'barejs/edge'; new BareJS()` (`19 KB gz`, zero deps) |
+| Edge Worker app | `new Hono()` | `import { BareJS } from 'barejs/edge'; new BareJS()` (zero `node:*`, zero deps) |
 | Base path | `app.basePath('/api')` | `app.basePath('/api')` or `new BareJS({ prefix: '/api' })` |
 | JSON response | `c.json({ ok: true }, 201)` | `ctx.status(201).json({ ok: true })` |
 | Validation | `@hono/zod-validator` | Built-in Standard Schema v1 (Zod, Valibot, ArkType), TypeBox & JSON Schema |
 | OpenAPI / Swagger | `@hono/zod-openapi` + `@scalar/hono-api-reference` | Built-in `app.docs('/docs')` |
 | Typed RPC | `hc<typeof app>(url)` | `bareRpc<typeof app>(url)` (with typed SSE `AsyncIterable<T>` & `bareTransformer`) |
-| HTML templates | `hono/html` | `barejs/html` (`0.8 KB gz`) |
-| JSX SSR & Suspense | `hono/jsx` | `barejs/jsx` (`2.1 KB gz`) |
-| ETag / Cache | `hono/etag`, `hono/cache` | `barejs/etag` (`1.5 KB gz`), `barejs/cache` (`1.5 KB gz`) |
-| SSG | `hono/ssg` | `barejs/ssg` (`1.2 KB gz`) |
+| HTML templates | `hono/html` | `barejs/html` (zero deps) |
+| JSX SSR & Suspense | `hono/jsx` | `barejs/jsx` (zero deps) |
+| ETag / Cache | `hono/etag`, `hono/cache` | `barejs/etag`, `barejs/cache` (zero deps) |
+| SSG | `hono/ssg` | `barejs/ssg` (zero deps) |
 | AWS Lambda / CF Pages / Netlify | `hono/aws-lambda`, etc. | `barejs/aws-lambda`, `barejs/cloudflare-pages`, `barejs/netlify` |
 | Client disconnect | Manual `c.req.raw.signal` | `ctx.signal` / `ctx.onAbort(cb)` |
 | Response validation & secret stripping | Not built-in | Built-in `response` schema strips unknown/secret fields automatically |
@@ -1528,9 +1528,9 @@ const res = await client.api.tasks.post({ body: { title: 'Ship v1' } });
 | OpenAPI UI | `@elysiajs/openapi` | Built-in `app.docs('/docs')` |
 | Typed RPC | `@elysiajs/eden` (`treaty<App>(url)`) | Built-in `bareRpc<typeof app>(url)` |
 | Node.js acceleration | `@elysiajs/node` | Built-in `uWebSockets.js` auto-detection (`engine: 'auto'`) + `node:http` fallback |
-| Edge / Cloudflare Workers | Adapter required | Native `barejs/edge` (`19 KB gz`, zero `node:*` imports) |
-| MCP Server | Community plugin | Built-in `barejs/mcp` (`4.2 KB gz`, zero deps) |
-| OpenTelemetry | `@elysiajs/opentelemetry` | Built-in `barejs/otel` (`1.9 KB gz`, zero deps) |
+| Edge / Cloudflare Workers | Adapter required | Native `barejs/edge` (zero `node:*` imports, zero deps) |
+| MCP Server | Community plugin | Built-in `barejs/mcp` (zero deps) |
+| OpenTelemetry | `@elysiajs/opentelemetry` | Built-in `barejs/otel` (zero deps) |
 | Request cleanup | Manual `try/finally` | `ctx.defer(fn)` + `Symbol.asyncDispose` |
 
 ### ElysiaJS → BareJS Example
@@ -2009,8 +2009,8 @@ Never install redundant third-party packages for features BareJS already ships:
 | :--- | :--- | :--- |
 | `barejs` | Bun, Node.js & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T` & `Z`/`Zod` (builders), `native`, `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
 | `barejs/node` | Node.js `>= 20` (auto-selected on Node) | Same exports + `node:http`, native RFC 6455 WS with pub/sub, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
-| `barejs/edge` | Edge Workers (`20.4 KB gz`, zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, `EdgeContext` (Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML` |
-| `barejs/client` | Browser-only RPC client (`3.5 KB gz`, zero `node:*`, zero server code) | `bareRpc`, `bareClient`, `bareTransformer` |
+| `barejs/edge` | Edge Workers (zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, `EdgeContext` (Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML` |
+| `barejs/client` | Browser-only RPC client (zero `node:*`, zero server code) | `bareRpc`, `bareClient`, `bareTransformer` |
 | `barejs/mcp` | Streamable HTTP MCP server (`2025-03-26`) | `mcp({ path?, name?, version?, include?, exclude?, forwardHeaders?, tools?, resources?, prompts? })` |
 | `barejs/devtools` | Live profiler & replay UI (`/__bare`) | `devtools({ path?, maxEntries?, redactHeaders?, enabled? })` |
 | `barejs/queue` | Background job queue + DLQ | `createQueue({ concurrency?, retries?, backoffMs?, store?, storeKey?, onDeadLetter? })` |
@@ -2071,7 +2071,7 @@ const app = new BareJS()
 ## 4. End-to-End Type-Safe RPC (`bareRpc` & `bareClient`)
 
 ```ts
-import { bareRpc, bareClient } from 'barejs'; // or 'barejs/client' (3.5 KB gz, browser-only)
+import { bareRpc, bareClient } from 'barejs'; // or 'barejs/client' (browser-only, zero server code)
 
 // Zero-network in-memory (great for tests & SSR) OR remote URL:
 const api = bareRpc(app); // or bareRpc<typeof app>('https://api.example.com')

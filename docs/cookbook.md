@@ -349,7 +349,7 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 - **Why did `barejs/devtools` return `404` in production?**
   `devtools()` automatically disables itself when `NODE_ENV=production` for security. Pass `devtools({ enabled: true })` only if you explicitly protect `/__bare` behind auth/VPN.
 - **Why did `barejs/edge` fail to import `node:fs`?**
-  `barejs/edge` is intentionally zero-Node (`20 KB gz`) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
+  `barejs/edge` is intentionally zero-Node (zero `node:*` imports) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
 - **How do I avoid `Context` Use-After-Free in background tasks?**
   `Context` instances are pooled and reset after the response is sent. Either call `ctx.detach()` before handing `ctx` to a background task (`setTimeout`, queue, etc.) so that instance is never recycled, or copy the needed primitives (`const ip = ctx.ip; const body = ctx.body;`) beforehand.
 - **How do I keep TypeScript fast with 100–300+ routes?**

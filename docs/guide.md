@@ -350,7 +350,7 @@ export default app;
 
 Import standalone subpaths individually:
 
-### XSS-Safe HTML Templates (`barejs/html` — `0.8 KB gz`)
+### XSS-Safe HTML Templates (`barejs/html`)
 ```typescript
 import { BareJS } from 'barejs';
 import { html, raw } from 'barejs/html';
@@ -362,7 +362,7 @@ const app = new BareJS().get('/profile', (ctx) => {
 });
 ```
 
-### Dynamic API ETag Middleware (`barejs/etag` — `1.5 KB gz`)
+### Dynamic API ETag Middleware (`barejs/etag`)
 ```typescript
 import { BareJS } from 'barejs';
 import { etag } from 'barejs/etag';
@@ -373,7 +373,7 @@ const app = new BareJS()
   .get('/items', () => ({ items: [1, 2, 3] }));
 ```
 
-### Edge Cache & `Cache-Control` Middleware (`barejs/cache` — `1.6 KB`)
+### Edge Cache & `Cache-Control` Middleware (`barejs/cache`)
 ```typescript
 import { BareJS } from 'barejs/edge';
 import { cache } from 'barejs/cache';
@@ -635,7 +635,7 @@ await server.stop(true);
 ```
 
 ### `BareEdge` (`barejs/edge`) vs `BareJS` (`barejs`)
-- `barejs/edge` (`20 KB gz`, zero `node:*` imports) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
+- `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
 - API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
 
 

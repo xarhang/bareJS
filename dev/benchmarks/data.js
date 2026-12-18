@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797475098440,
+  "lastUpdate": 1797561964886,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -9861,6 +9861,43 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3339.2223219134416,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Antigravity",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "committer": {
+            "name": "Antigravity",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "8bf52bc278534be9ac30aa0c66b051d4dabdb5ae",
+          "message": "release: v0.3.0 — architectural hardening (MCP/Agent guards, Workflow locks/events/resumeDue, Queue claim lock, BareEdge parity)",
+          "timestamp": "2026-12-18T02:45:05Z",
+          "url": "https://github.com/xarhang/bareJS/commit/8bf52bc278534be9ac30aa0c66b051d4dabdb5ae"
+        },
+        "date": 1797561964477,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1295.20030812402,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1459.2664696295888,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 6011.509759099701,
             "unit": "undefined"
           }
         ]

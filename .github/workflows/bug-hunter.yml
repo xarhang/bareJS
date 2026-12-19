@@ -11,9 +11,9 @@ on:
         required: false
         type: string
       max_mutants:
-        description: 'Number of AST mutants to execute in Layer 5'
+        description: 'Number of AST mutants to execute in Layer 5 ("all" = 100% exhaustive)'
         required: false
-        default: '36'
+        default: 'all'
         type: string
 
 permissions:
@@ -72,7 +72,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Run Layer 5 AST Mutation Engine
         env:
-          MUTATE_MAX: ${{ inputs.max_mutants || '36' }}
+          MUTATE_MAX: ${{ inputs.max_mutants || 'all' }}
           FUZZ_SEED: ${{ inputs.seed }}
           REPORT_FILE: /tmp/mutation-report.md
         run: bun run test:mutate --min-score=60

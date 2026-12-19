@@ -250,6 +250,8 @@ export interface TargetMutationStats {
 
 export interface MutationSummary extends LayerReport {
   seed: number;
+  exhaustive: boolean;
+  totalCandidates: number;
   killed: number;
   survived: number;
   timedOut: number;
@@ -262,9 +264,11 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
   const t0 = performance.now();
   const repoRoot = resolve(import.meta.dir, '../..');
   const rng = createRng(options.seed);
-  const maxMutants = options.maxMutants ?? 24;
+  const rawMax = options.maxMutants ?? 24;
+  const exhaustive = rawMax === 0 || !Number.isFinite(rawMax);
+  const maxMutants = exhaustive ? Number.POSITIVE_INFINITY : Math.max(1, Math.floor(rawMax));
   const minScore = options.minScore ?? 0;
-  const concurrency = Math.max(1, Math.min(6, options.concurrency ?? 4));
+  const concurrency = Math.max(1, Math.min(8, options.concurrency ?? 4));
 
   const targets = options.targetName
     ? MUTATION_TARGETS.filter((t) => t.name === options.targetName)
@@ -274,39 +278,48 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
     throw new Error(`Unknown mutation target "${options.targetName}". Available: ${MUTATION_TARGETS.map((t) => t.name).join(', ')}`);
   }
 
-  // Collect and shuffle candidate mutants per target so large files cannot dominate the sample
+  // Collect candidate mutants per target
   const sourceByFile = new Map<string, string>();
   const buckets: Mutant[][] = [];
+  let totalCandidates = 0;
   for (const target of targets) {
     const abs = join(repoRoot, target.file);
     const src = readFileSync(abs, 'utf8');
     sourceByFile.set(target.file, src);
-    const shuffled = rng.shuffle(collectMutants(target, src));
-    if (shuffled.length > 0) buckets.push(shuffled);
+    const collected = collectMutants(target, src);
+    totalCandidates += collected.length;
+    if (collected.length > 0) {
+      buckets.push(exhaustive ? collected : rng.shuffle(collected));
+    }
   }
 
-  // True round-robin stratified sampling across all targets
-  const orderedBuckets = rng.shuffle(buckets);
+  // Exhaustive mode runs 100% of all collected mutants; sampled mode uses round-robin stratified sampling
   const sampled: Mutant[] = [];
-  let round = 0;
-  while (sampled.length < maxMutants) {
-    let addedInRound = false;
-    for (const bucket of orderedBuckets) {
-      if (sampled.length >= maxMutants) break;
-      const m = bucket[round];
-      if (m) {
-        sampled.push(m);
-        addedInRound = true;
+  if (exhaustive || maxMutants >= totalCandidates) {
+    for (const bucket of buckets) sampled.push(...bucket);
+  } else {
+    const orderedBuckets = rng.shuffle(buckets);
+    let round = 0;
+    while (sampled.length < maxMutants) {
+      let addedInRound = false;
+      for (const bucket of orderedBuckets) {
+        if (sampled.length >= maxMutants) break;
+        const m = bucket[round];
+        if (m) {
+          sampled.push(m);
+          addedInRound = true;
+        }
       }
+      if (!addedInRound) break;
+      round++;
     }
-    if (!addedInRound) break;
-    round++;
   }
+  const isExhaustive = sampled.length >= totalCandidates;
 
   let killed = 0;
   let survived = 0;
   let timedOut = 0;
-  const survivors: string[] = [];
+  const survivorRecords: { file: string; line: number; text: string }[] = [];
   const byTarget: Record<string, TargetMutationStats> = {};
   for (const t of targets) {
     byTarget[t.name] = { killed: 0, survived: 0, total: 0, score: 100 };
@@ -345,7 +358,11 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
             survived++;
             stats.survived++;
             const lineSnippet = origSrc.split('\n')[m.line - 1]?.trim() ?? '';
-            survivors.push(`${m.target.file}:${m.line} [${m.kind}] "${m.original}" -> "${m.replacement}" | ${lineSnippet.slice(0, 90)}`);
+            survivorRecords.push({
+              file: m.target.file,
+              line: m.line,
+              text: `${m.target.file}:${m.line} [${m.kind}] "${m.original}" -> "${m.replacement}" | ${lineSnippet.slice(0, 90)}`
+            });
           }
         }
       })
@@ -356,6 +373,9 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
     }
   }
 
+  survivorRecords.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+  const survivors = survivorRecords.map((r) => r.text);
+
   for (const stats of Object.values(byTarget)) {
     stats.score = stats.total === 0 ? 100 : Math.round((stats.killed / stats.total) * 1000) / 10;
   }
@@ -363,14 +383,17 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
   const total = killed + survived;
   const score = total === 0 ? 100 : Math.round((killed / total) * 1000) / 10;
   const passed = score >= minScore;
+  const maxArgLabel = isExhaustive ? 'all' : String(maxMutants);
 
   return {
     layer: 'Layer 5 — AST Mutation Testing ("Test the Tests")',
     passed,
     checks: total,
     durationMs: Math.round(performance.now() - t0),
-    failures: passed ? [] : [`Mutation score ${score}% is below threshold ${minScore}% (reproduce with: FUZZ_SEED=${rng.seed} bun run test:mutate --max-mutants=${maxMutants})`],
+    failures: passed ? [] : [`Mutation score ${score}% is below threshold ${minScore}% (reproduce with: ${isExhaustive ? '' : `FUZZ_SEED=${rng.seed} `}bun run test:mutate --max-mutants=${maxArgLabel})`],
     seed: rng.seed,
+    exhaustive: isExhaustive,
+    totalCandidates,
     killed,
     survived,
     timedOut,
@@ -390,12 +413,19 @@ if (import.meta.main) {
   const seedArg = getArg('seed') ?? process.env.FUZZ_SEED;
   const seed = seedArg !== undefined && seedArg.trim() !== '' ? Number(seedArg) : undefined;
   const targetName = getArg('target');
-  const maxMutants = Number(getArg('max-mutants') ?? process.env.MUTATE_MAX ?? 24);
+  const maxArgRaw = (getArg('max-mutants') ?? process.env.MUTATE_MAX ?? '24').trim().toLowerCase();
+  const maxMutants = maxArgRaw === 'all' || maxArgRaw === '0' ? Number.POSITIVE_INFINITY : Number(maxArgRaw);
   const minScore = Number(getArg('min-score') ?? 0);
+  const concurrencyArg = getArg('concurrency');
+  const concurrency = concurrencyArg ? Number(concurrencyArg) : undefined;
 
-  console.log(`🧬 BareJS Layer 5 — AST Mutation Testing (seed=${seed ?? 'random'}, maxMutants=${maxMutants}, target=${targetName ?? 'all'})...`);
-  const res = await runLayer5Mutation({ seed, targetName, maxMutants, minScore });
-  console.log(`\n📊 Mutation Score: ${res.score}% (${res.killed}/${res.checks} killed, ${res.survived} survived, ${res.timedOut} timed-out) in ${res.durationMs}ms [seed=${res.seed}]`);
+  const maxLabel = Number.isFinite(maxMutants) ? String(maxMutants) : 'all (100%)';
+  console.log(`🧬 BareJS Layer 5 — AST Mutation Testing (mode=${maxLabel}, seed=${seed ?? 'random'}, target=${targetName ?? 'all'})...`);
+  const res = await runLayer5Mutation({ seed, targetName, maxMutants, minScore, concurrency });
+  const modeDesc = res.exhaustive
+    ? `exhaustive 100% (${res.checks}/${res.totalCandidates})`
+    : `sampled (${res.checks}/${res.totalCandidates}, seed=${res.seed})`;
+  console.log(`\n📊 Mutation Score: ${res.score}% (${res.killed}/${res.checks} killed, ${res.survived} survived, ${res.timedOut} timed-out) in ${res.durationMs}ms [${modeDesc}]`);
   const targetSummary = Object.entries(res.byTarget)
     .filter(([, s]) => s.total > 0)
     .map(([name, s]) => `${name}: ${s.killed}/${s.total} (${s.score}%)`)
@@ -408,27 +438,49 @@ if (import.meta.main) {
 
   // Build Markdown report for GitHub Step Summary and optional REPORT_FILE (used by Auto-Issue)
   const fileByTarget = new Map(MUTATION_TARGETS.map((t) => [t.name, t.file]));
+  const reproCmd = res.exhaustive
+    ? `bun run test:mutate --max-mutants=all${targetName ? ` --target=${targetName}` : ''}`
+    : `FUZZ_SEED=${res.seed} bun run test:mutate --max-mutants=${res.checks}${targetName ? ` --target=${targetName}` : ''}`;
   const mdLines: string[] = [
     '## 🧬 BareJS Layer 5 — AST Mutation Testing',
     '',
     `- **Status:** ${res.passed ? `✅ Passed (\`${res.score}%\` ≥ \`${minScore}%\`)` : `❌ Below Threshold (\`${res.score}%\` < \`${minScore}%\`)`}`,
-    `- **Score:** **${res.score}%** (\`${res.killed}/${res.checks}\` killed, \`${res.survived}\` survived, \`${res.timedOut}\` timed-out) in \`${res.durationMs}ms\``,
-    `- **Reproduce:** \`FUZZ_SEED=${res.seed} bun run test:mutate --max-mutants=${maxMutants}\``,
+    `- **Mode:** ${res.exhaustive ? `**Exhaustive 100%** (\`${res.checks}/${res.totalCandidates}\` mutants — deterministic)` : `Sampled (\`${res.checks}/${res.totalCandidates}\` mutants, seed=\`${res.seed}\`)`}`,
+    `- **Score:** **${res.score}%** (\`${res.killed}/${res.checks}\` killed, \`${res.survived}\` survived, \`${res.timedOut}\` timed-out) in \`${(res.durationMs / 1000).toFixed(1)}s\``,
+    `- **Reproduce:** \`${reproCmd}\``,
     '',
-    '| Module | Source File | Killed | Survived | Score |',
-    '| --- | --- | ---: | ---: | ---: |',
+    '| Module | Source File | Killed | Survived | Total | Score |',
+    '| --- | --- | ---: | ---: | ---: | ---: |',
     ...Object.entries(res.byTarget)
       .filter(([, s]) => s.total > 0)
-      .map(([name, s]) => `| \`${name}\` | \`${fileByTarget.get(name) ?? name}\` | ${s.killed} | ${s.survived} | **${s.score}%** |`)
+      .map(([name, s]) => `| \`${name}\` | \`${fileByTarget.get(name) ?? name}\` | ${s.killed} | ${s.survived} | ${s.total} | **${s.score}%** |`)
   ];
 
   if (res.survivors.length > 0) {
-    mdLines.push('', '### ⚠️ Surviving Mutants (Branches Where Tests Can Be Stronger)');
-    for (const s of res.survivors) {
-      mdLines.push(`- \`${s.replace(/`/g, "'")}\``);
+    mdLines.push('', `### ⚠️ Surviving Mutants (${res.survivors.length} total)`);
+    if (res.survivors.length <= 20) {
+      for (const s of res.survivors) {
+        mdLines.push(`- \`${s.replace(/`/g, "'")}\``);
+      }
+    } else {
+      // Group by source file inside collapsible sections so large exhaustive reports stay clean
+      const byFile = new Map<string, string[]>();
+      for (const s of res.survivors) {
+        const file = s.split(':')[0] ?? 'other';
+        const list = byFile.get(file) ?? [];
+        list.push(s);
+        byFile.set(file, list);
+      }
+      for (const [file, list] of byFile) {
+        mdLines.push('', `<details><summary><code>${file}</code> — ${list.length} surviving mutants</summary>`, '');
+        for (const s of list) {
+          mdLines.push(`- \`${s.replace(/`/g, "'")}\``);
+        }
+        mdLines.push('', '</details>');
+      }
     }
   } else {
-    mdLines.push('', '🎉 **0 surviving mutants — 100% of sampled mutations were caught by tests!**');
+    mdLines.push('', '🎉 **0 surviving mutants — 100% of mutations were caught by tests!**');
   }
 
   const markdownReport = mdLines.join('\n') + '\n';

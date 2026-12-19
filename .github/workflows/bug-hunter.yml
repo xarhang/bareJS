@@ -45,4 +45,4 @@ jobs:
         env:
           MUTATE_MAX: ${{ inputs.max_mutants || '36' }}
           FUZZ_SEED: ${{ inputs.seed }}
-        run: bun run test:mutate --min-score=50
+        run: bun run test:mutate --min-score=60

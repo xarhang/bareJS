@@ -199,24 +199,30 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
         { store, suspendOnSleep: true }
       );
 
-      const sShort = await wf.start({ label: 'short', delayMs: 20 }, { runId: 'run-short' });
+      const sShort1 = await wf.start({ label: 'short-1', delayMs: 20 }, { runId: 'run-short-1' });
+      const sShort2 = await wf.start({ label: 'short-2', delayMs: 20 }, { runId: 'run-short-2' });
       const sLong = await wf.start({ label: 'long', delayMs: 60_000 }, { runId: 'run-long' });
-      expect(sShort.status).toBe('waiting');
-      expect(typeof sShort.wakeAt).toBe('number');
+      expect(sShort1.status).toBe('waiting');
+      expect(typeof sShort1.wakeAt).toBe('number');
+      expect(sShort2.status).toBe('waiting');
       expect(sLong.status).toBe('waiting');
 
       await new Promise((r) => setTimeout(r, 35));
-      const resumed = await wf.resumeDue();
-      expect(resumed.length).toBe(1);
-      expect(resumed[0]!.runId).toBe('run-short');
-      expect(resumed[0]!.status).toBe('completed');
-      expect(resumed[0]!.output).toEqual({ done: 'short' });
+      // Batch limit=1 resumes strictly 1 due run at a time
+      const batch1 = await wf.resumeDue({ limit: 1 });
+      expect(batch1.length).toBe(1);
+      expect(batch1[0]!.status).toBe('completed');
+
+      const batch2 = await wf.resumeDue();
+      expect(batch2.length).toBe(1);
+      expect(batch2[0]!.status).toBe('completed');
+      expect([batch1[0]!.runId, batch2[0]!.runId].sort()).toEqual(['run-short-1', 'run-short-2']);
 
       // Long run is still waiting until its wakeAt
       const stillWaiting = await wf.status('run-long');
       expect(stillWaiting?.status).toBe('waiting');
 
-      // Calling resumeDue again right away does nothing (short was removed from sleep index)
+      // Calling resumeDue again right away does nothing (completed runs were removed from sleep index)
       expect(await wf.resumeDue()).toEqual([]);
     });
 

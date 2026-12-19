@@ -33,32 +33,85 @@ export const MUTATION_TARGETS: MutationTarget[] = [
   {
     name: 'workflow',
     file: 'src/utils/workflow.ts',
-    tests: ['tests/arch-hardening.test.ts', 'tests/rpc-otel-store-workflow.test.ts', 'tests/round15-hardening.test.ts', 'tests/phase14-squad6.test.ts']
+    tests: [
+      'tests/arch-hardening.test.ts',
+      'tests/rpc-otel-store-workflow.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/phase14-squad6.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts'
+    ]
   },
   {
     name: 'queue',
     file: 'src/utils/queue.ts',
-    tests: ['tests/arch-hardening.test.ts', 'tests/enterprise-scale.test.ts', 'tests/phase14-squad6.test.ts']
+    tests: [
+      'tests/arch-hardening.test.ts',
+      'tests/enterprise-scale.test.ts',
+      'tests/phase14-squad6.test.ts',
+      'tests/extended-subpaths.test.ts',
+      'tests/phase6-utils-coverage.test.ts'
+    ]
   },
   {
     name: 'mcp',
     file: 'src/utils/mcp.ts',
-    tests: ['tests/arch-hardening.test.ts', 'tests/mcp-and-devtools.test.ts', 'tests/ai-native.test.ts', 'tests/phase11-ai-native-security-audit.test.ts']
+    tests: [
+      'tests/arch-hardening.test.ts',
+      'tests/mcp-and-devtools.test.ts',
+      'tests/ai-native.test.ts',
+      'tests/phase11-ai-native-security-audit.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/phase14-squad6.test.ts',
+      'tests/phase8-final-polish.test.ts',
+      'tests/phase9-v0222-future-features.test.ts'
+    ]
   },
   {
     name: 'cors',
     file: 'src/security/cors.ts',
-    tests: ['tests/security-fuzz-edgecases.test.ts', 'tests/security.test.ts', 'tests/phase14-squad4.test.ts']
+    tests: [
+      'tests/security-fuzz-edgecases.test.ts',
+      'tests/security.test.ts',
+      'tests/phase14-squad4.test.ts',
+      'tests/phase5-security-coverage.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/audit-2026-fixes.test.ts',
+      'tests/audit-fixes.test.ts'
+    ]
   },
   {
     name: 'csrf',
     file: 'src/security/csrf.ts',
-    tests: ['tests/security-hardening.test.ts', 'tests/security.test.ts', 'tests/round15-hardening.test.ts']
+    tests: [
+      'tests/security-hardening.test.ts',
+      'tests/security.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-qa-audit-v2.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/audit-2026-fixes.test.ts',
+      'tests/advanced.test.ts'
+    ]
   },
   {
     name: 'proxy-ip',
     file: 'src/core/proxy-ip.ts',
-    tests: ['tests/phase14-squad1.test.ts', 'tests/security-regression.test.ts', 'tests/security-hardening.test.ts']
+    tests: [
+      'tests/phase14-squad1.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-fuzz-edgecases.test.ts',
+      'tests/security-qa-audit-v2.test.ts',
+      'tests/audit-2026-fixes.test.ts',
+      'tests/audit-fixes.test.ts'
+    ]
   }
 ];
 
@@ -161,8 +214,8 @@ function createSandbox(repoRoot: string): string {
   return dir;
 }
 
-async function runTestsInDir(dir: string, tests: string[], timeoutMs = 15_000): Promise<'killed' | 'survived' | 'timeout'> {
-  const proc = Bun.spawn(['bun', 'test', ...tests], {
+async function runTestsInDir(dir: string, tests: string[], timeoutMs = 20_000): Promise<'killed' | 'survived' | 'timeout'> {
+  const proc = Bun.spawn(['bun', 'test', '--bail=1', ...tests], {
     cwd: dir,
     stdout: 'ignore',
     stderr: 'ignore'
@@ -188,11 +241,20 @@ export interface MutationOptions {
   concurrency?: number;
 }
 
+export interface TargetMutationStats {
+  killed: number;
+  survived: number;
+  total: number;
+  score: number;
+}
+
 export interface MutationSummary extends LayerReport {
+  seed: number;
   killed: number;
   survived: number;
   timedOut: number;
   score: number;
+  byTarget: Record<string, TargetMutationStats>;
   survivors: string[];
 }
 
@@ -212,22 +274,43 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
     throw new Error(`Unknown mutation target "${options.targetName}". Available: ${MUTATION_TARGETS.map((t) => t.name).join(', ')}`);
   }
 
-  // Collect all candidate mutants across selected targets
+  // Collect and shuffle candidate mutants per target so large files cannot dominate the sample
   const sourceByFile = new Map<string, string>();
-  const allMutants: Mutant[] = [];
+  const buckets: Mutant[][] = [];
   for (const target of targets) {
     const abs = join(repoRoot, target.file);
     const src = readFileSync(abs, 'utf8');
     sourceByFile.set(target.file, src);
-    allMutants.push(...collectMutants(target, src));
+    const shuffled = rng.shuffle(collectMutants(target, src));
+    if (shuffled.length > 0) buckets.push(shuffled);
   }
 
-  // Deterministic stratified sampling across targets so every selected file is covered
-  const sampled = rng.shuffle(allMutants).slice(0, maxMutants);
+  // True round-robin stratified sampling across all targets
+  const orderedBuckets = rng.shuffle(buckets);
+  const sampled: Mutant[] = [];
+  let round = 0;
+  while (sampled.length < maxMutants) {
+    let addedInRound = false;
+    for (const bucket of orderedBuckets) {
+      if (sampled.length >= maxMutants) break;
+      const m = bucket[round];
+      if (m) {
+        sampled.push(m);
+        addedInRound = true;
+      }
+    }
+    if (!addedInRound) break;
+    round++;
+  }
+
   let killed = 0;
   let survived = 0;
   let timedOut = 0;
   const survivors: string[] = [];
+  const byTarget: Record<string, TargetMutationStats> = {};
+  for (const t of targets) {
+    byTarget[t.name] = { killed: 0, survived: 0, total: 0, score: 100 };
+  }
 
   // Create `concurrency` isolated sandboxes (each worker owns its own temp copy)
   const sandboxes = Array.from({ length: Math.min(concurrency, sampled.length || 1) }, () => createSandbox(repoRoot));
@@ -249,13 +332,18 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
           // Restore original file inside sandbox before next mutant
           writeFileSync(targetPath, origSrc, 'utf8');
 
+          const stats = byTarget[m.target.name]!;
+          stats.total++;
           if (outcome === 'killed') {
             killed++;
+            stats.killed++;
           } else if (outcome === 'timeout') {
             timedOut++; // Infinite loop induced by mutant counts as killed
             killed++;
+            stats.killed++;
           } else {
             survived++;
+            stats.survived++;
             const lineSnippet = origSrc.split('\n')[m.line - 1]?.trim() ?? '';
             survivors.push(`${m.target.file}:${m.line} [${m.kind}] "${m.original}" -> "${m.replacement}" | ${lineSnippet.slice(0, 90)}`);
           }
@@ -268,6 +356,10 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
     }
   }
 
+  for (const stats of Object.values(byTarget)) {
+    stats.score = stats.total === 0 ? 100 : Math.round((stats.killed / stats.total) * 1000) / 10;
+  }
+
   const total = killed + survived;
   const score = total === 0 ? 100 : Math.round((killed / total) * 1000) / 10;
   const passed = score >= minScore;
@@ -277,11 +369,13 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
     passed,
     checks: total,
     durationMs: Math.round(performance.now() - t0),
-    failures: passed ? [] : [`Mutation score ${score}% is below threshold ${minScore}%`],
+    failures: passed ? [] : [`Mutation score ${score}% is below threshold ${minScore}% (reproduce with: FUZZ_SEED=${rng.seed} bun run test:mutate --max-mutants=${maxMutants})`],
+    seed: rng.seed,
     killed,
     survived,
     timedOut,
     score,
+    byTarget,
     survivors
   };
 }
@@ -301,7 +395,12 @@ if (import.meta.main) {
 
   console.log(`🧬 BareJS Layer 5 — AST Mutation Testing (seed=${seed ?? 'random'}, maxMutants=${maxMutants}, target=${targetName ?? 'all'})...`);
   const res = await runLayer5Mutation({ seed, targetName, maxMutants, minScore });
-  console.log(`\n📊 Mutation Score: ${res.score}% (${res.killed}/${res.checks} killed, ${res.survived} survived, ${res.timedOut} timed-out) in ${res.durationMs}ms`);
+  console.log(`\n📊 Mutation Score: ${res.score}% (${res.killed}/${res.checks} killed, ${res.survived} survived, ${res.timedOut} timed-out) in ${res.durationMs}ms [seed=${res.seed}]`);
+  const targetSummary = Object.entries(res.byTarget)
+    .filter(([, s]) => s.total > 0)
+    .map(([name, s]) => `${name}: ${s.killed}/${s.total} (${s.score}%)`)
+    .join(' | ');
+  if (targetSummary) console.log(`🎯 Per-target: ${targetSummary}`);
   if (res.survivors.length > 0) {
     console.log('\n⚠️  Surviving Mutants (branches where tests could be stronger):');
     for (const s of res.survivors) console.log(`   - ${s}`);

@@ -584,6 +584,72 @@ describe('Security Hardening & Bug Fixes', () => {
     expect(jsonRes.headers.get('access-control-expose-headers')).toBe('X-Request-Id, X-RateLimit-Remaining');
     expect(jsonRes.headers.get('vary')).toContain('Origin');
   });
+
+  it('cors() never emits Allow-Credentials with wildcard origin or credentials: false, preserves Vary on thrown errors, and handles immutable 204/304 responses', async () => {
+    const { cors } = await import('../src/index');
+
+    // 1. Wildcard origin + credentials: true MUST NOT emit Access-Control-Allow-Credentials
+    const wildApp = new BareJS();
+    wildApp.use(cors({ origin: '*', credentials: true }));
+    wildApp.get('/ping', () => ({ ok: true }));
+    const wildPre = await wildApp.request('/ping', { method: 'OPTIONS' });
+    expect(wildPre.headers.get('access-control-allow-credentials')).toBeNull();
+    const wildGet = await wildApp.request('/ping');
+    expect(wildGet.headers.get('access-control-allow-credentials')).toBeNull();
+
+    // 2. Explicit origin + credentials: false MUST NOT emit Access-Control-Allow-Credentials,
+    //    MUST preserve Vary: Origin even when route throws an error,
+    //    and MUST clone immutable 204 / 304 responses with null body safely.
+    const strictApp = new BareJS();
+    strictApp.use(cors({ origin: 'https://app.example.com', credentials: false }));
+    strictApp.get('/ok', () => ({ ok: true }));
+    strictApp.get('/boom', () => {
+      throw new Error('boom');
+    });
+    const makeImmutableNullStatus = (status: number) => {
+      const r = new Response(null, { status });
+      Object.defineProperty(r.headers, 'set', {
+        value: () => {
+          throw new TypeError('Headers are immutable');
+        }
+      });
+      // Simulate proxied/fetch response where `.body` is a closed ReadableStream instead of null
+      Object.defineProperty(r, 'body', {
+        get: () => new ReadableStream({ start(c) { c.close(); } })
+      });
+      return r;
+    };
+    strictApp.get('/imm-204', () => makeImmutableNullStatus(204));
+    strictApp.get('/imm-304', () => makeImmutableNullStatus(304));
+
+    const strictPre = await strictApp.request('/ok', { method: 'OPTIONS' });
+    expect(strictPre.headers.get('access-control-allow-credentials')).toBeNull();
+    const strictGet = await strictApp.request('/ok');
+    expect(strictGet.headers.get('access-control-allow-credentials')).toBeNull();
+
+    const errRes = await strictApp.request('/boom');
+    expect(errRes.status).toBe(500);
+    expect(errRes.headers.get('vary')).toContain('Origin');
+
+    const r204 = await strictApp.request('/imm-204');
+    expect(r204.status).toBe(204);
+    expect(r204.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
+
+    const r304 = await strictApp.request('/imm-304');
+    expect(r304.status).toBe(304);
+    expect(r304.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
+  });
+
+  it('proxy-ip rejects non-hex characters in IPv6 groups instead of partially parsing them', async () => {
+    const { isTrustedProxyIp } = await import('../src/core/proxy-ip');
+    expect(isTrustedProxyIp('2001:db8::1', ['2001:db8::1'])).toBe(true);
+    // parseInt("1z", 16) would return 1 if hex char validation were bypassed!
+    expect(isTrustedProxyIp('2001:db8::1z', ['2001:db8::1'])).toBe(false);
+    expect(isTrustedProxyIp('2001:db8::1G', ['2001:db8::1'])).toBe(false);
+    expect(isTrustedProxyIp('2001:db8::1!', ['2001:db8::1'])).toBe(false);
+    expect(isTrustedProxyIp('2001:db8::1/', ['2001:db8::1'])).toBe(false);
+  });
 });
+
 
 

@@ -255,9 +255,13 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       let stepRuns = 0;
       const base = memoryStore();
       let incrCalls = 0;
+      const writtenKeys: string[] = [];
       const spyStore = {
         get: (k: string) => base.get(k),
-        set: (k: string, v: any, ttl?: number) => base.set(k, v, ttl),
+        set: (k: string, v: any, ttl?: number) => {
+          writtenKeys.push(k);
+          return base.set(k, v, ttl);
+        },
         delete: (k: string) => base.delete(k),
         incr: async (k: string, ttl?: number) => {
           incrCalls++;
@@ -282,6 +286,8 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       expect(first.output).toEqual({ val: 42 });
       expect(stepRuns).toBe(1);
       expect(incrCalls).toBe(0); // lockTtlMs: 0 skipped store.incr() completely
+      // Non-sleeping workflow must not write an empty sleep-index key to the store
+      expect(writtenKeys.some((k) => k.includes('sleep-idx'))).toBe(false);
 
       // Calling resume() on an already-completed run returns cached completed state without re-running handler
       const again = await wf.resume('done-1');

@@ -651,9 +651,18 @@ describe('Security Hardening & Bug Fixes', () => {
     expect(dynRes.status).toBe(200);
     expect(dynRes.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
     expect(dynRes.headers.get('access-control-expose-headers')).toBe('X-Dyn-Id');
+
+    // 4. Invalid / negative / non-finite maxAge values MUST NOT emit Access-Control-Max-Age
+    for (const badAge of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const badAgeApp = new BareJS();
+      badAgeApp.use(cors({ origin: 'https://app.example.com', maxAge: badAge }));
+      badAgeApp.get('/x', () => ({ ok: true }));
+      const pre = await badAgeApp.request('/x', { method: 'OPTIONS' });
+      expect(pre.headers.get('access-control-max-age')).toBeNull();
+    }
   });
 
-  it('csrf() ignores invalid X-Forwarded-Proto values under trustProxy and falls back to request protocol', async () => {
+  it('csrf() ignores invalid X-Forwarded-Proto and invalid X-Forwarded-Host values under trustProxy', async () => {
     const { csrf } = await import('../src/index');
     const app = new BareJS().trustProxy(true);
     app.use(csrf());
@@ -671,9 +680,34 @@ describe('Security Hardening & Bug Fixes', () => {
       })
     );
     expect(res.status).toBe(200);
+
+    // Invalid X-Forwarded-Host ("evil.com/path") must be ignored and fall back to valid Host header
+    const spoofedRes = await app.fetch(
+      new Request('http://internal.local/action', {
+        method: 'POST',
+        headers: {
+          Host: 'app.example.com',
+          'X-Forwarded-Host': 'evil.com/path',
+          Origin: 'http://evil.com'
+        }
+      })
+    );
+    expect(spoofedRes.status).toBe(403);
+
+    const fallbackHostRes = await app.fetch(
+      new Request('http://internal.local/action', {
+        method: 'POST',
+        headers: {
+          Host: 'app.example.com',
+          'X-Forwarded-Host': 'evil.com/path',
+          Origin: 'http://app.example.com'
+        }
+      })
+    );
+    expect(fallbackHostRes.status).toBe(200);
   });
 
-  it('proxy-ip rejects non-hex IPv6 groups, non-digit CIDR prefix bits, and mismatched IPv4-mapped IPv6 rules', async () => {
+  it('proxy-ip rejects malformed IPv4/IPv6 inputs, non-digit CIDR prefix bits, and supports ::/0 CIDR', async () => {
     const { isTrustedProxyIp } = await import('../src/core/proxy-ip');
     expect(isTrustedProxyIp('2001:db8::1', ['2001:db8::1'])).toBe(true);
     // parseInt("1z", 16) would return 1 if hex char validation were bypassed!
@@ -681,6 +715,9 @@ describe('Security Hardening & Bug Fixes', () => {
     expect(isTrustedProxyIp('2001:db8::1G', ['2001:db8::1'])).toBe(false);
     expect(isTrustedProxyIp('2001:db8::1!', ['2001:db8::1'])).toBe(false);
     expect(isTrustedProxyIp('2001:db8::1/', ['2001:db8::1'])).toBe(false);
+
+    // 5-octet IPv4 must be rejected (must not silently parse first 4 octets)
+    expect(isTrustedProxyIp('10.0.0.1.99', ['10.0.0.1'])).toBe(false);
 
     // Non-digit CIDR prefix lengths (+8, whitespace, scientific notation) must be rejected
     expect(isTrustedProxyIp('10.1.2.3', ['10.0.0.0/+8'])).toBe(false);
@@ -690,6 +727,12 @@ describe('Security Hardening & Bug Fixes', () => {
     // Full expanded IPv4-mapped IPv6 rule must match ONLY the exact IPv4 address, never another IPv4
     expect(isTrustedProxyIp('10.0.0.1', ['0:0:0:0:0:ffff:10.0.0.1'])).toBe(true);
     expect(isTrustedProxyIp('10.0.0.2', ['0:0:0:0:0:ffff:10.0.0.1'])).toBe(false);
+
+    // Non-zero IPv6 prefix with ::ffff:10.0.0.1 tail must NOT spoof IPv4 trusted rule 10.0.0.1
+    expect(isTrustedProxyIp('2001:0:0:0:0:ffff:10.0.0.1', ['10.0.0.1'])).toBe(false);
+
+    // IPv6 /0 CIDR matches any valid IPv6 address
+    expect(isTrustedProxyIp('2001:db8::1', ['::/0'])).toBe(true);
   });
 });
 

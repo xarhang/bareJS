@@ -199,6 +199,9 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
         { store, suspendOnSleep: true }
       );
 
+      // Calling resumeDue on a fresh store (before any run has ever slept) returns [] cleanly
+      expect(await wf.resumeDue()).toEqual([]);
+
       const sShort1 = await wf.start({ label: 'short-1', delayMs: 20 }, { runId: 'run-short-1' });
       const sShort2 = await wf.start({ label: 'short-2', delayMs: 20 }, { runId: 'run-short-2' });
       const sLong = await wf.start({ label: 'long', delayMs: 60_000 }, { runId: 'run-long' });
@@ -206,6 +209,10 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       expect(typeof sShort1.wakeAt).toBe('number');
       expect(sShort2.status).toBe('waiting');
       expect(sLong.status).toBe('waiting');
+
+      // Resuming a sleeping run BEFORE its wakeAt must keep it waiting (must not skip remaining sleep)
+      const premature = await wf.resume('run-long');
+      expect(premature.status).toBe('waiting');
 
       await new Promise((r) => setTimeout(r, 35));
       // Batch limit=1 resumes strictly 1 due run at a time
@@ -252,6 +259,7 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
     });
 
     it('resume() returns completed runs immediately and lockTtlMs: 0 skips distributed lock acquisition', async () => {
+      let handlerCalls = 0;
       let stepRuns = 0;
       const base = memoryStore();
       let incrCalls = 0;
@@ -272,6 +280,7 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       const wf = defineWorkflow(
         'no-lock-completed-wf',
         async (_in: { v: number }, step) => {
+          handlerCalls++;
           const val = await step.run('compute', () => {
             stepRuns++;
             return 42;
@@ -284,6 +293,7 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       const first = await wf.start({ v: 1 }, { runId: 'done-1' });
       expect(first.status).toBe('completed');
       expect(first.output).toEqual({ val: 42 });
+      expect(handlerCalls).toBe(1);
       expect(stepRuns).toBe(1);
       expect(incrCalls).toBe(0); // lockTtlMs: 0 skipped store.incr() completely
       // Non-sleeping workflow must not write an empty sleep-index key to the store
@@ -293,6 +303,7 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       const again = await wf.resume('done-1');
       expect(again.status).toBe('completed');
       expect(again.output).toEqual({ val: 42 });
+      expect(handlerCalls).toBe(1);
       expect(stepRuns).toBe(1);
     });
   });

@@ -596,12 +596,15 @@ describe('Security Hardening & Bug Fixes', () => {
     expect(wildPre.headers.get('access-control-allow-credentials')).toBeNull();
     const wildGet = await wildApp.request('/ping');
     expect(wildGet.headers.get('access-control-allow-credentials')).toBeNull();
+    // Wildcard static CORS must not unnecessarily emit Vary: Origin
+    expect(wildGet.headers.get('vary')).toBeNull();
 
-    // 2. Explicit origin + credentials: false MUST NOT emit Access-Control-Allow-Credentials,
+    // 2. Explicit origin + credentials: false + maxAge MUST emit Access-Control-Max-Age on preflight,
+    //    MUST NOT emit Access-Control-Allow-Credentials,
     //    MUST preserve Vary: Origin even when route throws an error,
     //    and MUST clone immutable 204 / 304 responses with null body safely.
     const strictApp = new BareJS();
-    strictApp.use(cors({ origin: 'https://app.example.com', credentials: false }));
+    strictApp.use(cors({ origin: 'https://app.example.com', credentials: false, maxAge: 3600 }));
     strictApp.get('/ok', () => ({ ok: true }));
     strictApp.get('/boom', () => {
       throw new Error('boom');
@@ -624,6 +627,7 @@ describe('Security Hardening & Bug Fixes', () => {
 
     const strictPre = await strictApp.request('/ok', { method: 'OPTIONS' });
     expect(strictPre.headers.get('access-control-allow-credentials')).toBeNull();
+    expect(strictPre.headers.get('access-control-max-age')).toBe('3600');
     const strictGet = await strictApp.request('/ok');
     expect(strictGet.headers.get('access-control-allow-credentials')).toBeNull();
 
@@ -638,9 +642,38 @@ describe('Security Hardening & Bug Fixes', () => {
     const r304 = await strictApp.request('/imm-304');
     expect(r304.status).toBe(304);
     expect(r304.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
+
+    // 3. Dynamic CORS (array origin) emits Access-Control-Expose-Headers on raw Response returns
+    const dynApp = new BareJS();
+    dynApp.use(cors({ origin: ['https://app.example.com'], exposedHeaders: ['X-Dyn-Id'] }));
+    dynApp.get('/dyn-raw', () => new Response('dyn', { status: 200 }));
+    const dynRes = await dynApp.request('/dyn-raw', { headers: { Origin: 'https://app.example.com' } });
+    expect(dynRes.status).toBe(200);
+    expect(dynRes.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
+    expect(dynRes.headers.get('access-control-expose-headers')).toBe('X-Dyn-Id');
   });
 
-  it('proxy-ip rejects non-hex characters in IPv6 groups instead of partially parsing them', async () => {
+  it('csrf() ignores invalid X-Forwarded-Proto values under trustProxy and falls back to request protocol', async () => {
+    const { csrf } = await import('../src/index');
+    const app = new BareJS().trustProxy(true);
+    app.use(csrf());
+    app.post('/action', () => ({ ok: true }));
+
+    // Invalid X-Forwarded-Proto ("javascript") must fall back to request protocol (http:) instead of corrupting origin
+    const res = await app.fetch(
+      new Request('http://internal.local/action', {
+        method: 'POST',
+        headers: {
+          'X-Forwarded-Host': 'app.example.com',
+          'X-Forwarded-Proto': 'javascript',
+          Origin: 'http://app.example.com'
+        }
+      })
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it('proxy-ip rejects non-hex IPv6 groups, non-digit CIDR prefix bits, and mismatched IPv4-mapped IPv6 rules', async () => {
     const { isTrustedProxyIp } = await import('../src/core/proxy-ip');
     expect(isTrustedProxyIp('2001:db8::1', ['2001:db8::1'])).toBe(true);
     // parseInt("1z", 16) would return 1 if hex char validation were bypassed!
@@ -648,6 +681,15 @@ describe('Security Hardening & Bug Fixes', () => {
     expect(isTrustedProxyIp('2001:db8::1G', ['2001:db8::1'])).toBe(false);
     expect(isTrustedProxyIp('2001:db8::1!', ['2001:db8::1'])).toBe(false);
     expect(isTrustedProxyIp('2001:db8::1/', ['2001:db8::1'])).toBe(false);
+
+    // Non-digit CIDR prefix lengths (+8, whitespace, scientific notation) must be rejected
+    expect(isTrustedProxyIp('10.1.2.3', ['10.0.0.0/+8'])).toBe(false);
+    expect(isTrustedProxyIp('10.1.2.3', ['10.0.0.0/ 8'])).toBe(false);
+    expect(isTrustedProxyIp('10.1.2.3', ['10.0.0.0/1e1'])).toBe(false);
+
+    // Full expanded IPv4-mapped IPv6 rule must match ONLY the exact IPv4 address, never another IPv4
+    expect(isTrustedProxyIp('10.0.0.1', ['0:0:0:0:0:ffff:10.0.0.1'])).toBe(true);
+    expect(isTrustedProxyIp('10.0.0.2', ['0:0:0:0:0:ffff:10.0.0.1'])).toBe(false);
   });
 });
 

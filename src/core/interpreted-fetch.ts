@@ -10,7 +10,7 @@ export interface InterpretedFetchDeps {
   emitStructuredLog?: (method: string, rawUrl: string, status: number, durationMs: number, peerIp?: unknown) => void;
   runGlobalOptions?: (ctx: Context) => Promise<Response | undefined>;
   runStatic?: (ctx: Context) => Promise<Response | undefined>;
-  hNotFound: () => { status?: number; [key: string]: any };
+  hNotFound: (ctx?: any) => { status?: number; [key: string]: any };
   hError: (err: any, ctx: Context) => Response | Promise<Response>;
   applyCtxHeaders: (res: Response, ctx: Context) => Response;
   apply404Cors?: (res: Response, ctx: Context) => Response;
@@ -80,7 +80,7 @@ export function createInterpretedFetch(deps: InterpretedFetchDeps): (req: Reques
           return stRes;
         }
       }
-      const errorBody = hNotFound();
+      const errorBody = hNotFound(ctx);
       const status = errorBody.status || 404;
       const nfRes = apply404Cors
         ? apply404Cors(Response.json(errorBody, { status }), ctx)

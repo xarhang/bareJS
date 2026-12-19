@@ -16,7 +16,7 @@ import { wrapWsHandlerWithValidation } from "./ws-adapter";
 import { startCluster, type ClusterListenOptions } from "./cluster";
 import { canUseJit, compileBareApp } from "./jit-compiler";
 import { buildBunRoutes, buildUwsRoutes } from "./native-routes";
-import { isProdEnv } from "./env";
+import { isProdEnv, isDevEnv } from "./env";
 
 export type { WebSocketRouteHandler, ServeTlsOptions, ClusterListenOptions };
 
@@ -441,10 +441,38 @@ export class BareJS<
     return this;
   }
 
-  private notFoundHandler: () => NotFoundResponse = () => ({
-    status: 404,
-    message: "Route not found"
-  });
+  private notFoundHandler: (ctx?: any) => NotFoundResponse = (ctx?: any) => {
+    const base: NotFoundResponse = { status: 404, message: "Route not found" };
+    if (isDevEnv() && ctx?.req?.url) {
+      try {
+        const hint = this.suggestRoute(ctx.req.method, new URL(ctx.req.url).pathname);
+        if (hint) base.hint = hint;
+      } catch { /* hint is best-effort */ }
+    }
+    return base;
+  };
+
+  /**
+   * Dev helper: explains a miss. Returns a "did you mean" hint when the path exists under
+   * another HTTP method, or when a static route path is within a small edit distance.
+   */
+  public suggestRoute(method: string, path: string): string | undefined {
+    const m = method.toUpperCase();
+    const norm = (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path) || "/";
+    const routes = this.listRoutes();
+    const methods = routes.filter((r) => r.path === norm && r.method !== m).map((r) => r.method);
+    if (methods.length > 0) return `"${norm}" exists for ${Array.from(new Set(methods)).join(", ")}, not ${m}.`;
+    let best: string | undefined;
+    let bestD = Infinity;
+    for (const r of routes) {
+      if (r.path.includes(":") || r.path.includes("*")) continue;
+      if (Math.abs(r.path.length - norm.length) > 3) continue;
+      const d = levenshtein(norm, r.path);
+      if (d < bestD) { bestD = d; best = `${r.method} ${r.path}`; }
+    }
+    const limit = Math.max(1, Math.min(3, Math.floor(norm.length / 3)));
+    return best !== undefined && bestD <= limit ? `Did you mean "${best}"?` : undefined;
+  }
   public setNotFound(handler: () => NotFoundResponse): this {
     this.notFoundHandler = handler;
     this._onRouteMutate();
@@ -1504,3 +1532,16 @@ export class BareJS<
 }
 
 export { Context, typebox, t };
+
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length]!;
+}

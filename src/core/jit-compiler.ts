@@ -19,7 +19,7 @@ export interface BareCompilerHost {
   _logFormat: "pretty" | "json";
   _logSink?: (entry: UseLogEntry) => void;
   _hasDerive: boolean;
-  notFoundHandler: () => NotFoundResponse;
+  notFoundHandler: (ctx?: any) => NotFoundResponse;
   errorHandler: ((err: any, ctx: Context) => any) | null;
   pool: Array<Context | undefined>;
   _poolState: { top: number };
@@ -356,7 +356,7 @@ export function compileBareApp(host: BareCompilerHost): void {
           if (out && out.then) {
             return out.then((v) => {
               if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${emitReleaseReturn('v')} }
-              const errorBody = hNotFound();
+              const errorBody = hNotFound(ctx);
               const status = errorBody.status || 404;
               const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar});
               ${isLog ? 'doLog(status);' : ''}
@@ -403,7 +403,7 @@ export function compileBareApp(host: BareCompilerHost): void {
           if (out && out.then) {
             return out.then((v) => {
               if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${emitReleaseReturn('v')} }
-              const errorBody = hNotFound();
+              const errorBody = hNotFound(ctx);
               const status = errorBody.status || 404;
               const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar});
               ${isLog ? 'doLog(status);' : ''}
@@ -530,7 +530,7 @@ export function compileBareApp(host: BareCompilerHost): void {
 
       ${staticFallback}
 
-      const errorBody = hNotFound();
+      const errorBody = hNotFound(${ctxVar});
       const status = errorBody.status || 404;
       const nfRes = ${apply404Cors ? `apply404Cors(Response.json(errorBody, { status }), ${ctxVar})` : `applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar})`};
       ${isLog ? 'doLog(status);' : ''}

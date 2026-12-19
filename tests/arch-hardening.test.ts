@@ -250,6 +250,45 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       await expect(podB.resume('busy-1')).rejects.toThrow(/locked by another worker/);
       expect((await pA).status).toBe('completed');
     });
+
+    it('resume() returns completed runs immediately and lockTtlMs: 0 skips distributed lock acquisition', async () => {
+      let stepRuns = 0;
+      const base = memoryStore();
+      let incrCalls = 0;
+      const spyStore = {
+        get: (k: string) => base.get(k),
+        set: (k: string, v: any, ttl?: number) => base.set(k, v, ttl),
+        delete: (k: string) => base.delete(k),
+        incr: async (k: string, ttl?: number) => {
+          incrCalls++;
+          return base.incr(k, ttl);
+        }
+      };
+
+      const wf = defineWorkflow(
+        'no-lock-completed-wf',
+        async (_in: { v: number }, step) => {
+          const val = await step.run('compute', () => {
+            stepRuns++;
+            return 42;
+          });
+          return { val };
+        },
+        { store: spyStore, lockTtlMs: 0 }
+      );
+
+      const first = await wf.start({ v: 1 }, { runId: 'done-1' });
+      expect(first.status).toBe('completed');
+      expect(first.output).toEqual({ val: 42 });
+      expect(stepRuns).toBe(1);
+      expect(incrCalls).toBe(0); // lockTtlMs: 0 skipped store.incr() completely
+
+      // Calling resume() on an already-completed run returns cached completed state without re-running handler
+      const again = await wf.resume('done-1');
+      expect(again.status).toBe('completed');
+      expect(again.output).toEqual({ val: 42 });
+      expect(stepRuns).toBe(1);
+    });
   });
 
   // ── 3. Queue: Claim-Locked restore() Prevents Multi-Pod Duplicate Execution ──

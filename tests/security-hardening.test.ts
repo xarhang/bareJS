@@ -498,5 +498,92 @@ describe('Security Hardening & Bug Fixes', () => {
     expect(vary.toLowerCase()).toContain('origin');
     expect(vary.toLowerCase()).toContain('accept-encoding');
   });
+
+  it('csrf() enforces Sec-Fetch-Site: cross-site against allowedOrigins and falls back to Referer when Origin is absent', async () => {
+    const { csrf } = await import('../src/index');
+
+    // Without allowedOrigins, Sec-Fetch-Site: cross-site MUST block even if Origin matches request host
+    const strictApp = new BareJS();
+    strictApp.use(csrf());
+    strictApp.post('/mutate', () => ({ ok: true }));
+
+    const crossBlocked = await strictApp.request('/mutate', {
+      method: 'POST',
+      headers: {
+        'Sec-Fetch-Site': 'cross-site',
+        Origin: 'http://localhost'
+      }
+    });
+    expect(crossBlocked.status).toBe(403);
+    expect((await crossBlocked.json()).message).toBe('Cross-site request blocked');
+
+    // Missing Origin + valid same-origin Referer is allowed
+    const refererOk = await strictApp.request('/mutate', {
+      method: 'POST',
+      headers: { Referer: 'http://localhost/dashboard' }
+    });
+    expect(refererOk.status).toBe(200);
+
+    // Missing Origin + malformed Referer is rejected
+    const badReferer = await strictApp.request('/mutate', {
+      method: 'POST',
+      headers: { Referer: 'not a valid url' }
+    });
+    expect(badReferer.status).toBe(403);
+    expect((await badReferer.json()).message).toBe('Invalid Referer header');
+
+    // With allowedOrigins, cross-site is allowed ONLY when Origin matches allowedOrigins
+    const partnerApp = new BareJS();
+    partnerApp.use(csrf({ allowedOrigins: ['https://partner.example'] }));
+    partnerApp.post('/mutate', () => ({ ok: true }));
+
+    const partnerOk = await partnerApp.request('/mutate', {
+      method: 'POST',
+      headers: {
+        'Sec-Fetch-Site': 'cross-site',
+        Origin: 'https://partner.example'
+      }
+    });
+    expect(partnerOk.status).toBe(200);
+
+    const partnerNoOrigin = await partnerApp.request('/mutate', {
+      method: 'POST',
+      headers: {
+        'Sec-Fetch-Site': 'cross-site',
+        Referer: 'https://partner.example/form'
+      }
+    });
+    expect(partnerNoOrigin.status).toBe(403);
+  });
+
+  it('cors() emits Access-Control-Expose-Headers on raw Response returns and Allow-Credentials on preflight', async () => {
+    const { cors } = await import('../src/index');
+    const app = new BareJS();
+    app.use(
+      cors({
+        origin: 'https://app.example.com',
+        credentials: true,
+        exposedHeaders: ['X-Request-Id', 'X-RateLimit-Remaining']
+      })
+    );
+    app.get('/raw', () => new Response('raw-body', { status: 200 }));
+    app.get('/json', () => ({ ok: true }));
+
+    const preflight = await app.request('/raw', { method: 'OPTIONS' });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-credentials')).toBe('true');
+    expect(preflight.headers.get('vary')).toBe('Origin');
+
+    const rawRes = await app.request('/raw');
+    expect(rawRes.status).toBe(200);
+    expect(rawRes.headers.get('access-control-expose-headers')).toBe('X-Request-Id, X-RateLimit-Remaining');
+    expect(rawRes.headers.get('access-control-allow-credentials')).toBe('true');
+
+    const jsonRes = await app.request('/json');
+    expect(jsonRes.status).toBe(200);
+    expect(jsonRes.headers.get('access-control-expose-headers')).toBe('X-Request-Id, X-RateLimit-Remaining');
+    expect(jsonRes.headers.get('vary')).toContain('Origin');
+  });
 });
+
 

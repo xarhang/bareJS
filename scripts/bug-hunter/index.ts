@@ -14,6 +14,7 @@
  *   bun run scripts/bug-hunter/index.ts --layers=1,2,3,4,5 --seed=42
  */
 
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { runLayer1Differential } from './layer1-differential';
 import { runLayer2FuzzProperty } from './layer2-fuzz-property';
 import { runLayer3StatefulChaos } from './layer3-stateful-chaos';
@@ -109,6 +110,38 @@ for (const r of reports) {
 }
 console.log(`──────────────────────────────────────────────────────────────────────`);
 console.log(`Total checks: ${totalChecks} | Seed: ${seed}\n`);
+
+// Build Markdown report for GitHub Step Summary and optional REPORT_FILE (used by Auto-Issue)
+const mdLines: string[] = [
+  `## 🔎 BareJS Autonomous Bug-Hunter (Layers ${Array.from(enabledLayers).join(', ')})`,
+  '',
+  `- **Status:** ${failed ? '❌ Failures Detected' : '✅ All Layers Passed (0 bugs found)'}`,
+  `- **Total Checks:** \`${totalChecks}\` | **Intensity:** \`${intensity}\``,
+  `- **Reproduce:** \`FUZZ_SEED=${seed} HUNT_INTENSITY=${intensity} bun run test:hunt\``,
+  '',
+  '| Layer | Status | Checks | Duration |',
+  '| --- | :---: | ---: | ---: |',
+  ...reports.map((r) => `| ${r.layer} | ${r.passed ? '✅' : '❌'} | ${r.checks} | ${r.durationMs}ms |`)
+];
+
+if (failed) {
+  mdLines.push('', '### ❌ Failures to Investigate');
+  for (const r of reports) {
+    for (const f of r.failures) {
+      mdLines.push(`- **${r.layer}:** ${f}`);
+    }
+  }
+}
+
+const markdownReport = mdLines.join('\n') + '\n';
+const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+if (summaryPath) {
+  try { appendFileSync(summaryPath, markdownReport, 'utf8'); } catch {}
+}
+const reportFile = getArg('report-file') ?? process.env.REPORT_FILE;
+if (reportFile) {
+  writeFileSync(reportFile, markdownReport, 'utf8');
+}
 
 if (failed) {
   console.error(`❌ Bug-Hunter found real discrepancies/bugs! Reproduce with: FUZZ_SEED=${seed} bun run test:hunt`);

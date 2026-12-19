@@ -17,7 +17,7 @@
  */
 
 import ts from 'typescript';
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRng, type LayerReport } from './prng';
@@ -405,6 +405,42 @@ if (import.meta.main) {
     console.log('\n⚠️  Surviving Mutants (branches where tests could be stronger):');
     for (const s of res.survivors) console.log(`   - ${s}`);
   }
+
+  // Build Markdown report for GitHub Step Summary and optional REPORT_FILE (used by Auto-Issue)
+  const fileByTarget = new Map(MUTATION_TARGETS.map((t) => [t.name, t.file]));
+  const mdLines: string[] = [
+    '## 🧬 BareJS Layer 5 — AST Mutation Testing',
+    '',
+    `- **Status:** ${res.passed ? `✅ Passed (\`${res.score}%\` ≥ \`${minScore}%\`)` : `❌ Below Threshold (\`${res.score}%\` < \`${minScore}%\`)`}`,
+    `- **Score:** **${res.score}%** (\`${res.killed}/${res.checks}\` killed, \`${res.survived}\` survived, \`${res.timedOut}\` timed-out) in \`${res.durationMs}ms\``,
+    `- **Reproduce:** \`FUZZ_SEED=${res.seed} bun run test:mutate --max-mutants=${maxMutants}\``,
+    '',
+    '| Module | Source File | Killed | Survived | Score |',
+    '| --- | --- | ---: | ---: | ---: |',
+    ...Object.entries(res.byTarget)
+      .filter(([, s]) => s.total > 0)
+      .map(([name, s]) => `| \`${name}\` | \`${fileByTarget.get(name) ?? name}\` | ${s.killed} | ${s.survived} | **${s.score}%** |`)
+  ];
+
+  if (res.survivors.length > 0) {
+    mdLines.push('', '### ⚠️ Surviving Mutants (Branches Where Tests Can Be Stronger)');
+    for (const s of res.survivors) {
+      mdLines.push(`- \`${s.replace(/`/g, "'")}\``);
+    }
+  } else {
+    mdLines.push('', '🎉 **0 surviving mutants — 100% of sampled mutations were caught by tests!**');
+  }
+
+  const markdownReport = mdLines.join('\n') + '\n';
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (summaryPath) {
+    try { appendFileSync(summaryPath, markdownReport, 'utf8'); } catch {}
+  }
+  const reportFile = getArg('report-file') ?? process.env.REPORT_FILE;
+  if (reportFile) {
+    writeFileSync(reportFile, markdownReport, 'utf8');
+  }
+
   if (!res.passed) {
     console.error(`\n❌ ${res.failures.join('\n')}`);
     process.exit(1);

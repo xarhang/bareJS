@@ -16,6 +16,10 @@ on:
         default: '36'
         type: string
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   deep-bug-hunt:
     name: Layers 1–4 Deep Differential, Fuzz, Chaos & Concurrency
@@ -30,7 +34,32 @@ jobs:
         env:
           HUNT_INTENSITY: deep
           FUZZ_SEED: ${{ inputs.seed }}
+          REPORT_FILE: /tmp/bug-hunter-report.md
         run: bun run test:hunt
+      - name: Open or update GitHub Issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          TITLE="[Bug-Hunter] Real discrepancy detected in Layers 1–4"
+          {
+            echo "Triggered by \`${EVENT_NAME}\` · [View GitHub Actions Run](${RUN_URL})"
+            echo ""
+            if [ -f /tmp/bug-hunter-report.md ]; then
+              cat /tmp/bug-hunter-report.md
+            else
+              echo "Layers 1–4 Bug-Hunter failed before generating a report. Check the [workflow logs](${RUN_URL})."
+            fi
+          } > /tmp/issue-body.md
+          gh label create bug-hunter --color d93f0b --description "Automated findings from Autonomous Bug-Hunter" --force || true
+          EXISTING=$(gh issue list --label bug-hunter --state open --search "Layers 1–4 in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body-file /tmp/issue-body.md
+          else
+            gh issue create --title "$TITLE" --label bug-hunter --body-file /tmp/issue-body.md
+          fi
 
   mutation-audit:
     name: Layer 5 AST Mutation Testing
@@ -45,4 +74,29 @@ jobs:
         env:
           MUTATE_MAX: ${{ inputs.max_mutants || '36' }}
           FUZZ_SEED: ${{ inputs.seed }}
+          REPORT_FILE: /tmp/mutation-report.md
         run: bun run test:mutate --min-score=60
+      - name: Open or update GitHub Issue on low mutation score
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          TITLE="[Bug-Hunter] Layer 5 Mutation Score dropped below threshold"
+          {
+            echo "Triggered by \`${EVENT_NAME}\` · [View GitHub Actions Run](${RUN_URL})"
+            echo ""
+            if [ -f /tmp/mutation-report.md ]; then
+              cat /tmp/mutation-report.md
+            else
+              echo "Layer 5 AST Mutation Testing failed before generating a report. Check the [workflow logs](${RUN_URL})."
+            fi
+          } > /tmp/issue-body.md
+          gh label create bug-hunter --color d93f0b --description "Automated findings from Autonomous Bug-Hunter" --force || true
+          EXISTING=$(gh issue list --label bug-hunter --state open --search "Layer 5 Mutation Score in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body-file /tmp/issue-body.md
+          else
+            gh issue create --title "$TITLE" --label bug-hunter --body-file /tmp/issue-body.md
+          fi

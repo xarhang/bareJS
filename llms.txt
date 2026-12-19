@@ -173,6 +173,8 @@ app.onDrain(async () => console.log('Draining...')); // Runs once before socket 
 app.onStop(async () => await db.close());
 app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }));
 app.setNotFound(() => ({ status: 404, message: 'Custom Not Found' }));
+// Dev DX: app.listRoutes() -> [{method,path}]; app.findRouteIssues() -> duplicate/param-conflict hints;
+// app.suggestRoute('GET','/usres') -> 'Did you mean "GET /users"?'. In NODE_ENV=development the default 404 body adds `hint`; listen() prints the route table.
 await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> closes server -> runs onStop
 ```
 > **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`). If the runtime blocks `new Function` (e.g. Node `--disallow-code-generation-from-strings` or strict CSP), BareJS automatically falls back to interpreted routing, handler pipelines, and response projection.

@@ -2,6 +2,17 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased] - 0.3.5
+
+### Developer Experience
+- **Route inspection (`src/core/router.ts`)**: new `app.listRoutes()` returns a read-only `{ method, path }[]` snapshot of every registered route.
+- **Route diagnostics (`src/core/router.ts`)**: new `app.findRouteIssues()` reports duplicate `METHOD path` registrations (later one is unreachable) and sibling routes using different param names at the same position (e.g. `/u/:id` vs `/u/:userId/x`).
+- **Dev startup route table (`src/core/bare.ts`)**: `listen()` in non-production prints the route table (or a count above 50 routes) and warns on `findRouteIssues()` hits. Nothing is printed in production.
+- **Dev-only 404 hints (`src/core/bare.ts`)**: with `NODE_ENV=development`, the default 404 body gains a `hint` ("`/login` exists for POST, not GET" or `Did you mean "GET /users"?`). New public `app.suggestRoute(method, path)`. Production/test 404 bodies are unchanged; custom `setNotFound()` handlers are unaffected (the typed signature is still zero-arg).
+
+### Testing
+- Test-only hardening for `proxy-ip`, `cors`, `csrf`, `workflow` (exhaustive Layer 5 mutation score **95.4%**, 708/742 killed) plus `tests/dx-route-diagnostics.test.ts` — **924 tests across 74 files**.
+
 ## [0.3.4] - 2026-12-19
 
 ### Bug Fixes (Discovered by Autonomous Bug-Hunter — Issue #1)

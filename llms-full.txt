@@ -188,6 +188,8 @@ app.onDrain(async () => console.log('Draining...')); // Runs once before socket 
 app.onStop(async () => await db.close());
 app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }));
 app.setNotFound(() => ({ status: 404, message: 'Custom Not Found' }));
+// Dev DX: app.listRoutes() -> [{method,path}]; app.findRouteIssues() -> duplicate/param-conflict hints;
+// app.suggestRoute('GET','/usres') -> 'Did you mean "GET /users"?'. In NODE_ENV=development the default 404 body adds `hint`; listen() prints the route table.
 await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> closes server -> runs onStop
 ```
 > **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`). If the runtime blocks `new Function` (e.g. Node `--disallow-code-generation-from-strings` or strict CSP), BareJS automatically falls back to interpreted routing, handler pipelines, and response projection.
@@ -868,6 +870,29 @@ await server.stop(true);
 ### `BareEdge` (`barejs/edge`) vs `BareJS` (`barejs`)
 - `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
 - API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
+
+| Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
+|---|---|---|
+| Runtime | Bun, Node.js, Deno | Workers, Lambda, Pages, Netlify, any Web-standard runtime |
+| `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
+| `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
+| JIT routing / schema / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
+| `listRoutes()`, `findRouteIssues()`, `suggestRoute()` | Yes | No |
+| `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
+| Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
+| `bareClient` / `bareRpc` | Yes | Yes |
+
+### Debugging routes (Development DX)
+```ts
+const app = new BareJS().get('/users', () => 'ok').post('/login', () => 'ok');
+app.listRoutes();                 // [{ method: 'GET', path: '/users' }, { method: 'POST', path: '/login' }]
+app.findRouteIssues();            // [] or ['Duplicate route "GET /a" ...', 'Param name conflict under "/u": ":id" vs ":userId" ...']
+app.suggestRoute('GET', '/usres'); // 'Did you mean "GET /users"?'
+```
+- `app.listen()` outside production prints the route table and warns about duplicates / param-name conflicts.
+- With `NODE_ENV=development`, the default 404 JSON gains a `hint` field (method mismatch or closest static route). Production and custom `setNotFound()` bodies are untouched.
+- Trusting a reverse proxy is opt-in: `new BareJS().trustProxy(true)` (or a CIDR list). CORS exposes headers via `exposedHeaders`.
+
 
 
 
@@ -2199,6 +2224,7 @@ const app = new BareJS()
   - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` + `app.shutdownSignal` (`AbortSignal` for rolling-update SSE/WS shutdown)
   - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
   - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
+  - Dev DX: `app.listRoutes()`, `app.findRouteIssues()` (duplicate routes / param-name conflicts), `app.suggestRoute(method, path)`; `listen()` prints the route table outside production and, with `NODE_ENV=development`, the default 404 body adds a `hint` ("did you mean").
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
   - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports; on Node.js, `await server.ready` before reading `server.port`); `await app.stop()` cleans up server & cron timers. Automatically falls back to interpreted mode if `new Function` is disallowed by CSP/V8 flags.
   - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`

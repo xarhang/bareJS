@@ -638,6 +638,29 @@ await server.stop(true);
 - `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
 - API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
 
+| Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
+|---|---|---|
+| Runtime | Bun, Node.js, Deno | Workers, Lambda, Pages, Netlify, any Web-standard runtime |
+| `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
+| `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
+| JIT routing / schema / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
+| `listRoutes()`, `findRouteIssues()`, `suggestRoute()` | Yes | No |
+| `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
+| Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
+| `bareClient` / `bareRpc` | Yes | Yes |
+
+### Debugging routes (Development DX)
+```ts
+const app = new BareJS().get('/users', () => 'ok').post('/login', () => 'ok');
+app.listRoutes();                 // [{ method: 'GET', path: '/users' }, { method: 'POST', path: '/login' }]
+app.findRouteIssues();            // [] or ['Duplicate route "GET /a" ...', 'Param name conflict under "/u": ":id" vs ":userId" ...']
+app.suggestRoute('GET', '/usres'); // 'Did you mean "GET /users"?'
+```
+- `app.listen()` outside production prints the route table and warns about duplicates / param-name conflicts.
+- With `NODE_ENV=development`, the default 404 JSON gains a `hint` field (method mismatch or closest static route). Production and custom `setNotFound()` bodies are untouched.
+- Trusting a reverse proxy is opt-in: `new BareJS().trustProxy(true)` (or a CIDR list). CORS exposes headers via `exposedHeaders`.
+
+
 
 
 

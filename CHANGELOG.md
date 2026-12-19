@@ -2,6 +2,17 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.3.4] - 2026-12-19
+
+### Bug Fixes (Discovered by Autonomous Bug-Hunter — Issue #1)
+- **Wildcard Segment-Level Percent-Decoding Parity (`src/core/radix.ts`)**: Ported F12 segment-level fallback decoding to both `RadixNode.lookup()` (Interpreted) and `RadixNode.emitParamsAssign()` (JIT) with zero fast-path overhead — when a wildcard route (`/files/*`) contains valid percent-encoding in one segment and malformed `%ZZ` in another (e.g. `/files/my%20dir/%ZZ/other%20file.txt` or `/files/%5c/stats/%ZZ`), `BareJS` JIT, `BareJS` Interpreted, and `BareEdge` now decode valid segments identically (`my dir/%ZZ/other file.txt`, `\/stats/%ZZ`).
+
+### Testing, Security Hardening & CI Automation
+- **100% Exhaustive Layer 5 AST Mutation Testing (`scripts/bug-hunter/layer5-mutation.ts`, `.github/workflows/bug-hunter.yml`)**:
+  - Added `--max-mutants=all` exhaustive mode (deterministic **86.7%** across all **742/742 AST mutants** — `mcp: 100%` (303/303), `queue: 100%` (76/76), `csrf: 88.2%`, `workflow: 82.7%`, `cors: 77.6%`, `proxy-ip: 65.7%`), complete target test suite mappings, `--bail=1` fast failure, collapsible per-file GitHub Step Summaries (`$GITHUB_STEP_SUMMARY`), and deduplicated Auto-Issue reporting (`bug-hunter` label) on failure.
+  - Switched nightly cron to off-peak `23 3 * * *` and fixed empty `FUZZ_SEED` handling.
+- **Expanded Security & Workflow Hardening Tests (`tests/security-hardening.test.ts`, `tests/arch-hardening.test.ts`)**: Added targeted coverage for `csrf()` (`Sec-Fetch-Site: cross-site`, `Referer` fallback, invalid `X-Forwarded-Proto` & `X-Forwarded-Host`), `cors()` (`exposedHeaders`, `maxAge` validation, `credentials + origin: '*'` guard, immutable `204/304`), `proxy-ip` (non-hex IPv6, 5-octet IPv4, non-digit CIDR prefix, IPv4-mapped IPv6 mismatch, `::/0` CIDR), and `workflow` (`resume()` on completed/sleeping runs, `resumeDue({ limit })`, `lockTtlMs: 0`, and sleep-index write hygiene) — **915 tests across 73 files** passing across Bun, Node.js 22/24, and Deno 2.x.
+
 ## [0.3.3] - 2026-12-18
 
 ### Bug Fixes (Discovered by Autonomous 5-Layer Bug-Hunter)

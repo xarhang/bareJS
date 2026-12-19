@@ -61,6 +61,10 @@ export class RadixNode {
       if (v.indexOf('%') === -1) return v;
       try { return decodeURIComponent(v); } catch { return v; }
     };
+    const safeDecodeWildcard = (v: string): string => {
+      if (v.indexOf('%') === -1) return v;
+      try { return decodeURIComponent(v); } catch { return v.split('/').map(safeDecode).join('/'); }
+    };
 
     const applyParams = (names: string[], values: string[], wildcardVal?: string) => {
       const hasProto = names.includes('__proto__');
@@ -68,7 +72,7 @@ export class RadixNode {
       for (let p = 0; p < names.length; p++) {
         out[names[p]!] = safeDecode(values[p]!);
       }
-      if (wildcardVal !== undefined) out['*'] = safeDecode(wildcardVal);
+      if (wildcardVal !== undefined) out['*'] = safeDecodeWildcard(wildcardVal);
       ctx.params = out;
     };
 
@@ -156,15 +160,18 @@ export class RadixNode {
 
   private emitParamsAssign(indent: string, names: string[], vars: string[]): string {
     if (names.length === 0) return '';
-    const dec = (v: string) => `(${v}.indexOf('%') === -1 ? ${v} : (() => { try { return decodeURIComponent(${v}); } catch { return ${v}; } })())`;
+    const dec = (name: string, v: string) =>
+      name === '*'
+        ? `(${v}.indexOf('%') === -1 ? ${v} : (() => { try { return decodeURIComponent(${v}); } catch { return ${v}.split('/').map((_s) => { if (_s.indexOf('%') === -1) return _s; try { return decodeURIComponent(_s); } catch { return _s; } }).join('/'); } })())`
+        : `(${v}.indexOf('%') === -1 ? ${v} : (() => { try { return decodeURIComponent(${v}); } catch { return ${v}; } })())`;
     if (names.includes('__proto__')) {
       let s = `${indent}{ const _p = Object.create(null);\n`;
       for (let i = 0; i < names.length; i++) {
-        s += `${indent}_p[${JSON.stringify(names[i])}] = ${dec(vars[i]!)};\n`;
+        s += `${indent}_p[${JSON.stringify(names[i])}] = ${dec(names[i]!, vars[i]!)};\n`;
       }
       return s + `${indent}ctx.params = _p; }\n`;
     }
-    const props = names.map((n, i) => `${JSON.stringify(n)}: ${dec(vars[i]!)}`).join(', ');
+    const props = names.map((n, i) => `${JSON.stringify(n)}: ${dec(n, vars[i]!)}`).join(', ');
     return `${indent}ctx.params = { ${props} };\n`;
   }
 

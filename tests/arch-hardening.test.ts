@@ -431,5 +431,21 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       expect(res.headers.get('x-edge-mw')).toBe('active');
       expect(await res.json()).toEqual({ custom404: true, path: '/nope' });
     });
+
+    it('matches F12 segment-level wildcard percent-decoding across BareJS and BareEdge when one segment has malformed %ZZ', async () => {
+      const bare = new BareJS().get('/files/*', (ctx) => ({ w: ctx.params['*'] }));
+      const edge = new BareEdge().get('/files/*', (ctx) => ({ w: ctx.params['*'] }));
+
+      for (const [path, expected] of [
+        ['/files/%5c/stats/%ZZ', '\\/stats/%ZZ'],
+        ['/files/my%20dir/%ZZ/other%20file.txt', 'my dir/%ZZ/other file.txt']
+      ] as const) {
+        const [rBare, rEdge] = await Promise.all([bare.request(path), edge.request(path)]);
+        expect(rBare.status).toBe(200);
+        expect(rEdge.status).toBe(200);
+        expect(await rBare.json()).toEqual({ w: expected });
+        expect(await rEdge.json()).toEqual({ w: expected });
+      }
+    });
   });
 });

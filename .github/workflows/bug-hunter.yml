@@ -75,7 +75,7 @@ jobs:
           MUTATE_MAX: ${{ inputs.max_mutants || 'all' }}
           FUZZ_SEED: ${{ inputs.seed }}
           REPORT_FILE: /tmp/mutation-report.md
-        run: bun run test:mutate --min-score=60
+        run: bun run test:mutate --min-score=75
       - name: Open or update GitHub Issue on low mutation score
         if: failure()
         env:

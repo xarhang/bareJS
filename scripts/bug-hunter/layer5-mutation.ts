@@ -294,7 +294,7 @@ if (import.meta.main) {
     return p ? p.slice(name.length + 3) : undefined;
   };
   const seedArg = getArg('seed') ?? process.env.FUZZ_SEED;
-  const seed = seedArg ? Number(seedArg) : undefined;
+  const seed = seedArg !== undefined && seedArg.trim() !== '' ? Number(seedArg) : undefined;
   const targetName = getArg('target');
   const maxMutants = Number(getArg('max-mutants') ?? process.env.MUTATE_MAX ?? 24);
   const minScore = Number(getArg('min-score') ?? 0);

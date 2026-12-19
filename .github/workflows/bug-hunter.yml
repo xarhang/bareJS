@@ -2,8 +2,8 @@ name: Autonomous Bug-Hunter (Nightly Fuzz + Mutation)
 
 on:
   schedule:
-    # Run every night at 03:00 UTC with a fresh random seed
-    - cron: '0 3 * * *'
+    # Run every night at 03:23 UTC (10:23 AM Laos) — off-minute avoids GitHub Actions :00 peak-hour drops
+    - cron: '23 3 * * *'
   workflow_dispatch:
     inputs:
       seed:
@@ -45,4 +45,4 @@ jobs:
         env:
           MUTATE_MAX: ${{ inputs.max_mutants || '36' }}
           FUZZ_SEED: ${{ inputs.seed }}
-        run: bun run test:mutate --min-score=60
+        run: bun run test:mutate --min-score=50

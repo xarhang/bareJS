@@ -29,7 +29,8 @@ const getArg = (name: string): string | undefined => {
 
 const intensity = (getArg('intensity') ?? process.env.HUNT_INTENSITY ?? 'deep').toLowerCase();
 const seedInput = getArg('seed') ?? process.env.FUZZ_SEED;
-const seed = seedInput !== undefined ? (Number(seedInput) >>> 0) : ((Date.now() ^ (Math.random() * 0x1_0000_0000)) >>> 0);
+const hasSeed = seedInput !== undefined && seedInput.trim() !== '';
+const seed = hasSeed ? (Number(seedInput) >>> 0) : ((Date.now() ^ (Math.random() * 0x1_0000_0000)) >>> 0);
 const layersArg = getArg('layers') ?? '1,2,3,4';
 const enabledLayers = new Set(layersArg.split(',').map((s) => s.trim()));
 

@@ -189,6 +189,48 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     return Array.from(new Set(paths));
   }
 
+  /** Returns every registered route as `{ method, path }` (read-only snapshot, for inspection/debugging). */
+  public listRoutes(): { method: string; path: string }[] {
+    return this.routes.map((r) => ({ method: r.method, path: r.path || "/" }));
+  }
+
+  /**
+   * Static diagnostics for common routing mistakes. Returns human-readable hints:
+   * duplicate method+path registrations (the later one is unreachable) and sibling
+   * routes that use different param names at the same position (e.g. `/u/:id` vs `/u/:userId/x`).
+   */
+  public findRouteIssues(): string[] {
+    const issues: string[] = [];
+    const seen = new Set<string>();
+    const paramNameAt = new Map<string, string>();
+    for (const r of this.routes) {
+      const p: string = r.path || "/";
+      const key = `${r.method} ${p}`;
+      if (seen.has(key)) {
+        issues.push(`Duplicate route "${key}" — the later registration is unreachable. Did you register it twice?`);
+      } else {
+        seen.add(key);
+      }
+      const segs = p.split("/");
+      let prefix = "";
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i]!;
+        if (s.charCodeAt(0) === 58 /* : */) {
+          const name = s.endsWith("?") ? s.slice(1, -1) : s.slice(1);
+          const k = prefix;
+          const prev = paramNameAt.get(k);
+          if (prev === undefined) paramNameAt.set(k, name);
+          else if (prev !== name) {
+            const msg = `Param name conflict under "${k || "/"}": ":${prev}" vs ":${name}". Use the same name for sibling routes.`;
+            if (!issues.includes(msg)) issues.push(msg);
+          }
+        }
+        prefix += (i === 0 ? "" : "/") + s;
+      }
+    }
+    return issues;
+  }
+
   protected _add(method: string, path: string, handlers: HandlersChain): this {
     let fullPath = (this.prefix + "/" + path)
         .replace(/\/+/g, "/");

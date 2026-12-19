@@ -1422,6 +1422,13 @@ export class BareJS<
    \x1b[90m⚙️  Runtime: ${runtime.name} | Pool Size: ${this.maxPool} | JIT: ${canUseJit() ? 'Enabled' : 'Fallback (Interpreted)'} | Port: ${finalPort}\x1b[0m
    \x1b[36m🛡️  Hash: ${BARE_CONFIG.hash.algorithm} (${BARE_CONFIG.hash.memoryCost / 1024}MB) | Iterations: ${BARE_CONFIG.hash.timeCost}\x1b[0m
       `);
+      const table = this.listRoutes();
+      if (table.length > 0 && table.length <= 50) {
+        console.log(table.map((r) => `   \x1b[90m${r.method.padEnd(7)}\x1b[0m ${r.path}`).join("\n") + "\n");
+      } else if (table.length > 50) {
+        console.log(`   \x1b[90m${table.length} routes registered (call app.listRoutes() to inspect)\x1b[0m\n`);
+      }
+      for (const issue of this.findRouteIssues()) console.warn(`   \x1b[33m⚠ ${issue}\x1b[0m`);
     }
 
     const wsRoutes = this.wsRoutes;

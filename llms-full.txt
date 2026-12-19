@@ -877,7 +877,7 @@ await server.stop(true);
 | `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
 | `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
 | JIT routing / schema / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
-| `listRoutes()`, `findRouteIssues()`, `suggestRoute()` | Yes | No |
+| `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
 | `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
 | Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
 | `bareClient` / `bareRpc` | Yes | Yes |
@@ -889,8 +889,9 @@ app.listRoutes();                 // [{ method: 'GET', path: '/users' }, { metho
 app.findRouteIssues();            // [] or ['Duplicate route "GET /a" ...', 'Param name conflict under "/u": ":id" vs ":userId" ...']
 app.suggestRoute('GET', '/usres'); // 'Did you mean "GET /users"?'
 ```
-- `app.listen()` outside production prints the route table and warns about duplicates / param-name conflicts.
-- With `NODE_ENV=development`, the default 404 JSON gains a `hint` field (method mismatch or closest static route). Production and custom `setNotFound()` bodies are untouched.
+- `app.listen()` outside production prints the route table and warns about duplicates / param-name conflicts. Run `bun index.ts --routes` (or `node --import tsx index.ts --routes`) to print the table and exit without serving (scaffolded projects have `npm run routes`).
+- Hints also understand `:param` routes (`/users/5/psots` → `Did you mean "GET /users/:id/posts"?`). They work on `BareEdge` too.
+- With `NODE_ENV=development` (or any non-production `listen()` on `BareJS`), the default 404 JSON gains a `hint` field (method mismatch or closest static route). Production and custom `setNotFound()` bodies are untouched.
 - Trusting a reverse proxy is opt-in: `new BareJS().trustProxy(true)` (or a CIDR list). CORS exposes headers via `exposedHeaders`.
 
 
@@ -1065,7 +1066,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->25.9 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->26.7 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->5.6 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp({ path?: '/mcp', name?, version?, expose?: 'all' \| 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, forwardHeaders?, tools?, resources?, prompts?, auth?: { resource, authorizationServers, verifyToken, scopesSupported?, requiredScopes?, toolScopes?, resourceDocumentation?, protectDiscovery? } })` + `getMcpAuth(ctx)` (OAuth 2.1 / RFC 9728) — Auto-discovers routes & schemas as MCP `2025-03-26` tools (supports `detail: { mcp: true \| false }`, `x-bare-mcp-depth` recursion guard) plus optional Resources & Prompts. |
 | `barejs/devtools` | Server · 0 deps | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |

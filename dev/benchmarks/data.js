@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797582182361,
+  "lastUpdate": 1797670536302,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10087,6 +10087,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3817.9752767291575,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "993e5b6cb54888ccce0317aebf0c28cd19455d31",
+          "message": "fix(router): port F12 segment-level wildcard percent-decoding fallback to BareJS JIT & interpreter (Fixes #1)",
+          "timestamp": "2026-12-19T08:54:30Z",
+          "tree_id": "4ffdeba994f80a50d7aaf43f09c940d75d5f66d6",
+          "url": "https://github.com/xarhang/bareJS/commit/993e5b6cb54888ccce0317aebf0c28cd19455d31"
+        },
+        "date": 1797670536100,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 514.0043112628989,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 699.7308242646433,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3348.2309426083657,
             "unit": "undefined"
           }
         ]

@@ -10,6 +10,8 @@ import { csrf, type CsrfOptions } from './security/csrf';
 import { securityHeaders } from './security/headers';
 import { rateLimit } from './security/rateLimit';
 import { timeout } from './security/timeout';
+import { findRouteIssues, suggestRoute } from './core/route-diagnostics';
+import { isDevEnv } from './core/env';
 import { circuitBreaker } from './security/resilience';
 import { redisStore, type SecurityStore } from './security/store';
 import {
@@ -174,6 +176,21 @@ export class BareEdge<Env = Record<string, any>> {
     if (groupMws.length > 0) sub.use(...groupMws);
     fn(sub);
     return this.route(prefix, sub);
+  }
+
+  /** Returns every registered route as `{ method, path }` (read-only snapshot, for inspection/debugging). */
+  public listRoutes(): { method: string; path: string }[] {
+    return this.registeredRoutes.map((r) => ({ method: r.method, path: r.path || '/' }));
+  }
+
+  /** Reports duplicate routes and conflicting sibling param names. */
+  public findRouteIssues(): string[] {
+    return findRouteIssues(this.listRoutes());
+  }
+
+  /** Dev helper: "did you mean" / method-mismatch explanation for a missed request. */
+  public suggestRoute(method: string, path: string): string | undefined {
+    return suggestRoute(this.listRoutes(), method, path);
   }
 
   private add(method: string, path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this {
@@ -410,7 +427,14 @@ export class BareEdge<Env = Record<string, any>> {
                   ? out.then((v: any) => this.normalizeResponse(c, v))
                   : this.normalizeResponse(c, out);
               }
-              return new Response(JSON.stringify({ status: 404, message: 'Not Found' }), {
+              const body: Record<string, any> = { status: 404, message: 'Not Found' };
+              if (isDevEnv()) {
+                try {
+                  const hint = this.suggestRoute(c.req.method, new URL(c.req.url).pathname);
+                  if (hint) body.hint = hint;
+                } catch { /* hint is best-effort */ }
+              }
+              return new Response(JSON.stringify(body), {
                 status: 404,
                 headers: { 'content-type': 'application/json; charset=utf-8' }
               });

@@ -55,3 +55,64 @@ describe("DX: 404 hints", () => {
     }
   });
 });
+
+describe("DX: param-aware hints, BareEdge parity, --routes", () => {
+  test("suggestRoute handles :param routes and method mismatch", () => {
+    const app = new BareJS().get("/users/:id/posts", () => "p").post("/users/:id", () => "u");
+    expect(app.suggestRoute("GET", "/users/5/psots")).toBe('Did you mean "GET /users/:id/posts"?');
+    expect(app.suggestRoute("GET", "/users/5")).toContain("exists for POST");
+    expect(app.suggestRoute("GET", "/totally/other/thing/here")).toBeUndefined();
+  });
+
+  test("BareEdge exposes listRoutes/findRouteIssues/suggestRoute and dev 404 hint", async () => {
+    const { BareEdge } = await import("../src/edge");
+    const edge = new BareEdge().get("/users", () => new Response("u")).post("/login", () => new Response("l")).get("/users", () => new Response("dup"));
+    expect(edge.listRoutes().map((r) => `${r.method} ${r.path}`)).toEqual(["GET /users", "POST /login", "GET /users"]);
+    expect(edge.findRouteIssues()[0]).toContain('Duplicate route "GET /users"');
+    expect(edge.suggestRoute("GET", "/usres")).toBe('Did you mean "GET /users"?');
+    const prev = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = "development";
+      const r = await edge.fetch(new Request("http://x/usres"));
+      expect(r.status).toBe(404);
+      expect((await r.json()).hint).toBe('Did you mean "GET /users"?');
+      process.env.NODE_ENV = "production";
+      const r2 = await edge.fetch(new Request("http://x/usres"));
+      expect(await r2.json()).toEqual({ status: 404, message: "Not Found" });
+    } finally {
+      if (prev === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prev;
+    }
+  });
+
+  test("listen() enables 404 hints without NODE_ENV=development", async () => {
+    const prev = process.env.NODE_ENV;
+    const log = console.log;
+    try {
+      delete process.env.NODE_ENV;
+      console.log = () => {};
+      const app = new BareJS().get("/users", () => "u");
+      const server: any = await app.listen(0, "127.0.0.1", false);
+      if (server.ready) await server.ready;
+      const res = await fetch(`http://127.0.0.1:${server.port}/usres`);
+      expect((await res.json()).hint).toBe('Did you mean "GET /users"?');
+      await server.stop(true);
+    } finally {
+      console.log = log;
+      if (prev !== undefined) process.env.NODE_ENV = prev;
+    }
+  });
+
+  test("--routes prints table and exits without serving", async () => {
+    const dir = import.meta.dir + "/../.tmp-routes-fixture.ts";
+    await Bun.write(dir, `import { BareJS } from "./src/index"; new BareJS().get("/a", () => "a").post("/b/:id", () => "b").listen(0);`);
+    try {
+      const p = Bun.spawn(["bun", dir, "--routes"], { cwd: import.meta.dir + "/..", stdout: "pipe", stderr: "pipe" });
+      const out = await new Response(p.stdout).text();
+      expect(await p.exited).toBe(0);
+      expect(out).toContain("GET     /a");
+      expect(out).toContain("POST    /b/:id");
+    } finally {
+      await Bun.file(dir).delete?.().catch(() => {});
+    }
+  });
+});

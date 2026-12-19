@@ -644,7 +644,7 @@ await server.stop(true);
 | `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
 | `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
 | JIT routing / schema / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
-| `listRoutes()`, `findRouteIssues()`, `suggestRoute()` | Yes | No |
+| `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
 | `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
 | Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
 | `bareClient` / `bareRpc` | Yes | Yes |
@@ -656,8 +656,9 @@ app.listRoutes();                 // [{ method: 'GET', path: '/users' }, { metho
 app.findRouteIssues();            // [] or ['Duplicate route "GET /a" ...', 'Param name conflict under "/u": ":id" vs ":userId" ...']
 app.suggestRoute('GET', '/usres'); // 'Did you mean "GET /users"?'
 ```
-- `app.listen()` outside production prints the route table and warns about duplicates / param-name conflicts.
-- With `NODE_ENV=development`, the default 404 JSON gains a `hint` field (method mismatch or closest static route). Production and custom `setNotFound()` bodies are untouched.
+- `app.listen()` outside production prints the route table and warns about duplicates / param-name conflicts. Run `bun index.ts --routes` (or `node --import tsx index.ts --routes`) to print the table and exit without serving (scaffolded projects have `npm run routes`).
+- Hints also understand `:param` routes (`/users/5/psots` → `Did you mean "GET /users/:id/posts"?`). They work on `BareEdge` too.
+- With `NODE_ENV=development` (or any non-production `listen()` on `BareJS`), the default 404 JSON gains a `hint` field (method mismatch or closest static route). Production and custom `setNotFound()` bodies are untouched.
 - Trusting a reverse proxy is opt-in: `new BareJS().trustProxy(true)` (or a CIDR list). CORS exposes headers via `exposedHeaders`.
 
 

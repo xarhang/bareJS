@@ -10,6 +10,11 @@ All notable changes to **BareJS** are documented in this file.
 - **Dev startup route table (`src/core/bare.ts`)**: `listen()` in non-production prints the route table (or a count above 50 routes) and warns on `findRouteIssues()` hits. Nothing is printed in production.
 - **Dev-only 404 hints (`src/core/bare.ts`)**: with `NODE_ENV=development`, the default 404 body gains a `hint` ("`/login` exists for POST, not GET" or `Did you mean "GET /users"?`). New public `app.suggestRoute(method, path)`. Production/test 404 bodies are unchanged; custom `setNotFound()` handlers are unaffected (the typed signature is still zero-arg).
 
+- **`BareEdge` parity (`src/edge.ts`)**: `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the dev 404 `hint` (when `NODE_ENV=development`). Logic is shared via the new zero-`node:*` module `src/core/route-diagnostics.ts`.
+- **`:param`-aware hints**: suggestions compare per segment (params match anything), so `/users/5/psots` → `Did you mean "GET /users/:id/posts"?`.
+- **`--routes` flag**: `app.listen()` prints the route table (and issues) and exits when the process is started with `--routes`; `create-barejs` templates (bun/node/deno) gain a `routes` script.
+- **Hints without `NODE_ENV`**: any non-production `listen()` now enables 404 hints.
+
 ### Testing
 - Test-only hardening for `proxy-ip`, `cors`, `csrf`, `workflow` (exhaustive Layer 5 mutation score **95.4%**, 708/742 killed) plus `tests/dx-route-diagnostics.test.ts` — **924 tests across 74 files**.
 

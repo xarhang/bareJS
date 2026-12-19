@@ -734,6 +734,165 @@ describe('Security Hardening & Bug Fixes', () => {
     // IPv6 /0 CIDR matches any valid IPv6 address
     expect(isTrustedProxyIp('2001:db8::1', ['::/0'])).toBe(true);
   });
+
+  it('proxy-ip enforces exact IPv4/IPv6/CIDR/Host boundaries and extractPeerIp shapes', async () => {
+    const { isTrustedProxyIp, isValidHostHeader, extractPeerIp } = await import('../src/core/proxy-ip');
+
+    // IPv4 parser boundaries (length !== 4, non-digits, digit '9', octet 255)
+    expect(isTrustedProxyIp('10.0.0.1.99', ['10.0.0.0/24'])).toBe(false);
+    expect(isTrustedProxyIp('10.0.0.+1', ['10.0.0.0/24'])).toBe(false);
+    expect(isTrustedProxyIp('10.0.0. 1', ['10.0.0.0/24'])).toBe(false);
+    expect(isTrustedProxyIp('10.0.0.9', ['10.0.0.0/24'])).toBe(true);
+    expect(isTrustedProxyIp('10.0.0.255', ['10.0.0.0/24'])).toBe(true);
+
+    // IPv6 parser boundaries (:::, empty segment, hex boundaries 0/9/A/F/a/f, :: missing count)
+    expect(isValidHostHeader('[:::]')).toBe(false);
+    expect(isValidHostHeader('[2001:::1]')).toBe(false);
+    expect(isValidHostHeader('[1234]')).toBe(false);
+    expect(isValidHostHeader('[:1:2:3:4:5:6:7]')).toBe(false);
+    expect(isValidHostHeader('[1:2:3:4:5:6:7:]')).toBe(false);
+    expect(isValidHostHeader('[9:A:F:a:f:0::1]')).toBe(true);
+    expect(isValidHostHeader('[1:2:3:4:5:6::8]')).toBe(true);
+    expect(isValidHostHeader('[1:2:3:4:5:6:7::8]')).toBe(false);
+
+    // Host header length, dot, and port 0..65535 exact boundaries
+    expect(isValidHostHeader(null as any)).toBe(false);
+    expect(isValidHostHeader('')).toBe(false);
+    expect(isValidHostHeader('a'.repeat(255))).toBe(true);
+    expect(isValidHostHeader('a'.repeat(256))).toBe(false);
+    expect(isValidHostHeader('a..')).toBe(false);
+    expect(isValidHostHeader('[::1]:0')).toBe(true);
+    expect(isValidHostHeader('[::1]:65535')).toBe(true);
+    expect(isValidHostHeader('[::1]:65536')).toBe(false);
+    expect(isValidHostHeader('example.com:0')).toBe(true);
+    expect(isValidHostHeader('example.com:65535')).toBe(true);
+    expect(isValidHostHeader('example.com:65536')).toBe(false);
+
+    // isTrustedProxyIp guard checks & malformed rules
+    expect(isTrustedProxyIp('10.0.0.1', false)).toBe(false);
+    expect(isTrustedProxyIp('10.0.0.1', [])).toBe(false);
+    expect(isTrustedProxyIp('10.0.0.1', {} as any)).toBe(false);
+    expect(isTrustedProxyIp(undefined, ['10.0.0.1'])).toBe(false);
+    expect(isTrustedProxyIp('', ['10.0.0.1'])).toBe(false);
+    expect(isTrustedProxyIp('10.0.0.1', [null as any, '', '   ', '10.0.0.2'])).toBe(false);
+
+    // Full expanded IPv4-mapped IPv6 peer against IPv4 CIDR + every group g[0..5] non-zero rejection
+    expect(isTrustedProxyIp('0:0:0:0:0:ffff:10.0.0.1', ['10.0.0.0/24'])).toBe(true);
+    const badMapped = [
+      '1:0:0:0:0:ffff:10.0.0.1',
+      '0:1:0:0:0:ffff:10.0.0.1',
+      '0:0:1:0:0:ffff:10.0.0.1',
+      '0:0:0:1:0:ffff:10.0.0.1',
+      '0:0:0:0:1:ffff:10.0.0.1',
+      '0:0:0:0:0:fffe:10.0.0.1'
+    ];
+    for (const addr of badMapped) {
+      expect(isTrustedProxyIp(addr, ['10.0.0.0/24'])).toBe(false);
+      // Also test as rule against IPv4 peer (guards line 189 ruleGroups[0..5])
+      expect(isTrustedProxyIp('10.0.0.1', [addr])).toBe(false);
+    }
+
+    // ::ffff: exact vs CIDR rules + IPv4/IPv6 CIDR 0 / 32 / 128 exact boundaries & out-of-range
+    expect(isTrustedProxyIp('10.0.0.1', ['::ffff:10.0.0.1'])).toBe(true);
+    expect(isTrustedProxyIp('10.0.0.1', ['::ffff:10.0.0.0/104'])).toBe(true);
+    expect(isTrustedProxyIp('2001:db8::1', ['2001:db8::1/128'])).toBe(true);
+    expect(isTrustedProxyIp('2001:db8::2', ['2001:db8::1/128'])).toBe(false);
+    expect(isTrustedProxyIp('2001:db8::1', ['2001:db8::/129'])).toBe(false);
+    expect(isTrustedProxyIp('2001:db8::1', ['not:valid:v6/64'])).toBe(false);
+    expect(isTrustedProxyIp('2001:db8::1', ['2001:db8::/abc'])).toBe(false);
+    expect(isTrustedProxyIp('10.0.0.1', ['10.0.0.1/32'])).toBe(true);
+    expect(isTrustedProxyIp('10.0.0.2', ['10.0.0.1/32'])).toBe(false);
+    expect(isTrustedProxyIp('10.0.0.1', ['0.0.0.0/0'])).toBe(true);
+    expect(isTrustedProxyIp('10.0.0.1', ['10.0.0.0/33'])).toBe(false);
+    expect(isTrustedProxyIp('10.0.0.1', ['bad.ip/24'])).toBe(false);
+
+    // extractPeerIp object shapes ({ ip }, Deno { remoteAddr: { hostname } })
+    const dummyReq = new Request('http://localhost/');
+    expect(extractPeerIp(dummyReq, { ip: '1.2.3.4' })).toBe('1.2.3.4');
+    expect(extractPeerIp(dummyReq, { remoteAddr: { hostname: '5.6.7.8' } })).toBe('5.6.7.8');
+  });
+
+  it('cors() and csrf() cover remaining boundary & preflight branches', async () => {
+    const { cors, csrf } = await import('../src/index');
+
+    // CORS: default vs custom allowedHeaders, maxAge: 0, existing non-Origin Vary, empty origin '', async wildcard Vary
+    const defApp = new BareJS().use(cors({ origin: '*' })).get('/a', async () => ({ ok: true }));
+    const defPre = await defApp.request('/a', { method: 'OPTIONS' });
+    expect(defPre.headers.get('access-control-allow-headers')).toBe('Content-Type, Authorization');
+    const asyncWild = await defApp.request('/a');
+    expect(asyncWild.headers.get('vary')).toBeNull();
+
+    const zeroAgeApp = new BareJS()
+      .use(cors({ origin: 'https://app.example.com', maxAge: 0, allowedHeaders: 'X-Custom' }))
+      .get('/vary', (ctx) => {
+        ctx.setHeader('Vary', 'Accept-Language');
+        return { ok: true };
+      });
+    const zeroPre = await zeroAgeApp.request('/vary', { method: 'OPTIONS' });
+    expect(zeroPre.headers.get('access-control-max-age')).toBe('0');
+    expect(zeroPre.headers.get('access-control-allow-headers')).toBe('X-Custom');
+    const varyRes = await zeroAgeApp.request('/vary');
+    expect(varyRes.headers.get('vary')).toContain('Origin');
+    expect(varyRes.headers.get('vary')).toContain('Accept-Language');
+
+    const emptyOriginApp = new BareJS().use(cors({ origin: '' })).get('/raw', () => new Response('x'));
+    const emptyRes = await emptyOriginApp.request('/raw');
+    expect(emptyRes.headers.get('access-control-allow-origin')).toBeNull();
+    expect(emptyRes.headers.get('vary')).toContain('Origin');
+
+    // Dynamic CORS: missing Origin header with permissive fn, OPTIONS credentials && matched matrix
+    let fnSawNull = false;
+    const fnApp = new BareJS()
+      .use(
+        cors({
+          origin: (o) => {
+            if (!o) fnSawNull = true;
+            return true;
+          }
+        })
+      )
+      .get('/fn', () => ({ ok: true }));
+    const fnRes = await fnApp.request('/fn');
+    expect(fnSawNull).toBe(false);
+    expect(fnRes.headers.get('access-control-allow-origin')).toBeNull();
+
+    const dynCredsApp = new BareJS()
+      .use(cors({ origin: ['https://ok.test'], credentials: true }))
+      .get('/c', () => ({ ok: true }));
+    const dynDisallowedPre = await dynCredsApp.request('/c', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.test' }
+    });
+    expect(dynDisallowedPre.headers.get('access-control-allow-credentials')).toBeNull();
+
+    const dynNoCredsApp = new BareJS()
+      .use(cors({ origin: ['https://ok.test'], credentials: false }))
+      .get('/c', () => ({ ok: true }));
+    const dynAllowedNoCredsPre = await dynNoCredsApp.request('/c', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://ok.test' }
+    });
+    expect(dynAllowedNoCredsPre.headers.get('access-control-allow-credentials')).toBeNull();
+
+    // CSRF: Host header overrides internal URL origin (line 38) + cross-site with disallowed Origin when allowedOrigins is set (line 66)
+    const csrfHostApp = new BareJS().use(csrf({ allowedOrigins: ['https://partner.example'] })).post('/p', () => ({ ok: true }));
+    const hostMatch = await csrfHostApp.fetch(
+      new Request('http://internal.local/p', {
+        method: 'POST',
+        headers: { Host: 'public.example.com', Origin: 'http://public.example.com' }
+      })
+    );
+    expect(hostMatch.status).toBe(200);
+
+    const crossEvil = await csrfHostApp.fetch(
+      new Request('http://public.example.com/p', {
+        method: 'POST',
+        headers: { 'Sec-Fetch-Site': 'cross-site', Origin: 'https://evil.example' }
+      })
+    );
+    expect(crossEvil.status).toBe(403);
+    expect((await crossEvil.json()).message).toBe('Cross-site request blocked');
+  });
 });
 
 

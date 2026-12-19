@@ -305,6 +305,95 @@ describe('Architectural Hardening — MCP/Agent, Workflow, Queue, BareEdge', () 
       expect(again.output).toEqual({ val: 42 });
       expect(handlerCalls).toBe(1);
       expect(stepRuns).toBe(1);
+
+      // Calling start() again with an existing runId returns the existing run without re-executing
+      const dupStart = await wf.start({ v: 999 }, { runId: 'done-1' });
+      expect(dupStart.status).toBe('completed');
+      expect(dupStart.output).toEqual({ val: 42 });
+      expect(handlerCalls).toBe(1);
+    });
+
+    it('handles zero-ms sleep, replay of completed sleep, exact wakeAt boundary, stale sleep-idx pruning, and legacy state.events', async () => {
+      const store = memoryStore();
+
+      // 1. Zero-ms sleep with suspendOnSleep: true completes immediately without suspending (remaining > 0 boundary)
+      const zeroWf = defineWorkflow(
+        'zero-sleep-wf',
+        async (_in: any, step) => {
+          await step.sleep('zero', 0);
+          return 'instant';
+        },
+        { store, suspendOnSleep: true }
+      );
+      const zRes = await zeroWf.start({}, { runId: 'z-1' });
+      expect(zRes.status).toBe('completed');
+      expect(zRes.output).toBe('instant');
+
+      // 2. Completed sleep step is NOT re-slept when workflow resumes after a later waitForEvent
+      const replayWf = defineWorkflow(
+        'sleep-replay-wf',
+        async (_in: any, step) => {
+          await step.sleep('nap', 35);
+          const ev = await step.waitForEvent<{ ok: boolean }>('wait', 'go');
+          return ev;
+        },
+        { store }
+      );
+      const waiting = await replayWf.start({}, { runId: 'r-1' });
+      expect(waiting.status).toBe('waiting');
+      const t0 = performance.now();
+      const resumed = await replayWf.sendEvent('r-1', 'go', { ok: true });
+      const elapsed = performance.now() - t0;
+      expect(resumed.status).toBe('completed');
+      expect(resumed.output).toEqual({ ok: true });
+      expect(elapsed).toBeLessThan(20); // Skipped the 35ms sleep because it was already completed
+
+      // 3. Exact wakeAt === now resumes run (<= boundary) + stale missing run is pruned from sleep index
+      const exactWf = defineWorkflow(
+        'exact-wake-wf',
+        async (_in: any, step) => {
+          await step.sleep('wait', 60_000);
+          return 'awake';
+        },
+        { store, suspendOnSleep: true }
+      );
+      const s1 = await exactWf.start({}, { runId: 'exact-1' });
+      const s2 = await exactWf.start({}, { runId: 'stale-2' });
+      expect(typeof s1.wakeAt).toBe('number');
+      expect(typeof s2.wakeAt).toBe('number');
+
+      // Resume at exact wakeAt timestamp of exact-1 (verifies wakeAt <= now, not <)
+      const woke = await exactWf.resumeDue({ now: s1.wakeAt! });
+      expect(woke.some((r) => r.runId === 'exact-1')).toBe(true);
+
+      // Delete stale-2 state so resumeDue hits the 'not found' prune branch
+      await store.del('wf:exact-wake-wf:stale-2');
+      await exactWf.resumeDue({ now: s2.wakeAt! });
+      const idxAfter = await store.get<Record<string, number>>('wf:sleep-idx:exact-wake-wf');
+      expect(idxAfter && Object.hasOwn(idxAfter, 'stale-2')).toBe(false);
+
+      // 4. Legacy inline state.events consumption on resume()
+      const legacyWf = defineWorkflow(
+        'legacy-evt-wf',
+        async (_in: any, step) => {
+          const payload = await step.waitForEvent<{ legacy: number }>('w', 'legacy.go');
+          return payload;
+        },
+        { store }
+      );
+      await store.set('wf:legacy-evt-wf:leg-1', {
+        runId: 'leg-1',
+        name: 'legacy-evt-wf',
+        status: 'waiting',
+        input: {},
+        steps: {},
+        events: { 'legacy.go': { legacy: 7 } },
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      });
+      const legDone = await legacyWf.resume('leg-1');
+      expect(legDone.status).toBe('completed');
+      expect(legDone.output).toEqual({ legacy: 7 });
     });
   });
 

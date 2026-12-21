@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased] - 0.3.5
+## [0.3.5] - 2026-12-20
 
 ### Developer Experience
 - **Route inspection (`src/core/router.ts`)**: new `app.listRoutes()` returns a read-only `{ method, path }[]` snapshot of every registered route.

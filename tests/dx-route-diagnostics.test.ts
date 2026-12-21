@@ -102,7 +102,8 @@ describe("DX: param-aware hints, BareEdge parity, --routes", () => {
     }
   });
 
-  test("--routes prints table and exits without serving", async () => {
+  const bunOnly = typeof (globalThis as any).Bun?.spawn !== "function" || typeof (globalThis as any).Bun?.file !== "function" ? test.skip : test;
+  bunOnly("--routes prints table and exits without serving", async () => {
     const dir = import.meta.dir + "/../.tmp-routes-fixture.ts";
     await Bun.write(dir, `import { BareJS } from "./src/index"; new BareJS().get("/a", () => "a").post("/b/:id", () => "b").listen(0);`);
     try {

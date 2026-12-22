@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797921467190,
+  "lastUpdate": 1797922934817,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10356,6 +10356,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4309.238699489609,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "7115d4f0e13465874ef05b3af5fe8c6b1c7fe294",
+          "message": "fix(core): hoist __circuitBreaker into postPipeline when paired with __wrapHandler middlewares",
+          "timestamp": "2026-12-22T07:01:02Z",
+          "tree_id": "4b4a8f04197ff4760ad66c7f374f98f35b1cc090",
+          "url": "https://github.com/xarhang/bareJS/commit/7115d4f0e13465874ef05b3af5fe8c6b1c7fe294"
+        },
+        "date": 1797922934383,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 512.801689167203,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 711.4102940047593,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3443.5128113454894,
             "unit": "undefined"
           }
         ]

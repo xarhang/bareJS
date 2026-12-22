@@ -11,11 +11,6 @@
 > 7. Official AI Agent Skill (`skills/barejs/SKILL.md`)
 > 8. Runnable Examples (`examples/*.ts`)
 
-## Search
-
-Docs site: https://xarhang-barejs.docs7.io/ (append `.md` to any page URL for Markdown).
-Search endpoint: `https://xarhang-barejs.docs7.io/ask?q=<keywords>`. It returns JSON with matching documentation snippets and source links. No API key is needed.
-
 ---
 
 # BareJS (`barejs`) — AI Quick Reference (`llms.txt`)

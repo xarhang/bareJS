@@ -6,6 +6,7 @@ description: Build fast, type-safe backend APIs, WebSockets, SSR, Edge Workers, 
 # BareJS Agent Skill
 
 Use this skill whenever working on a project that uses **BareJS** (`barejs`).
+Verified Context7 MCP library ID: `/xarhang/barejs` (https://context7.com/xarhang/barejs).
 
 ## 1. Entrypoints & Modular Subpaths (Check Exports First)
 

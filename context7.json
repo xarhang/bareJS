@@ -5,6 +5,7 @@
   "folders": ["docs", "skills", "examples"],
   "excludeFolders": ["tests", "benchmarks", "scripts", "dist", "node_modules"],
   "excludeFiles": ["CHANGELOG.md", "LICENSE"],
+  "includeExtensions": [".ts"],
   "rules": [
     "Use `import { Z } from 'barejs'; Z.object(...)` or `import { z } from 'zod'`; lowercase `z` and `t` exported from 'barejs' are validator middlewares.",
     "Use `app.macro({ name: { beforeHandle?, resolve? } })` (single object map), not 2-arg `app.macro('name', ...)`.",

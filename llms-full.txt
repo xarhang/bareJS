@@ -13,7 +13,8 @@
 
 ## Search
 
-This site has a search endpoint: https://context7.com/api/v2/ask?siteKey=ask_1230478696f2cc30fa60b2fc&query=<URL-encoded question>. It returns documentation that answers the question, with a source link for each part. No API key is needed. If nothing matches, it says so.
+Docs site: https://xarhang-barejs.docs7.io/ (append `.md` to any page URL for Markdown).
+Search endpoint: `https://xarhang-barejs.docs7.io/ask?q=<keywords>`. It returns JSON with matching documentation snippets and source links. No API key is needed.
 
 ---
 
@@ -25,7 +26,8 @@ This site has a search endpoint: https://context7.com/api/v2/ask?siteKey=ask_123
 
 ## Search
 
-This site has a search endpoint: https://context7.com/api/v2/ask?siteKey=ask_1230478696f2cc30fa60b2fc&query=<URL-encoded question>. It returns documentation that answers the question, with a source link for each part. No API key is needed. If nothing matches, it says so.
+Docs site: https://xarhang-barejs.docs7.io/ (append `.md` to any page URL for Markdown).
+Search endpoint: `https://xarhang-barejs.docs7.io/ask?q=<keywords>`. It returns JSON with matching documentation snippets and source links. No API key is needed.
 
 ## 0. Complete Export & Subpath Index (Check Here First!)
 - `barejs` (core): `BareJS`, `BareRouter`, `Context`, schema builders (`Type`/`T`/`TypeBox`, `Z`/`Zod`, `native`), validator middlewares (`typebox`/`t`, `zod`/`z`, `standard`, `validate`/`v`), `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `type SecurityStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards; `app.fetch(req, info)` auto-extracts peer IP from Deno `ServeHandlerInfo` & Bun `Server.requestIP`)

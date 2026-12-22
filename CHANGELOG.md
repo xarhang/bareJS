@@ -2,6 +2,21 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.3.6] - 2026-12-22
+
+### Bug Fixes
+- **`compileHandler` middleware ordering & short-circuit logging (`src/core/bare.ts`)**: Hoist `fn?.__circuitBreaker` into `postPipeline` when registered before `__wrapHandler` middlewares (`tracing()`, `cache()`), and ensure `useLog()` + `applyCtxHeadersToRes()` still run when a `__wrapHandler` short-circuits (e.g. `cache()` hit) as the first middleware.
+- **Route diagnostics hardening (`src/core/route-diagnostics.ts`)**: Strip `{regex}` constraints from param names in `findRouteIssues()` (eliminates false conflict on `:id{[0-9]+}` vs `:id`), fix duplicate-route warning to reflect actual overwrite semantics (`earlier registration is overwritten`), enforce inline regex constraints in `suggestRoute()`, and bound segment length difference before `levenshtein()` to prevent CPU spikes on long 404 paths.
+- **DevTools root path & SSE abort cleanup (`src/utils/devtools.ts`)**: Normalize root route `path` to `'/'` in `/__bare/api/state` and close `/__bare/stream` SSE + clean up subscriber immediately when `ctx.req.signal` aborts.
+
+### AI-Agent DX
+- Added `context7.json` for Context7 MCP indexing with BareJS coding rules.
+- Shipped `skills/barejs/SKILL.md` inside the published npm package alongside `llms.txt`.
+- Updated `llms.txt` and `skills/barejs/SKILL.md` with `--routes` CLI inspection and `BareEdge` diagnostics parity.
+
+### Testing
+- Added POC regression tests for middleware hoisting, cache-hit logging, route-diagnostics edge cases/DoS bounds, and DevTools root path/SSE abort — **935 tests across 74 files** passing across Bun, Node.js 22/24, and Deno 2.x.
+
 ## [0.3.5] - 2026-12-20
 
 ### Developer Experience

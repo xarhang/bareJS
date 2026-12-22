@@ -205,7 +205,7 @@ const app = new BareJS()
   - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` + `app.shutdownSignal` (`AbortSignal` for rolling-update SSE/WS shutdown)
   - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
   - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
-  - Dev DX: `app.listRoutes()`, `app.findRouteIssues()` (duplicate routes / param-name conflicts), `app.suggestRoute(method, path)`; `listen()` prints the route table outside production and, with `NODE_ENV=development`, the default 404 body adds a `hint` ("did you mean").
+  - Dev DX (`BareJS` & `BareEdge`): `app.listRoutes()`, `app.findRouteIssues()` (duplicate routes / param-name conflicts, strips `{regex}` constraints), `app.suggestRoute(method, path)`; `listen()` prints the route table outside production and enables 404 `hint` ("did you mean") even without `NODE_ENV=development` (on `BareEdge`, set `NODE_ENV=development`). Inspect routes without starting a server via `bun index.ts --routes` or `npm run routes`.
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
   - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports; on Node.js, `await server.ready` before reading `server.port`); `await app.stop()` cleans up server & cron timers. Automatically falls back to interpreted mode if `new Function` is disallowed by CSP/V8 flags.
   - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`

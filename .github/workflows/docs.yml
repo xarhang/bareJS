@@ -26,6 +26,7 @@ jobs:
 
       - name: Stage docs site
         run: |
+          ASK_ENDPOINT="https://context7.com/api/v2/ask?siteKey=ask_1230478696f2cc30fa60b2fc"
           mkdir -p /tmp/site/docs
           cp docs/index.html /tmp/site/index.html
           cp docs/docs.html /tmp/site/docs.html
@@ -45,7 +46,9 @@ jobs:
             printf "> 5. Migration Guide (\`docs/migration.md\`)\n"
             printf "> 6. Ecosystem Integrations (\`docs/integrations.md\`)\n"
             printf "> 7. Official AI Agent Skill (\`skills/barejs/SKILL.md\`)\n"
-            printf "> 8. Runnable Examples (\`examples/*.ts\`)\n\n---\n\n"
+            printf "> 8. Runnable Examples (\`examples/*.ts\`)\n\n"
+            printf "## Search\n\n"
+            printf "This site has a search endpoint: %s&query=<URL-encoded question>. It returns documentation that answers the question, with a source link for each part. No API key is needed. If nothing matches, it says so.\n\n---\n\n" "$ASK_ENDPOINT"
             cat llms.txt
             printf "\n\n---\n\n"
             cat docs/guide.md

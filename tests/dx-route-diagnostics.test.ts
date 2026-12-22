@@ -117,3 +117,37 @@ describe("DX: param-aware hints, BareEdge parity, --routes", () => {
     }
   });
 });
+
+describe("DX: diagnostics edge cases & DoS protection", () => {
+  test("regex-constrained param :id{[0-9]+} does not trigger false param conflict with :id", () => {
+    const app = new BareJS()
+      .get("/users/:id{[0-9]+}", () => "num")
+      .delete("/users/:id", () => "del");
+    expect(app.findRouteIssues()).toEqual([]);
+  });
+
+  test("duplicate route message matches actual overwrite semantics", async () => {
+    const app = new BareJS().get("/dup", () => "first").get("/dup", () => "second");
+    expect(await (await app.request("/dup")).text()).toBe("second");
+    const issues = app.findRouteIssues();
+    expect(issues.length).toBe(1);
+    expect(issues[0]).toContain("earlier");
+    expect(issues[0]).not.toContain("later registration is unreachable");
+  });
+
+  test("suggestRoute respects regex-constrained param patterns", () => {
+    const app = new BareJS().post("/items/:id{[0-9]+}", () => "ok");
+    expect(app.suggestRoute("GET", "/items/abc")).toBeUndefined();
+    expect(app.suggestRoute("GET", "/items/123")).toContain("exists for POST");
+  });
+
+  test("suggestRoute completes fast on very long 404 paths (DoS bound)", () => {
+    const app = new BareJS();
+    for (let i = 0; i < 30; i++) app.get("/route-endpoint-number-" + i, () => "ok");
+    const t0 = performance.now();
+    const hint = app.suggestRoute("GET", "/" + "a".repeat(20_000));
+    const elapsedMs = performance.now() - t0;
+    expect(hint).toBeUndefined();
+    expect(elapsedMs).toBeLessThan(50);
+  });
+});

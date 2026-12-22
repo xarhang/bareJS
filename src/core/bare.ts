@@ -944,7 +944,19 @@ export class BareJS<
       const postCompiled = this.compileHandler(postPipeline, isLog);
       if (prePipeline.length === 0) {
         return (ctx: Context, doLog?: any) => {
-          return applyWrap(ctx, () => postCompiled(ctx, doLog));
+          let innerRan = false;
+          const finish = (out: any) => {
+            if (!innerRan && out instanceof Response) {
+              out = applyCtxHeadersToRes(out, ctx);
+              if (isLog && doLog && !ctx._detached) doLog(out.status);
+            }
+            return out;
+          };
+          const out = applyWrap(ctx, () => {
+            innerRan = true;
+            return postCompiled(ctx, doLog);
+          });
+          return out && typeof out.then === 'function' ? out.then(finish) : finish(out);
         };
       }
       const noopPre = () => {};

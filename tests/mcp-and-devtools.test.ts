@@ -193,4 +193,28 @@ describe('Optional Subpaths: barejs/mcp & barejs/devtools', () => {
       process.env.NODE_ENV = prevEnv;
     }
   });
+
+  test("DevTools /api/state normalizes root path to '/' and /stream closes on request abort", async () => {
+    const app = new BareJS().use(devtools({ enabled: true })).get('/', () => 'home');
+    const state = await (await app.request('/__bare/api/state')).json();
+    expect(state.routes).toContainEqual({ method: 'GET', path: '/' });
+
+    const ac = new AbortController();
+    const res = await app.fetch(new Request('http://localhost/__bare/stream', { signal: ac.signal }));
+    const reader = res.body!.getReader();
+    try {
+      const first = await reader.read();
+      expect(first.done).toBe(false);
+      ac.abort();
+      const next = await Promise.race([
+        reader.read().then((r) => ({ timedOut: false, done: r.done })),
+        new Promise<{ timedOut: boolean; done: boolean }>((resolve) =>
+          setTimeout(() => resolve({ timedOut: true, done: false }), 150)
+        )
+      ]);
+      expect(next).toEqual({ timedOut: false, done: true });
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  });
 });

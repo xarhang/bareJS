@@ -243,7 +243,7 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
         routes: Array.isArray(app.routes)
           ? app.routes
               .filter((r: any) => !String(r.path).startsWith(fullBase))
-              .map((r: any) => ({ method: r.method, path: r.path }))
+              .map((r: any) => ({ method: r.method, path: r.path || '/' }))
           : [],
         metrics: buildMetrics(),
         requests: entries
@@ -341,21 +341,44 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
 
       app.get(`${basePath}/stream`, (ctx: Context) => {
         const encoder = new TextEncoder();
+        const signal = ctx.req.signal;
         let onEntry: ((e: DevtoolsEntry) => void) | null = null;
+        let onAbort: (() => void) | null = null;
+        const cleanup = () => {
+          if (onEntry) {
+            subscribers.delete(onEntry);
+            onEntry = null;
+          }
+          if (onAbort && signal) {
+            signal.removeEventListener('abort', onAbort);
+            onAbort = null;
+          }
+        };
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
+            if (signal?.aborted) {
+              try { controller.close(); } catch {}
+              return;
+            }
             controller.enqueue(encoder.encode(': connected\n\n'));
             onEntry = (entry) => {
               try {
                 controller.enqueue(encoder.encode(`data: ${JSON.stringify(entry)}\n\n`));
               } catch {
-                if (onEntry) subscribers.delete(onEntry);
+                cleanup();
               }
             };
             subscribers.add(onEntry);
+            if (signal) {
+              onAbort = () => {
+                cleanup();
+                try { controller.close(); } catch {}
+              };
+              signal.addEventListener('abort', onAbort, { once: true });
+            }
           },
           cancel() {
-            if (onEntry) subscribers.delete(onEntry);
+            cleanup();
           }
         });
         return new Response(stream, {

@@ -564,6 +564,32 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     expect(cacheCalls).toBe(1);
   });
 
+  test("21c. __wrapHandler (cache) as first middleware still logs cache hits via useLog()", async () => {
+    const mem = new Map<string, Response>();
+    const memCache = {
+      async match(req: Request | string) {
+        const k = typeof req === "string" ? req : req.url;
+        return mem.get(k)?.clone();
+      },
+      async put(req: Request | string, res: Response) {
+        const k = typeof req === "string" ? req : req.url;
+        mem.set(k, res.clone());
+      }
+    };
+    const logs: any[] = [];
+    const app = new BareJS()
+      .useLog({ onLog: (e) => logs.push(e) })
+      .use(cache({ cache: memCache, wait: true }))
+      .get("/items", () => ({ ok: true }));
+
+    const r1 = await app.request("/items");
+    const r2 = await app.request("/items");
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(logs.length).toBe(2);
+    expect(logs.map((l) => l.status)).toEqual([200, 200]);
+  });
+
   test("22. Throwing onError handler does not leak Context from pool", async () => {
     const app = new BareJS(1);
     const seen = new Set<Context>();

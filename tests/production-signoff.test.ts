@@ -26,8 +26,10 @@ import {
   bareClient,
   Hash,
   Type,
-  Z
+  Z,
+  tracing
 } from "../src/index";
+import { cache } from "../src/utils/cache";
 import { initConfig } from "../src/core/config";
 import { RadixNode } from "../src/core/radix";
 
@@ -517,6 +519,49 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
 
     const rTimeout = await app.request("/fast-timeout");
     expect(rTimeout.status).toBe(408);
+  });
+
+  test("21b. circuitBreaker registered before __wrapHandler (tracing/cache) still wraps handler and trips 503", async () => {
+    const appTracing = new BareJS();
+    let tracingCalls = 0;
+    appTracing
+      .use(circuitBreaker({ failureThreshold: 2, resetTimeoutMs: 5000 }))
+      .use(tracing());
+    appTracing.get("/boom", (ctx) => {
+      tracingCalls++;
+      return ctx.status(500).json({ err: "boom" });
+    });
+
+    const t1 = await appTracing.request("/boom");
+    expect(t1.status).toBe(500);
+    const t2 = await appTracing.request("/boom");
+    expect(t2.status).toBe(500);
+    expect(tracingCalls).toBe(2);
+
+    const t3 = await appTracing.request("/boom");
+    expect(t3.status).toBe(503);
+    expect(await t3.json()).toMatchObject({ code: "CIRCUIT_OPEN" });
+    expect(t3.headers.get("traceparent")).toBeTruthy();
+    expect(tracingCalls).toBe(2);
+
+    const appCache = new BareJS();
+    let cacheCalls = 0;
+    appCache
+      .use(circuitBreaker({ failureThreshold: 1, resetTimeoutMs: 5000 }))
+      .use(cache({ cacheControl: "public, max-age=60" }));
+    appCache.get("/boom", (ctx) => {
+      cacheCalls++;
+      return ctx.status(500).json({ err: "boom" });
+    });
+
+    const c1 = await appCache.request("/boom");
+    expect(c1.status).toBe(500);
+    expect(cacheCalls).toBe(1);
+
+    const c2 = await appCache.request("/boom");
+    expect(c2.status).toBe(503);
+    expect(await c2.json()).toMatchObject({ code: "CIRCUIT_OPEN" });
+    expect(cacheCalls).toBe(1);
   });
 
   test("22. Throwing onError handler does not leak Context from pool", async () => {

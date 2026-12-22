@@ -934,7 +934,7 @@ export class BareJS<
       const hoistedToPost: any[] = [];
       for (let i = 0; i < rawPre.length; i++) {
         const fn = rawPre[i];
-        if (fn?.__timeout || fn?.__idempotencyCommit || fn?.__responseFilter) {
+        if (fn?.__timeout || fn?.__idempotencyCommit || fn?.__responseFilter || fn?.__circuitBreaker) {
           hoistedToPost.push(fn);
         } else {
           prePipeline.push(fn);

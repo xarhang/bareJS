@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797922934817,
+  "lastUpdate": 1797925147405,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10395,6 +10395,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3443.5128113454894,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "69efad1d70438e117f3e96ad9b254d6799b726e0",
+          "message": "fix: log cache hits when __wrapHandler is first, harden route-diagnostics & devtools SSE abort",
+          "timestamp": "2026-12-22T07:38:11Z",
+          "tree_id": "a8bc10f9b458ba14f2e75d2bb303c68cf8620813",
+          "url": "https://github.com/xarhang/bareJS/commit/69efad1d70438e117f3e96ad9b254d6799b726e0"
+        },
+        "date": 1797925147167,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 849.8319133342494,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1007.0488799778761,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4196.958773664877,
             "unit": "undefined"
           }
         ]

@@ -228,6 +228,7 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - [Ecosystem Integrations](https://xarhang.github.io/bareJS/docs/integrations.md): Drizzle, Prisma, Kysely, Redis, Better Auth, Next.js, Astro, SvelteKit, and more.
 - [Official AI Agent Skill (`SKILL.md`)](https://github.com/xarhang/bareJS/blob/main/skills/barejs/SKILL.md): Installable via `bunx skills add xarhang/bareJS`.
 - [Runnable Examples](https://github.com/xarhang/bareJS/tree/main/examples): End-to-end TypeScript examples in the repository.
+- [Context7 MCP (`/xarhang/barejs`)](https://context7.com/xarhang/barejs): Verified Context7 library ID for up-to-date AI coding agent doc queries.
 
 
 ---
@@ -2027,6 +2028,7 @@ const app = new BareJS()
 # BareJS Agent Skill
 
 Use this skill whenever working on a project that uses **BareJS** (`barejs`).
+Verified Context7 MCP library ID: `/xarhang/barejs` (https://context7.com/xarhang/barejs).
 
 ## 1. Entrypoints & Modular Subpaths (Check Exports First)
 

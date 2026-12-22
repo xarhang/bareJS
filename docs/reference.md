@@ -15,7 +15,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `await ctx.upload(opts?)` | `{ maxFileSize?, maxFiles?, allowedTypes? }` | Safe `multipart/form-data` upload parser (default 5 MB/file, 10 files). |
 | `ctx.uploadStream(opts?)` | `AsyncGenerator<UploadStreamPart>` | Streaming `multipart/form-data` parser (`ReadableStream` per file part, $O(\text{chunk})$ memory). |
 | `ctx.cookies` | `Record<string, string>` | Lazy parsed request cookies (null-prototype object). |
-| `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }` (HMAC-SHA256 `secret` signing works on both `Context` and `EdgeContext`). |
+| `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }` (HMAC-SHA256 `secret` signing works on both `Context` and `EdgeContext`). Sync (`this`) on `Context`; returns `Promise<this>` on `EdgeContext` when `secret` is set (Web Crypto), so `await` is safe everywhere. |
 | `await ctx.getSignedCookie(k, secret)` | `Promise<string \| null>` | Constant-time HMAC-SHA256 signed cookie verification (supported on both `Context` and `EdgeContext`). |
 | `ctx.deleteCookie(k, opts?)` | `this` | Expires a cookie immediately (`Max-Age=0`). |
 | `ctx.user` | `AuthUser \| undefined` | Authenticated user payload attached by `bareAuth` or `basicAuth`. |

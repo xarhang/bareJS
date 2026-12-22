@@ -155,8 +155,8 @@ const app = new BareJS()
   .use(healthcheck()) // healthcheck() returns a BarePlugin -> mount via .use(), NOT .get()
   // idempotency() reads `Idempotency-Key` header by default (replays cached response + X-Idempotent-Replayed: true)
   .post('/pay', idempotency({ ttlMs: 86_400_000, store }), () => ({ paid: true }))
-  // createSingleflight() returns Promise<{ data, shared }>
-  .get('/report', async () => (await sf('report', async () => ({ total: 100 }))).data)
+  // createSingleflight(): sf.do(key, fn) -> Promise<T>; sf(key, fn) -> Promise<{ data: T; shared: boolean }>
+  .get('/report', () => sf.do('report', async () => ({ total: 100 })))
   .get('/upstream', circuitBreaker({ failureThreshold: 3, resetTimeoutMs: 5_000 }), () => ({ ok: true }))
   // basicAuth() uses `{ user, pass }` (NOT username/password)
   .get('/metrics', basicAuth({ user: 'ops', pass: process.env.OPS_PASS! }), () => 'ok');
@@ -204,7 +204,7 @@ const app = new BareJS()
 - **Overlap-Safe & Distributed Cron:** `app.cron('cleanup', 60_000, async () => { /* ... */ }, { store, lockTtlMs: 55_000 })` (pass shared `BareStore` for cluster/K8s single-runner lock; auto-cleared on `app.stop()`).
 - **Lifecycle, Error Handling, TLS & Cluster:**
   - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` + `app.shutdownSignal` (`AbortSignal` for rolling-update SSE/WS shutdown)
-  - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
+  - `app.onError((err, ctx) => { const s = err.status || 500; return ctx.status(s).json({ error: s >= 500 && process.env.NODE_ENV === 'production' ? 'Internal Server Error' : err.message, requestId: ctx.requestId }); })`
   - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
   - Dev DX (`BareJS` & `BareEdge`): `app.listRoutes()`, `app.findRouteIssues()` (duplicate routes / param-name conflicts, strips `{regex}` constraints), `app.suggestRoute(method, path)`; `listen()` prints the route table outside production and enables 404 `hint` ("did you mean") even without `NODE_ENV=development` (on `BareEdge`, set `NODE_ENV=development`). Inspect routes without starting a server via `bun index.ts --routes` or `npm run routes`.
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)

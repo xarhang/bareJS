@@ -199,7 +199,7 @@ const app = new BareJS()
 
 ## 5. Durable Multi-Step Order Workflow + Signed Webhooks
 
-Persist completed steps so a server crash never double-charges a customer. Events are stored under dedicated keys (safe against multi-node overwrites) and per-run execution is serialized with a distributed `BareStore` lock. On serverless/edge, enable `suspendOnSleep: true` and wake sleeping runs via `app.cron()` or a Cloudflare Cron Trigger calling `orderWorkflow.resumeDue()`:
+Persist completed steps so a server crash never replays already-saved steps. For external side effects (such as charging a card), **also pass a deterministic idempotency key to the payment provider** (exact parameter name depends on your SDK) so a crash *between* the provider call and saving the step cannot double-charge. Events are stored under dedicated keys (safe against multi-node overwrites) and per-run execution is serialized with a distributed `BareStore` lock. On serverless/edge, enable `suspendOnSleep: true` and wake sleeping runs via `app.cron()` or a Cloudflare Cron Trigger calling `orderWorkflow.resumeDue()`:
 
 ```typescript
 import { BareJS } from 'barejs';
@@ -213,8 +213,11 @@ const store = upstashStore({
   token: process.env.UPSTASH_REDIS_REST_TOKEN!
 });
 
-const orderWorkflow = defineWorkflow('order-fulfillment', async (input: { orderId: string }, step) => {
-  const receipt = await step.run('charge-card', () => ({ receiptId: `rcpt_${input.orderId}` }));
+const orderWorkflow = defineWorkflow('order-fulfillment', async (input: { orderId: string; amount: number }, step) => {
+  const receipt = await step.run('charge-card', () =>
+    // Forward a deterministic idempotency key to your payment provider SDK (parameter name varies by provider)
+    paymentProvider.charge({ amount: input.amount, idempotencyKey: input.orderId })
+  );
   await step.sleep('fraud-cooldown', 60_000); // Suspends cleanly instead of holding a timer
   const approval = await step.waitForEvent<{ approvedBy: string }>('wait-fraud-check', 'fraud.cleared');
   const tracking = await step.run('dispatch', () => ({ trackingId: `TRK_${input.orderId}`, by: approval.approvedBy }));

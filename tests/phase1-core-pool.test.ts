@@ -141,6 +141,54 @@ describe('Phase 1: Core Primitives & Context Pool', () => {
       }
     });
 
+    it('isolates state across 1,000 concurrent interleaved async requests with poolSize: 16', async () => {
+      const app = new BareJS({ poolSize: 16 });
+      app.get('/stress/:id', async (ctx) => {
+        const id = ctx.params.id;
+        ctx.set('owner', id);
+        ctx.user = { sub: id };
+        ctx.setHeader('X-Echo-Id', id);
+        const token = ctx.req.headers.get('x-req-token');
+        if (Number(id) % 10 === 0) {
+          await new Promise((r) => setTimeout(r, 1));
+        } else {
+          await Promise.resolve();
+        }
+        return ctx.json({
+          id: ctx.params.id,
+          seq: ctx.getQuery('seq'),
+          owner: ctx.get('owner'),
+          sub: ctx.user?.sub,
+          token
+        });
+      });
+
+      const total = 1000;
+      const responses = await Promise.all(
+        Array.from({ length: total }, (_, i) =>
+          app.fetch(
+            new Request(`http://localhost/stress/${i}?seq=${i}`, {
+              headers: { 'x-req-token': `tok-${i}` }
+            })
+          )
+        )
+      );
+
+      const payloads = await Promise.all(responses.map((r) => r.json()));
+      for (let i = 0; i < total; i++) {
+        const expected = String(i);
+        expect(responses[i]!.status).toBe(200);
+        expect(responses[i]!.headers.get('x-echo-id')).toBe(expected);
+        expect(payloads[i]).toEqual({
+          id: expected,
+          seq: expected,
+          owner: expected,
+          sub: expected,
+          token: `tok-${i}`
+        });
+      }
+    });
+
     it('ctx.detach() prevents recycling Context back to the pool so background tasks stay safe', async () => {
       const app = new BareJS({ poolSize: 1 });
       const captured: Context[] = [];

@@ -4,6 +4,10 @@
 >
 > *Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*
 
+## Search
+
+This site has a search endpoint: https://context7.com/api/v2/ask?siteKey=ask_1230478696f2cc30fa60b2fc&query=<URL-encoded question>. It returns documentation that answers the question, with a source link for each part. No API key is needed. If nothing matches, it says so.
+
 ## 0. Complete Export & Subpath Index (Check Here First!)
 - `barejs` (core): `BareJS`, `BareRouter`, `Context`, schema builders (`Type`/`T`/`TypeBox`, `Z`/`Zod`, `native`), validator middlewares (`typebox`/`t`, `zod`/`z`, `standard`, `validate`/`v`), `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `type SecurityStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards; `app.fetch(req, info)` auto-extracts peer IP from Deno `ServeHandlerInfo` & Bun `Server.requestIP`)
 - `barejs/node`: Node.js `>= 20` build (same exports + native RFC 6455 WS with pub/sub, `scrypt`, optional `uWebSockets.js` / `ws` / `@node-rs/argon2`; auto-selected when importing `'barejs'` on Node.js)

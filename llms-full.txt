@@ -11,6 +11,10 @@
 > 7. Official AI Agent Skill (`skills/barejs/SKILL.md`)
 > 8. Runnable Examples (`examples/*.ts`)
 
+## Search
+
+This site has a search endpoint: https://context7.com/api/v2/ask?siteKey=ask_1230478696f2cc30fa60b2fc&query=<URL-encoded question>. It returns documentation that answers the question, with a source link for each part. No API key is needed. If nothing matches, it says so.
+
 ---
 
 # BareJS (`barejs`) — AI Quick Reference (`llms.txt`)
@@ -18,6 +22,10 @@
 > BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs` / `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno** (`Deno.serve(app.fetch)`), **Edge Workers** (`barejs/edge` — zero `node:*` / zero external imports), **Browser RPC** (`barejs/client` — zero `node:*`, zero server code), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`). Published on both **npm (`barejs`)** and **JSR (`@xarhang/barejs`, 100% JSR Score: `deno add jsr:@xarhang/barejs`)**, with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and automated CI verification across **Bun**, **Node.js 22/24**, and **Deno 2** (plus a 5-layer autonomous bug-hunter).
 >
 > *Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*
+
+## Search
+
+This site has a search endpoint: https://context7.com/api/v2/ask?siteKey=ask_1230478696f2cc30fa60b2fc&query=<URL-encoded question>. It returns documentation that answers the question, with a source link for each part. No API key is needed. If nothing matches, it says so.
 
 ## 0. Complete Export & Subpath Index (Check Here First!)
 - `barejs` (core): `BareJS`, `BareRouter`, `Context`, schema builders (`Type`/`T`/`TypeBox`, `Z`/`Zod`, `native`), validator middlewares (`typebox`/`t`, `zod`/`z`, `standard`, `validate`/`v`), `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `type SecurityStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards; `app.fetch(req, info)` auto-extracts peer IP from Deno `ServeHandlerInfo` & Bun `Server.requestIP`)

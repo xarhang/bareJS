@@ -188,8 +188,9 @@ app.onDrain(async () => console.log('Draining...')); // Runs once before socket 
 app.onStop(async () => await db.close());
 app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }));
 app.setNotFound(() => ({ status: 404, message: 'Custom Not Found' }));
-// Dev DX: app.listRoutes() -> [{method,path}]; app.findRouteIssues() -> duplicate/param-conflict hints;
-// app.suggestRoute('GET','/usres') -> 'Did you mean "GET /users"?'. In NODE_ENV=development the default 404 body adds `hint`; listen() prints the route table.
+// Dev DX (BareJS & BareEdge): app.listRoutes() -> [{method,path}]; app.findRouteIssues() -> duplicate/param-conflict hints;
+// app.suggestRoute('GET','/usres') -> 'Did you mean "GET /users"?'. In NODE_ENV=development (or non-prod listen() on BareJS) default 404 adds `hint`.
+// CLI inspection: run `bun index.ts --routes` (or `npm run routes`) to print the route table & issues without starting a server.
 await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> closes server -> runs onStop
 ```
 > **Note**: In `NODE_ENV=production`, unhandled 500 errors automatically mask internal `err.message` and `stack` unless overridden by `app.onError()`, while preserving client 4xx errors (`400`, `413`, `415`). If the runtime blocks `new Function` (e.g. Node `--disallow-code-generation-from-strings` or strict CSP), BareJS automatically falls back to interpreted routing, handler pipelines, and response projection.
@@ -1066,7 +1067,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->26.7 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->26.8 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->5.6 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp({ path?: '/mcp', name?, version?, expose?: 'all' \| 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, forwardHeaders?, tools?, resources?, prompts?, auth?: { resource, authorizationServers, verifyToken, scopesSupported?, requiredScopes?, toolScopes?, resourceDocumentation?, protectDiscovery? } })` + `getMcpAuth(ctx)` (OAuth 2.1 / RFC 9728) — Auto-discovers routes & schemas as MCP `2025-03-26` tools (supports `detail: { mcp: true \| false }`, `x-bare-mcp-depth` recursion guard) plus optional Resources & Prompts. |
 | `barejs/devtools` | Server · 0 deps | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
@@ -2225,7 +2226,7 @@ const app = new BareJS()
   - `app.onRequest(fn)` / `app.onResponse(fn)` / `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` + `app.shutdownSignal` (`AbortSignal` for rolling-update SSE/WS shutdown)
   - `app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }))`
   - `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (chainable)
-  - Dev DX: `app.listRoutes()`, `app.findRouteIssues()` (duplicate routes / param-name conflicts), `app.suggestRoute(method, path)`; `listen()` prints the route table outside production and, with `NODE_ENV=development`, the default 404 body adds a `hint` ("did you mean").
+  - Dev DX (`BareJS` & `BareEdge`): `app.listRoutes()`, `app.findRouteIssues()` (duplicate routes / param-name conflicts, strips `{regex}` constraints), `app.suggestRoute(method, path)`; `listen()` prints the route table outside production and enables 404 `hint` ("did you mean") even without `NODE_ENV=development` (on `BareEdge`, set `NODE_ENV=development`). Inspect routes without starting a server via `bun index.ts --routes` or `npm run routes`.
   - `app.trustProxy(['10.0.0.0/8', '127.0.0.1'])` (enables `ctx.ip` from `x-forwarded-for` only from trusted CIDRs)
   - `const server = app.listen(0)` returns the underlying server (`server.port` for ephemeral test ports; on Node.js, `await server.ready` before reading `server.port`); `await app.stop()` cleans up server & cron timers. Automatically falls back to interpreted mode if `new Function` is disallowed by CSP/V8 flags.
   - `await app.listenCluster(8443, undefined, '0.0.0.0', { engine: 'auto', tls: { keyFileName, certFileName } })`

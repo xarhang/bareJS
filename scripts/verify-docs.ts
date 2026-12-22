@@ -185,9 +185,74 @@ if (driftedDocs.length > 0) {
   errors++;
 }
 
+// 6. Verify context7.json & docs/docs.json (Docs7) stay in sync with docs/*.md(x)
+const context7Path = join(process.cwd(), 'context7.json');
+if (!existsSync(context7Path)) {
+  console.error('❌ Missing context7.json in repository root');
+  errors++;
+} else {
+  try {
+    JSON.parse(readFileSync(context7Path, 'utf8'));
+  } catch (err: any) {
+    console.error(`❌ Invalid JSON in context7.json: ${err?.message ?? err}`);
+    errors++;
+  }
+}
+
+const docsJsonPath = join(process.cwd(), 'docs/docs.json');
+if (!existsSync(docsJsonPath)) {
+  console.error('❌ Missing docs/docs.json for Docs7 hosting');
+  errors++;
+} else {
+  try {
+    const docsCfg = JSON.parse(readFileSync(docsJsonPath, 'utf8'));
+    if (typeof docsCfg?.name !== 'string' || !docsCfg.name.trim()) {
+      console.error('❌ docs/docs.json requires a non-empty "name"');
+      errors++;
+    }
+    if (typeof docsCfg?.colors?.primary !== 'string' || !docsCfg.colors.primary.trim()) {
+      console.error('❌ docs/docs.json requires a non-empty "colors.primary"');
+      errors++;
+    }
+    const groups = docsCfg?.navigation?.groups;
+    if (!Array.isArray(groups) || groups.length === 0) {
+      console.error('❌ docs/docs.json requires non-empty "navigation.groups"');
+      errors++;
+    } else {
+      const listedSlugs = new Set<string>();
+      for (const grp of groups) {
+        if (!Array.isArray(grp?.pages)) continue;
+        for (const p of grp.pages) {
+          if (typeof p === 'string' && p.trim()) listedSlugs.add(p.trim());
+        }
+      }
+      for (const slug of listedSlugs) {
+        const mdExists = existsSync(join(process.cwd(), 'docs', `${slug}.md`));
+        const mdxExists = existsSync(join(process.cwd(), 'docs', `${slug}.mdx`));
+        if (!mdExists && !mdxExists) {
+          console.error(`❌ docs/docs.json references missing page "${slug}" (expected docs/${slug}.md or .mdx)`);
+          errors++;
+        }
+      }
+      const docSlugs = readdirSync(join(process.cwd(), 'docs'))
+        .filter((f) => f.endsWith('.md') || f.endsWith('.mdx'))
+        .map((f) => f.replace(/\.(?:md|mdx)$/, ''));
+      for (const slug of docSlugs) {
+        if (!listedSlugs.has(slug)) {
+          console.error(`❌ docs/${slug}.md(x) is missing from docs/docs.json navigation.groups`);
+          errors++;
+        }
+      }
+    }
+  } catch (err: any) {
+    console.error(`❌ Invalid JSON in docs/docs.json: ${err?.message ?? err}`);
+    errors++;
+  }
+}
+
 if (errors > 0) {
   console.error(`\n❌ Doc verification failed with ${errors} error(s).`);
   process.exit(1);
 }
 
-console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ + auto-sync (${syncMetrics.edgeSize} edge, ${syncMetrics.clientSize} client, ${syncMetrics.testFiles} test suites) — 0 drift!`);
+console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + docs/docs.json + context7.json + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ + auto-sync (${syncMetrics.edgeSize} edge, ${syncMetrics.clientSize} client, ${syncMetrics.testFiles} test suites) — 0 drift!`);

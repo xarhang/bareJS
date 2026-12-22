@@ -1,0 +1,21 @@
+{
+  "$schema": "https://context7.com/schema/docs7.json",
+  "name": "BareJS",
+  "colors": {
+    "primary": "#F5B942"
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Documentation",
+        "pages": [
+          "guide",
+          "reference",
+          "cookbook",
+          "integrations",
+          "migration"
+        ]
+      }
+    ]
+  }
+}

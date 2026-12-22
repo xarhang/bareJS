@@ -132,7 +132,10 @@ import {
 } from 'barejs';
 
 const app = new BareJS();
-const SECRET = process.env.JWT_SECRET || 'super-secret-key';
+const SECRET = process.env.JWT_SECRET;
+if (!SECRET || SECRET.length < 32) {
+  throw new Error('JWT_SECRET (>= 32 random characters) must be configured');
+}
 const store = redisStore(Bun.redis, { prefix: 'myapp:' }); // Optional: omit for in-memory Map
 
 app.use(securityHeaders());
@@ -150,6 +153,7 @@ app.post('/payments', idempotency({ ttlMs: 86_400_000, store }), async (ctx) => 
 });
 
 // Cache-Stampede / Thundering-Herd Request Coalescing
+// `sf.do(key, fn)` returns `Promise<T>`; calling `sf(key, fn)` returns `Promise<{ data: T; shared: boolean }>`.
 const singleflight = createSingleflight();
 app.get('/reports/daily', async () => {
   return singleflight.do('daily-report', async () => ({ revenue: 125_000, generatedAt: Date.now() }));
@@ -202,11 +206,11 @@ app.use({
 app.onStart(() => console.log('Database ready'));
 app.onDrain(async () => console.log('Draining in-flight requests...'));
 app.onStop(async () => console.log('Cleaned up resources'));
-app.onError((err, ctx) => ctx.status(err.status || 500).json({
-  status: 'error',
-  message: err.message,
-  requestId: ctx.requestId
-}));
+app.onError((err, ctx) => {
+  const status = err.status || 500;
+  const message = status >= 500 && process.env.NODE_ENV === 'production' ? 'Internal Server Error' : err.message;
+  return ctx.status(status).json({ status: 'error', message, requestId: ctx.requestId });
+});
 ```
 
 ---

@@ -9,6 +9,18 @@
 Docs site: https://xarhang-barejs.docs7.io/ (append `.md` to any page URL for Markdown).
 Search endpoint: `https://xarhang-barejs.docs7.io/ask?q=<keywords>`. It returns JSON with matching documentation snippets and source links. No API key is needed.
 
+## Quick Task → API Map
+| Task | Primary APIs | Docs Page |
+| :--- | :--- | :--- |
+| **Routing & Validation** | `BareJS`, `BareRouter`, `Type`/`T`, `Z`/`Zod`, `standard`, `typebox`/`t`, `zod`/`z` | [guide](https://xarhang-barejs.docs7.io/guide) · [reference](https://xarhang-barejs.docs7.io/reference) |
+| **Auth, Cookies & CSRF** | `bareAuth`, `createToken`, `hasRole`, `revokeToken`, `Hash`, `await ctx.setCookie`, `csrf`, `cors`, `securityHeaders` | [cookbook](https://xarhang-barejs.docs7.io/cookbook) · [reference](https://xarhang-barejs.docs7.io/reference) |
+| **Resilience & Caching** | `rateLimit`, `timeout`, `idempotency`, `createSingleflight` (`sf.do`/`sf`), `circuitBreaker`, `barejs/cache`, `barejs/store` | [guide](https://xarhang-barejs.docs7.io/guide) · [reference](https://xarhang-barejs.docs7.io/reference) |
+| **Streaming, WS & RPC** | `app.ws`, `ctx.sse`, `app.rpc`, `bareClient`, `bareRpc`, `barejs/client`, `app.docs` | [guide](https://xarhang-barejs.docs7.io/guide) · [reference](https://xarhang-barejs.docs7.io/reference) |
+| **Edge & Serverless** | `barejs/edge`, `barejs/aws-lambda`, `barejs/cloudflare-pages`, `barejs/netlify` | [guide](https://xarhang-barejs.docs7.io/guide) · [integrations](https://xarhang-barejs.docs7.io/integrations) |
+| **AI, MCP & Memory** | `barejs/mcp`, `barejs/agent`, `barejs/memory`, `barejs/ai` | [cookbook](https://xarhang-barejs.docs7.io/cookbook) · [reference](https://xarhang-barejs.docs7.io/reference) |
+| **Workflows, Cron & Queue** | `barejs/workflow` (`defineWorkflow`), `app.cron`, `barejs/queue` (in-process), `barejs/webhooks` | [cookbook](https://xarhang-barejs.docs7.io/cookbook) · [reference](https://xarhang-barejs.docs7.io/reference) |
+| **Debugging & Testing** | `app.listRoutes`, `app.findRouteIssues`, `app.suggestRoute`, `--routes`, `barejs/devtools`, `barejs/metrics`, `barejs/otel` | [guide](https://xarhang-barejs.docs7.io/guide) · [reference](https://xarhang-barejs.docs7.io/reference) |
+
 ## 0. Complete Export & Subpath Index (Check Here First!)
 - `barejs` (core): `BareJS`, `BareRouter`, `Context`, schema builders (`Type`/`T`/`TypeBox`, `Z`/`Zod`, `native`), validator middlewares (`typebox`/`t`, `zod`/`z`, `standard`, `validate`/`v`), `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `Hash`/`Password`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `type SecurityStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck`, `generateOpenAPISpec`, `renderDocsHTML` (router supports `:param`, optional `:param?`, regex `:id{[0-9]+}`, and `*` wildcards; `app.fetch(req, info)` auto-extracts peer IP from Deno `ServeHandlerInfo` & Bun `Server.requestIP`)
 - `barejs/node`: Node.js `>= 20` build (same exports + native RFC 6455 WS with pub/sub, `scrypt`, optional `uWebSockets.js` / `ws` / `@node-rs/argon2`; auto-selected when importing `'barejs'` on Node.js)
@@ -96,7 +108,7 @@ const typedApp = app.route('/api/v1', api); // or app.use('/api/v1', api)
 - `await ctx.upload({ maxFileSize, maxFiles, allowedTypes })`: Safe `multipart/form-data` parser; returns `{ fields, files }` with `safeName` (sanitized against path traversal) and enforces `413` (size/count) and `415` (MIME type).
 - `ctx.uploadStream({ maxFileSize, maxFiles, maxFieldSize, allowedTypes })`: True streaming `multipart/form-data` async generator yielding `{ type: 'field', fieldName, value }` and `{ type: 'file', fieldName, filename, safeName, contentType, stream }` (`ReadableStream<Uint8Array>`, $O(\text{chunk})$ memory).
 - `ctx.cookies`: Lazy parsed request cookies (`Record<string, string>`).
-- `await ctx.setCookie(name, value, { secret?, httpOnly?, sameSite?, secure?, maxAge?, expires?, domain?, path? })`: Defaults to `HttpOnly; SameSite=Lax; Path=/`. Pass `secret` for HMAC-SHA256 signing.
+- `await ctx.setCookie(name, value, { secret?, httpOnly?, sameSite?, secure?, maxAge?, expires?, domain?, path? })`: Defaults to `HttpOnly; SameSite=Lax; Path=/`. Pass `secret` for HMAC-SHA256 signing (sync on `Context`; async on `EdgeContext` when `secret` is set — `await` works everywhere).
 - `await ctx.getSignedCookie(name, secret)`: Verifies HMAC signature with `timingSafeEqual`; returns `null` if tampered or missing.
 - `ctx.deleteCookie(name, opts?)`: Expires cookie immediately (`Max-Age=0`).
 - `ctx.requestId`: Lazy `x-request-id` header or generated `crypto.randomUUID()`.
@@ -148,8 +160,9 @@ app.use(staticFile('public', { maxAge: 3600, etag: true, cacheMetadata: { maxEnt
 app.post('/pay', idempotency({ ttlMs: 86_400_000, maxKeys: 10_000, store, keyScope: (ctx) => ctx.user?.id }), (ctx) => ({ paid: true }));
 
 // Thundering-herd / Cache-stampede request coalescer
+// `sf.do(key, fn)` returns `Promise<T>`; calling `sf(key, fn)` returns `Promise<{ data: T; shared: boolean }>`.
 const sf = createSingleflight();
-app.get('/report', () => sf('report-key', async () => ({ total: 100 })));
+app.get('/report', () => sf.do('report-key', async () => ({ total: 100 })));
 
 // Auth & Hashing (HS256 sync fast-path + HS384/512, RS/PS/ES256-512, EdDSA, Post-Quantum ML-DSA-44/65/87, PEM/JWK/JWKS + revocationStore; rejects RFC 7515 crit headers; use jose middleware for JWE)
 const hash = await Hash.make('password'); // Argon2id (64MB default)
@@ -176,7 +189,11 @@ app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256', 'EdDSA'], jwksUri: 'ht
 app.onStart(() => console.log('Server started'));
 app.onDrain(async () => console.log('Draining...')); // Runs once before socket stop (also triggered by IPC DRAIN_REQUEST); app.shutdownSignal aborts first
 app.onStop(async () => await db.close());
-app.onError((err, ctx) => ctx.status(err.status || 500).json({ error: err.message, requestId: ctx.requestId }));
+app.onError((err, ctx) => {
+  const status = err.status || 500;
+  const message = status >= 500 && process.env.NODE_ENV === 'production' ? 'Internal Server Error' : err.message;
+  return ctx.status(status).json({ error: message, requestId: ctx.requestId });
+});
 app.setNotFound(() => ({ status: 404, message: 'Custom Not Found' }));
 // Dev DX (BareJS & BareEdge): app.listRoutes() -> [{method,path}]; app.findRouteIssues() -> duplicate/param-conflict hints;
 // app.suggestRoute('GET','/usres') -> 'Did you mean "GET /users"?'. In NODE_ENV=development (or non-prod listen() on BareJS) default 404 adds `hint`.

@@ -18,7 +18,7 @@ This guide shows 1-to-1 equivalents for migrating existing **Express**, **Hono**
 | Router / Prefix | `app.use('/api', router)` | `app.route('/api', router)` or `app.group('/api', (r) => ...)` |
 | Security headers | `helmet()` | `securityHeaders()` (built-in) |
 | Rate limiting | `express-rate-limit` | `rateLimit({ max: 100, windowMs: 60_000 })` (built-in) |
-| Error middleware | `app.use((err, req, res, next) => ...)` | `app.onError((err, ctx) => ctx.problem(500, err.message))` |
+| Error middleware | `app.use((err, req, res, next) => ...)` | `app.onError((err, ctx) => { const s = err.status || 500; return ctx.problem(s, s >= 500 && process.env.NODE_ENV === 'production' ? 'Internal Server Error' : err.message); })` |
 | Start server | `app.listen(3000)` | `app.listen(3000)` (or `app.listenCluster(3000)` for multi-core) |
 
 ### Express → BareJS Example
@@ -31,7 +31,11 @@ const app = new BareJS()
   .post('/users', {
     body: Type.Object({ name: Type.String(), email: Type.String({ format: 'email' }) })
   }, (ctx) => ctx.status(201).json({ created: ctx.body }))
-  .onError((err, ctx) => ctx.problem(500, err.message));
+  .onError((err, ctx) => {
+    const status = err.status || 500;
+    const message = status >= 500 && process.env.NODE_ENV === 'production' ? 'Internal Server Error' : err.message;
+    return ctx.problem(status, message);
+  });
 
 app.listen(3000);
 ```

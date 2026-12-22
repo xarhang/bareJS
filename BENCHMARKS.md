@@ -14,13 +14,13 @@ Bold values indicate a **mean** latency more than 10% faster than the runner-up;
 
 | Scenario | **BareJS** | **ElysiaJS** | **Hono** |
 | :--- | :---: | :---: | :---: |
-| **1. 100 Routes + Dynamic Params** | **`866 ns`**<br><sub>`p99: 4.46 µs`</sub> | `1.14 µs`<br><sub>`p99: 6.39 µs`</sub> | `2.39 µs`<br><sub>`p99: 10.46 µs`</sub> |
-| **2. 10 Middlewares + Deep Path** | **`793 ns`**<br><sub>`p99: 3.19 µs`</sub> | `1.12 µs`<br><sub>`p99: 4.47 µs`</sub> | `3.31 µs`<br><sub>`p99: 11.25 µs`</sub> |
-| **3. POST JSON + Schema Validation** | `4.73 µs`<br><sub>`p99: 20.21 µs`</sub> | `2.58 µs`<br><sub>`p99: 12.31 µs`</sub> | `2.79 µs`<br><sub>`p99: 10.05 µs`</sub> |
-| **4. Async Handler + Query Parsing** | `1.04 µs`<br><sub>`p99: 3.65 µs`</sub> | `1.14 µs`<br><sub>`p99: 3.79 µs`</sub> | `1.91 µs`<br><sub>`p99: 7.61 µs`</sub> |
-| **5. Response Schema Secret Stripping** | **`724 ns`**<br><sub>`p99: 3.04 µs`</sub> | `828 ns`<br><sub>`p99: 3.12 µs`</sub> | — |
-| **6. SQLite Report (`SUM`/`AVG`/`GROUP BY`)** | `13.30 µs`<br><sub>`p99: 13.43 µs`</sub> | `13.57 µs`<br><sub>`p99: 14.18 µs`</sub> | `16.42 µs`<br><sub>`p99: 17.10 µs`</sub> |
-| **7. SQLite Write (`POST` + Validate + `INSERT`)** | `8.33 µs`<br><sub>`p99: 8.65 µs`</sub> | `15.59 µs`<br><sub>`p99: 45.02 µs`</sub> | `8.31 µs`<br><sub>`p99: 8.49 µs`</sub> |
+| **1. 100 Routes + Dynamic Params** | **`946 ns`**<br><sub>`p99: 4.91 µs`</sub> | `1.28 µs`<br><sub>`p99: 7.65 µs`</sub> | `2.50 µs`<br><sub>`p99: 10.99 µs`</sub> |
+| **2. 10 Middlewares + Deep Path** | **`876 ns`**<br><sub>`p99: 3.52 µs`</sub> | `1.23 µs`<br><sub>`p99: 4.75 µs`</sub> | `3.39 µs`<br><sub>`p99: 12.16 µs`</sub> |
+| **3. POST JSON + Schema Validation** | `5.54 µs`<br><sub>`p99: 24.57 µs`</sub> | `2.98 µs`<br><sub>`p99: 15.17 µs`</sub> | `2.95 µs`<br><sub>`p99: 12.14 µs`</sub> |
+| **4. Async Handler + Query Parsing** | **`1.14 µs`**<br><sub>`p99: 4.43 µs`</sub> | `1.28 µs`<br><sub>`p99: 4.71 µs`</sub> | `2.07 µs`<br><sub>`p99: 8.44 µs`</sub> |
+| **5. Response Schema Secret Stripping** | **`777 ns`**<br><sub>`p99: 3.50 µs`</sub> | `869 ns`<br><sub>`p99: 3.37 µs`</sub> | — |
+| **6. SQLite Report (`SUM`/`AVG`/`GROUP BY`)** | `13.86 µs`<br><sub>`p99: 14.30 µs`</sub> | `13.90 µs`<br><sub>`p99: 14.00 µs`</sub> | `17.87 µs`<br><sub>`p99: 41.85 µs`</sub> |
+| **7. SQLite Write (`POST` + Validate + `INSERT`)** | `8.96 µs`<br><sub>`p99: 9.35 µs`</sub> | `16.30 µs`<br><sub>`p99: 54.37 µs`</sub> | `8.87 µs`<br><sub>`p99: 9.04 µs`</sub> |
 
 > Last Updated: 2026-12-22 (github action — `linux`, AMD EPYC 9V74 80-Core Processor, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.4`)
 

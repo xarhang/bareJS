@@ -26,7 +26,6 @@ jobs:
 
       - name: Stage docs site
         run: |
-          DOCS_SEARCH_ENDPOINT="https://xarhang-barejs.docs7.io/ask"
           mkdir -p /tmp/site/docs
           cp docs/index.html /tmp/site/index.html
           cp docs/docs.html /tmp/site/docs.html
@@ -46,10 +45,7 @@ jobs:
             printf "> 5. Migration Guide (\`docs/migration.md\`)\n"
             printf "> 6. Ecosystem Integrations (\`docs/integrations.md\`)\n"
             printf "> 7. Official AI Agent Skill (\`skills/barejs/SKILL.md\`)\n"
-            printf "> 8. Runnable Examples (\`examples/*.ts\`)\n\n"
-            printf "## Search\n\n"
-            printf "Docs site: https://xarhang-barejs.docs7.io/ (append \`.md\` to any page URL for Markdown).\n"
-            printf "Search endpoint: \`%s?q=<keywords>\`. It returns JSON with matching documentation snippets and source links. No API key is needed.\n\n---\n\n" "$DOCS_SEARCH_ENDPOINT"
+            printf "> 8. Runnable Examples (\`examples/*.ts\`)\n\n---\n\n"
             cat llms.txt
             printf "\n\n---\n\n"
             cat docs/guide.md

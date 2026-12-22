@@ -2462,13 +2462,13 @@ export const app = new BareJS()
   .use(rateLimit({ max: 100, windowMs: 60_000, store: toRateLimitStore(store) }))
   .docs('/docs', { title: 'BareJS SaaS API', version: '1.0.0' })
 
-  // 1. Login: verify Argon2id password, issue EdDSA JWT in HttpOnly cookie only + readable CSRF cookie
+  // 1. Login: verify Argon2id password, issue EdDSA JWT in HttpOnly cookie only + CSRF token cookie/value
   .post('/auth/login', {
     body: Type.Object({
       email: Type.String({ format: 'email' }),
       password: Type.String({ minLength: 8 })
     }),
-    response: Type.Object({ user: UserPublicSchema })
+    response: Type.Object({ user: UserPublicSchema, csrfToken: Type.String() })
   }, originGuard, async (ctx) => {
     const user = users.find((u) => u.email === ctx.body.email);
     if (!user || !(await Hash.verify(ctx.body.password, user.passwordHash))) {
@@ -2480,11 +2480,15 @@ export const app = new BareJS()
       { expiresIn: '15m' }
     );
     const csrfToken = crypto.randomUUID();
+    // `sameSite: 'Lax'` works for same-site subdomains (e.g. app.example.com -> api.example.com) with `credentials: 'include'`.
+    // For truly cross-site SPAs (e.g. app.frontend.com -> api.backend.com), switch to `sameSite: 'None'` (with `secure: true`).
+    // Returning `csrfToken` (NOT the session JWT) in JSON lets cross-subdomain/cross-site SPAs send `X-CSRF-Token`
+    // even when `document.cookie` cannot read the API origin's cookies.
     ctx.setCookie('session', token, { httpOnly: true, secure: true, sameSite: 'Lax', maxAge: 900 });
     ctx.setCookie('csrf_token', csrfToken, { httpOnly: false, secure: true, sameSite: 'Lax', maxAge: 900 });
-    // Cookie-only auth: return { user } without exposing the JWT to client-side JS.
+    // Cookie-only auth: return `{ user, csrfToken }` without exposing the JWT to client-side JS.
     // Note: passwordHash is automatically stripped by UserPublicSchema response projection!
-    return { user };
+    return { user, csrfToken };
   })
 
   // 2. Logout: enforce CSRF double-submit token, revoke JTI + clear cookies
@@ -2547,13 +2551,16 @@ async function verifyEndToEnd() {
   if (!/;\s*HttpOnly\b/i.test(sessionCookie.raw)) {
     throw new Error('session cookie must be HttpOnly');
   }
+  if (login.data.csrfToken !== csrfCookie.value) {
+    throw new Error('Returned csrfToken must match csrf_token cookie');
+  }
 
   const cookieHeader = `session=${sessionCookie.value}; csrf_token=${csrfCookie.value}`;
   const authHeaders = { Cookie: cookieHeader };
   const csrfHeaders = {
     Cookie: cookieHeader,
     Origin: ALLOWED_ORIGIN,
-    'X-CSRF-Token': csrfCookie.value
+    'X-CSRF-Token': login.data.csrfToken
   };
 
   // 2. Protected admin route (verifies EdDSA JWT cookie + RBAC + response secret stripping)
@@ -2575,7 +2582,7 @@ async function verifyEndToEnd() {
     headers: {
       Cookie: cookieHeader,
       Origin: 'https://evil.example.com',
-      'X-CSRF-Token': csrfCookie.value
+      'X-CSRF-Token': login.data.csrfToken
     },
     body: { amount: 100 }
   });
@@ -2587,7 +2594,7 @@ async function verifyEndToEnd() {
     headers: {
       Cookie: cookieHeader,
       Origin: 'http://localhost',
-      'X-CSRF-Token': csrfCookie.value,
+      'X-CSRF-Token': login.data.csrfToken,
       'Idempotency-Key': 'order-same-origin'
     },
     body: { amount: 250 }

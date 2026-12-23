@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 import { BareJS } from '../src/core/bare';
 import { bareRpc } from '../src/client/index';
+import { BareEdge } from '../src/edge';
 import { rateLimit } from '../src/security/rateLimit';
 import { jsx, renderToString } from '../src/utils/jsx';
 
@@ -13,7 +14,7 @@ describe('Phase 10: Real-World Competitor Issue Hardening (Elysia #2006, #2011; 
         .get('/api/post/:id', (ctx) => ({ postId: ctx.params.id }))
         .get('/api/delete/logs', () => ({ logs: [1, 2] }));
 
-      const rpc: any = bareRpc(app);
+      const rpc = bareRpc<typeof app>(app);
 
       // Backward-compatible POST /api
       const postRes = await rpc.api.post({ body: { title: 'Hello' } });
@@ -39,6 +40,13 @@ describe('Phase 10: Real-World Competitor Issue Hardening (Elysia #2006, #2011; 
       const logsRes = await rpc.api.delete.logs.get();
       expect(logsRes.status).toBe(200);
       expect(logsRes.data).toEqual({ logs: [1, 2] });
+
+      // Untyped BareEdge fallback also type-checks HTTP-method segments cleanly
+      const edgeApp = new BareEdge().basePath('/api').get('/post/comments', () => ({ comments: ['edge'] }));
+      const edgeRpc = bareRpc<typeof edgeApp>(edgeApp);
+      const edgeRes = await edgeRpc.api.post.comments.get();
+      expect(edgeRes.status).toBe(200);
+      expect(edgeRes.data).toEqual({ comments: ['edge'] });
     });
   });
 

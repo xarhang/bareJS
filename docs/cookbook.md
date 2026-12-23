@@ -9,7 +9,10 @@ Copy-pasteable, production-hardened patterns using BareJS built-in APIs and zero
 ```typescript
 import { BareJS, bareAuth, createToken, Hash, Type } from 'barejs';
 
-const SECRET = process.env.JWT_SECRET!;
+const SECRET = process.env.JWT_SECRET;
+if (!SECRET || SECRET.length < 32) {
+  throw new Error('JWT_SECRET must be at least 32 characters');
+}
 const revoked = new Set<string>();
 
 const app = new BareJS()
@@ -30,7 +33,7 @@ const app = new BareJS()
     if (!valid) return ctx.problem(401, 'Invalid credentials');
     const token = await createToken({ sub: 'u_1', role: 'admin', jti: crypto.randomUUID() }, SECRET, { expiresIn: '15m' });
     await ctx.setCookie('session', token, { httpOnly: true, secure: true, sameSite: 'Lax', maxAge: 900 });
-    return { token };
+    return { user: { id: 'u_1', role: 'admin' } };
   })
   .group('/admin', bareAuth({
     secret: SECRET,
@@ -113,7 +116,7 @@ const app = new BareJS()
     const conn = await pool.acquire();
     return {
       db: conn,
-      // Automatically invoked AFTER the handler finishes (or throws)!
+      // Automatically invoked via ctx.defer() in LIFO order AFTER handler ctx.defer() callbacks (even on error)!
       [Symbol.asyncDispose]: async () => { await conn.release(); }
     };
   })

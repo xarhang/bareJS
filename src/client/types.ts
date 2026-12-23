@@ -153,12 +153,13 @@ export interface BareSafeClient<Routes extends RouteSchema = RouteSchema> {
 // Chained Proxy RPC fallback type (for untyped remote URLs)
 /** Type definition for `BareTreatyNode`. */
 export type BareTreatyNode = {
-  get<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
-  post<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
-  put<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
-  patch<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
-  delete<T = any, E = any>(options?: ClientRequestOptions): Promise<BareClientResult<T, E>>;
-  subscribe<In = any, Out = In>(options?: { query?: Record<string, string | number | boolean | undefined>; headers?: Record<string, string> }): BareWsClient<In, Out>;
+  get: (<T = any, E = any>(options?: ClientRequestOptions) => Promise<BareClientResult<T, E>>) & BareTreatyNode;
+  post: (<T = any, E = any>(options?: ClientRequestOptions) => Promise<BareClientResult<T, E>>) & BareTreatyNode;
+  put: (<T = any, E = any>(options?: ClientRequestOptions) => Promise<BareClientResult<T, E>>) & BareTreatyNode;
+  patch: (<T = any, E = any>(options?: ClientRequestOptions) => Promise<BareClientResult<T, E>>) & BareTreatyNode;
+  delete: (<T = any, E = any>(options?: ClientRequestOptions) => Promise<BareClientResult<T, E>>) & BareTreatyNode;
+  subscribe: (<In = any, Out = In>(options?: { query?: Record<string, string | number | boolean | undefined>; headers?: Record<string, string> }) => BareWsClient<In, Out>) & BareTreatyNode;
+  $(segment: string): BareTreatyNode;
   (params: Record<string, string | number> | string | number): BareTreatyNode;
 } & {
   [segment: string]: BareTreatyNode;
@@ -208,13 +209,24 @@ type PathToRawTree<Path extends string, Leaf> =
 
 type ParamArg<K extends string> = K extends any ? Record<K, string | number> : never;
 
+type CollapseMethodOrNode<V> =
+  V extends (...args: any[]) => any
+    ? [keyof V] extends [never]
+      ? V
+      : V & CollapseTreatyTree<{ [P in keyof V]: V[P] }>
+    : CollapseTreatyTree<V>;
+
 type CollapseTreatyTree<T> =
   T extends Record<string, any>
     ? ('__bareParam__' extends keyof T
         ? {
             [K in Exclude<keyof T, '__bareParam__'>]: K extends TreatyMethodKey
-              ? T[K]
+              ? CollapseMethodOrNode<T[K]>
               : CollapseTreatyTree<T[K]>;
+          } & {
+            $<S extends Exclude<keyof T, '__bareParam__'> & string>(
+              segment: S
+            ): CollapseTreatyTree<{ [P in keyof T[S]]: T[S][P] }>;
           } & (
             T['__bareParam__'] extends Record<string, any>
               ? {
@@ -226,9 +238,17 @@ type CollapseTreatyTree<T> =
           )
         : {
             [K in keyof T]: K extends TreatyMethodKey
-              ? T[K]
+              ? CollapseMethodOrNode<T[K]>
               : CollapseTreatyTree<T[K]>;
-          })
+          } & (
+            [keyof T] extends [never]
+              ? {}
+              : {
+                  $<S extends keyof T & string>(
+                    segment: S
+                  ): CollapseTreatyTree<{ [P in keyof T[S]]: T[S][P] }>;
+                }
+          ))
     : T;
 
 /** Type definition for `TreatyTree`. */

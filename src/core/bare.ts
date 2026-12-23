@@ -757,6 +757,7 @@ export class BareJS<
             const resolveMw: any = async (ctx: any, next: any) => {
               const resolved = await resFn(ctx, optVal);
               if (resolved && typeof resolved === 'object') {
+                BareJS._registerDisposable(ctx, resolved);
                 const keys = Object.keys(resolved);
                 if (!ctx._derivedKeys) ctx._derivedKeys = [];
                 for (let kIdx = 0; kIdx < keys.length; kIdx++) {
@@ -820,6 +821,7 @@ export class BareJS<
     const deriveMw = async (ctx: any, next: any) => {
       const derived = await fn(ctx);
       if (derived && typeof derived === 'object') {
+        BareJS._registerDisposable(ctx, derived);
         const keys = Object.keys(derived);
         if (!ctx._derivedKeys) ctx._derivedKeys = [];
         for (let i = 0; i < keys.length; i++) {

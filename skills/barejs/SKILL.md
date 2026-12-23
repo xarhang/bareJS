@@ -142,6 +142,7 @@ const token = await createToken(
   { id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 },
   process.env.JWT_SECRET!
 );
+// bareAuth({ secret }) automatically checks the built-in in-memory list populated by revokeToken(tokenOrJti, ttlMs?); pass revocationStore for multi-node.
 
 const store = redisStore(Bun.redis, { prefix: 'app:' }); // optional shared Redis store
 const sf = createSingleflight();
@@ -177,7 +178,7 @@ const app = new BareJS()
 - **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);`
 - **Cloudflare Pages:** `import { handle } from 'barejs/cloudflare-pages'; export const onRequest = handle(app);`
 - **Netlify:** `import { handle } from 'barejs/netlify'; export default handle(app);`
-- **MCP Server (AI Agents):** `import { mcp } from 'barejs/mcp'; app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1 }));` — auto-exposes routes & schemas as MCP tools (supports `detail: { mcp: true | false }` and `x-bare-mcp-depth` recursion guard; mount `.use(mcp(...))` **after** route definitions so auto-discovery sees annotated routes).
+- **MCP Server (AI Agents):** `import { mcp } from 'barejs/mcp'; app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1 }));` — auto-exposes routes & schemas as MCP tools (supports `detail: { mcp: true | false, operationId? }` and `x-bare-mcp-depth` recursion guard; mount `.use(mcp(...))` **after** route definitions so auto-discovery sees annotated routes; default tool name is `detail.operationId` or `${method}_${segments}` with `:param` → `by_<param>` and `*` → `wildcard`, e.g. `DELETE /orders/:id` → `delete_orders_by_id`).
 - **Live Visual DevTools:** `import { devtools } from 'barejs/devtools'; app.use(devtools());` — live UI at `/__bare` (auto-disabled in `NODE_ENV=production`).
 - **Background Job Queue:** `import { createQueue } from 'barejs/queue'; const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore();` (in-process queue with claim-locked `BareStore` restart recovery; scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues; drain in `app.onDrain(() => q.stop())`).
 - **Signed Webhooks:** `import { verifyWebhook, sendWebhook } from 'barejs/webhooks';` — HMAC-SHA256 verification, replay window, secret rotation, and retrying dispatcher.
@@ -189,13 +190,13 @@ const app = new BareJS()
 - **Durable Workflows:** `import { defineWorkflow } from 'barejs/workflow';` — crash-resumable `step.run(id, fn)`, `step.sleep(id, ms)`, and 2-arg `step.waitForEvent(id, eventName)` with distributed per-run locks, dedicated event keys (`sendEvent(..., { bufferIfNotFound: true })`), and `resumeDue()` for cron/serverless wake-ups. `workflow.status(runId)` returns `WorkflowRunState` (`{ runId, name, status, input, output, error, waitingFor, wakeAt }` — use `.output`, not `.result`).
 - **MCP OAuth 2.1:** `mcp({ auth: { resource, authorizationServers, verifyToken } })` serves RFC 9728 `/.well-known/oauth-protected-resource`, answers `401`/`403` with `WWW-Authenticate`, read the user with `getMcpAuth(ctx)`.
 - **Agents:** `import { createAgent, openaiModel, toolsFromApp } from 'barejs/agent';` — `agent.run(input, { context: { req: ctx.req } })`, `agent.stream({ format: 'sse' | 'vercel' })`, `agent.asWorkflow()`; guard with `tokenBudgetInterceptor` / `toolApprovalInterceptor` and `toolsFromApp(app, { filter?, exclude?, maxTools? })`. `toolsFromApp(app)` needs `mcp()` installed.
-- **Agent Memory:** `import { createMemory, toMcpTools, toAgentTools } from 'barejs/memory';` — scope `{ tenantId, userId }` always comes from the server (ctx resolver), never from tool arguments.
+- **Agent Memory:** `import { createMemory, toMcpTools, toAgentTools } from 'barejs/memory';` — `memory.save(scope, { content, id?, tags?, metadata?, ttlMs? })` and `memory.search(scope, query, { limit?, tags?, minScore?, includeLinked? })`; scope `{ tenantId, userId, namespace? }` always comes from the server (ctx resolver), never from tool arguments.
 
 ## 8. Cookies, Uploads, Sub-Routers, JSON-RPC 2.0, Cron & Lifecycle
 
 - **Signed Cookies:** `await ctx.setCookie('sid', 'val', { secret, httpOnly: true, sameSite: 'Lax', maxAge: 3600 })`, `await ctx.getSignedCookie('sid', secret)`, `ctx.deleteCookie('sid')`.
 - **File Uploads:**
-  - Buffered: `const { fields, files } = await ctx.upload({ maxFileSize: 10e6, maxFiles: 5, allowedTypes: ['image/png'] });` — each item has `f.safeName` and `f.file` (`File`, e.g. `await Bun.write(dest, f.file)`).
+  - Buffered: `const { fields, files } = await ctx.upload({ maxFileSize: 10e6, maxFiles: 5, allowedTypes: ['image/png'] });` — each item has `{ fieldName, filename, safeName, type, size, file }` (`file` is a Web `File`, e.g. `await Bun.write(dest, f.file)`).
   - Streaming ($O(\text{chunk})$ memory): `for await (const part of ctx.uploadStream({ maxFileSize: 100e6 })) { if (part.type === 'file') { /* part.stream */ } }`
 - **Sub-Routers & Route Groups:**
   - `const v1 = new BareRouter().get('/items', () => []); const typed = app.route('/api/v1', v1);` (split 100+ routes into `BareRouter` modules for fast TS IDE performance)

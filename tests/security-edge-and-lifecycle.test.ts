@@ -157,5 +157,57 @@ describe('Edge Security, Healthcheck, Derive Isolation & Lifecycle Audit', () =>
     expect(r6.status).toBe(404);
     expect(await r6.json()).toEqual({ custom: true });
   });
+
+  // ── 7. app.derive() & macro.resolve() Top-Level Symbol.asyncDispose / Symbol.dispose ──
+  test('app.derive and macro.resolve invoke top-level Symbol.asyncDispose/Symbol.dispose in LIFO order', async () => {
+    const events: string[] = [];
+    const app = new BareJS()
+      .derive(() => ({
+        reqTag: 'ok',
+        [Symbol.asyncDispose]: async () => {
+          events.push('derive-async-dispose');
+        }
+      }))
+      .derive(() => ({
+        [Symbol.dispose]: () => {
+          events.push('derive-sync-dispose');
+        }
+      }))
+      .macro({
+        withConn: {
+          resolve: () => ({
+            conn: 'conn-1',
+            [Symbol.asyncDispose]: async () => {
+              events.push('macro-async-dispose');
+            }
+          })
+        }
+      })
+      .get('/normal', { withConn: true }, (ctx) => {
+        ctx.defer(() => { events.push('defer-1'); });
+        ctx.defer(() => { events.push('defer-2'); });
+        return { tag: ctx.reqTag, conn: ctx.conn };
+      })
+      .get('/boom', () => {
+        throw new Error('handler-boom');
+      });
+
+    const rOk = await app.request('/normal');
+    expect(rOk.status).toBe(200);
+    expect(await rOk.json()).toEqual({ tag: 'ok', conn: 'conn-1' });
+    expect(events).toEqual([
+      'defer-2',
+      'defer-1',
+      'macro-async-dispose',
+      'derive-sync-dispose',
+      'derive-async-dispose'
+    ]);
+
+    events.length = 0;
+    const rErr = await app.request('/boom');
+    expect(rErr.status).toBe(500);
+    expect(events).toEqual(['derive-sync-dispose', 'derive-async-dispose']);
+  });
 });
+
 

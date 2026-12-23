@@ -16,6 +16,7 @@
     "Inspect registered routes without starting a server using `bun index.ts --routes` or `npm run routes`, or programmatically via `app.listRoutes()` and `app.findRouteIssues()`.",
     "Use `bareRpc` from 'barejs' or 'barejs/client' instead of the deprecated `bareTreaty` alias.",
     "Import `SecurityStore` from 'barejs' instead of the deprecated root `BareStore` type alias; import `BareStore` from 'barejs/store' for the generic KV store interface.",
-    "When using bareTransformer for Date/Map/Set/BigInt/RegExp/URL over JSON or SSE, wrap server payloads with bareTransformer.serialize(data) (and deserialize transformed request bodies with bareTransformer.deserialize(...)) in addition to passing { transformer: bareTransformer } to bareRpc()."
+    "When using bareTransformer for Date/Map/Set/BigInt/RegExp/URL over JSON or SSE, wrap server payloads with bareTransformer.serialize(data) (and deserialize transformed request bodies with bareTransformer.deserialize(...)) in addition to passing { transformer: bareTransformer } to bareRpc().",
+    "Call `memory.save(scope, { content, id?, tags?, metadata?, ttlMs? })` (object input, not positional string); default MCP tool names use `detail.operationId` or `${method}_${segments}` with `:param` -> `by_<param>` (e.g. `DELETE /orders/:id` -> `delete_orders_by_id`)."
   ]
 }

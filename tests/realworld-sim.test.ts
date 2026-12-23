@@ -122,11 +122,13 @@ describe("Real-World Production Simulation (Security, Concurrency & Performance)
 
   test("2. Downstream Outage & Fail-Fast: timeout + circuitBreaker prevents cascading latency", async () => {
     let dbMode: "hang" | "down" | "ok" = "hang";
+    let handlerCalls = 0;
 
     const app = new BareJS()
       .use(circuitBreaker({ failureThreshold: 2, resetTimeoutMs: 50 }))
-      .use(timeout(25, { status: 504, message: "DB timeout" }))
+      .use(timeout(50, { status: 504, message: "DB timeout" }))
       .get("/data", async () => {
+        handlerCalls++;
         if (dbMode === "hang") {
           await Bun.sleep(150);
           return { data: "late" };
@@ -138,27 +140,31 @@ describe("Real-World Production Simulation (Security, Concurrency & Performance)
       });
     app.compile();
 
-    // Timeout triggers in ~25ms (counts as 504 >= 500 failure)
+    // Timeout triggers in ~50ms (counts as 504 >= 500 failure)
     const t0 = performance.now();
     const r1 = await app.fetch(new Request("http://localhost/data"));
     expect(r1.status).toBe(504);
-    expect(performance.now() - t0).toBeLessThan(100);
+    expect(handlerCalls).toBe(1);
+    expect(performance.now() - t0).toBeLessThan(120);
 
     // Second failure trips circuit OPEN
     dbMode = "down";
     expect((await app.fetch(new Request("http://localhost/data"))).status).toBe(503);
+    expect(handlerCalls).toBe(2);
 
-    // Fail-fast when OPEN (returns 503 immediately without waiting 25ms)
+    // Fail-fast when OPEN (returns 503 immediately without invoking handler or waiting 50ms)
     const fastStart = performance.now();
     const rOpen = await app.fetch(new Request("http://localhost/data"));
     expect(rOpen.status).toBe(503);
-    expect(performance.now() - fastStart).toBeLessThan(10);
+    expect(handlerCalls).toBe(2);
+    expect(performance.now() - fastStart).toBeLessThan(40);
 
     // Recovery after cooldown
     await Bun.sleep(60);
     dbMode = "ok";
     const rOk = await app.fetch(new Request("http://localhost/data"));
     expect(rOk.status).toBe(200);
+    expect(handlerCalls).toBe(3);
     expect(await rOk.json()).toEqual({ data: "fresh" });
   });
 

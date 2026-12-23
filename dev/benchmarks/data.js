@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798020548793,
+  "lastUpdate": 1798035670861,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10857,6 +10857,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5498.525968339508,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "e187382a502be851a76dbac8f0c8d06876643fe6",
+          "message": "fix: resolve Round 4 exhaustive audit findings across core, security, runtime, AI, SSR, and multipart",
+          "timestamp": "2026-12-23T14:19:36Z",
+          "tree_id": "c07021e21cfe293a9fe4ad88f651b1955a3b6dce",
+          "url": "https://github.com/xarhang/bareJS/commit/e187382a502be851a76dbac8f0c8d06876643fe6"
+        },
+        "date": 1798035670360,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 747.1852949829143,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 994.5265028973657,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4895.061150885504,
             "unit": "undefined"
           }
         ]

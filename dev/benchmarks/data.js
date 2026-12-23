@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798004408007,
+  "lastUpdate": 1798009072117,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10547,6 +10547,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 3325.4935781764143,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "6ab3f33618cd4bdf84210bac57a07ee05161cc2e",
+          "message": "bench: add fair isolated-process Bun.serve HTTP benchmark for BareJS, Elysia & Hono",
+          "timestamp": "2026-12-23T06:56:19Z",
+          "tree_id": "50823109d07dc5c07defad9638541a2aaa2f3142",
+          "url": "https://github.com/xarhang/bareJS/commit/6ab3f33618cd4bdf84210bac57a07ee05161cc2e"
+        },
+        "date": 1798009071644,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 770.9722740571797,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1041.4877415598123,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4852.51637550669,
             "unit": "undefined"
           }
         ]

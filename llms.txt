@@ -225,6 +225,13 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - **Cookie & Per-Status Response Schemas**: `RouteSchemas` supports `cookies` validation and `response: { 200: OkSchema, 404: ErrSchema }` (reflected in OpenAPI 3.1 & `bareRpc`).
 - **Observability (`tracing`, `serverTiming`)**: `app.use(tracing({ serverTiming: 'app', onSpan }))` — zero-dep W3C `traceparent` + `Server-Timing` header.
 
+## Stability & Deprecations
+- **Pre-1.0 (`0.3.x`)**: Active pre-1.0 branch (942 tests / 74 suites across Bun, Node.js 22/24, Deno 2.x). Patch releases are backwards-compatible; minor `0.x.0` releases may remove deprecated aliases; full SemVer stability starts at `v1.0.0`.
+- **Deprecated aliases (scheduled for removal in `v1.0.0`)**:
+  - `bareTreaty` → use `bareRpc` (`'barejs'` or `'barejs/client'`).
+  - Root `type BareStore` from `'barejs'` → use `type SecurityStore` from `'barejs'` (for `redisStore`, `rateLimit`, `idempotency`, revocation), or `type BareStore` from `'barejs/store'` for the generic KV store interface.
+- **Key caveats**: call `ctx.detach()` if `ctx` outlives a handler; use shared stores (`redisStore` / `upstashStore`) for multi-pod deployments; `await ctx.setCookie(...)` on Edge; see [Migration Guide — Section 4](https://xarhang.github.io/bareJS/docs/migration.md) for full caveats and breaking changes (`0.1.x` → `0.3.x`).
+
 ## 9. Full Documentation & AI Resources
 - [Complete AI Documentation (`llms-full.txt`)](https://xarhang.github.io/bareJS/llms-full.txt): Single-file bundle combining `llms.txt`, all guides/references, the official AI Agent Skill, and runnable TypeScript examples.
 - [Documentation Site](https://xarhang.github.io/bareJS/docs.html): Interactive documentation portal for BareJS.

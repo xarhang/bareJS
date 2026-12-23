@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798015384876,
+  "lastUpdate": 1798018186351,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10740,6 +10740,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5614.119626485569,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "c3c3295039cf79f40e2d3a9dfb3e3816d4ab997f",
+          "message": "fix(edge): default BareEdge setNotFound responses to 404 and clarify AI docs from 1-shot eval",
+          "timestamp": "2026-12-23T09:28:14Z",
+          "tree_id": "0ff8b7c9ed324bb72c66eb5bc1fd3e5992de2cdb",
+          "url": "https://github.com/xarhang/bareJS/commit/c3c3295039cf79f40e2d3a9dfb3e3816d4ab997f"
+        },
+        "date": 1798018185662,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 910.5441390607936,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1158.8210619222373,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4951.632293908895,
             "unit": "undefined"
           }
         ]

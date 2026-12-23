@@ -663,6 +663,7 @@ await server.stop(true);
 | `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
 | `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
 | Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
+| Generator streaming, `onError()` non-`Response`, `basicAuth()` `{ user, username }`, `barejs/mcp`, `barejs/ssg`, `barejs/devtools`, `barejs/metrics` latency | Yes | Yes |
 | `bareClient` / `bareRpc` | Yes | Yes |
 
 ### Debugging routes (Development DX)

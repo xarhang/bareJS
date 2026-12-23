@@ -357,10 +357,19 @@ export function compileBareApp(host: BareCompilerHost): void {
           if (out && out.then) {
             return out.then((v) => {
               if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${emitReleaseReturn('v')} }
-              const errorBody = hNotFound(ctx);
-              const status = errorBody.status || 404;
-              const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar});
-              ${isLog ? 'doLog(status);' : ''}
+              const nfOut = hNotFound(${ctxVar});
+              if (nfOut && nfOut.then) {
+                return nfOut.then(
+                  (nv) => {
+                    const nfRes = formatNotFound(nv, ${ctxVar});
+                    ${isLog ? 'doLog(nfRes.status);' : ''}
+                    ${emitReleaseReturn('nfRes')}
+                  },
+                  (e) => { ${handleErrCode} }
+                );
+              }
+              const nfRes = formatNotFound(nfOut, ${ctxVar});
+              ${isLog ? 'doLog(nfRes.status);' : ''}
               ${emitReleaseReturn('nfRes')}
             }, (e) => {
               ${handleErrCode}
@@ -404,10 +413,19 @@ export function compileBareApp(host: BareCompilerHost): void {
           if (out && out.then) {
             return out.then((v) => {
               if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${emitReleaseReturn('v')} }
-              const errorBody = hNotFound(ctx);
-              const status = errorBody.status || 404;
-              const nfRes = applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar});
-              ${isLog ? 'doLog(status);' : ''}
+              const nfOut = hNotFound(${ctxVar});
+              if (nfOut && nfOut.then) {
+                return nfOut.then(
+                  (nv) => {
+                    const nfRes = formatNotFound(nv, ${ctxVar});
+                    ${isLog ? 'doLog(nfRes.status);' : ''}
+                    ${emitReleaseReturn('nfRes')}
+                  },
+                  (e) => { ${handleErrCode} }
+                );
+              }
+              const nfRes = formatNotFound(nfOut, ${ctxVar});
+              ${isLog ? 'doLog(nfRes.status);' : ''}
               ${emitReleaseReturn('nfRes')}
             }, (e) => {
               ${handleErrCode}
@@ -425,6 +443,22 @@ export function compileBareApp(host: BareCompilerHost): void {
           return applyCtxHeaders(res, ctx);
         }
       : undefined;
+    const formatNotFound = (val: any, ctx: Context): Response => {
+      let rawNf: Response;
+      if (val instanceof Response) {
+        rawNf = val;
+      } else if (typeof val === 'string') {
+        const st = ctx._status !== 200 ? ctx._status : 404;
+        rawNf = new Response(val, { status: st, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      } else {
+        const st =
+          val && typeof val === 'object' && typeof val.status === 'number' && val.status >= 100 && val.status <= 599
+            ? val.status
+            : (ctx._status !== 200 ? ctx._status : 404);
+        rawNf = Response.json(val ?? { status: st, message: 'Not Found' }, { status: st });
+      }
+      return apply404Cors ? apply404Cors(rawNf, ctx) : applyCtxHeaders(rawNf, ctx);
+    };
 
     const poolState = host._poolState;
     const trustProxyBox = host._trustProxyBox;
@@ -447,8 +481,8 @@ export function compileBareApp(host: BareCompilerHost): void {
           else console.log(JSON.stringify(entry));
         }
       : undefined;
-    const args = ['pool', 'poolState', 'maxPool', 'Context', 'hNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', 'extractPeerIp', ...(emitStructuredLog ? ['emitStructuredLog'] : []), ...(isDevUaf ? ['wrapUaf'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
-    const values = [pool, poolState, maxPool, Context, hNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, extractPeerIp, ...(emitStructuredLog ? [emitStructuredLog] : []), ...(isDevUaf ? [wrapUaf] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
+    const args = ['pool', 'poolState', 'maxPool', 'Context', 'hNotFound', 'formatNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', 'extractPeerIp', ...(emitStructuredLog ? ['emitStructuredLog'] : []), ...(isDevUaf ? ['wrapUaf'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
+    const values = [pool, poolState, maxPool, Context, hNotFound, formatNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, extractPeerIp, ...(emitStructuredLog ? [emitStructuredLog] : []), ...(isDevUaf ? [wrapUaf] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
 
     const logInit = isLog
       ? emitStructuredLog
@@ -531,10 +565,19 @@ export function compileBareApp(host: BareCompilerHost): void {
 
       ${staticFallback}
 
-      const errorBody = hNotFound(${ctxVar});
-      const status = errorBody.status || 404;
-      const nfRes = ${apply404Cors ? `apply404Cors(Response.json(errorBody, { status }), ${ctxVar})` : `applyCtxHeaders(Response.json(errorBody, { status }), ${ctxVar})`};
-      ${isLog ? 'doLog(status);' : ''}
+      const nfOut = hNotFound(${ctxVar});
+      if (nfOut && nfOut.then) {
+        return nfOut.then(
+          (nv) => {
+            const nfRes = formatNotFound(nv, ${ctxVar});
+            ${isLog ? 'doLog(nfRes.status);' : ''}
+            ${emitReleaseReturn('nfRes')}
+          },
+          (e) => { ${handleErrCode} }
+        );
+      }
+      const nfRes = formatNotFound(nfOut, ${ctxVar});
+      ${isLog ? 'doLog(nfRes.status);' : ''}
       ${emitReleaseReturn('nfRes')}
 
     } catch (e) {
@@ -553,6 +596,7 @@ export function compileBareApp(host: BareCompilerHost): void {
           runGlobalOptions,
           runStatic,
           hNotFound,
+          formatNotFound,
           hError,
           applyCtxHeaders,
           apply404Cors

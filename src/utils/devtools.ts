@@ -190,21 +190,35 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
         return out;
       };
 
+      const reqStarts = new WeakMap<Request, number>();
+      if (typeof app.onRequest === 'function') {
+        app.onRequest((reqOrCtx: any) => {
+          const req: Request = reqOrCtx?.req ?? reqOrCtx;
+          if (!req?.url) return;
+          reqStarts.set(req, performance.now());
+        });
+      }
+
       if (typeof app.onResponse === 'function') {
-        app.onResponse((req: Request, res: Response, durationMs: number) => {
+        app.onResponse((reqOrCtx: any, res: Response, durationMs?: number) => {
+          const req: Request = reqOrCtx?.req ?? reqOrCtx;
+          if (!req?.url) return;
+          const started = reqStarts.get(req);
+          if (started !== undefined) reqStarts.delete(req);
           const url = req.url;
           const pStart = url.indexOf('/', 8);
           const qStart = pStart === -1 ? -1 : url.indexOf('?', pStart);
           const pathname = pStart === -1 ? '/' : (qStart === -1 ? url.slice(pStart) : url.slice(pStart, qStart));
           if (pathname === fullBase || pathname.startsWith(fullBase + '/')) return;
 
+          const effectiveDuration = durationMs ?? (started !== undefined ? performance.now() - started : 0);
           const entry: DevtoolsEntry = {
             id: ++seq,
             timestamp: new Date().toISOString(),
             method: req.method,
             path: pathname,
             status: res.status,
-            durationMs: Number((durationMs ?? 0).toFixed(3)),
+            durationMs: Number(effectiveDuration.toFixed(3)),
             reqHeaders: redactHeadersObj(req.headers),
             resHeaders: redactHeadersObj(res.headers)
           };
@@ -239,15 +253,19 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
       }));
 
-      app.get(`${basePath}/api/state`, () => Response.json({
-        routes: Array.isArray(app.routes)
-          ? app.routes
-              .filter((r: any) => !String(r.path).startsWith(fullBase))
-              .map((r: any) => ({ method: r.method, path: r.path || '/' }))
-          : [],
-        metrics: buildMetrics(),
-        requests: entries
-      }));
+      app.get(`${basePath}/api/state`, () => {
+        const rawRoutes =
+          typeof app.listRoutes === 'function'
+            ? app.listRoutes()
+            : (Array.isArray(app.routes) ? app.routes : []);
+        return Response.json({
+          routes: rawRoutes
+            .filter((r: any) => !String(r.path).startsWith(fullBase))
+            .map((r: any) => ({ method: r.method, path: r.path || '/' })),
+          metrics: buildMetrics(),
+          requests: entries
+        });
+      });
 
       const checkSameOrigin = (ctx: Context): Response | null => {
         const fetchSite = ctx.req.headers.get('sec-fetch-site')?.trim().toLowerCase();

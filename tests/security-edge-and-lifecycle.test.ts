@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { BareJS, healthcheck, securityHeaders } from '../src/index';
 import { BareEdge } from '../src/edge';
+import { createQueue } from '../src/utils/queue';
+import { memoryStore } from '../src/utils/store';
+import { devtools } from '../src/utils/devtools';
 
 describe('Edge Security, Healthcheck, Derive Isolation & Lifecycle Audit', () => {
   // ── 1. BareEdge CRLF Injection & Malformed JSON (400 vs 500) ──
@@ -208,6 +211,147 @@ describe('Edge Security, Healthcheck, Derive Isolation & Lifecycle Audit', () =>
     expect(rErr.status).toBe(500);
     expect(events).toEqual(['derive-sync-dispose', 'derive-async-dispose']);
   });
+
+  // ── 8. BareJS.setNotFound() Response, string, and Promise Support ──
+  test('BareJS.setNotFound handles Response, problem(), string, async object, async Response, and rejections', async () => {
+    const appResp = new BareJS().setNotFound((ctx) => ctx.status(404).json({ custom: true }));
+    const r1 = await appResp.request('/missing');
+    expect(r1.status).toBe(404);
+    expect(await r1.json()).toEqual({ custom: true });
+
+    const appProb = new BareJS().setNotFound((ctx) => ctx.problem(404, 'Nope'));
+    const r2 = await appProb.request('/missing');
+    expect(r2.status).toBe(404);
+    expect(r2.headers.get('content-type') || '').toContain('application/problem+json');
+    expect((await r2.json()).detail).toBe('Nope');
+
+    const appStr = new BareJS().setNotFound(() => 'Plain 404');
+    const r3 = await appStr.request('/missing');
+    expect(r3.status).toBe(404);
+    expect(await r3.text()).toBe('Plain 404');
+
+    const appAsyncObj = new BareJS().setNotFound(async () => ({ status: 410, message: 'Gone' }));
+    const r4 = await appAsyncObj.request('/missing');
+    expect(r4.status).toBe(410);
+    expect(await r4.json()).toEqual({ status: 410, message: 'Gone' });
+
+    const appAsyncResp = new BareJS().setNotFound(async (ctx) => ctx.status(404).json({ async: true }));
+    const r5 = await appAsyncResp.request('/missing');
+    expect(r5.status).toBe(404);
+    expect(await r5.json()).toEqual({ async: true });
+
+    const appRej = new BareJS()
+      .onError((err, ctx) => ctx.status(502).json({ caught: err.message }))
+      .setNotFound(async () => {
+        throw new Error('nf-boom');
+      });
+    const r6 = await appRej.request('/missing');
+    expect(r6.status).toBe(502);
+    expect(await r6.json()).toEqual({ caught: 'nf-boom' });
+  });
+
+  // ── 9. BareEdge.onError() Non-Response Returns ──
+  test('BareEdge.onError normalizes plain objects, strings, ctx.status, and async returns', async () => {
+    const appPlain = new BareEdge()
+      .onError((err) => ({ error: err.message }))
+      .get('/boom', () => { throw new Error('edge-plain'); });
+    const r1 = await appPlain.request('/boom');
+    expect(r1 instanceof Response).toBe(true);
+    expect(r1.status).toBe(500);
+    expect(await r1.json()).toEqual({ error: 'edge-plain' });
+
+    const appTeapot = new BareEdge()
+      .onError((err, ctx) => { ctx.status(418); return { error: err.message }; })
+      .get('/boom', () => { throw new Error('edge-teapot'); });
+    const r2 = await appTeapot.request('/boom');
+    expect(r2.status).toBe(418);
+    expect(await r2.json()).toEqual({ error: 'edge-teapot' });
+
+    const appStr = new BareEdge()
+      .onError((err) => `oops: ${err.message}`)
+      .get('/boom', () => { throw new Error('str-err'); });
+    const r3 = await appStr.request('/boom');
+    expect(r3.status).toBe(500);
+    expect(await r3.text()).toBe('oops: str-err');
+
+    const appAsync = new BareEdge()
+      .onError(async (err) => ({ asyncErr: err.message }))
+      .get('/boom', () => { throw new Error('async-err'); });
+    const r4 = await appAsync.request('/boom');
+    expect(r4.status).toBe(500);
+    expect(await r4.json()).toEqual({ asyncErr: 'async-err' });
+  });
+
+  // ── 10. BareEdge Sync & Async Generator Streaming + HEAD Stripping ──
+  test('BareEdge streams sync and async generators and strips body on HEAD', async () => {
+    const app = new BareEdge()
+      .get('/sync-gen', function* () {
+        yield 'a-';
+        yield 'b';
+      })
+      .get('/async-gen', async function* () {
+        yield 'hello ';
+        yield 'edge';
+      });
+
+    const rSync = await app.request('/sync-gen');
+    expect(rSync.status).toBe(200);
+    expect(await rSync.text()).toBe('a-b');
+
+    const rAsync = await app.request('/async-gen');
+    expect(rAsync.status).toBe(200);
+    expect(await rAsync.text()).toBe('hello edge');
+
+    const rHead = await app.request('/async-gen', { method: 'HEAD' });
+    expect(rHead.status).toBe(200);
+    expect(await rHead.text()).toBe('');
+  });
+
+  // ── 11. barejs/queue restore() Before process() Does Not Dead-Letter Jobs ──
+  test('queue.restore() before process() defers pumping until handlers are registered', async () => {
+    const store = memoryStore();
+    await store.set('r3-q', {
+      pending: [{ id: 'j1', name: 'email', payload: { to: 'a@b.c' }, attempts: 0, maxRetries: 2, createdAt: Date.now() }],
+      delayed: [],
+      deadLetters: []
+    });
+    const q = createQueue<{ email: { to: string } }>({ store, storeKey: 'r3-q' });
+    const restored = await q.restore();
+    expect(restored).toBe(1);
+    expect(q.deadLetter().length).toBe(0);
+
+    let received = '';
+    q.process('email', (payload) => {
+      received = payload.to;
+    });
+    await q.drain(1000);
+    expect(received).toBe('a@b.c');
+    expect(q.deadLetter().length).toBe(0);
+    await q.stop();
+  });
+
+  // ── 12. devtools() Works on BareEdge ──
+  test('devtools records requests, redacts authorization, and serves api/state on BareEdge', async () => {
+    const edge = new BareEdge()
+      .use(devtools({ path: '/__bare', enabled: true }))
+      .get('/hi', () => ({ ok: true }));
+
+    const hiRes = await edge.request('/hi', {
+      headers: { Authorization: 'Bearer top-secret' }
+    });
+    expect(hiRes.status).toBe(200);
+
+    const stateRes = await edge.request('/__bare/api/state');
+    expect(stateRes.status).toBe(200);
+    const state = await stateRes.json();
+    expect(state.routes.some((r: any) => r.method === 'GET' && r.path === '/hi')).toBe(true);
+    expect(state.requests.length).toBe(1);
+    expect(state.requests[0].path).toBe('/hi');
+    expect(state.requests[0].status).toBe(200);
+    expect(state.requests[0].reqHeaders.authorization).toBe('[REDACTED]');
+    expect(state.requests[0].durationMs).toBeGreaterThanOrEqual(0);
+  });
 });
+
 
 

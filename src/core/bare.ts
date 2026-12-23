@@ -444,7 +444,7 @@ export class BareJS<
 
   /** Set by `listen()` outside production so 404 hints work even when NODE_ENV is unset. */
   private _devHints = false;
-  private notFoundHandler: (ctx?: any) => NotFoundResponse = (ctx?: any) => {
+  private notFoundHandler: (ctx: Context) => any = (ctx?: any) => {
     const base: NotFoundResponse = { status: 404, message: "Route not found" };
     if ((isDevEnv() || this._devHints) && ctx?.req?.url) {
       try {
@@ -463,7 +463,9 @@ export class BareJS<
     return suggestRoute(this.listRoutes(), method, path);
   }
 
-  public setNotFound(handler: () => NotFoundResponse): this {
+  public setNotFound(
+    handler: (ctx: Context) => NotFoundResponse | Response | string | Record<string, any> | Promise<NotFoundResponse | Response | string | Record<string, any>>
+  ): this {
     this.notFoundHandler = handler;
     this._onRouteMutate();
     return this;

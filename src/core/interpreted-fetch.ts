@@ -10,7 +10,8 @@ export interface InterpretedFetchDeps {
   emitStructuredLog?: (method: string, rawUrl: string, status: number, durationMs: number, peerIp?: unknown) => void;
   runGlobalOptions?: (ctx: Context) => Promise<Response | undefined>;
   runStatic?: (ctx: Context) => Promise<Response | undefined>;
-  hNotFound: (ctx?: any) => { status?: number; [key: string]: any };
+  hNotFound: (ctx?: any) => any;
+  formatNotFound?: (val: any, ctx: Context) => Response;
   hError: (err: any, ctx: Context) => Response | Promise<Response>;
   applyCtxHeaders: (res: Response, ctx: Context) => Response;
   apply404Cors?: (res: Response, ctx: Context) => Response;
@@ -29,10 +30,29 @@ export function createInterpretedFetch(deps: InterpretedFetchDeps): (req: Reques
     runGlobalOptions,
     runStatic,
     hNotFound,
+    formatNotFound,
     hError,
     applyCtxHeaders,
     apply404Cors
   } = deps;
+
+  const defaultFormatNotFound = (val: any, ctx: Context): Response => {
+    let rawNf: Response;
+    if (val instanceof Response) {
+      rawNf = val;
+    } else if (typeof val === 'string') {
+      const st = ctx._status !== 200 ? ctx._status : 404;
+      rawNf = new Response(val, { status: st, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    } else {
+      const st =
+        val && typeof val === 'object' && typeof val.status === 'number' && val.status >= 100 && val.status <= 599
+          ? val.status
+          : (ctx._status !== 200 ? ctx._status : 404);
+      rawNf = Response.json(val ?? { status: st, message: 'Not Found' }, { status: st });
+    }
+    return apply404Cors ? apply404Cors(rawNf, ctx) : applyCtxHeaders(rawNf, ctx);
+  };
+  const fmtNf = formatNotFound ?? defaultFormatNotFound;
 
   return async (req: Request, peerIp?: any): Promise<Response> => {
     const url = req.url;
@@ -79,12 +99,9 @@ export function createInterpretedFetch(deps: InterpretedFetchDeps): (req: Reques
           return stRes;
         }
       }
-      const errorBody = hNotFound(ctx);
-      const status = errorBody.status || 404;
-      const nfRes = apply404Cors
-        ? apply404Cors(Response.json(errorBody, { status }), ctx)
-        : applyCtxHeaders(Response.json(errorBody, { status }), ctx);
-      if (doLog) doLog(status);
+      const nfOut = await hNotFound(ctx);
+      const nfRes = fmtNf(nfOut, ctx);
+      if (doLog) doLog(nfRes.status);
       return nfRes;
     } catch (e: any) {
       const errRes = await hError(e, ctx);

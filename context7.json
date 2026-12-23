@@ -12,7 +12,7 @@
     "Mount `healthcheck()` via `app.use(healthcheck())` (it returns a BarePlugin, not a route handler).",
     "Use `app.group(prefix, ...middlewares, (g) => ...)` instead of `app.use('/api/*', mw)`.",
     "Use `ctx.status(code).json(data)` (single argument to `ctx.json`), or `ctx.status(code); return data;` so response-schema secret stripping runs.",
-    "Use `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (zero-argument handler on BareJS).",
+    "Use `app.setNotFound((ctx) => ...)` returning a plain object (e.g. `{ status: 404, message: 'Not Found' }`), string, `Response` (`ctx.status(404).json(...)` / `ctx.problem(404, ...)`), or `Promise` on both `BareJS` and `BareEdge`.",
     "Inspect registered routes without starting a server using `bun index.ts --routes` or `npm run routes`, or programmatically via `app.listRoutes()` and `app.findRouteIssues()`.",
     "Use `bareRpc` from 'barejs' or 'barejs/client' instead of the deprecated `bareTreaty` alias.",
     "Import `SecurityStore` from 'barejs' instead of the deprecated root `BareStore` type alias; import `BareStore` from 'barejs/store' for the generic KV store interface.",

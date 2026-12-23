@@ -63,7 +63,7 @@ export class BareEdge<Env = Record<string, any>> {
   private middlewares: EdgeMiddleware<Env>[] = [];
   private requestHooks: Array<(ctx: EdgeContext<Env>) => Promise<void> | void> = [];
   private responseHooks: Array<(ctx: EdgeContext<Env>, res: Response) => Promise<void> | void> = [];
-  private errorHandler: ((err: any, ctx: EdgeContext<Env>) => Response | Promise<Response>) | null = null;
+  private errorHandler: ((err: any, ctx: EdgeContext<Env>) => any) | null = null;
   private notFoundHandler: ((ctx: EdgeContext<Env>) => any) | null = null;
 
   constructor(options?: BareEdgeOptions) {
@@ -134,7 +134,7 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
-  public onError(fn: (err: any, ctx: EdgeContext<Env>) => Response | Promise<Response>): this {
+  public onError(fn: (err: any, ctx: EdgeContext<Env>) => any): this {
     this.errorHandler = fn;
     return this;
   }
@@ -337,6 +337,43 @@ export class BareEdge<Env = Record<string, any>> {
       const code = ctx._status !== 200 ? ctx._status : 204;
       return this.applyCtxHeaders(new Response(null, { status: code }), ctx);
     }
+    if (typeof out === 'object' && typeof out.next === 'function') {
+      const enc = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            while (true) {
+              const step = await out.next();
+              if (step.done) {
+                controller.close();
+                return;
+              }
+              const val = step.value;
+              if (val === undefined || val === null) continue;
+              if (val instanceof Uint8Array) {
+                controller.enqueue(val);
+              } else if (typeof val === 'string') {
+                controller.enqueue(enc.encode(val));
+              } else {
+                controller.enqueue(enc.encode(JSON.stringify(val) + '\n'));
+              }
+              return;
+            }
+          } catch (err) {
+            controller.error(err);
+          }
+        },
+        cancel() {
+          try { out.return?.(); } catch {}
+        }
+      });
+      const streamRes = new Response(stream, {
+        status: ctx._status,
+        headers: { 'content-type': 'text/plain; charset=utf-8' }
+      });
+      (streamRes as any)[Symbol.for('barejs.streaming')] = true;
+      return this.applyCtxHeaders(streamRes, ctx);
+    }
     return ctx.json(out);
   }
 
@@ -476,7 +513,14 @@ export class BareEdge<Env = Record<string, any>> {
       if (this.errorHandler) {
         try {
           const errRes = await this.errorHandler(err, ctx);
-          errFinal = this.applyCtxHeaders(errRes, ctx);
+          if (errRes instanceof Response) {
+            errFinal = this.applyCtxHeaders(errRes, ctx);
+          } else {
+            if (ctx._status === 200) {
+              ctx.status(err?.status >= 400 && err?.status < 600 ? err.status : 500);
+            }
+            errFinal = this.normalizeResponse(ctx, errRes);
+          }
         } catch {}
       }
       if (!errFinal) {

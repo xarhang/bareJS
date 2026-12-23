@@ -319,7 +319,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
           restored++;
         }
       }
-      if (pending.length > 0) pump();
+      if (pending.length > 0 && handlers.size > 0) pump();
       if (restored > 0) await persistSnapshot();
       return restored;
     },

@@ -552,10 +552,16 @@ const app = new BareJS()
 ```
 
 ### Client Disconnect (`ctx.signal`), Typed SSE RPC & Rich Type Transformer (`bareTransformer`)
+`bareTransformer` is **two-sided**: server handlers (both JSON and SSE routes) must wrap rich-type payloads (`Date`, `Map`, `Set`, `BigInt`, `RegExp`, `URL`) with `bareTransformer.serialize(data)`, and the client passes `{ transformer: bareTransformer }` to `bareRpc()`.
+
 ```typescript
 import { BareJS, bareRpc, bareTransformer } from 'barejs';
 
 const app = new BareJS()
+  .post('/items', (ctx) => {
+    // Wrap JSON responses so Date/Set/Map/BigInt survive JSON serialization:
+    return bareTransformer.serialize({ name: 'Widget', createdAt: new Date(), tags: new Set(['rpc']) });
+  })
   .get('/stream', (ctx) => {
     ctx.onAbort(() => console.log('Client disconnected'));
     return ctx.sse<{ step: number; at: Date }>((async function* () {
@@ -565,6 +571,10 @@ const app = new BareJS()
   });
 
 const client = bareRpc<typeof app>(app, { transformer: bareTransformer });
+const item = await client.items.post();
+if (item.ok) {
+  console.log(item.data.createdAt instanceof Date, item.data.tags instanceof Set); // true, true
+}
 const res = await client.stream.get();
 if (res.ok) {
   for await (const chunk of res.data) {

@@ -388,5 +388,5 @@ export const bareRpc = <AppOrRoutes = any>(
 ): TreatyTree<AppOrRoutes extends { __routes?: infer R extends RouteSchema } ? R : RouteSchema> =>
   bareClient<AppOrRoutes>(baseUrlOrApp, clientOptions).rpc as any;
 
-/** @deprecated Renamed to `bareRpc` — will be removed in v0.3.0. */
+/** @deprecated Renamed to `bareRpc` — kept as a compatibility alias in 0.3.x and scheduled for removal in v1.0.0. */
 export const bareTreaty = bareRpc;

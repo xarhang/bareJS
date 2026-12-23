@@ -4,8 +4,7 @@
   "description": "Zero-dependency TypeScript web framework for Bun, Node.js, Deno, Edge Workers, and AWS Lambda with Standard Schema v1 validation, bareRpc, OpenAPI 3.1, and built-in MCP/AI subpaths.",
   "folders": ["docs", "skills", "examples"],
   "excludeFolders": ["tests", "benchmarks", "scripts", "dist", "node_modules"],
-  "excludeFiles": ["CHANGELOG.md", "LICENSE"],
-  "includeExtensions": [".ts"],
+  "excludeFiles": ["CHANGELOG.md", "LICENSE", "index.html", "docs.html", "robots.txt"],
   "rules": [
     "Use `import { Z } from 'barejs'; Z.object(...)` or `import { z } from 'zod'`; lowercase `z` and `t` exported from 'barejs' are validator middlewares.",
     "Use `app.macro({ name: { beforeHandle?, resolve? } })` (single object map), not 2-arg `app.macro('name', ...)`.",
@@ -14,6 +13,8 @@
     "Use `app.group(prefix, ...middlewares, (g) => ...)` instead of `app.use('/api/*', mw)`.",
     "Use `ctx.status(code).json(data)` (single argument to `ctx.json`), or `ctx.status(code); return data;` so response-schema secret stripping runs.",
     "Use `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (zero-argument handler on BareJS).",
-    "Inspect registered routes without starting a server using `bun index.ts --routes` or `npm run routes`, or programmatically via `app.listRoutes()` and `app.findRouteIssues()`."
+    "Inspect registered routes without starting a server using `bun index.ts --routes` or `npm run routes`, or programmatically via `app.listRoutes()` and `app.findRouteIssues()`.",
+    "Use `bareRpc` from 'barejs' or 'barejs/client' instead of the deprecated `bareTreaty` alias.",
+    "Import `SecurityStore` from 'barejs' instead of the deprecated root `BareStore` type alias; import `BareStore` from 'barejs/store' for the generic KV store interface."
   ]
 }

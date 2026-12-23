@@ -514,6 +514,13 @@ export const coerceFields = (obj: Record<string, any>, rawSchema: any): Record<s
   return out;
 };
 
+const handleBodyParseError = (e: any): Response => {
+  if (e?.status === 413) {
+    return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
+  }
+  return errorJSON({ status: 'error', message: 'Malformed JSON payload' });
+};
+
 /** BareJS exported `schemaValidator`. */
 export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   const bodySchema = schemas.body !== undefined ? unwrapSchema(schemas.body) : undefined;
@@ -660,6 +667,67 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
     return syncMw;
   }
 
+  if (
+    !hasSyncParts &&
+    bodySchema !== undefined &&
+    bodySchema !== null &&
+    typeof bodySchema === 'object' &&
+    !bodyProjector &&
+    !('_def' in bodySchema) &&
+    !isStandardSchema(bodySchema)
+  ) {
+    let tbFast: any = null;
+    try {
+      tbFast = Compiler.TypeCompiler.Compile(bodySchema);
+    } catch {
+      tbFast = null;
+    }
+    if (tbFast) {
+      const isTopOptional = bodySchema[Symbol.for('TypeBox.Optional')] !== undefined;
+      const finishTbFast = (ctx: Context, rawBody: any, next?: Next): any => {
+        let body = rawBody;
+        if (body === null) {
+          const reqHdrs = ctx.req?.headers;
+          const ct = reqHdrs?.get?.('content-type');
+          const cl = reqHdrs?.get?.('content-length');
+          const te = reqHdrs?.get?.('transfer-encoding');
+          if (!ct && (!cl || cl === '0') && !te) {
+            body = undefined;
+          }
+        }
+        if ((isTopOptional && body === undefined) || tbFast.Check(body)) {
+          ctx.body = body;
+          return next ? next() : undefined;
+        }
+        const first = tbFast.Errors(body).First();
+        return errorJSON({
+          status: 'error',
+          code: 'VALIDATION_FAILED',
+          error: { message: first?.message || 'Invalid input', path: first?.path }
+        });
+      };
+      const fastMw: Middleware = (ctx: Context, next?: Next) => {
+        let bodyOrPromise: any;
+        try {
+          bodyOrPromise = (ctx as any).jsonBodySyncOrAsync(maxBodySize);
+        } catch (e: any) {
+          return handleBodyParseError(e);
+        }
+        if (bodyOrPromise && typeof bodyOrPromise.then === 'function') {
+          return bodyOrPromise.then(
+            (body: any) => finishTbFast(ctx, body, next),
+            handleBodyParseError
+          );
+        }
+        return finishTbFast(ctx, bodyOrPromise, next);
+      };
+      (fastMw as any).__schema = bodySchema;
+      (fastMw as any).__routeSchemas = schemas;
+      if (responseFilter) (fastMw as any).__responseFilter = responseFilter;
+      return fastMw;
+    }
+  }
+
   const isZodBody = Boolean(bodySchema && typeof bodySchema === 'object' && '_def' in bodySchema);
   const finishBodyResult = (ctx: Context, r: CheckResult, next?: Next) => {
     if (!r.ok) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: r.error });
@@ -701,20 +769,12 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
     try {
       bodyOrPromise = (ctx as any).jsonBodySyncOrAsync(maxBodySize);
     } catch (e: any) {
-      if (e?.status === 413) {
-        return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
-      }
-      return errorJSON({ status: 'error', message: 'Malformed JSON payload' });
+      return handleBodyParseError(e);
     }
     if (bodyOrPromise && typeof bodyOrPromise.then === 'function') {
       return bodyOrPromise.then(
         (body: any) => finishBodyValidation(ctx, body, next),
-        (e: any) => {
-          if (e?.status === 413) {
-            return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
-          }
-          return errorJSON({ status: 'error', message: 'Malformed JSON payload' });
-        }
+        handleBodyParseError
       );
     }
     return finishBodyValidation(ctx, bodyOrPromise, next);

@@ -151,6 +151,11 @@ function zeroArgErrorRes(err: any): Response {
   }, { status: 500 });
 }
 
+function stripHeadBody(v: Response): Response {
+  try { v.body?.cancel?.().catch?.(() => {}); } catch {}
+  return new Response(null, { status: v.status, statusText: v.statusText, headers: v.headers });
+}
+
 /** BareJS `buildBunRoutes` helper function. */
 export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | undefined {
 
@@ -172,6 +177,23 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
     const poolState = host._poolState;
     const maxPool = host.maxPool;
     const isProd = isProdEnv();
+    const recycle = (ctx: Context): void => {
+      if (!ctx._detached && !ctx._poolDetached) {
+        ctx.reset(undefined as any);
+        if (poolState.top < maxPool) pool[poolState.top++] = ctx;
+      }
+    };
+    const finishAndRecycle = (ctx: Context, resVal: Response): Response | Promise<Response> => {
+      if (ctx._defers) {
+        const dp = ctx._runDefers();
+        if (dp && typeof (dp as any).then === 'function') {
+          const done = () => { recycle(ctx); return resVal; };
+          return (dp as Promise<void>).then(done, done);
+        }
+      }
+      recycle(ctx);
+      return resVal;
+    };
     const normStatic = (p: string) => {
       const c = p.replace(/\/+/g, '/');
       return c.length > 1 && c.endsWith('/') ? c.slice(0, -1) : (c || '/');
@@ -343,54 +365,59 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       const compiledFn = host.compileHandler(route.handlers, false);
       const hasParams = normPath.includes(':');
       const isHeadRoute = route.method === 'HEAD';
-      methodMap[route.method] = (req: any, server?: any) => {
-        (req as any)[TRUSTED_FRAMING] = true;
-        let ctx: Context;
-        if (poolState.top > 0) {
-          const slot = --poolState.top;
-          ctx = pool[slot]!;
-          pool[slot] = undefined;
-        } else {
-          ctx = new Context(false);
-        }
-        ctx.req = req;
-        ctx._peerSource = server;
-        if (hasParams) ctx.params = req.params;
-        const finishRes = (v: Response) => {
-          if (!isHeadRoute) return v;
-          try { v.body?.cancel?.().catch?.(() => {}); } catch {}
-          return new Response(null, { status: v.status, statusText: v.statusText, headers: v.headers });
-        };
-        const recycle = () => {
-          if (!ctx._detached && !ctx._poolDetached) {
-            ctx.reset(undefined as any);
-            if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-          }
-        };
-        const finishAndRecycle = (resVal: Response): Response | Promise<Response> => {
-          if (ctx._defers) {
-            const dp = ctx._runDefers();
-            if (dp && typeof (dp as any).then === 'function') {
-              const done = () => { recycle(); return resVal; };
-              return (dp as Promise<void>).then(done, done);
+      methodMap[route.method] = isHeadRoute
+        ? (req: any, server?: any) => {
+            (req as any)[TRUSTED_FRAMING] = true;
+            let ctx: Context;
+            if (poolState.top > 0) {
+              const slot = --poolState.top;
+              ctx = pool[slot]!;
+              pool[slot] = undefined;
+            } else {
+              ctx = new Context(false);
+            }
+            ctx.req = req;
+            ctx._peerSource = server;
+            if (hasParams) ctx.params = req.params;
+            try {
+              const out = compiledFn(ctx);
+              if (out && typeof out.then === 'function') {
+                return out.then(
+                  (v: Response) => finishAndRecycle(ctx, stripHeadBody(v)),
+                  (e: any) => finishAndRecycle(ctx, zeroArgErrorRes(e))
+                );
+              }
+              return finishAndRecycle(ctx, stripHeadBody(out));
+            } catch (e) {
+              return finishAndRecycle(ctx, zeroArgErrorRes(e));
             }
           }
-          recycle();
-          return resVal;
-        };
-        try {
-          const out = compiledFn(ctx);
-          if (out && typeof out.then === 'function') {
-            return out.then(
-              (v: Response) => finishAndRecycle(finishRes(v)),
-              (e: any) => finishAndRecycle(zeroArgErrorRes(e))
-            );
-          }
-          return finishAndRecycle(finishRes(out));
-        } catch (e) {
-          return finishAndRecycle(zeroArgErrorRes(e));
-        }
-      };
+        : (req: any, server?: any) => {
+            (req as any)[TRUSTED_FRAMING] = true;
+            let ctx: Context;
+            if (poolState.top > 0) {
+              const slot = --poolState.top;
+              ctx = pool[slot]!;
+              pool[slot] = undefined;
+            } else {
+              ctx = new Context(false);
+            }
+            ctx.req = req;
+            ctx._peerSource = server;
+            if (hasParams) ctx.params = req.params;
+            try {
+              const out = compiledFn(ctx);
+              if (out && typeof out.then === 'function') {
+                return out.then(
+                  (v: Response) => finishAndRecycle(ctx, v),
+                  (e: any) => finishAndRecycle(ctx, zeroArgErrorRes(e))
+                );
+              }
+              return finishAndRecycle(ctx, out);
+            } catch (e) {
+              return finishAndRecycle(ctx, zeroArgErrorRes(e));
+            }
+          };
     }
 
     return Object.keys(routes).length > 0 ? routes : undefined;

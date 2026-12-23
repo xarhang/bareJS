@@ -250,13 +250,14 @@ export class Context {
     if (url) {
       const qIdx = url.indexOf('?');
       if (qIdx !== -1) {
+        const hashIdx = url.indexOf('#', qIdx);
         let start = qIdx + 1;
-        const len = url.length;
+        const len = hashIdx === -1 ? url.length : hashIdx;
         const hasPlus = url.indexOf('+', start) !== -1;
         const hasPct = url.indexOf('%', start) !== -1;
         while (start < len) {
           let amp = url.indexOf('&', start);
-          if (amp === -1) amp = len;
+          if (amp === -1 || amp > len) amp = len;
           if (amp > start) {
             const eq = url.indexOf('=', start);
             let k: string;
@@ -297,8 +298,10 @@ export class Context {
     const url = this.req?.url;
     const qIdx = url ? url.indexOf('?') : -1;
     if (qIdx === -1) return [];
+    const hashIdx = url!.indexOf('#', qIdx);
+    const search = hashIdx === -1 ? url!.slice(qIdx + 1) : url!.slice(qIdx + 1, hashIdx);
     const out: string[] = [];
-    const sp = new URLSearchParams(url!.slice(qIdx + 1));
+    const sp = new URLSearchParams(search);
     for (const [k, v] of sp) if (k === key) out.push(v);
     return out;
   }
@@ -460,7 +463,7 @@ export class Context {
     return this.body = parsed;
   }
 
-  public jsonBodySyncOrAsync(maxBytes: number = 1048576): any {
+  public jsonBodySyncOrAsync(maxBytes: number = 1048576, throwOnSyntaxError: boolean = false): any {
     if (this.body !== undefined) return this.body;
 
     const headers = this.req.headers;
@@ -509,7 +512,7 @@ export class Context {
           try {
             return this._parseAndSanitizeJson(peeked, maxBytes);
           } catch (e: any) {
-            if (e?.status === 413) throw e;
+            if (e?.status === 413 || throwOnSyntaxError) throw e?.status ? e : Object.assign(new Error('Malformed JSON payload'), { status: 400 });
             return (this.body = null);
           }
         }
@@ -519,12 +522,12 @@ export class Context {
             try {
               return this._parseAndSanitizeJson(text, maxBytes);
             } catch (e: any) {
-              if (e?.status === 413) throw e;
+              if (e?.status === 413 || throwOnSyntaxError) throw e?.status ? e : Object.assign(new Error('Malformed JSON payload'), { status: 400 });
               return (this.body = null);
             }
           },
           (e: any) => {
-            if (e?.status === 413) throw e;
+            if (e?.status === 413 || throwOnSyntaxError) throw e?.status ? e : Object.assign(new Error('Malformed JSON payload'), { status: 400 });
             return (this.body = null);
           }
         );
@@ -536,12 +539,12 @@ export class Context {
           try {
             return this._parseAndSanitizeJson(_sharedTextDecoder.decode(bytes), maxBytes);
           } catch (e: any) {
-            if (e?.status === 413) throw e;
+            if (e?.status === 413 || throwOnSyntaxError) throw e?.status ? e : Object.assign(new Error('Malformed JSON payload'), { status: 400 });
             return (this.body = null);
           }
         },
         (e: any) => {
-          if (e?.status === 413) throw e;
+          if (e?.status === 413 || throwOnSyntaxError) throw e?.status ? e : Object.assign(new Error('Malformed JSON payload'), { status: 400 });
           return (this.body = null);
         }
       );
@@ -549,8 +552,8 @@ export class Context {
     return (this.body = null);
   }
 
-  public async jsonBody(maxBytes: number = 1048576): Promise<any> {
-    return this.jsonBodySyncOrAsync(maxBytes);
+  public async jsonBody(maxBytes: number = 1048576, throwOnSyntaxError: boolean = false): Promise<any> {
+    return this.jsonBodySyncOrAsync(maxBytes, throwOnSyntaxError);
   }
 
   public reset(req: Request): this {
@@ -640,15 +643,16 @@ export class Context {
     }
     let res: Response;
 
+    const jsonVal = data === undefined ? null : data;
     if (!this._headers) {
       res = status === 200
-        ? Response.json(data)
-        : Response.json(data, { status });
+        ? Response.json(jsonVal)
+        : Response.json(jsonVal, { status });
     } else {
       const headers = this._headers["content-type"] === undefined
         ? { ...this._headers, "content-type": "application/json" }
         : this._headers;
-      res = Response.json(data, {
+      res = Response.json(jsonVal, {
         status,
         headers: headers as any
       });

@@ -92,7 +92,6 @@ const extractSchema = (schema: any): Record<string, any> => {
     return { type: 'object' };
   }
   if (typeof schema !== 'object') return { type: 'object' };
-  if ('_def' in schema) return zodToJsonSchema(schema);
   if ('~standard' in schema) {
     const std = (schema as any)['~standard'];
     if (typeof std?.jsonSchema?.input === 'function') {
@@ -101,8 +100,10 @@ const extractSchema = (schema: any): Record<string, any> => {
         if (out && typeof out === 'object') return out;
       } catch {}
     }
+    if ('_def' in schema) return zodToJsonSchema(schema);
     return { type: 'object' };
   }
+  if ('_def' in schema) return zodToJsonSchema(schema);
   // TypeBox or plain JSON Schema
   const serialized = JSON.stringify(schema);
   return serialized ? JSON.parse(serialized) : { type: 'object' };
@@ -111,12 +112,13 @@ const extractSchema = (schema: any): Record<string, any> => {
 /** BareJS exported `generateOpenAPISpec`. */
 export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {}): Record<string, any> => {
   const paths: Record<string, Record<string, any>> = {};
-  const excluded = new Set<string>(['/docs', '/docs/json', ...(options.excludePaths || [])]);
+  const normEx = (p: string): string => ('/' + p).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+  const excluded = new Set<string>(['/docs', '/docs/json', ...(options.excludePaths || [])].map(normEx));
   let usesBearer = false;
   let usesBasic = false;
 
   for (const route of routes) {
-    if (excluded.has(route.path)) continue;
+    if (excluded.has(normEx(route.path))) continue;
 
     const normRoutePath = ('/' + route.path).replace(/\/+/g, '/');
     const openApiPath = normRoutePath
@@ -133,7 +135,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
     let paramSchemaObj: Record<string, any> | null = null;
     const routeSecurity: any[] = [];
 
-    for (const h of route.handlers) {
+    if (Array.isArray(route.handlers)) for (const h of route.handlers) {
       if (!h) continue;
       if ((h as any).__isBareAuth) {
         usesBearer = true;

@@ -124,12 +124,16 @@ export function attachNodeWebSocket(
     };
     const wsWrapper: any = {
       data,
-      send(msg: string | Uint8Array | Buffer) {
+      send(msg: string | ArrayBuffer | Uint8Array | Buffer) {
         if (closed || socket.destroyed) return;
         if (typeof msg === 'string') {
           socket.write(buildWsFrame(0x1, Buffer.from(msg, 'utf8')));
         } else {
-          const outBuf = Buffer.isBuffer(msg) ? msg : Buffer.from(msg.buffer, msg.byteOffset, msg.byteLength);
+          const outBuf = Buffer.isBuffer(msg)
+            ? msg
+            : msg instanceof ArrayBuffer
+              ? Buffer.from(msg)
+              : Buffer.from(msg.buffer, msg.byteOffset, msg.byteLength);
           socket.write(buildWsFrame(0x2, outBuf));
         }
       },
@@ -388,10 +392,11 @@ export function attachNodeWebSocket(
         detachPreUpgradeError();
         return;
       }
-      const data =
-        matched.params || extra
-          ? { ...matched.handler, ...(matched.params ? { params: matched.params } : {}), ...(extra || {}) }
-          : matched.handler;
+      const data = {
+        ...matched.handler,
+        ...(matched.params ? { params: matched.params } : {}),
+        ...(extra || {})
+      };
       detachPreUpgradeError();
       if (!wss) {
         handleNativeWsUpgrade(req, socket, head, data);

@@ -79,13 +79,31 @@ const buildReplayResponse = (existing: CachedIdempotentEntry): Response => {
   });
 };
 
+const normalizeIdemPath = (rawUrl: string): string => {
+  const s = rawUrl.indexOf('/', 8);
+  if (s === -1) return '/';
+  let end = rawUrl.length;
+  const q = rawUrl.indexOf('?', s);
+  const h = rawUrl.indexOf('#', s);
+  if (q !== -1 && q < end) end = q;
+  if (h !== -1 && h < end) end = h;
+  let path = rawUrl.slice(s, end).replace(/\/+/g, '/');
+  if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
+  return path || '/';
+};
+
+const mergeReplayHeaders = (ctx: Context, res: Response): Record<string, string> | undefined => {
+  const c = pickReplayHeadersFromCtx(ctx);
+  const r = pickReplayHeaders(res);
+  if (!c) return r;
+  if (!r) return c;
+  return { ...c, ...r };
+};
+
 const extractIdemKey = (ctx: Context, headerName: string, keyScope: (ctx: Context) => string | undefined): string | undefined => {
   const rawKey = ctx.req.headers.get(headerName)?.trim();
   if (!rawKey) return undefined;
-  const rawUrl = ctx.req.url;
-  const s = rawUrl.indexOf('/', 8);
-  const q = s === -1 ? -1 : rawUrl.indexOf('?', s);
-  const path = s === -1 ? '/' : (q === -1 ? rawUrl.slice(s) : rawUrl.slice(s, q));
+  const path = normalizeIdemPath(ctx.req.url);
   const scope = keyScope(ctx) || '';
   return `${encodeURIComponent(ctx.req.method)}:${encodeURIComponent(path).replace(/%2F/g, '/')}:${encodeURIComponent(scope)}:${encodeURIComponent(rawKey)}`;
 };
@@ -209,7 +227,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         try { clonedRes = resVal.clone(); } catch { clonedRes = null; }
       }
       const ct = clonedRes ? (clonedRes.headers.get('content-type') || 'application/json') : undefined;
-      const respHdrs = isResp && nullBody ? pickReplayHeaders(resVal) : undefined;
+      const respHdrs = isResp && nullBody ? mergeReplayHeaders(ctx, resVal) : undefined;
       const ctxHdrs = !isResp ? pickReplayHeadersFromCtx(ctx) : undefined;
       const ctxCt = !isResp ? ctx._headers?.['content-type'] : undefined;
       return (async () => {
@@ -221,7 +239,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
               } else if (clonedRes) {
                 const buf = await clonedRes.arrayBuffer();
                 if (!(ctx as any)._detached) {
-                  await externalStore.set(key, { status, rawBody: buf, contentType: ct, headers: pickReplayHeaders(clonedRes), expiresAt: Date.now() + ttlMs }, ttlMs);
+                  await externalStore.set(key, { status, rawBody: buf, contentType: ct, headers: mergeReplayHeaders(ctx, clonedRes), expiresAt: Date.now() + ttlMs }, ttlMs);
                 }
               }
             } else if (nullBody) {
@@ -318,6 +336,13 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         if (cur && cur.token === token) inFlight.delete(k);
       }
     };
+    if (typeof ctx.defer === 'function') {
+      ctx.defer(() => {
+        if ((ctx as any)._idempotencyKey === key && (ctx as any)._idemToken === token) {
+          releaseOwned(ctx, key);
+        }
+      });
+    }
     return undefined;
   };
 
@@ -346,7 +371,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
           cache.set(key, {
             status,
             body: null,
-            headers: pickReplayHeaders(resVal),
+            headers: mergeReplayHeaders(ctx, resVal),
             expiresAt: Date.now() + ttlMs
           });
           releaseOwned(ctx, key);
@@ -358,6 +383,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         }
         if (cloned) {
           const ct = cloned.headers.get('content-type') || 'application/json';
+          const hdrs = mergeReplayHeaders(ctx, cloned);
           return cloned.arrayBuffer().then((buf: ArrayBuffer) => {
             if ((ctx as any)._detached) return;
             evictIfNeeded();
@@ -365,7 +391,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
               status,
               rawBody: buf,
               contentType: ct,
-              headers: pickReplayHeaders(cloned),
+              headers: hdrs,
               expiresAt: Date.now() + ttlMs
             });
           }).catch(() => {}).finally(() => {

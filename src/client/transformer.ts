@@ -88,6 +88,7 @@ function isSafeRegexpSource(src: string): boolean {
   }];
   let repeatCount = 0;
   let unboundedCount = 0;
+  let variableCount = 0;
 
   const applyQuant = (frame: Frame, q: ParsedQuant, childStartsRepeatVar = false, childEndsRepeatVar = false): boolean => {
     if (q.invalid) return false;
@@ -96,6 +97,7 @@ function isSafeRegexpSource(src: string): boolean {
     if (q.quant) {
       frame.quant = true;
       if (q.repeat && ++repeatCount > MAX_REGEXP_REPEATS) return false;
+      if (q.variable && ++variableCount > MAX_REGEXP_REPEATS) return false;
       if (q.unbounded && ++unboundedCount > MAX_REGEXP_UNBOUNDED) return false;
     }
     if (!frame.hasAtom) {

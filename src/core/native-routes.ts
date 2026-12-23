@@ -487,6 +487,17 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       return false;
     };
 
+    const UNSUPPORTED_UWS_CTX_RE = /\b(?:cookies|setCookie|getSignedCookie|deleteCookie|send|problem|sse|defer|signal|onAbort|detach|requestId|getQuery|queryAll|user|jsonBody|upload|uploadStream|store)\b|\.(?:get|set)\s*\(/;
+    const isUwsCompatibleHandler = (rawH: any): boolean => {
+      if (typeof rawH !== 'function') return false;
+      if (isPureStaticStringFn(rawH) || isTrulyZeroArg(rawH)) return true;
+      try {
+        return !UNSUPPORTED_UWS_CTX_RE.test(Function.prototype.toString.call(rawH));
+      } catch {
+        return false;
+      }
+    };
+
     for (const route of host.routes) {
       const normPath = normStatic(route.path);
       const rawH = route.handlers[0] as any;
@@ -500,6 +511,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         !rawH?.__idempotencyCommit &&
         !rawH?.__isDerive &&
         !rawH?.__isCors &&
+        isUwsCompatibleHandler(rawH) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic);
       if (!eligible) recordSkipped(route.method, normPath);
     }
@@ -517,6 +529,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         !rawHandler?.__idempotencyCommit &&
         !rawHandler?.__isDerive &&
         !rawHandler?.__isCors &&
+        isUwsCompatibleHandler(rawHandler) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic) &&
         !isShadowed(route.method, normPath);
 

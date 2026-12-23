@@ -86,7 +86,7 @@ const styleToString = (style: Record<string, any>): string => {
   let out = '';
   for (const [k, v] of Object.entries(style)) {
     if (v === null || v === undefined || v === false) continue;
-    const prop = k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+    const prop = k.startsWith('--') ? k : k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
     out += `${prop}:${String(v)};`;
   }
   return out;
@@ -99,9 +99,14 @@ const renderAttrs = (props: Record<string, any>): string => {
   let mergedClass = '';
   for (const [rawKey, val] of Object.entries(props)) {
     if (rawKey === 'children' || rawKey === 'key' || rawKey === 'dangerouslySetInnerHTML') continue;
-    if (val === null || val === undefined || val === false) continue;
+    if (val === null || val === undefined) continue;
     const key = rawKey === 'className' ? 'class' : rawKey === 'htmlFor' ? 'for' : rawKey;
     if (!SAFE_ATTR_NAME_RE.test(key)) continue;
+    if (val === false) {
+      if (BOOLEAN_ATTRS.has(key.toLowerCase())) continue;
+      out += ` ${key}="false"`;
+      continue;
+    }
     if (key === 'class') {
       const cls = String(val).trim();
       if (cls) mergedClass = mergedClass ? `${mergedClass} ${cls}` : cls;
@@ -124,6 +129,7 @@ const renderAttrs = (props: Record<string, any>): string => {
 
 interface PendingSuspense {
   id: number;
+  parentId?: number;
   promise: Promise<string>;
 }
 
@@ -134,7 +140,8 @@ interface SuspenseState {
 
 const renderNodeInternal = async (
   node: JSXChild | Promise<JSXChild>,
-  state?: SuspenseState
+  state?: SuspenseState,
+  parentId?: number
 ): Promise<string> => {
   const resolved = node instanceof Promise ? await node : node;
   if (resolved === null || resolved === undefined || typeof resolved === 'boolean') return '';
@@ -144,7 +151,7 @@ const renderNodeInternal = async (
   if (Array.isArray(resolved)) {
     let out = '';
     for (let i = 0; i < resolved.length; i++) {
-      out += await renderNodeInternal(resolved[i], state);
+      out += await renderNodeInternal(resolved[i], state, parentId);
     }
     return out;
   }
@@ -153,16 +160,16 @@ const renderNodeInternal = async (
   const { type, props } = resolved;
 
   if (type === Fragment) {
-    return renderNodeInternal(props.children, state);
+    return renderNodeInternal(props.children, state, parentId);
   }
 
   if (type === Suspense) {
     if (state) {
       const id = state.nextId++;
       const fallbackHtml = await renderNodeInternal(props.fallback ?? '', undefined);
-      const childPromise = renderNodeInternal(props.children, state);
+      const childPromise = renderNodeInternal(props.children, state, id);
       childPromise.catch(() => {});
-      state.pending.push({ id, promise: childPromise });
+      state.pending.push({ id, parentId, promise: childPromise });
       return `<template id="B:${id}"></template>${fallbackHtml}<!--/B:${id}-->`;
     }
     return renderNodeInternal(props.children, undefined);
@@ -170,7 +177,7 @@ const renderNodeInternal = async (
 
   if (typeof type === 'function') {
     const out = type(props);
-    return renderNodeInternal(out, state);
+    return renderNodeInternal(out, state, parentId);
   }
 
   const tag = String(type);
@@ -184,7 +191,7 @@ const renderNodeInternal = async (
   if (props.dangerouslySetInnerHTML && typeof props.dangerouslySetInnerHTML.__html === 'string') {
     return `<${tag}${attrs}>${props.dangerouslySetInnerHTML.__html}</${tag}>`;
   }
-  const inner = await renderNodeInternal(props.children, state);
+  const inner = await renderNodeInternal(props.children, state, parentId);
   return `<${tag}${attrs}>${inner}</${tag}>`;
 };
 
@@ -211,18 +218,37 @@ export const renderToReadableStream = (node: JSXChild): ReadableStream<Uint8Arra
 
         if (state.pending.length > 0) {
           controller.enqueue(encoder.encode(SWAP_SCRIPT_FN));
-          const settled = new Set<number>();
-          while (settled.size < state.pending.length) {
-            const batch = state.pending.filter((p) => !settled.has(p.id));
+          const started = new Set<number>();
+          const flushed = new Set<number>();
+          const ready = new Map<number, { parentId?: number; html: string }>();
+          const flushReady = () => {
+            let progressed = true;
+            while (progressed) {
+              progressed = false;
+              for (const [id, entry] of ready) {
+                if (entry.parentId === undefined || flushed.has(entry.parentId)) {
+                  ready.delete(id);
+                  flushed.add(id);
+                  const chunk = `<template id="S:${id}">${entry.html}</template><script>$B(${id})</script>`;
+                  controller.enqueue(encoder.encode(chunk));
+                  progressed = true;
+                }
+              }
+            }
+          };
+          while (flushed.size < state.pending.length) {
+            const batch = state.pending.filter((p) => !started.has(p.id));
+            if (batch.length === 0) break;
             await Promise.all(
               batch.map(async (item) => {
-                settled.add(item.id);
+                started.add(item.id);
                 const html = await item.promise;
-                const chunk = `<template id="S:${item.id}">${html}</template><script>$B(${item.id})</script>`;
-                controller.enqueue(encoder.encode(chunk));
+                ready.set(item.id, { parentId: item.parentId, html });
+                flushReady();
               })
             );
           }
+          flushReady();
         }
         controller.close();
       } catch (err) {

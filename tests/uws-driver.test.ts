@@ -326,7 +326,7 @@ describe('uWebSockets.js driver (serveUws)', () => {
         space: 'hello world',
         pct: 'foo bar',
         bad: '%ZZ',
-        dup: 'first',
+        dup: 'second',
         seedAll: ['abcdefgh', 'zzzzzzzz'],
         hasProto: false,
         hasCtor: false,

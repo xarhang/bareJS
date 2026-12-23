@@ -57,13 +57,34 @@ const strongSha256Hex = async (bytes: Uint8Array): Promise<string> => {
 
 const stripWeak = (tag: string): string => (tag.startsWith('W/') ? tag.slice(2) : tag);
 
+const ETAG_304_BRAND = Symbol.for('barejs.etag304');
+
 const matchesIfNoneMatch = (ifNoneMatch: string, etag: string): boolean => {
   const trimmed = ifNoneMatch.trim();
   if (trimmed === '*') return true;
   const target = stripWeak(etag);
-  const parts = trimmed.split(',');
-  for (let i = 0; i < parts.length; i++) {
-    if (stripWeak(parts[i]!.trim()) === target) return true;
+  let start = 0;
+  let inQuotes = false;
+  let escaped = false;
+  for (let i = 0; i <= trimmed.length; i++) {
+    const ch = i < trimmed.length ? trimmed[i] : ',';
+    if (inQuotes) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inQuotes = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      const token = trimmed.slice(start, i).trim();
+      if (token && stripWeak(token) === target) return true;
+      start = i + 1;
+    }
   }
   return false;
 };
@@ -87,7 +108,9 @@ export const etag = (options: EtagOptions = {}): Middleware => {
       if (v !== null) h.set(k, v);
     }
     h.set('etag', tag);
-    return new Response(null, { status: 304, headers: h });
+    const res304 = new Response(null, { status: 304, headers: h });
+    (res304 as any)[ETAG_304_BRAND] = true;
+    return res304;
   };
 
   const applyEtag = (ctx: Context, res: any): any => {
@@ -143,6 +166,8 @@ export const etag = (options: EtagOptions = {}): Middleware => {
       const cl = Number(clHeader);
       if (Number.isFinite(cl) && cl > maxSize) return response;
     }
+
+    if (method === 'HEAD' && !response.body) return response;
 
     return (async () => {
       let bytes: Uint8Array;

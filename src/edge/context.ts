@@ -170,7 +170,7 @@ export class EdgeContext<Env = Record<string, any>> {
 
   public setHeader(name: string, value: string): this {
     if (!this._headers) this._headers = Object.create(null);
-    else if (Object.getPrototypeOf(this._headers) === Object.prototype) {
+    else if (Object.getPrototypeOf(this._headers) === Object.prototype || Object.isFrozen(this._headers)) {
       this._headers = Object.assign(Object.create(null), this._headers);
     }
     const safeName = (name.indexOf('\r') !== -1 || name.indexOf('\n') !== -1 || name.indexOf('\0') !== -1) ? name.replace(/[\r\n\0]+/g, '') : name;
@@ -202,8 +202,11 @@ export class EdgeContext<Env = Record<string, any>> {
       return this.setHeader(lower, safeVal);
     }
     if (this._headers && Object.hasOwn(this._headers, lower)) {
-      const existing = this._headers[lower];
-      this._headers[lower] = existing ? `${existing}, ${safeVal}` : safeVal;
+      if (Object.getPrototypeOf(this._headers) === Object.prototype || Object.isFrozen(this._headers)) {
+        this._headers = Object.assign(Object.create(null), this._headers);
+      }
+      const existing = this._headers![lower];
+      this._headers![lower] = existing ? `${existing}, ${safeVal}` : safeVal;
       return this;
     }
     return this.setHeader(lower, safeVal);

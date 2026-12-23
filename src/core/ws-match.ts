@@ -74,10 +74,16 @@ export function matchWsRoute(
   const collapsed = path.replace(/\/+/g, '/');
   const normalized = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
 
-  const exact =
-    wsRoutes.get(normalized) ??
-    (normalized.indexOf('%') !== -1 ? wsRoutes.get(safeDecodeWsNoSlash(normalized)) : undefined);
-  if (exact) return { handler: exact };
+  const isLiteralPath = (p: string) => p.indexOf(':') === -1 && p.indexOf('*') === -1;
+  const exact = isLiteralPath(normalized) ? wsRoutes.get(normalized) : undefined;
+  const exactDecoded =
+    !exact && normalized.indexOf('%') !== -1
+      ? (() => {
+          const decoded = safeDecodeWsNoSlash(normalized);
+          return isLiteralPath(decoded) ? wsRoutes.get(decoded) : undefined;
+        })()
+      : undefined;
+  if (exact || exactDecoded) return { handler: (exact ?? exactDecoded)! };
 
   const reqParts = normalized.split('/').filter(Boolean);
   for (const [pattern, h] of wsRoutes) {

@@ -45,7 +45,7 @@ export const typebox = (schema: any): Middleware => {
     const isCtx = ctx instanceof Object && 'req' in ctx;
     let body: any;
     try {
-      body = isCtx ? await ctx.jsonBody() : await ctx.json();
+      body = isCtx ? await ctx.jsonBody(undefined, true) : await ctx.json();
     } catch (e: any) {
       if (e?.status === 413) {
         return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
@@ -80,7 +80,7 @@ export const native = (schema: any): Middleware => {
     const isCtx = ctx instanceof Object && 'req' in ctx;
     let body: any;
     try {
-      body = isCtx ? await ctx.jsonBody() : await ctx.json();
+      body = isCtx ? await ctx.jsonBody(undefined, true) : await ctx.json();
     } catch (e: any) {
       if (e?.status === 413) {
         return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
@@ -114,7 +114,7 @@ export const zod = (schema: z.ZodSchema): Middleware => {
     const isCtx = ctx instanceof Object && 'req' in ctx;
     let body: any;
     try {
-      body = isCtx ? await ctx.jsonBody() : await ctx.json();
+      body = isCtx ? await ctx.jsonBody(undefined, true) : await ctx.json();
     } catch (e: any) {
       if (e?.status === 413) {
         return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
@@ -216,7 +216,7 @@ export const standard = (schema: StandardSchemaV1): Middleware => {
     const isCtx = ctx instanceof Object && 'req' in ctx;
     let body: any;
     try {
-      body = isCtx ? await ctx.jsonBody() : await ctx.json();
+      body = isCtx ? await ctx.jsonBody(undefined, true) : await ctx.json();
     } catch (e: any) {
       if (e?.status === 413) {
         return errorJSON({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' }, 413);
@@ -695,7 +695,17 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
             body = undefined;
           }
         }
-        if ((isTopOptional && body === undefined) || tbFast.Check(body)) {
+        let fastOk = false;
+        try {
+          fastOk = (isTopOptional && body === undefined) || tbFast.Check(body);
+        } catch {
+          return errorJSON({
+            status: 'error',
+            code: 'VALIDATION_FAILED',
+            error: { message: 'Invalid input' }
+          });
+        }
+        if (fastOk) {
           ctx.body = body;
           return next ? next() : undefined;
         }
@@ -709,7 +719,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
       const fastMw: Middleware = (ctx: Context, next?: Next) => {
         let bodyOrPromise: any;
         try {
-          bodyOrPromise = (ctx as any).jsonBodySyncOrAsync(maxBodySize);
+          bodyOrPromise = (ctx as any).jsonBodySyncOrAsync(maxBodySize, true);
         } catch (e: any) {
           return handleBodyParseError(e);
         }
@@ -767,7 +777,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   const runBodyStep = (ctx: Context, next?: Next): any => {
     let bodyOrPromise: any;
     try {
-      bodyOrPromise = (ctx as any).jsonBodySyncOrAsync(maxBodySize);
+      bodyOrPromise = (ctx as any).jsonBodySyncOrAsync(maxBodySize, true);
     } catch (e: any) {
       return handleBodyParseError(e);
     }

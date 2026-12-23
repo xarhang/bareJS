@@ -171,20 +171,31 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     if (!hasOptParam) return [fullPath];
 
     let paths: string[] = [''];
-    for (let i = 0; i < parts.length; i++) {
+    let i = 0;
+    while (i < parts.length) {
       const part = parts[i]!;
       if (part.startsWith(':') && part.endsWith('?')) {
-        const concrete = part.slice(0, -1);
+        let j = i;
+        while (j < parts.length && parts[j]!.startsWith(':') && parts[j]!.endsWith('?')) j++;
+        const prefixes: string[] = [''];
+        let acc = '';
+        for (let k = i; k < j; k++) {
+          acc += '/' + parts[k]!.slice(0, -1);
+          prefixes.push(acc);
+        }
         const next: string[] = [];
-        for (let j = 0; j < paths.length; j++) {
-          next.push(paths[j]!); // omitted
-          next.push(paths[j]! + '/' + concrete); // included
+        for (let p = 0; p < paths.length; p++) {
+          for (let q = 0; q < prefixes.length; q++) {
+            next.push(paths[p]! + prefixes[q]!);
+          }
         }
         paths = next;
+        i = j;
       } else {
-        for (let j = 0; j < paths.length; j++) {
-          paths[j] = paths[j]! + '/' + part;
+        for (let p = 0; p < paths.length; p++) {
+          paths[p] = paths[p]! + '/' + part;
         }
+        i++;
       }
     }
     return Array.from(new Set(paths));

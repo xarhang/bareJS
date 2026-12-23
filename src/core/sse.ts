@@ -35,21 +35,27 @@ export function createSseResponse<T = any>(
       if (typeof chunk === 'string') {
         return encoder.encode(formatDataLines(chunk));
       }
-      if (
-        chunk !== null &&
-        typeof chunk === 'object' &&
-        !Array.isArray(chunk) &&
-        ('data' in chunk || 'event' in chunk || 'id' in chunk || 'retry' in chunk)
-      ) {
-        let out = '';
-        if (chunk.id !== undefined) out += `id: ${String(chunk.id).replace(/[\r\n]/g, '')}\n`;
-        if (chunk.event !== undefined) out += `event: ${String(chunk.event).replace(/[\r\n]/g, '')}\n`;
-        if (chunk.retry !== undefined && Number.isFinite(chunk.retry)) out += `retry: ${Math.max(0, Math.floor(chunk.retry))}\n`;
-        const payload = chunk.data === undefined
-          ? ''
-          : (typeof chunk.data === 'string' ? chunk.data : JSON.stringify(chunk.data));
-        out += formatDataLines(payload);
-        return encoder.encode(out);
+      if (chunk !== null && typeof chunk === 'object' && !Array.isArray(chunk)) {
+        const keys = Object.keys(chunk);
+        let isEnvelope = keys.length > 0;
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          if (k !== 'data' && k !== 'event' && k !== 'id' && k !== 'retry') {
+            isEnvelope = false;
+            break;
+          }
+        }
+        if (isEnvelope) {
+          let out = '';
+          if (chunk.id !== undefined) out += `id: ${String(chunk.id).replace(/[\r\n]/g, '')}\n`;
+          if (chunk.event !== undefined) out += `event: ${String(chunk.event).replace(/[\r\n]/g, '')}\n`;
+          if (chunk.retry !== undefined && Number.isFinite(chunk.retry)) out += `retry: ${Math.max(0, Math.floor(chunk.retry))}\n`;
+          const payload = chunk.data === undefined
+            ? ''
+            : (typeof chunk.data === 'string' ? chunk.data : JSON.stringify(chunk.data));
+          out += formatDataLines(payload);
+          return encoder.encode(out);
+        }
       }
       const rawPayload = chunk === undefined ? '' : JSON.stringify(chunk);
       return encoder.encode(formatDataLines(rawPayload));

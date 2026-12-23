@@ -84,8 +84,17 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
 
     const rawUrl: string = ctx.req.url;
     const s = rawUrl.indexOf('/', 8);
-    const q = s === -1 ? -1 : rawUrl.indexOf('?', s);
-    const path = s === -1 ? '/' : (q === -1 ? rawUrl.slice(s) : rawUrl.slice(s, q));
+    let path = '/';
+    if (s !== -1) {
+      let end = rawUrl.length;
+      const q = rawUrl.indexOf('?', s);
+      const h = rawUrl.indexOf('#', s);
+      if (q !== -1 && q < end) end = q;
+      if (h !== -1 && h < end) end = h;
+      path = rawUrl.slice(s, end).replace(/\/+/g, '/');
+      if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
+      if (!path) path = '/';
+    }
     const scope = (await keyScope(ctx)) || '';
     const key = `${encodeURIComponent(ctx.req.method)}:${encodeURIComponent(path).replace(/%2F/g, '/')}:${encodeURIComponent(scope)}:${encodeURIComponent(rawKey)}`;
 
@@ -121,7 +130,7 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
         }
         const res = await next();
         if (res instanceof Response && res.status >= 200 && res.status < 300) {
-          const isStream = (res.headers.get('content-type') || '').includes('text/event-stream');
+          const isStream = (res.headers.get('content-type') || '').includes('text/event-stream') || (res as any)[Symbol.for('barejs.streaming')] === true;
           if (!isStream) {
             try {
               if (isNullBodyStatus(res.status)) {
@@ -176,7 +185,7 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
     try {
       const res = await next();
       if (res instanceof Response && res.status >= 200 && res.status < 300) {
-        const isStream = (res.headers.get('content-type') || '').includes('text/event-stream');
+        const isStream = (res.headers.get('content-type') || '').includes('text/event-stream') || (res as any)[Symbol.for('barejs.streaming')] === true;
         if (!isStream) {
           try {
             evictIfNeeded();

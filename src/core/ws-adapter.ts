@@ -152,10 +152,11 @@ export function wrapDenoWsFetch(
       if (matched) {
         const completeDenoUpgrade = (extra?: { query?: any; headers?: any }) => {
           const { socket, response } = denoUpgrade(req);
-          (socket as any).data =
-            matched.params || extra
-              ? { ...matched.handler, ...(matched.params ? { params: matched.params } : {}), ...(extra || {}) }
-              : matched.handler;
+          (socket as any).data = {
+            ...matched.handler,
+            ...(matched.params ? { params: matched.params } : {}),
+            ...(extra || {})
+          };
           const cleanupTopics = attachWsPubSub(denoWsTopics, socket);
           if (matched.handler.open) socket.onopen = () => matched.handler.open!(socket);
           if (matched.handler.message) {

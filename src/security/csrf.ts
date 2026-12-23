@@ -27,7 +27,7 @@ const resolveRequestOrigin = (ctx: Context): string => {
       const rawFwdHost = ctx.req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
       const fwdHost = rawFwdHost && isValidHostHeader(rawFwdHost) ? rawFwdHost : undefined;
       const fwdProto = ctx.req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
-      const effectiveHost = fwdHost || host;
+      const effectiveHost = fwdHost || host || parsed.host;
       if (effectiveHost) {
         const proto = fwdProto && /^(?:https?):?$/i.test(fwdProto)
           ? `${fwdProto.replace(/:$/, '').toLowerCase()}:`

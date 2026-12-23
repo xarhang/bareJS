@@ -232,7 +232,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
         ? { signal: (AbortSignal as any).timeout(5000) }
         : {};
       const res = await fetch(jwksUri!, fetchInit);
-      if (!res.ok) return jwksKeys;
+      if (!res.ok) throw new Error(`JWKS fetch failed: ${res.status}`);
       const body = (await res.json()) as { keys?: any[] };
       jwksKeys = Array.isArray(body?.keys) ? body.keys : [];
       jwksFetchedAt = Date.now();
@@ -261,7 +261,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
 
   const resolveJwksKey = async (kid: string | undefined, alg: AsymmetricJwtAlgorithm): Promise<CryptoKey | null> => {
     if (!jwksUri) return null;
-    const cacheId = `${alg}:${kid ?? '__default__'}`;
+    const cacheId = kid === undefined ? `${alg}\0__none__` : `${alg}\0kid:${kid}`;
     const cached = jwkKeyCache.get(cacheId);
     if (cached && Date.now() - jwksFetchedAt < jwksCacheTtlMs) return cached;
 
@@ -285,7 +285,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     return imported;
   };
 
-  return async (ctx: any, next?: any) => {
+  const mw = async (ctx: any, next?: any) => {
     let token: string | null = null;
     const authHeader = ctx.req.headers.get('Authorization');
     if (authHeader?.startsWith('Bearer ')) token = authHeader.slice(7);
@@ -321,6 +321,9 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     if (hdr?.crit !== undefined) {
       return ctx.status(401).json({ status: 'error', message: 'Unsupported critical header' });
     }
+    if (hdr?.kid !== undefined && typeof hdr.kid !== 'string') {
+      return ctx.status(401).json({ status: 'error', message: 'Invalid token header' });
+    }
 
     const alg = hdr?.alg as JwtAlgorithm;
     if (!alg || !allowedAlgs.includes(alg)) {
@@ -335,7 +338,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     } else {
       try {
         const key = jwksUri
-          ? await resolveJwksKey(typeof hdr.kid === 'string' ? hdr.kid : undefined, alg)
+          ? await resolveJwksKey(hdr.kid, alg)
           : (publicKey ? await importPublicKey(publicKey, alg) : null);
         if (key) {
           const sigBytes = base64UrlDecode(sigPart);
@@ -400,6 +403,8 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     ctx.user = decoded;
     return typeof next === 'function' ? next() : undefined;
   };
+  (mw as any).__isBareAuth = true;
+  return mw;
 };
 
 const sha256Edge = async (val: string): Promise<Uint8Array> => {
@@ -419,7 +424,7 @@ export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: a
   const expectedUserHashP = sha256Edge(credentials.user);
   const expectedPassHashP = sha256Edge(credentials.pass);
   const utf8Decoder = new TextDecoder();
-  return async (ctx: any, next?: any) => {
+  const mw = async (ctx: any, next?: any) => {
     const authHeader = ctx.req.headers.get('Authorization');
     if (!authHeader || !/^basic\s+/i.test(authHeader)) {
       ctx.setHeader('WWW-Authenticate', 'Basic realm="BareJS"');
@@ -455,11 +460,13 @@ export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: a
       ctx.setHeader('WWW-Authenticate', 'Basic realm="BareJS"');
       return ctx.status(401).json({ status: 'error', message: 'Invalid credentials' });
     }
-    const userObj = { username: u };
+    const userObj = { user: u, username: u };
     ctx.set('user', userObj);
     ctx.user = userObj;
     return typeof next === 'function' ? next() : undefined;
   };
+  (mw as any).__isBasicAuth = true;
+  return mw;
 };
 
 /** BareJS exported `hasRole`. */

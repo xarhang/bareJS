@@ -66,7 +66,7 @@ export const aiStream = (
       const sendEvent = (event: string, data: unknown) => {
         if (closed) return;
         try {
-          const payload = typeof data === 'string' ? JSON.stringify({ delta: data }) : JSON.stringify(data);
+          const payload = JSON.stringify(data === undefined ? null : data);
           controller.enqueue(_enc.encode(`event: ${event}\ndata: ${payload}\n\n`));
         } catch {
           closed = true;

@@ -464,7 +464,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
   };
 
   const resolveJwksKey = async (kid: string | undefined, alg: AsymmetricJwtAlgorithm): Promise<CryptoKey | null> => {
-    const cacheId = `${alg}:${kid ?? '__default__'}`;
+    const cacheId = kid === undefined ? `${alg}\0__none__` : `${alg}\0kid:${kid}`;
     const cached = jwkKeyCache.get(cacheId);
     if (cached && Date.now() - jwksFetchedAt < jwksCacheTtlMs) return cached;
 
@@ -518,6 +518,9 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
       if (headerObj.crit !== undefined) {
         return ctx.status(401).send("Unsupported critical header");
       }
+      if (headerObj.kid !== undefined && typeof headerObj.kid !== 'string') {
+        return ctx.status(401).send("Malformed JWT token");
+      }
       const alg = headerObj?.alg as JwtAlgorithm | undefined;
       if (!alg || !allowedAlgs.includes(alg)) {
         return ctx.status(401).send("Unsupported token algorithm");
@@ -534,7 +537,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
       } else {
         let verifyKey: CryptoKey | null = null;
         if (jwksUri) {
-          verifyKey = await resolveJwksKey(headerObj?.kid, alg);
+          verifyKey = await resolveJwksKey(headerObj.kid, alg);
         } else if (publicKey) {
           verifyKey = await importPublicKey(publicKey, alg);
         }
@@ -612,7 +615,7 @@ export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: a
     const passMatch = timingSafeEqual(sha256(pass), expectedPassHash);
 
     if (userMatch && passMatch) {
-      ctx.set('user', { user });
+      ctx.set('user', { user, username: user });
       return next?.();
     }
 

@@ -147,7 +147,7 @@ class UwsContext {
                 try { v = decodeURIComponent(v); } catch { /* keep raw */ }
               }
             }
-            if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype' && !(k in q)) {
+            if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
               q[k] = v;
             }
           }
@@ -222,7 +222,16 @@ class UwsContext {
       throw new Error('[BareJS] Invalid header containing CR/LF/NUL characters');
     }
     if (!this._headers) this._headers = {};
-    this._headers[k.toLowerCase()] = v;
+    const lower = k.toLowerCase();
+    if (lower === 'vary' && this._headers['vary']) {
+      const existing = this._headers['vary'];
+      const parts = existing.toLowerCase().split(',').map((s) => s.trim());
+      if (!parts.includes(v.trim().toLowerCase())) {
+        this._headers['vary'] = `${existing}, ${v}`;
+      }
+      return this;
+    }
+    this._headers[lower] = v;
     return this;
   }
 
@@ -244,11 +253,13 @@ class UwsContext {
   }
 
   private _flushJson(res: any, payload: string): void {
-    if (this._status !== 200) res.writeStatus(statusLine(this._status));
-    res.writeHeader('content-type', 'application/json');
+    const code = this._status;
+    if (code !== 200) res.writeStatus(statusLine(code));
+    const isNullBody = code === 204 || code === 205 || code === 304;
+    if (!isNullBody) res.writeHeader('content-type', 'application/json');
     if (this._headers) {
       for (const k in this._headers) {
-        if (k !== 'content-type') res.writeHeader(k, this._headers[k]);
+        if (isNullBody || k !== 'content-type') res.writeHeader(k, this._headers[k]);
       }
     }
     if (this._setCookies) {
@@ -256,14 +267,15 @@ class UwsContext {
         res.writeHeader('set-cookie', this._setCookies[i]);
       }
     }
-    res.end(payload);
+    if (isNullBody || this._method === 'HEAD') res.end();
+    else res.end(payload);
   }
 
   public json(data: any): undefined {
     const res = this.res;
     if (!res || this._responded || this._aborted) return undefined;
+    const payload = JSON.stringify(data === undefined ? null : data);
     this._responded = true;
-    const payload = JSON.stringify(data);
     if (this._inSync) {
       this._flushJson(res, payload);
     } else {
@@ -274,6 +286,10 @@ class UwsContext {
 
   private _flushText(res: any, data: string, code: number): void {
     if (code !== 200) res.writeStatus(statusLine(code));
+    const isNullBody = code === 204 || code === 205 || code === 304;
+    if (!isNullBody && !this._headers?.['content-type']) {
+      res.writeHeader('content-type', 'text/plain; charset=utf-8');
+    }
     if (this._headers) {
       for (const k in this._headers) res.writeHeader(k, this._headers[k]);
     }
@@ -282,7 +298,8 @@ class UwsContext {
         res.writeHeader('set-cookie', this._setCookies[i]);
       }
     }
-    res.end(data);
+    if (isNullBody || this._method === 'HEAD') res.end();
+    else res.end(data);
   }
 
   public text(data: string, status?: number): undefined {
@@ -334,24 +351,35 @@ function writeWebResponseToUws(
   res: any,
   webRes: Response,
   isAborted?: () => boolean,
-  onAbort?: (cb: () => void) => void
+  onAbort?: (cb: () => void) => void,
+  onComplete?: () => void
 ): void {
+  let completed = false;
+  const finish = () => {
+    if (completed) return;
+    completed = true;
+    onComplete?.();
+  };
   if (!webRes.body) {
-    if (isAborted?.()) return;
+    if (isAborted?.()) { finish(); return; }
     res.cork(() => {
       writeUwsHeaders(res, webRes);
       res.end();
     });
+    finish();
     return;
   }
 
   const reader = webRes.body.getReader();
   let headersSent = false;
   let finished = false;
+  let waitingForDrain = false;
   const cancelReader = () => {
     if (finished) return;
     finished = true;
+    waitingForDrain = false;
     try { reader.cancel().catch(() => {}); } catch {}
+    finish();
   };
 
   if (onAbort) {
@@ -371,9 +399,10 @@ function writeWebResponseToUws(
   }
 
   const pump = (): void => {
+    if (finished || waitingForDrain) return;
     reader.read().then(
       ({ value, done }) => {
-        if (isAborted?.()) {
+        if (finished || isAborted?.()) {
           cancelReader();
           return;
         }
@@ -386,6 +415,7 @@ function writeWebResponseToUws(
             }
             res.end();
           });
+          finish();
           return;
         }
         if (value && value.byteLength > 0) {
@@ -399,7 +429,10 @@ function writeWebResponseToUws(
             ok = res.write(chunk);
           });
           if (!ok && typeof res.onWritable === 'function') {
+            waitingForDrain = true;
             res.onWritable(() => {
+              if (!waitingForDrain || finished) return true;
+              waitingForDrain = false;
               if (!isAborted?.()) pump();
               return true;
             });
@@ -410,9 +443,11 @@ function writeWebResponseToUws(
       },
       () => {
         finished = true;
+        waitingForDrain = false;
         if (!isAborted?.()) {
           try { res.close(); } catch {}
         }
+        finish();
       }
     );
   };
@@ -425,11 +460,12 @@ function writeOutToUws(
   ctx: UwsContext | null,
   out: any,
   isAborted?: () => boolean,
-  onAbort?: (cb: () => void) => void
+  onAbort?: (cb: () => void) => void,
+  onComplete?: () => void
 ): void {
-  if (ctx?._responded) return;
+  if (ctx?._responded) { onComplete?.(); return; }
   if (out instanceof Response) {
-    writeWebResponseToUws(res, out, isAborted, onAbort);
+    writeWebResponseToUws(res, out, isAborted, onAbort, onComplete);
     return;
   }
   if (typeof out === 'string') {
@@ -438,6 +474,7 @@ function writeOutToUws(
     } else {
       res.end(out);
     }
+    onComplete?.();
     return;
   }
   if (ctx) {
@@ -446,6 +483,7 @@ function writeOutToUws(
     res.writeHeader('content-type', 'application/json');
     res.end(JSON.stringify(out ?? null));
   }
+  onComplete?.();
 }
 
 function writeUwsError(res: any, err: any): void {
@@ -549,12 +587,21 @@ export function serveUws(
                 if (aborted) { try { cb(); } catch {} }
                 else abortCb = cb;
               };
+              inFlight++;
+              const decInFlight = () => { inFlight = Math.max(0, inFlight - 1); };
               out.then(
                 (v: any) => {
-                  if (!aborted) res.cork(() => writeOutToUws(res, null, v, () => aborted, onAbort));
+                  if (aborted) { decInFlight(); return; }
+                  if (v instanceof Response) {
+                    writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight);
+                  } else {
+                    res.cork(() => writeOutToUws(res, null, v, () => aborted, onAbort));
+                    decInFlight();
+                  }
                 },
                 (e: any) => {
                   if (!aborted) res.cork(() => writeUwsError(res, e));
+                  decInFlight();
                 }
               );
               return;
@@ -605,7 +652,12 @@ export function serveUws(
           if (pLen > 0) {
             const p: Record<string, string> = {};
             for (let i = 0; i < pLen; i++) {
-              p[paramNames[i]] = req.getParameter(i);
+              const rawVal = req.getParameter(i);
+              if (typeof rawVal === 'string' && rawVal.indexOf('%') !== -1) {
+                try { p[paramNames[i]] = decodeURIComponent(rawVal); } catch { p[paramNames[i]] = rawVal; }
+              } else {
+                p[paramNames[i]] = rawVal;
+              }
             }
             ctx.params = p;
           }
@@ -636,10 +688,19 @@ export function serveUws(
               if (aborted) { try { cb(); } catch {} }
               else abortCb = cb;
             };
+            inFlight++;
+            const decInFlight = () => { inFlight = Math.max(0, inFlight - 1); };
             out.then(
               (v: any) => {
                 if (!aborted && !ctx._responded) {
-                  res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort));
+                  if (v instanceof Response) {
+                    writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight);
+                  } else {
+                    res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort));
+                    decInFlight();
+                  }
+                } else {
+                  decInFlight();
                 }
                 released = true;
                 ctx.reset();
@@ -649,6 +710,7 @@ export function serveUws(
                 if (!aborted && !ctx._responded) {
                   res.cork(() => writeUwsError(res, e));
                 }
+                decInFlight();
                 released = true;
                 ctx.reset();
                 if (pool.length < maxPool) pool.push(ctx);
@@ -754,15 +816,15 @@ export function serveUws(
         return;
       }
       inFlight++;
+      const decInFlight = () => { inFlight = Math.max(0, inFlight - 1); };
       Promise.resolve(opts.fetch(webReq, peerIp)).then(
         (webRes) => {
-          inFlight = Math.max(0, inFlight - 1);
-          if (aborted) return;
-          writeWebResponseToUws(res, webRes, () => aborted, onAbort);
+          if (aborted) { decInFlight(); return; }
+          writeWebResponseToUws(res, webRes, () => aborted, onAbort, decInFlight);
         },
         (e) => {
-          inFlight = Math.max(0, inFlight - 1);
           if (!aborted) res.cork(() => writeUwsError(res, e));
+          decInFlight();
         }
       );
     };
@@ -841,9 +903,10 @@ export function serveUws(
         const wsExt = req.getHeader('sec-websocket-extensions');
         const validate = matched.handler.__validateUpgrade;
         if (!validate) {
-          const handler: any = matched.params
-            ? { ...matched.handler, params: matched.params }
-            : matched.handler;
+          const handler: any = {
+            ...matched.handler,
+            ...(matched.params ? { params: matched.params } : {})
+          };
           res.upgrade({ handler, wrapped: null }, wsKey, wsProto, wsExt, context);
           return;
         }

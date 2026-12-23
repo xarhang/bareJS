@@ -266,6 +266,7 @@ export class BareEdge<Env = Record<string, any>> {
   }
 
   private applyCtxHeaders(res: Response, ctx: EdgeContext<Env>): Response {
+    if (res.status === 304 && (res as any)[Symbol.for('barejs.etag304')] === true) return res;
     if (!ctx._headers && !ctx._setCookies) return res;
     const mergeVary = (h: Headers, val: string): void => {
       const existing = h.get('vary') || '';

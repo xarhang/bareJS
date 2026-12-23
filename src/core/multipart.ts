@@ -29,7 +29,8 @@ export async function parseMultipartUpload(
       throw Object.assign(new Error('Expected multipart/form-data'), { status: 400 });
     }
 
-    const maxTotalBytes = maxFileSize * maxFiles;
+    const maxFieldTotal = maxFileSize > 0 ? maxFileSize : 1024 * 1024;
+    const maxTotalBytes = maxFiles === 0 ? maxFieldTotal : maxFileSize * maxFiles;
     const maxRawBytes = maxTotalBytes + 65536;
     const contentLen = Number(req?.headers?.get('content-length') || 0);
     if (Number.isFinite(contentLen) && contentLen > maxRawBytes) {
@@ -152,6 +153,40 @@ export async function* streamMultipartUpload(
       return -1;
     };
 
+    const isBoundarySuffix = (h: Uint8Array, after: number): 'ok' | 'need_more' | 'no' => {
+      if (after >= h.byteLength) return eof ? 'no' : 'need_more';
+      const b0 = h[after]!;
+      if (b0 === 0x0a) return 'ok';
+      if (b0 === 0x0d || b0 === 0x2d) {
+        if (after + 1 >= h.byteLength) return eof ? 'no' : 'need_more';
+        return h[after + 1] === (b0 === 0x0d ? 0x0a : 0x2d) ? 'ok' : 'no';
+      }
+      if (b0 === 0x20 || b0 === 0x09) {
+        let p = after;
+        while (p < h.byteLength && p - after < 64 && (h[p] === 0x20 || h[p] === 0x09)) p++;
+        if (p >= h.byteLength) return eof ? 'no' : 'need_more';
+        if (h[p] === 0x0a) return 'ok';
+        if (h[p] === 0x0d) {
+          if (p + 1 >= h.byteLength) return eof ? 'no' : 'need_more';
+          return h[p + 1] === 0x0a ? 'ok' : 'no';
+        }
+      }
+      return 'no';
+    };
+
+    const findVerifiedBoundary = (haystack: Uint8Array, needle: Uint8Array): { idx: number; needMore: boolean } => {
+      let from = 0;
+      while (from <= haystack.byteLength - needle.byteLength) {
+        const pos = indexOfBytes(haystack, needle, from);
+        if (pos === -1) return { idx: -1, needMore: false };
+        const st = isBoundarySuffix(haystack, pos + needle.byteLength);
+        if (st === 'ok') return { idx: pos, needMore: false };
+        if (st === 'need_more') return { idx: -1, needMore: true };
+        from = pos + 1;
+      }
+      return { idx: -1, needMore: false };
+    };
+
     const concatBytes = (a: Uint8Array, b: Uint8Array): Uint8Array => {
       if (a.byteLength === 0) return b;
       if (b.byteLength === 0) return a;
@@ -164,16 +199,31 @@ export async function* streamMultipartUpload(
     const reader = req.body.getReader();
     let buf: Uint8Array = new Uint8Array(0);
     let eof = false;
+    let pendingRead: Promise<boolean> | null = null;
 
-    const readMore = async (): Promise<boolean> => {
-      if (eof) return false;
-      const { done, value } = await reader.read();
-      if (done || !value) {
-        eof = true;
-        return false;
-      }
-      buf = concatBytes(buf, value);
-      return true;
+    const advancePastBoundary = (pos: number, needleLen: number): void => {
+      let after = pos + needleLen;
+      while (after < buf.byteLength && (buf[after] === 0x20 || buf[after] === 0x09)) after++;
+      buf = buf.subarray(after);
+    };
+
+    const readMore = (): Promise<boolean> => {
+      if (eof) return Promise.resolve(false);
+      if (pendingRead) return pendingRead;
+      pendingRead = (async () => {
+        try {
+          const { done, value } = await reader.read();
+          if (done || !value) {
+            eof = true;
+            return false;
+          }
+          buf = concatBytes(buf, value);
+          return true;
+        } finally {
+          pendingRead = null;
+        }
+      })();
+      return pendingRead;
     };
 
     const ensureBytes = async (minLen: number): Promise<boolean> => {
@@ -181,6 +231,51 @@ export async function* streamMultipartUpload(
         if (!(await readMore())) return false;
       }
       return true;
+    };
+
+    const parseDispositionParams = (headerVal: string): { name?: string; filename?: string } => {
+      let name: string | undefined;
+      let filename: string | undefined;
+      let filenameStar: string | undefined;
+      const len = headerVal.length;
+      let i = headerVal.indexOf(';');
+      while (i !== -1 && i < len) {
+        i++;
+        while (i < len && (headerVal[i] === ' ' || headerVal[i] === '\t')) i++;
+        const eq = headerVal.indexOf('=', i);
+        if (eq === -1) break;
+        const key = headerVal.slice(i, eq).trim().toLowerCase();
+        i = eq + 1;
+        while (i < len && (headerVal[i] === ' ' || headerVal[i] === '\t')) i++;
+        let val = '';
+        if (i < len && headerVal[i] === '"') {
+          i++;
+          while (i < len && headerVal[i] !== '"') {
+            if (headerVal[i] === '\\' && i + 1 < len) {
+              val += headerVal[i + 1];
+              i += 2;
+            } else {
+              val += headerVal[i];
+              i++;
+            }
+          }
+          if (i < len && headerVal[i] === '"') i++;
+          i = headerVal.indexOf(';', i);
+        } else {
+          const nextSemi = headerVal.indexOf(';', i);
+          val = (nextSemi === -1 ? headerVal.slice(i) : headerVal.slice(i, nextSemi)).trim();
+          i = nextSemi;
+        }
+        if (key === 'name' && name === undefined) name = val;
+        else if (key === 'filename' && filename === undefined) filename = val;
+        else if (key === 'filename*' && filenameStar === undefined) {
+          const q1 = val.indexOf("'");
+          const q2 = q1 === -1 ? -1 : val.indexOf("'", q1 + 1);
+          const encoded = q2 !== -1 ? val.slice(q2 + 1) : val;
+          try { filenameStar = decodeURIComponent(encoded); } catch { filenameStar = encoded; }
+        }
+      }
+      return { name, filename: filenameStar ?? filename };
     };
 
     let fileCount = 0;
@@ -192,16 +287,16 @@ export async function* streamMultipartUpload(
       // 1. Find initial boundary (cap preamble bytes to prevent infinite-stream DoS)
       let preambleBytes = 0;
       while (true) {
-        const idx = indexOfBytes(buf, firstBoundary);
-        if (idx !== -1) {
-          if (preambleBytes + idx > maxPreambleBytes) {
+        const found = findVerifiedBoundary(buf, firstBoundary);
+        if (found.idx !== -1) {
+          if (preambleBytes + found.idx > maxPreambleBytes) {
             throw Object.assign(new Error('Multipart preamble too large'), { status: 413 });
           }
-          buf = buf.subarray(idx + firstBoundary.byteLength);
+          advancePastBoundary(found.idx, firstBoundary.byteLength);
           break;
         }
-        if (buf.byteLength > firstBoundary.byteLength) {
-          const discard = buf.byteLength - firstBoundary.byteLength;
+        if (!found.needMore && buf.byteLength > firstBoundary.byteLength + 2) {
+          const discard = buf.byteLength - (firstBoundary.byteLength + 2);
           preambleBytes += discard;
           if (preambleBytes > maxPreambleBytes) {
             throw Object.assign(new Error('Multipart preamble too large'), { status: 413 });
@@ -215,18 +310,23 @@ export async function* streamMultipartUpload(
 
       // Check for immediate closing "--" or "\r\n"
       while (true) {
-        if (!(await ensureBytes(2))) {
+        if (!(await ensureBytes(1))) {
           throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
         }
-        if (buf[0] === 0x2d && buf[1] === 0x2d) {
-          return; // "--" end of multipart
-        }
-        if (buf[0] === 0x0d && buf[1] === 0x0a) {
-          buf = buf.subarray(2);
-        } else if (buf[0] === 0x0a) {
+        if (buf[0] === 0x0a) {
           buf = buf.subarray(1);
         } else {
-          throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
+          if (!(await ensureBytes(2))) {
+            throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
+          }
+          if (buf[0] === 0x2d && buf[1] === 0x2d) {
+            return; // "--" end of multipart
+          }
+          if (buf[0] === 0x0d && buf[1] === 0x0a) {
+            buf = buf.subarray(2);
+          } else {
+            throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
+          }
         }
 
         // 2. Read part headers up to \r\n\r\n (cap at 16KB)
@@ -260,10 +360,9 @@ export async function* streamMultipartUpload(
           const k = line.slice(0, colon).trim().toLowerCase();
           const v = line.slice(colon + 1).trim();
           if (k === 'content-disposition') {
-            const nameMatch = v.match(/;\s*name="([^"]*)"/i);
-            if (nameMatch) fieldName = nameMatch[1]!;
-            const fileMatch = v.match(/;\s*filename="([^"]*)"/i);
-            if (fileMatch) filename = fileMatch[1]!;
+            const parsed = parseDispositionParams(v);
+            if (parsed.name !== undefined) fieldName = parsed.name;
+            if (parsed.filename !== undefined) filename = parsed.filename;
           } else if (k === 'content-type') {
             partContentType = v;
           }
@@ -276,13 +375,13 @@ export async function* streamMultipartUpload(
           }
           fieldCount++;
           while (true) {
-            const bIdx = indexOfBytes(buf, partBoundary);
-            if (bIdx !== -1) {
-              if (bIdx > maxFieldSize) {
+            const found = findVerifiedBoundary(buf, partBoundary);
+            if (found.idx !== -1) {
+              if (found.idx > maxFieldSize) {
                 throw Object.assign(new Error(`Field size exceeds ${maxFieldSize} bytes`), { status: 413 });
               }
-              const val = _sharedTextDecoder.decode(buf.subarray(0, bIdx));
-              buf = buf.subarray(bIdx + partBoundary.byteLength);
+              const val = _sharedTextDecoder.decode(buf.subarray(0, found.idx));
+              advancePastBoundary(found.idx, partBoundary.byteLength);
               if (fieldName !== '__proto__' && fieldName !== 'constructor' && fieldName !== 'prototype') {
                 yield { type: 'field', fieldName, value: val };
               }
@@ -315,14 +414,14 @@ export async function* streamMultipartUpload(
           let streamDone = false;
           let streamCancelled = false;
           let streamErrored: any = null;
-          const keepTail = partBoundary.byteLength - 1;
+          const keepTail = partBoundary.byteLength + 2;
 
           const stream = new ReadableStream<Uint8Array>({
             async pull(controller) {
               while (!streamCancelled) {
-                const bIdx = indexOfBytes(buf, partBoundary);
-                if (bIdx !== -1) {
-                  const slice = buf.subarray(0, bIdx);
+                const found = findVerifiedBoundary(buf, partBoundary);
+                if (found.idx !== -1) {
+                  const slice = buf.subarray(0, found.idx);
                   fileBytes += slice.byteLength;
                   if (fileBytes > maxFileSize) {
                     streamErrored = Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
@@ -330,25 +429,27 @@ export async function* streamMultipartUpload(
                     return;
                   }
                   if (slice.byteLength > 0) controller.enqueue(slice);
-                  buf = buf.subarray(bIdx + partBoundary.byteLength);
+                  advancePastBoundary(found.idx, partBoundary.byteLength);
                   boundaryConsumed = true;
                   streamDone = true;
                   controller.close();
                   return;
                 }
 
-                const safeLen = buf.byteLength - keepTail;
-                if (safeLen > 0) {
-                  const slice = buf.subarray(0, safeLen);
-                  fileBytes += slice.byteLength;
-                  if (fileBytes > maxFileSize) {
-                    streamErrored = Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
-                    controller.error(streamErrored);
+                if (!found.needMore) {
+                  const safeLen = buf.byteLength - keepTail;
+                  if (safeLen > 0) {
+                    const slice = buf.subarray(0, safeLen);
+                    fileBytes += slice.byteLength;
+                    if (fileBytes > maxFileSize) {
+                      streamErrored = Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
+                      controller.error(streamErrored);
+                      return;
+                    }
+                    buf = buf.subarray(safeLen);
+                    controller.enqueue(slice);
                     return;
                   }
-                  buf = buf.subarray(safeLen);
-                  controller.enqueue(slice);
-                  return;
                 }
 
                 if (!(await readMore())) {
@@ -390,27 +491,34 @@ export async function* streamMultipartUpload(
             }
           }
 
+          // Wait for any in-flight pull() read before draining so reader.read() is never called concurrently
+          if (pendingRead) {
+            await pendingRead;
+          }
+
           // If stream was cancelled (or locked) before reaching partBoundary, drain remaining file bytes
           // up to partBoundary while still enforcing maxFileSize so cancelled tails cannot smuggle parts.
           if (!boundaryConsumed) {
             while (true) {
-              const bIdx = indexOfBytes(buf, partBoundary);
-              if (bIdx !== -1) {
-                fileBytes += bIdx;
+              const found = findVerifiedBoundary(buf, partBoundary);
+              if (found.idx !== -1) {
+                fileBytes += found.idx;
                 if (fileBytes > maxFileSize) {
                   throw Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
                 }
-                buf = buf.subarray(bIdx + partBoundary.byteLength);
+                advancePastBoundary(found.idx, partBoundary.byteLength);
                 boundaryConsumed = true;
                 break;
               }
-              const safeLen = buf.byteLength - keepTail;
-              if (safeLen > 0) {
-                fileBytes += safeLen;
-                if (fileBytes > maxFileSize) {
-                  throw Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
+              if (!found.needMore) {
+                const safeLen = buf.byteLength - keepTail;
+                if (safeLen > 0) {
+                  fileBytes += safeLen;
+                  if (fileBytes > maxFileSize) {
+                    throw Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
+                  }
+                  buf = buf.subarray(safeLen);
                 }
-                buf = buf.subarray(safeLen);
               }
               if (!(await readMore())) {
                 throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });

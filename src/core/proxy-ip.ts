@@ -193,6 +193,9 @@ export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean
         const peerBig = getPeerV6Big();
         if (peerBig !== null && peerBig === ipv6ToBigInt(ruleGroups)) return true;
       }
+    } else if (peerInt !== null) {
+      const ruleInt = ipv4ToInt(ruleLower);
+      if (ruleInt !== null && ruleInt === peerInt) return true;
     }
   }
   return false;

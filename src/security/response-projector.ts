@@ -132,9 +132,31 @@ const buildProjectorStatements = (schema: any, srcVar: string, dstVar: string, d
   return stmts;
 };
 
+const hasRefOrDefs = (schema: any, depth = 0, seen?: Set<object>): boolean => {
+  if (!schema || typeof schema !== 'object') return false;
+  if (depth > 20) return true;
+  if (!seen) seen = new Set();
+  if (seen.has(schema)) return true;
+  seen.add(schema);
+  if (typeof schema.$ref === 'string') return true;
+  if (schema.$defs && typeof schema.$defs === 'object') return true;
+  if (schema.definitions && typeof schema.definitions === 'object') return true;
+  if (Array.isArray(schema.anyOf) && schema.anyOf.some((s: any) => hasRefOrDefs(s, depth + 1, seen))) return true;
+  if (Array.isArray(schema.oneOf) && schema.oneOf.some((s: any) => hasRefOrDefs(s, depth + 1, seen))) return true;
+  if (Array.isArray(schema.allOf) && schema.allOf.some((s: any) => hasRefOrDefs(s, depth + 1, seen))) return true;
+  if (isArraySchema(schema) && hasRefOrDefs(schema.items, depth + 1, seen)) return true;
+  if (schema.properties && typeof schema.properties === 'object') {
+    for (const sub of Object.values<any>(schema.properties)) {
+      if (hasRefOrDefs(sub, depth + 1, seen)) return true;
+    }
+  }
+  return false;
+};
+
 const schemaNeedsFallbackProjector = (schema: any, depth = 0): boolean => {
   if (!schema || typeof schema !== 'object') return false;
   if (depth > 20) return true;
+  if (hasRefOrDefs(schema, depth)) return true;
   if (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf) || Array.isArray(schema.allOf)) return true;
   if (schema.additionalProperties && typeof schema.additionalProperties === 'object') return true;
   if (schema.patternProperties && typeof schema.patternProperties === 'object') return true;
@@ -149,8 +171,83 @@ const schemaNeedsFallbackProjector = (schema: any, depth = 0): boolean => {
   return false;
 };
 
+const findSchemaById = (node: any, targetId: string, seen: Set<object>): any => {
+  if (!node || typeof node !== 'object' || seen.has(node)) return undefined;
+  seen.add(node);
+  if (node.$id === targetId) return node;
+  if (node.$defs && typeof node.$defs === 'object') {
+    for (const v of Object.values(node.$defs)) {
+      const found = findSchemaById(v, targetId, seen);
+      if (found) return found;
+    }
+  }
+  if (node.definitions && typeof node.definitions === 'object') {
+    for (const v of Object.values(node.definitions)) {
+      const found = findSchemaById(v, targetId, seen);
+      if (found) return found;
+    }
+  }
+  if (node.properties && typeof node.properties === 'object') {
+    for (const v of Object.values(node.properties)) {
+      const found = findSchemaById(v, targetId, seen);
+      if (found) return found;
+    }
+  }
+  for (const key of ['anyOf', 'oneOf', 'allOf'] as const) {
+    if (Array.isArray(node[key])) {
+      for (const v of node[key]) {
+        const found = findSchemaById(v, targetId, seen);
+        if (found) return found;
+      }
+    }
+  }
+  if (node.items && typeof node.items === 'object') {
+    const found = findSchemaById(node.items, targetId, seen);
+    if (found) return found;
+  }
+  return undefined;
+};
+
+const resolveRef = (ref: string, root: any): any => {
+  if (!root || typeof root !== 'object' || typeof ref !== 'string') return undefined;
+  if (ref === '#') return root;
+  if (ref.startsWith('#/')) {
+    const parts = ref.slice(2).split('/').map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'));
+    let cur: any = root;
+    for (const part of parts) {
+      if (part === '__proto__' || part === 'constructor' || part === 'prototype') return undefined;
+      if (!cur || typeof cur !== 'object' || !Object.hasOwn(cur, part)) return undefined;
+      cur = cur[part];
+    }
+    return cur;
+  }
+  if (root.$defs && typeof root.$defs === 'object' && Object.hasOwn(root.$defs, ref)) {
+    return root.$defs[ref];
+  }
+  if (root.definitions && typeof root.definitions === 'object' && Object.hasOwn(root.definitions, ref)) {
+    return root.definitions[ref];
+  }
+  return findSchemaById(root, ref, new Set());
+};
+
 const _branchValidatorCache = new WeakMap<object, (val: any) => CheckResult>();
-const getCachedBranchValidator = (branch: object): ((val: any) => CheckResult) => {
+const getCachedBranchValidator = (branch: object, rootSchema?: any): ((val: any) => CheckResult) => {
+  const needsRoot = Boolean(
+    rootSchema &&
+    rootSchema !== branch &&
+    typeof rootSchema === 'object' &&
+    (rootSchema.$defs || rootSchema.definitions || rootSchema.$id) &&
+    hasRefOrDefs(branch)
+  );
+  if (needsRoot) {
+    const wrapped = {
+      ...(rootSchema.$defs ? { $defs: rootSchema.$defs } : {}),
+      ...(rootSchema.definitions ? { definitions: rootSchema.definitions } : {}),
+      ...(rootSchema.$id ? { $id: rootSchema.$id } : {}),
+      ...branch
+    };
+    return compileSingleSchema(wrapped) as (val: any) => CheckResult;
+  }
   let fn = _branchValidatorCache.get(branch);
   if (!fn) {
     fn = compileSingleSchema(branch) as (val: any) => CheckResult;
@@ -159,10 +256,32 @@ const getCachedBranchValidator = (branch: object): ((val: any) => CheckResult) =
   return fn;
 };
 
-const branchMatches = (branch: any, val: any): boolean => {
-  if (!branch || typeof branch !== 'object') return false;
-  const r = getCachedBranchValidator(branch)(val);
-  return Boolean(r && typeof r === 'object' && (r as CheckResult).ok === true);
+const hasStrictObjectSchema = (s: any, rootSchema?: any, depth = 0): boolean => {
+  if (!s || typeof s !== 'object' || depth > 16) return false;
+  if (typeof s.$ref === 'string') {
+    return hasStrictObjectSchema(resolveRef(s.$ref, rootSchema), rootSchema, depth + 1);
+  }
+  if (s.additionalProperties === false && (s.properties || s.patternProperties)) return true;
+  if (Array.isArray(s.allOf) && s.allOf.some((sub: any) => hasStrictObjectSchema(sub, rootSchema, depth + 1))) return true;
+  return false;
+};
+
+const branchMatches = (branch: any, val: any, rootSchema?: any, depth = 0): boolean => {
+  if (!branch || typeof branch !== 'object' || depth > 64) return false;
+  const resolved = typeof branch.$ref === 'string' ? resolveRef(branch.$ref, rootSchema) : branch;
+  const target = resolved && typeof resolved === 'object' ? resolved : branch;
+  const validator = getCachedBranchValidator(target, rootSchema);
+  const r = validator(val);
+  if (r && typeof r === 'object' && (r as CheckResult).ok === true) return true;
+  // When a branch sets additionalProperties: false, retry against its projected shape so extra secret fields are stripped instead of causing 500s
+  if (val && typeof val === 'object' && !Array.isArray(val) && hasStrictObjectSchema(target, rootSchema)) {
+    const projected = projectWithSchema(val, target, rootSchema, depth + 1);
+    if (projected !== val) {
+      const r2 = validator(projected);
+      return Boolean(r2 && typeof r2 === 'object' && (r2 as CheckResult).ok === true);
+    }
+  }
+  return false;
 };
 
 const mergePropSchemas = (outProps: Record<string, any>, srcProps: Record<string, any>): void => {
@@ -176,28 +295,64 @@ const mergePropSchemas = (outProps: Record<string, any>, srcProps: Record<string
   }
 };
 
+interface CollectedObjectMeta {
+  hasProps: boolean;
+  invalidOneOf: boolean;
+  patProps: Array<{ re: RegExp; sub: any }>;
+  addProps: any;
+  allowAllAddProps: boolean;
+}
+
 const collectAllOfObjectProps = (
   schema: any,
   val: any,
   outProps: Record<string, any>,
-  state: { invalidOneOf: boolean }
+  state: CollectedObjectMeta,
+  rootSchema?: any,
+  depth = 0
 ): boolean => {
-  if (!schema || typeof schema !== 'object') return false;
+  if (!schema || typeof schema !== 'object' || depth > 64) return false;
+  if (typeof schema.$ref === 'string') {
+    const target = resolveRef(schema.$ref, rootSchema);
+    if (target) return collectAllOfObjectProps(target, val, outProps, state, rootSchema, depth + 1);
+    return false;
+  }
   let hasProps = false;
   if (schema.properties && typeof schema.properties === 'object') {
     mergePropSchemas(outProps, schema.properties);
     hasProps = true;
+    state.hasProps = true;
+  }
+  if (schema.patternProperties && typeof schema.patternProperties === 'object') {
+    for (const [pat, sub] of Object.entries<any>(schema.patternProperties)) {
+      try {
+        state.patProps.push({ re: new RegExp(pat), sub });
+        hasProps = true;
+        state.hasProps = true;
+      } catch {
+        /* ignore invalid pattern regex */
+      }
+    }
+  }
+  if (schema.additionalProperties === true) {
+    state.allowAllAddProps = true;
+    hasProps = true;
+    state.hasProps = true;
+  } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
+    state.addProps = state.addProps ? { allOf: [state.addProps, schema.additionalProperties] } : schema.additionalProperties;
+    hasProps = true;
+    state.hasProps = true;
   }
   if (Array.isArray(schema.allOf)) {
     for (const sub of schema.allOf) {
-      if (collectAllOfObjectProps(sub, val, outProps, state)) hasProps = true;
+      if (collectAllOfObjectProps(sub, val, outProps, state, rootSchema, depth + 1)) hasProps = true;
       if (state.invalidOneOf) return false;
     }
   }
   if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
     for (const b of schema.anyOf) {
-      if (branchMatches(b, val)) {
-        if (collectAllOfObjectProps(b, val, outProps, state)) hasProps = true;
+      if (branchMatches(b, val, rootSchema, depth + 1)) {
+        if (collectAllOfObjectProps(b, val, outProps, state, rootSchema, depth + 1)) hasProps = true;
         if (state.invalidOneOf) return false;
       }
     }
@@ -205,123 +360,129 @@ const collectAllOfObjectProps = (
   if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
     const matched: any[] = [];
     for (const b of schema.oneOf) {
-      if (branchMatches(b, val)) matched.push(b);
+      if (branchMatches(b, val, rootSchema, depth + 1)) matched.push(b);
     }
     if (matched.length !== 1) {
       state.invalidOneOf = true;
       return false;
     }
-    if (collectAllOfObjectProps(matched[0], val, outProps, state)) hasProps = true;
+    if (collectAllOfObjectProps(matched[0], val, outProps, state, rootSchema, depth + 1)) hasProps = true;
   }
   return hasProps;
 };
 
-const projectWithSchema = (val: any, schema: any): any => {
-  if (!schema || typeof schema !== 'object' || val === null || typeof val !== 'object') return val;
+const emitCollectedObject = (val: Record<string, any>, mergedProps: Record<string, any>, state: CollectedObjectMeta, rootSchema: any, depth: number): Record<string, any> => {
+  const out: Record<string, any> = {};
+  for (const [k, sub] of Object.entries<any>(mergedProps)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (Object.hasOwn(val, k) && val[k] !== undefined) {
+      out[k] = projectWithSchema(val[k], sub, rootSchema, depth + 1);
+    }
+  }
+  if (state.patProps.length > 0 || state.addProps || state.allowAllAddProps) {
+    for (const k of Object.keys(val)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (val[k] === undefined || Object.hasOwn(mergedProps, k)) continue;
+      let matched = false;
+      for (let i = 0; i < state.patProps.length; i++) {
+        if (state.patProps[i]!.re.test(k)) {
+          out[k] = projectWithSchema(val[k], state.patProps[i]!.sub, rootSchema, depth + 1);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        if (state.addProps) {
+          out[k] = projectWithSchema(val[k], state.addProps, rootSchema, depth + 1);
+        } else if (state.allowAllAddProps) {
+          out[k] = val[k];
+        }
+      }
+    }
+  }
+  return out;
+};
+
+const projectWithSchema = (val: any, schema: any, rootSchema?: any, depth = 0): any => {
+  if (!schema || typeof schema !== 'object' || val === null || typeof val !== 'object' || depth > 64) return val;
+  const root = rootSchema ?? schema;
+
+  if (typeof schema.$ref === 'string') {
+    const target = resolveRef(schema.$ref, root);
+    if (target && target !== schema) {
+      return projectWithSchema(val, target, root, depth + 1);
+    }
+    return val;
+  }
+
+  const hasCombinators =
+    Array.isArray(schema.allOf) ||
+    (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) ||
+    (Array.isArray(schema.anyOf) && schema.anyOf.length > 0);
+
+  if (hasCombinators && !Array.isArray(val)) {
+    const mergedProps: Record<string, any> = {};
+    const state: CollectedObjectMeta = { hasProps: false, invalidOneOf: false, patProps: [], addProps: null, allowAllAddProps: false };
+    const collected = collectAllOfObjectProps(schema, val, mergedProps, state, root, depth);
+    if (state.invalidOneOf) return val;
+    if (collected || state.hasProps) {
+      return emitCollectedObject(val, mergedProps, state, root, depth);
+    }
+  }
 
   if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
     const matchingBranches: any[] = [];
     for (const b of schema.oneOf) {
-      if (branchMatches(b, val)) matchingBranches.push(b);
+      if (branchMatches(b, val, root, depth + 1)) matchingBranches.push(b);
     }
-    if (matchingBranches.length !== 1) {
-      return val;
-    }
-    const matchedBranch = matchingBranches[0];
-    if (!Array.isArray(val) && schema.properties && typeof schema.properties === 'object') {
-      const merged: Record<string, any> = {};
-      const state = { invalidOneOf: false };
-      mergePropSchemas(merged, schema.properties);
-      collectAllOfObjectProps(matchedBranch, val, merged, state);
-      if (state.invalidOneOf) return val;
-      const out: Record<string, any> = {};
-      for (const [k, sub] of Object.entries<any>(merged)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-        if (Object.hasOwn(val, k) && val[k] !== undefined) {
-          out[k] = projectWithSchema(val[k], sub);
-        }
-      }
-      return out;
-    }
-    return projectWithSchema(val, matchedBranch);
+    if (matchingBranches.length !== 1) return val;
+    return projectWithSchema(val, matchingBranches[0], root, depth + 1);
   }
 
   if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
-    let matchedBranch: any = null;
     for (const b of schema.anyOf) {
-      if (branchMatches(b, val)) {
-        matchedBranch = b;
-        break;
+      if (branchMatches(b, val, root, depth + 1)) {
+        return projectWithSchema(val, b, root, depth + 1);
       }
-    }
-    if (matchedBranch) {
-      if (!Array.isArray(val) && schema.properties && typeof schema.properties === 'object') {
-        const merged: Record<string, any> = {};
-        const state = { invalidOneOf: false };
-        mergePropSchemas(merged, schema.properties);
-        collectAllOfObjectProps(matchedBranch, val, merged, state);
-        if (state.invalidOneOf) return val;
-        const out: Record<string, any> = {};
-        for (const [k, sub] of Object.entries<any>(merged)) {
-          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-          if (Object.hasOwn(val, k) && val[k] !== undefined) {
-            out[k] = projectWithSchema(val[k], sub);
-          }
-        }
-        return out;
-      }
-      return projectWithSchema(val, matchedBranch);
     }
     if (!schema.properties && !Array.isArray(val)) return val;
   }
 
-  if (Array.isArray(schema.allOf)) {
-    if (Array.isArray(val)) {
-      const itemSchemas: any[] = [];
-      if (schema.items) itemSchemas.push(schema.items);
-      const collectAllOfItems = (s: any): void => {
-        if (!s || typeof s !== 'object') return;
-        if (s.items) itemSchemas.push(s.items);
-        if (Array.isArray(s.allOf)) {
-          for (const sub of s.allOf) collectAllOfItems(sub);
-        }
-      };
-      for (const sub of schema.allOf) collectAllOfItems(sub);
-      if (itemSchemas.length === 1) {
-        return projectWithSchema(val, { type: 'array', items: itemSchemas[0] });
+  if (Array.isArray(schema.allOf) && Array.isArray(val)) {
+    const itemSchemas: any[] = [];
+    if (schema.items) itemSchemas.push(schema.items);
+    const collectAllOfItems = (s: any, d = 0): void => {
+      if (!s || typeof s !== 'object' || d > 64) return;
+      if (typeof s.$ref === 'string') {
+        const target = resolveRef(s.$ref, root);
+        if (target) collectAllOfItems(target, d + 1);
+        return;
       }
-      if (itemSchemas.length > 1) {
-        const allNonTuple = itemSchemas.every((it) => it && typeof it === 'object' && !Array.isArray(it));
-        if (allNonTuple) {
-          return val.map((item) => projectWithSchema(item, { allOf: itemSchemas }));
-        }
-        return projectWithSchema(val, { type: 'array', items: itemSchemas[0] });
+      if (s.items) itemSchemas.push(s.items);
+      if (Array.isArray(s.allOf)) {
+        for (const sub of s.allOf) collectAllOfItems(sub, d + 1);
       }
-      return val;
+    };
+    for (const sub of schema.allOf) collectAllOfItems(sub);
+    if (itemSchemas.length === 1) {
+      return projectWithSchema(val, { type: 'array', items: itemSchemas[0] }, root, depth + 1);
     }
-
-    const mergedProps: Record<string, any> = {};
-    const state = { invalidOneOf: false };
-    const hasProps = collectAllOfObjectProps(schema, val, mergedProps, state);
-    if (state.invalidOneOf) return val;
-    if (hasProps) {
-      const out: Record<string, any> = {};
-      for (const [k, sub] of Object.entries<any>(mergedProps)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-        if (Object.hasOwn(val, k) && val[k] !== undefined) {
-          out[k] = projectWithSchema(val[k], sub);
-        }
+    if (itemSchemas.length > 1) {
+      const allNonTuple = itemSchemas.every((it) => it && typeof it === 'object' && !Array.isArray(it));
+      if (allNonTuple) {
+        return val.map((item) => projectWithSchema(item, { allOf: itemSchemas }, root, depth + 1));
       }
-      return out;
+      return projectWithSchema(val, { type: 'array', items: itemSchemas[0] }, root, depth + 1);
     }
+    return val;
   }
 
   if (Array.isArray(val)) {
     if (Array.isArray(schema.items)) {
-      return val.map((item, i) => (schema.items[i] ? projectWithSchema(item, schema.items[i]) : item));
+      return val.map((item, i) => (schema.items[i] ? projectWithSchema(item, schema.items[i], root, depth + 1) : item));
     }
     if (schema.items && typeof schema.items === 'object') {
-      return val.map((item) => projectWithSchema(item, schema.items));
+      return val.map((item) => projectWithSchema(item, schema.items, root, depth + 1));
     }
     return val;
   }
@@ -336,7 +497,7 @@ const projectWithSchema = (val: any, schema: any): any => {
       for (const [k, sub] of Object.entries<any>(props)) {
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
         if (Object.hasOwn(val, k) && val[k] !== undefined) {
-          out[k] = projectWithSchema(val[k], sub);
+          out[k] = projectWithSchema(val[k], sub, root, depth + 1);
         }
       }
     }
@@ -357,13 +518,13 @@ const projectWithSchema = (val: any, schema: any): any => {
         let matched = false;
         for (let i = 0; i < patterns.length; i++) {
           if (patterns[i]!.re.test(k)) {
-            out[k] = projectWithSchema(val[k], patterns[i]!.sub);
+            out[k] = projectWithSchema(val[k], patterns[i]!.sub, root, depth + 1);
             matched = true;
             break;
           }
         }
         if (!matched && hasAddProps) {
-          out[k] = projectWithSchema(val[k], schema.additionalProperties);
+          out[k] = projectWithSchema(val[k], schema.additionalProperties, root, depth + 1);
         }
       }
     }
@@ -388,14 +549,14 @@ const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
     }
   }
   if (schemaNeedsFallbackProjector(schema)) {
-    return (val: any) => projectWithSchema(val, schema);
+    return (val: any) => projectWithSchema(val, schema, schema, 0);
   }
   if (isArraySchema(schema)) {
     if (isArraySchema(schema.items)) {
-      return (val: any) => projectWithSchema(val, schema);
+      return (val: any) => projectWithSchema(val, schema, schema, 0);
     }
     const itemStmts = buildProjectorStatements(schema.items, 'item', 'outItem');
-    if (itemStmts === null) return (val: any) => projectWithSchema(val, schema);
+    if (itemStmts === null) return (val: any) => projectWithSchema(val, schema, schema, 0);
     try {
       return new Function(
         `return function(arr) {
@@ -416,11 +577,11 @@ const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
         }`
       )();
     } catch {
-      return (val: any) => projectWithSchema(val, schema);
+      return (val: any) => projectWithSchema(val, schema, schema, 0);
     }
   }
   const objStmts = buildProjectorStatements(schema, 'o', 'out');
-  if (objStmts === null) return (val: any) => projectWithSchema(val, schema);
+  if (objStmts === null) return (val: any) => projectWithSchema(val, schema, schema, 0);
   try {
     return new Function(
       `return function(o) {
@@ -431,7 +592,7 @@ const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
       }`
     )();
   } catch {
-    return (val: any) => projectWithSchema(val, schema);
+    return (val: any) => projectWithSchema(val, schema, schema, 0);
   }
 };
 

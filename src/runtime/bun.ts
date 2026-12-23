@@ -38,10 +38,11 @@ export const bunDriver: RuntimeDriver = {
                 const matched = matchWsRoute(wsCfg.routes, req.url);
                 if (matched) {
                   const doUpgrade = (extra?: { query?: any; headers?: any }) => {
-                    const data =
-                      matched.params || extra
-                        ? { ...matched.handler, ...(matched.params ? { params: matched.params } : {}), ...(extra || {}) }
-                        : matched.handler;
+                    const data = {
+                      ...matched.handler,
+                      ...(matched.params ? { params: matched.params } : {}),
+                      ...(extra || {})
+                    };
                     return srv.upgrade(req, { data }) ? (undefined as any) : new Response('Upgrade failed', { status: 400 });
                   };
                   const validate = matched.handler.__validateUpgrade;

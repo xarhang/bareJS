@@ -172,6 +172,15 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
     if (matched) {
       ctx.setHeader('Access-Control-Allow-Origin', matched);
       if (credentials) ctx.setHeader('Access-Control-Allow-Credentials', 'true');
+    } else if (ctx._headers) {
+      const nextHeaders = Object.assign(Object.create(null), ctx._headers);
+      for (const k of Object.keys(nextHeaders)) {
+        const lower = k.toLowerCase();
+        if (lower === 'access-control-allow-origin' || lower === 'access-control-allow-credentials') {
+          delete nextHeaders[k];
+        }
+      }
+      ctx._headers = nextHeaders;
     }
     if (exposeHeaders) ctx.setHeader('Access-Control-Expose-Headers', exposeHeaders);
 

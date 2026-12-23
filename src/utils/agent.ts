@@ -208,7 +208,6 @@ export const createAgent = (options: AgentOptions): BareAgent => {
         const original = calls[i]!;
         if (ro.signal?.aborted) return done('cancelled', step, lastText);
         let call = original;
-        emit({ type: 'tool_call', call });
         let result: string | undefined;
         for (const ic of interceptors) {
           const r = await ic.beforeTool?.(ctxFor(step), call);
@@ -218,6 +217,7 @@ export const createAgent = (options: AgentOptions): BareAgent => {
           }
           if (r && 'modifyArgs' in r) call = { ...call, arguments: r.modifyArgs };
         }
+        emit({ type: 'tool_call', call });
         if (result === undefined) {
           const tool = toolMap.get(call.name);
           const c = call;
@@ -337,6 +337,17 @@ const failure = async (provider: string, res: Response): Promise<Error> => {
   return new Error(`${provider} request failed: ${res.status}${body ? ` ${body}` : ''}`);
 };
 
+const mergeHeaders = (...maps: Array<Record<string, string> | undefined>): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const m of maps) {
+    if (!m) continue;
+    for (const [k, v] of Object.entries(m)) {
+      out[k.toLowerCase()] = v;
+    }
+  }
+  return out;
+};
+
 /** Options shared by provider adapters. */
 export interface ModelAdapterOptions {
   apiKey: string;
@@ -353,7 +364,7 @@ export const openaiModel = (o: ModelAdapterOptions & { temperature?: number }): 
     const res = await f(`${(o.baseUrl ?? 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       signal,
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${o.apiKey}`, ...(o.headers ?? {}) },
+      headers: mergeHeaders({ 'content-type': 'application/json', authorization: `Bearer ${o.apiKey}` }, o.headers),
       body: JSON.stringify({
         model: o.model,
         ...(o.temperature !== undefined ? { temperature: o.temperature } : {}),
@@ -400,24 +411,36 @@ export const anthropicModel = (o: ModelAdapterOptions & { maxTokens?: number }):
     const f = o.fetchImpl ?? fetch;
     const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
     const out: Array<{ role: 'user' | 'assistant'; content: any }> = [];
+    const appendUser = (blockOrText: string | Record<string, any>) => {
+      const last = out[out.length - 1];
+      const nextBlock = typeof blockOrText === 'string' ? { type: 'text', text: blockOrText } : blockOrText;
+      if (last && last.role === 'user') {
+        const arr = Array.isArray(last.content)
+          ? last.content
+          : [{ type: 'text', text: String(last.content) }];
+        arr.push(nextBlock);
+        last.content = arr;
+      } else {
+        out.push({ role: 'user', content: typeof blockOrText === 'string' ? blockOrText : [blockOrText] });
+      }
+    };
     for (const m of messages) {
       if (m.role === 'system') continue;
       if (m.role === 'tool') {
-        const block = { type: 'tool_result', tool_use_id: m.toolCallId, content: m.content };
-        const last = out[out.length - 1];
-        if (last && last.role === 'user' && Array.isArray(last.content) && last.content[0]?.type === 'tool_result') last.content.push(block);
-        else out.push({ role: 'user', content: [block] });
+        appendUser({ type: 'tool_result', tool_use_id: m.toolCallId, content: m.content });
       } else if (m.role === 'assistant') {
         const blocks: any[] = [];
         if (m.content) blocks.push({ type: 'text', text: m.content });
         for (const c of m.toolCalls ?? []) blocks.push({ type: 'tool_use', id: c.id, name: c.name, input: c.arguments });
-        out.push({ role: 'assistant', content: blocks.length ? blocks : [{ type: 'text', text: '' }] });
-      } else out.push({ role: 'user', content: m.content });
+        if (blocks.length > 0) out.push({ role: 'assistant', content: blocks });
+      } else {
+        appendUser(m.content);
+      }
     }
     const res = await f(`${(o.baseUrl ?? 'https://api.anthropic.com/v1').replace(/\/$/, '')}/messages`, {
       method: 'POST',
       signal,
-      headers: { 'content-type': 'application/json', 'x-api-key': o.apiKey, 'anthropic-version': '2023-06-01', ...(o.headers ?? {}) },
+      headers: mergeHeaders({ 'content-type': 'application/json', 'x-api-key': o.apiKey, 'anthropic-version': '2023-06-01' }, o.headers),
       body: JSON.stringify({
         model: o.model,
         max_tokens: o.maxTokens ?? 4096,
@@ -476,7 +499,14 @@ const resolveDepthHeader = (baseHeaders: Record<string, string> | undefined, ctx
     if (typeof reqHdr === 'string' && reqHdr.trim() !== '') return reqHdr.trim();
     const h = c.headers;
     if (h) {
-      const v = typeof h.get === 'function' ? h.get('x-bare-mcp-depth') : (h['x-bare-mcp-depth'] ?? h['X-Bare-Mcp-Depth']);
+      let v: any;
+      if (typeof h.get === 'function') {
+        v = h.get('x-bare-mcp-depth');
+      } else {
+        for (const [k, val] of Object.entries(h)) {
+          if (k.toLowerCase() === 'x-bare-mcp-depth') { v = val; break; }
+        }
+      }
       if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
     }
   }
@@ -505,13 +535,12 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
     const res = await f(url, {
       method: 'POST',
       signal,
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
-        ...(o.headers ?? {}),
-        ...(extraHeaders ?? {})
-      },
+      headers: mergeHeaders(
+        { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        sessionId ? { 'mcp-session-id': sessionId } : undefined,
+        o.headers,
+        extraHeaders
+      ),
       body: JSON.stringify({ jsonrpc: '2.0', ...(id !== undefined ? { id } : {}), method, ...(params ? { params } : {}) })
     });
     if (!res.ok) throw await failure('MCP', res);

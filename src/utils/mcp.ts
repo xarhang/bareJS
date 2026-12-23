@@ -144,6 +144,7 @@ interface DiscoveredTool {
   paramNames?: string[];
   queryKeys?: string[];
   hasBody?: boolean;
+  wrappedBody?: boolean;
   customHandler?: (args: Record<string, any>, ctx: Context) => Promise<any> | any;
 }
 
@@ -293,9 +294,24 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         '/__bare',
         '/health',
         '/healthz',
-        ...(auth ? ['/.well-known'] : []),
+        ...(auth ? ['/.well-known', ...(app.prefix ? [normPrefix(`${app.prefix}/.well-known`)] : [])] : []),
         ...(options.exclude ?? [])
       ].map(normPrefix);
+
+      const getAppRoutes = (): Array<{ method: string; path: string; handlers: any[] }> => {
+        if (Array.isArray(app.routes)) return app.routes;
+        if (Array.isArray(app.registeredRoutes)) {
+          return app.registeredRoutes.map((r: any) => ({
+            method: r.method,
+            path: r.path,
+            handlers: [...(Array.isArray(r.middlewares) ? r.middlewares : []), ...(r.handler ? [r.handler] : [])]
+          }));
+        }
+        if (typeof app.listRoutes === 'function') {
+          return app.listRoutes().map((r: any) => ({ method: r.method, path: r.path, handlers: [] }));
+        }
+        return [];
+      };
 
       const isExcludedPath = (p: string): boolean =>
         excludedPrefixes.some((ex) => p === ex || p.startsWith(ex + '/'));
@@ -364,7 +380,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
       let cachedRouteCount = -1;
 
       const buildTools = (): DiscoveredTool[] => {
-        const routes: Array<{ method: string; path: string; handlers: any[] }> = Array.isArray(app.routes) ? app.routes : [];
+        const routes = getAppRoutes();
         if (cachedTools && cachedRouteCount === routes.length) return cachedTools;
 
         const spec = generateOpenAPISpec(routes as any, {
@@ -451,6 +467,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           // Request body schema
           const bodySchema = op?.requestBody?.content?.['application/json']?.schema;
           let hasBody = false;
+          let wrappedBody = false;
           if (bodySchema && typeof bodySchema === 'object') {
             hasBody = true;
             if (bodySchema.properties && typeof bodySchema.properties === 'object') {
@@ -465,6 +482,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             } else {
               properties.body = bodySchema;
               required.push('body');
+              wrappedBody = true;
             }
           } else if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
             hasBody = true;
@@ -484,14 +502,20 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             routePath: normPath,
             paramNames,
             queryKeys,
-            hasBody
+            hasBody,
+            wrappedBody
           });
           routeToolCount++;
         }
 
-        // Append custom tools
+        // Append custom tools (prefer custom tool on name collision)
         for (let i = 0; i < customTools.length; i++) {
           const ct = customTools[i]!;
+          if (usedNames.has(ct.name)) {
+            const existingIdx = tools.findIndex((t) => t.name === ct.name);
+            if (existingIdx !== -1) tools.splice(existingIdx, 1);
+          }
+          usedNames.add(ct.name);
           tools.push({
             name: ct.name,
             description: ct.description,
@@ -514,14 +538,21 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           ...(auth.scopesSupported ? { scopes_supported: auth.scopesSupported } : {}),
           ...(auth.resourceDocumentation ? { resource_documentation: auth.resourceDocumentation } : {})
         });
-        for (let i = 0; i < metadataPaths.length; i++) {
-          app.get(
-            metadataPaths[i]!,
-            () =>
-              new Response(metadataBody, {
-                headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' }
-              })
-          );
+        const hasPrefix = typeof app.prefix === 'string' && app.prefix !== '';
+        const savedPrefix = app.prefix;
+        try {
+          if (hasPrefix) app.prefix = '';
+          for (let i = 0; i < metadataPaths.length; i++) {
+            app.get(
+              metadataPaths[i]!,
+              () =>
+                new Response(metadataBody, {
+                  headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' }
+                })
+            );
+          }
+        } finally {
+          if (hasPrefix) app.prefix = savedPrefix;
         }
       }
 
@@ -609,7 +640,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         const id = rpc.id;
         const rpcMethod = rpc.method;
 
-        if (rpcMethod === 'notifications/initialized') {
+        if (rpcMethod === 'notifications/initialized' || (id === undefined && (rpcMethod.startsWith('notifications/') || !Object.hasOwn(rpc, 'id')))) {
           return new Response(null, { status: 202 });
         }
 
@@ -673,7 +704,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           if (tool.kind === 'custom' && tool.customHandler) {
             try {
               const result = await tool.customHandler(args, ctx);
-              const text = typeof result === 'string' ? result : JSON.stringify(result);
+              const text = typeof result === 'string' ? result : (JSON.stringify(result) ?? '');
               return jsonRpcOk(id, { content: [{ type: 'text', text }], isError: false });
             } catch (err: any) {
               const msg = isProdEnv() ? 'Tool execution failed' : (err?.message || 'Tool execution failed');
@@ -746,7 +777,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           if (!matchesRoutePattern(tool.routePath!, canonicalPath)) {
             return jsonRpcErr(id, -32602, 'Resolved path does not match tool route pattern');
           }
-          const allRoutes: Array<{ method: string; path: string }> = Array.isArray(app.routes) ? app.routes : [];
+          const allRoutes = getAppRoutes();
           for (let ri = 0; ri < allRoutes.length; ri++) {
             const other = allRoutes[ri]!;
             const oMethod = String(other.method).toUpperCase();
@@ -762,7 +793,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           const bodyObj: Record<string, any> = {};
           for (const [k, v] of Object.entries(args)) {
             if (paramSet.has(k) || v === undefined) continue;
-            if (querySet.has(k) || (!tool.hasBody && tool.method === 'GET')) {
+            if (querySet.has(k) || !tool.hasBody) {
               qs.set(k, String(v));
             } else {
               bodyObj[k] = v;
@@ -782,11 +813,14 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           const init: RequestInit = { method: tool.method, headers };
           if (tool.hasBody && tool.method !== 'GET' && tool.method !== 'HEAD') {
             headers.set('content-type', 'application/json');
-            const payload = 'body' in bodyObj && Object.keys(bodyObj).length === 1 ? bodyObj.body : bodyObj;
+            const payload = tool.wrappedBody && 'body' in bodyObj ? bodyObj.body : bodyObj;
             init.body = JSON.stringify(payload);
           }
 
-          const res: Response = await app.fetch(new Request(targetUrl, init), ctx._peerIp);
+          const invokeReq = new Request(targetUrl, init);
+          const res: Response = ((ctx as any).env !== undefined || (ctx as any).executionCtx !== undefined)
+            ? await app.fetch(invokeReq, (ctx as any).env, (ctx as any).executionCtx)
+            : await app.fetch(invokeReq, ctx._peerIp);
           const text = await res.text();
           return jsonRpcOk(id, {
             content: [{ type: 'text', text }],

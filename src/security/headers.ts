@@ -103,7 +103,7 @@ export const securityHeaders = (options: SecurityHeadersOptions = {}): Middlewar
     if (!ctx._headers) {
       ctx._headers = headersObj;
     } else {
-      ctx._headers = { ...ctx._headers, ...headersObj };
+      ctx._headers = { ...headersObj, ...ctx._headers };
     }
 
     const res = next?.();

@@ -378,8 +378,8 @@ export const nodeDriver: RuntimeDriver = {
     }
 
     const listenOpts: any = { port: opts.port, host: opts.hostname };
-    if (opts.reusePort) {
-      // Node >= 22.12 supports reusePort; older Node ignores or throws EINVAL on unsupported platforms
+    if (opts.reusePort && process.platform === 'linux') {
+      // Node >= 22.12 supports reusePort on Linux; macOS/Windows throw ENOTSUP
       const parts = process.versions?.node?.split('.').map(Number) || [];
       if ((parts[0] ?? 0) > 22 || ((parts[0] ?? 0) === 22 && (parts[1] ?? 0) >= 12)) {
         listenOpts.reusePort = true;
@@ -518,7 +518,11 @@ export const nodeDriver: RuntimeDriver = {
             '[BareJS] bcrypt verification on Node.js requires optional peer dependency "bcryptjs".'
           );
         }
-        return bcrypt.default ? bcrypt.default.compare(data, hash) : bcrypt.compare(data, hash);
+        try {
+          return Boolean(await (bcrypt.default ? bcrypt.default.compare(data, hash) : bcrypt.compare(data, hash)));
+        } catch {
+          return false;
+        }
       }
       if (!hash.startsWith('$argon2')) {
         return false;
@@ -533,7 +537,11 @@ export const nodeDriver: RuntimeDriver = {
         );
       }
       const fn = argon2.verify ?? argon2.default?.verify;
-      return fn(hash, data);
+      try {
+        return Boolean(await fn(hash, data));
+      } catch {
+        return false;
+      }
     }
   }
 };

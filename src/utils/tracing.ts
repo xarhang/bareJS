@@ -44,26 +44,42 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
 
   const wrapTracing = async (ctx: Context, next: Next) => {
     const t0 = performance.now();
-    const incoming = ctx.req.headers.get('traceparent')?.trim().toLowerCase();
-    const rawMatch = incoming ? TRACEPARENT_RE.exec(incoming) : null;
-    const m =
-      rawMatch &&
-      rawMatch[1] !== 'ff' &&
-      rawMatch[2] !== '00000000000000000000000000000000' &&
-      rawMatch[3] !== '0000000000000000'
-        ? rawMatch
-        : null;
+    const existingTraceId = ctx.get('traceId');
+    const existingSpanId = ctx.get('spanId');
+    const existingTp = ctx.get('traceparent');
+    const hasExistingTrace = typeof existingTraceId === 'string' && typeof existingSpanId === 'string' && typeof existingTp === 'string';
 
-    const traceId = m ? m[2]! : randomHex(16);
-    const parentSpanId = m ? m[3]! : undefined;
-    const flags = m ? m[4]! : '01';
-    const spanId = randomHex(8);
-    const traceparent = `00-${traceId}-${spanId}-${flags}`;
+    let traceId: string;
+    let parentSpanId: string | undefined;
+    let spanId: string;
+    let traceparent: string;
+    if (hasExistingTrace) {
+      traceId = existingTraceId;
+      spanId = existingSpanId;
+      parentSpanId = ctx.get('parentSpanId');
+      traceparent = existingTp;
+    } else {
+      const incoming = ctx.req.headers.get('traceparent')?.trim().toLowerCase();
+      const rawMatch = incoming ? TRACEPARENT_RE.exec(incoming) : null;
+      const m =
+        rawMatch &&
+        rawMatch[1] !== 'ff' &&
+        rawMatch[2] !== '00000000000000000000000000000000' &&
+        rawMatch[3] !== '0000000000000000'
+          ? rawMatch
+          : null;
 
-    ctx.set('traceId', traceId);
-    ctx.set('spanId', spanId);
-    if (parentSpanId) ctx.set('parentSpanId', parentSpanId);
-    ctx.set('traceparent', traceparent);
+      traceId = m ? m[2]! : randomHex(16);
+      parentSpanId = m ? m[3]! : undefined;
+      const flags = m ? m[4]! : '01';
+      spanId = randomHex(8);
+      traceparent = `00-${traceId}-${spanId}-${flags}`;
+
+      ctx.set('traceId', traceId);
+      ctx.set('spanId', spanId);
+      if (parentSpanId) ctx.set('parentSpanId', parentSpanId);
+      ctx.set('traceparent', traceparent);
+    }
     if (exposeTp) ctx.setHeader('traceparent', traceparent);
 
     let res: any;
@@ -80,7 +96,13 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
     if (!didThrow && metricName) {
       const timingVal = `${metricName};dur=${durationMs.toFixed(2)}`;
       if (res instanceof Response) {
-        try { res.headers.append('Server-Timing', timingVal); } catch {}
+        try {
+          res.headers.append('Server-Timing', timingVal);
+        } catch {
+          const h = new Headers(res.headers);
+          h.append('Server-Timing', timingVal);
+          res = new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+        }
       } else {
         ctx.setHeader('Server-Timing', timingVal);
       }

@@ -34,6 +34,7 @@ export interface ToSSGResult {
 interface FetchableApp {
   fetch(req: Request): Response | Promise<Response>;
   routes?: Array<{ method: string; path: string }>;
+  listRoutes?: () => Array<{ method: string; path: string }>;
 }
 
 const routeToFilePath = (dir: string, routePath: string, contentType: string, dirIndex: boolean): string => {
@@ -165,14 +166,15 @@ export const toSSG = async (app: FetchableApp, options: ToSSGOptions = {}): Prom
     };
 
     const targets = new Set<string>();
-    if (Array.isArray(app.routes)) {
-      for (let i = 0; i < app.routes.length; i++) {
-        const r = app.routes[i]!;
-        if (r.method !== 'GET') continue;
-        const p = r.path || '/';
-        if (p.includes(':') || p.includes('*')) continue;
-        targets.add(p.startsWith('/') ? p : '/' + p);
-      }
+    const discovered = typeof app.listRoutes === 'function'
+      ? app.listRoutes()
+      : (Array.isArray(app.routes) ? app.routes : []);
+    for (let i = 0; i < discovered.length; i++) {
+      const r = discovered[i]!;
+      if (r.method !== 'GET') continue;
+      const p = r.path || '/';
+      if (p.includes(':') || p.includes('*')) continue;
+      targets.add(p.startsWith('/') ? p : '/' + p);
     }
     if (options.routes) {
       for (let i = 0; i < options.routes.length; i++) {

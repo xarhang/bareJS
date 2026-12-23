@@ -179,8 +179,8 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
   return {
     async put(r) {
       const s = { tenantId: r.tenantId, userId: r.userId, namespace: r.namespace };
-      await store.set(recKey(s, r.id), r, ttlOf(r));
       await withLock(idxKey(s), async () => {
+        await store.set(recKey(s, r.id), r, ttlOf(r));
         const ids = (await store.get<string[]>(idxKey(s))) ?? [];
         if (!ids.includes(r.id)) await store.set(idxKey(s), [...ids, r.id]);
       });
@@ -189,13 +189,13 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
       return store.get<MemoryRecord>(recKey(s, id));
     },
     async delete(s, id) {
-      const existed = (await store.get(recKey(s, id))) !== undefined;
-      await store.del(recKey(s, id));
-      await withLock(idxKey(s), async () => {
+      return withLock(idxKey(s), async () => {
+        const existed = (await store.get(recKey(s, id))) !== undefined;
+        await store.del(recKey(s, id));
         const ids = (await store.get<string[]>(idxKey(s))) ?? [];
         await store.set(idxKey(s), ids.filter((x) => x !== id));
+        return existed;
       });
-      return existed;
     },
     async list(s) {
       const ids = (await store.get<string[]>(idxKey(s))) ?? [];
@@ -413,7 +413,7 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
 
       let vec: number[] | undefined;
       if (options.embed) {
-        const qv = await options.embed(query);
+        const qv = await options.embed(safeQuery);
         vec = docs.map((d) => (d.embedding ? cosine(qv, d.embedding) : 0));
       }
 
@@ -450,13 +450,16 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
         for (const hit of [...results]) {
           for (const nid of hit.record.links) {
             const n = byId.get(nid);
+            const linkedScore = hit.score / 2;
             if (n && !seen.has(nid) && results.length < limit * 2) {
+              if (opts.minScore !== undefined && linkedScore < opts.minScore) continue;
               seen.add(nid);
               const { embedding: _o, ...pub } = n;
-              results.push({ record: pub as MemoryRecord, score: hit.score / 2 });
+              results.push({ record: pub as MemoryRecord, score: linkedScore });
             }
           }
         }
+        results.sort((a, b) => b.score - a.score);
       }
       return results;
     }

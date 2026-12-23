@@ -103,10 +103,15 @@ export const createInMemoryWsClient = <In = any, Out = In>(
     }
     if (readyState !== 0) return;
     readyState = 1; // OPEN
-    opened = true;
-    for (const cb of openListeners) cb();
+    for (const cb of openListeners) {
+      if (readyState !== 1) break;
+      cb();
+    }
+    if (readyState !== 1) return;
     matchedHandler.open?.(serverWs);
-    if (pendingQueue.length > 0 && readyState === 1) {
+    if (readyState !== 1) return;
+    opened = true;
+    if (pendingQueue.length > 0) {
       const queued = pendingQueue.splice(0, pendingQueue.length);
       for (let i = 0; i < queued.length; i++) {
         if (readyState !== 1) break;

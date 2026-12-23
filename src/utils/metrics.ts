@@ -41,8 +41,14 @@ const STANDARD_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD
 const normalizePath = (url: string): string => {
   const pStart = url.indexOf('/', 8);
   if (pStart === -1) return '/';
+  let end = url.length;
   const qStart = url.indexOf('?', pStart);
-  const raw = qStart === -1 ? url.slice(pStart) : url.slice(pStart, qStart);
+  const hStart = url.indexOf('#', pStart);
+  if (qStart !== -1 && qStart < end) end = qStart;
+  if (hStart !== -1 && hStart < end) end = hStart;
+  let raw = url.slice(pStart, end).replace(/\/+/g, '/');
+  if (raw.length > 1 && raw.endsWith('/')) raw = raw.slice(0, -1);
+  if (!raw) raw = '/';
   // Collapse UUIDs and numeric IDs to prevent high-cardinality label blow-up
   return raw
     .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi, '/:uuid')
@@ -79,7 +85,12 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
     if (!labels) return '';
     const keys = Object.keys(labels);
     if (keys.length === 0) return '';
-    const entries: Array<[string, string | number]> = keys.map((k) => [sanitizeLabelKey(k), labels[k]!]);
+    const dedup = new Map<string, string | number>();
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i]!;
+      dedup.set(sanitizeLabelKey(k), labels[k]!);
+    }
+    const entries = Array.from(dedup.entries());
     entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     return `{${entries.map(([k, v]) => `${k}="${escapeLabel(v)}"`).join(',')}}`;
   };
@@ -156,6 +167,7 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
     install(app: any) {
       const fullEndpoint = (app.prefix ? `${app.prefix}${endpoint}` : endpoint).replace(/\/+/g, '/').replace(/\/$/, '') || '/metrics';
       const trackedInFlight = new WeakSet<Request>();
+      const startTimes = new WeakMap<Request, number>();
 
       if (typeof app.onRequest === 'function') {
         app.onRequest((reqOrCtx: any) => {
@@ -164,6 +176,7 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
           const norm = normalizePath(req.url);
           if (norm !== fullEndpoint && !trackedInFlight.has(req)) {
             trackedInFlight.add(req);
+            startTimes.set(req, performance.now());
             inFlight++;
           }
         });
@@ -173,6 +186,8 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
         app.onResponse((reqOrCtx: any, res: Response, durationMs?: number) => {
           const req: Request = reqOrCtx?.req ?? reqOrCtx;
           if (!req?.url) return;
+          const t0 = startTimes.get(req);
+          if (t0 !== undefined) startTimes.delete(req);
           if (trackedInFlight.delete(req)) {
             inFlight = Math.max(0, inFlight - 1);
           }
@@ -197,7 +212,8 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
             h = { buckets: new Array(buckets.length).fill(0), sum: 0, count: 0 };
             histCounts.set(histKey, h);
           }
-          const sec = Math.max(0, (durationMs ?? 0) / 1000);
+          const elapsedMs = durationMs !== undefined ? durationMs : (t0 !== undefined ? performance.now() - t0 : 0);
+          const sec = Math.max(0, elapsedMs / 1000);
           h.sum += sec;
           h.count++;
           for (let i = 0; i < buckets.length; i++) {

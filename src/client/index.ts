@@ -180,30 +180,43 @@ export const bareClient = <AppOrRoutes = any>(
         signal.addEventListener('abort', onAbort, { once: true });
       }
       try {
+        const emitFrame = (frame: string) => {
+          const dataLines: string[] = [];
+          for (const line of frame.split(/\r?\n/)) {
+            if (line.startsWith('data:')) {
+              const raw = line.slice(5);
+              dataLines.push(raw.startsWith(' ') ? raw.slice(1) : raw);
+            }
+          }
+          if (dataLines.length === 0) return { hasData: false as const };
+          const joined = dataLines.join('\n');
+          let parsed: any = joined;
+          try {
+            parsed = JSON.parse(joined, safeJsonReviver);
+            if (transformer) parsed = transformer.deserialize(parsed);
+          } catch {
+            /* plain text SSE frame */
+          }
+          return { hasData: true as const, value: parsed };
+        };
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            buf += decoder.decode();
+            if (buf) {
+              for (const frame of buf.split(/\r?\n\r?\n/)) {
+                const em = emitFrame(frame);
+                if (em.hasData) yield em.value;
+              }
+            }
+            break;
+          }
           buf += decoder.decode(value, { stream: true });
           const frames = buf.split(/\r?\n\r?\n/);
           buf = frames.pop() ?? '';
           for (const frame of frames) {
-            const dataLines: string[] = [];
-            for (const line of frame.split(/\r?\n/)) {
-              if (line.startsWith('data:')) {
-                const raw = line.slice(5);
-                dataLines.push(raw.startsWith(' ') ? raw.slice(1) : raw);
-              }
-            }
-            if (dataLines.length === 0) continue;
-            const joined = dataLines.join('\n');
-            let parsed: any = joined;
-            try {
-              parsed = JSON.parse(joined, safeJsonReviver);
-              if (transformer) parsed = transformer.deserialize(parsed);
-            } catch {
-              /* plain text SSE frame */
-            }
-            yield parsed;
+            const em = emitFrame(frame);
+            if (em.hasData) yield em.value;
           }
         }
       } finally {
@@ -229,6 +242,7 @@ export const bareClient = <AppOrRoutes = any>(
     if (options?.signal) init.signal = options.signal;
     if (options?.body !== undefined && method !== 'GET' && method !== 'HEAD') {
       const b = options.body;
+      const isStreamBody = typeof ReadableStream !== 'undefined' && b instanceof ReadableStream;
       const isRawBody =
         typeof b === 'string' ||
         b instanceof FormData ||
@@ -236,11 +250,12 @@ export const bareClient = <AppOrRoutes = any>(
         b instanceof Blob ||
         b instanceof ArrayBuffer ||
         ArrayBuffer.isView(b) ||
-        (typeof ReadableStream !== 'undefined' && b instanceof ReadableStream);
+        isStreamBody;
 
       if (isRawBody) {
         if (b instanceof FormData) headers.delete('content-type');
         init.body = b as RequestInit['body'];
+        if (isStreamBody) (init as any).duplex = 'half';
       } else {
         if (!headers.has('content-type')) {
           headers.set('Content-Type', 'application/json');
@@ -347,8 +362,16 @@ export const bareClient = <AppOrRoutes = any>(
         }
         if (prop === 'subscribe') {
           const path = '/' + segments.join('/');
-          return (options?: { query?: Record<string, string | number | boolean | undefined>; headers?: Record<string, string> }) =>
-            openWs(path, options);
+          const subFn = ((options?: { query?: Record<string, string | number | boolean | undefined>; headers?: Record<string, string> }) =>
+            openWs(path, options)) as any;
+          return new Proxy(subFn, {
+            get(_s, subProp: string | symbol) {
+              if (typeof subProp === 'symbol') return undefined;
+              if (subProp === 'then' || subProp === 'catch' || subProp === 'finally') return undefined;
+              if (subProp in Function.prototype) return subFn[subProp];
+              return (makeTreatyProxy([...segments, 'subscribe']) as any)[subProp];
+            }
+          });
         }
         return makeTreatyProxy([...segments, prop]);
       }

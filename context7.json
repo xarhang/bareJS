@@ -15,6 +15,7 @@
     "Use `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (zero-argument handler on BareJS).",
     "Inspect registered routes without starting a server using `bun index.ts --routes` or `npm run routes`, or programmatically via `app.listRoutes()` and `app.findRouteIssues()`.",
     "Use `bareRpc` from 'barejs' or 'barejs/client' instead of the deprecated `bareTreaty` alias.",
-    "Import `SecurityStore` from 'barejs' instead of the deprecated root `BareStore` type alias; import `BareStore` from 'barejs/store' for the generic KV store interface."
+    "Import `SecurityStore` from 'barejs' instead of the deprecated root `BareStore` type alias; import `BareStore` from 'barejs/store' for the generic KV store interface.",
+    "When using bareTransformer for Date/Map/Set/BigInt/RegExp/URL over JSON or SSE, wrap server payloads with bareTransformer.serialize(data) (and deserialize transformed request bodies with bareTransformer.deserialize(...)) in addition to passing { transformer: bareTransformer } to bareRpc()."
   ]
 }

@@ -422,10 +422,20 @@ export class BareEdge<Env = Record<string, any>> {
             ]
           : [...this.middlewares, (c) => {
               if (this.notFoundHandler) {
+                const finalizeNotFound = (c: EdgeContext<Env>, v: any): Response => {
+                  if (!(v instanceof Response) && c._status === 200) {
+                    const code =
+                      v && typeof v === 'object' && typeof v.status === 'number' && v.status >= 100 && v.status <= 599
+                        ? v.status
+                        : 404;
+                    c.status(code);
+                  }
+                  return this.normalizeResponse(c, v);
+                };
                 const out = this.notFoundHandler(c);
                 return out && typeof out.then === 'function'
-                  ? out.then((v: any) => this.normalizeResponse(c, v))
-                  : this.normalizeResponse(c, out);
+                  ? out.then((v: any) => finalizeNotFound(c, v))
+                  : finalizeNotFound(c, out);
               }
               const body: Record<string, any> = { status: 404, message: 'Not Found' };
               if (isDevEnv()) {

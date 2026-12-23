@@ -73,7 +73,8 @@ const app = new BareJS({ prefix: '/api' })
   }, (ctx) => ({ id: crypto.randomUUID(), title: ctx.body.title, internalNote: 'stripped!' }))
   .docs('/docs');
 
-// End-to-end typed client (works in-memory for tests or over HTTP)
+// End-to-end typed client (works in-memory for tests or over HTTP).
+// For Date/Map/Set/BigInt/RegExp/URL, wrap server responses with bareTransformer.serialize(data).
 const client = bareRpc<typeof app>(app, { transformer: bareTransformer });
 const res = await client.api.tasks.post({ body: { title: 'Ship v1' } });
 ```

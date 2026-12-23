@@ -121,4 +121,41 @@ describe('Edge Security, Healthcheck, Derive Isolation & Lifecycle Audit', () =>
     expect(rErr.status).toBe(418);
     expect(await rErr.json()).toEqual({ edgeError: 'edge-boom' });
   });
+
+  // ── 6. BareEdge.setNotFound() Status Code Defaulting & Overrides ──
+  test('BareEdge.setNotFound defaults plain objects to 404 and respects explicit status', async () => {
+    const appWithStatus = new BareEdge().setNotFound(() => ({ status: 404, message: 'Not Found' }));
+    const r1 = await appWithStatus.request('/missing');
+    expect(r1.status).toBe(404);
+    expect(await r1.json()).toEqual({ status: 404, message: 'Not Found' });
+
+    const appPlain = new BareEdge().setNotFound(() => ({ error: 'missing' }));
+    const r2 = await appPlain.request('/missing');
+    expect(r2.status).toBe(404);
+    expect(await r2.json()).toEqual({ error: 'missing' });
+
+    const appGone = new BareEdge().setNotFound(() => ({ status: 410, message: 'Gone' }));
+    const r3 = await appGone.request('/missing');
+    expect(r3.status).toBe(410);
+    expect(await r3.json()).toEqual({ status: 410, message: 'Gone' });
+
+    const appCtxStatus = new BareEdge().setNotFound((ctx) => {
+      ctx.status(418);
+      return { teapot: true };
+    });
+    const r4 = await appCtxStatus.request('/missing');
+    expect(r4.status).toBe(418);
+    expect(await r4.json()).toEqual({ teapot: true });
+
+    const appAsync = new BareEdge().setNotFound(async () => ({ error: 'async-404' }));
+    const r5 = await appAsync.request('/missing');
+    expect(r5.status).toBe(404);
+    expect(await r5.json()).toEqual({ error: 'async-404' });
+
+    const appJson = new BareEdge().setNotFound((ctx) => ctx.status(404).json({ custom: true }));
+    const r6 = await appJson.request('/missing');
+    expect(r6.status).toBe(404);
+    expect(await r6.json()).toEqual({ custom: true });
+  });
 });
+

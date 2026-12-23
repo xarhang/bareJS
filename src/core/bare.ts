@@ -811,7 +811,7 @@ export class BareJS<
     'set', 'get', 'setHeader', 'setCookie', 'getSignedCookie', 'deleteCookie',
     'jsonBody', 'jsonBodySyncOrAsync', 'send', 'getQuery', 'defer', 'problem', 'detach', 'onAbort',
     '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
-    '_requestId', '_peerIp', '_trustProxy', '_detached', '_poolDetached',
+    '_requestId', '_peerIp', '_peerIpVal', '_peerSource', '_trustProxy', '_detached', '_poolDetached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight',
     '_rFilter', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
   ]);

@@ -1,6 +1,5 @@
 import { Context, TRUSTED_FRAMING } from "./context";
 import { isDevEnv, isProdEnv, isDebugUafEnv } from "./env";
-import { extractPeerIp } from "./proxy-ip";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
 
 const isStaticSegment = (seg: string): boolean =>
@@ -205,23 +204,35 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       return false;
     };
 
+    const isEligibleHandlers = (handlers: Function[]): boolean => {
+      if (handlers.length === 1) {
+        const h = handlers[0] as any;
+        return !h?.__idempotencyCommit && !h?.__isDerive && !h?.__isCors;
+      }
+      if (handlers.length === 2 && Boolean((handlers[0] as any)?.__routeSchemas)) {
+        const h0 = handlers[0] as any;
+        const h1 = handlers[1] as any;
+        return (
+          !h0?.__idempotencyCommit && !h0?.__isDerive && !h0?.__isCors &&
+          !h1?.__idempotencyCommit && !h1?.__isDerive && !h1?.__isCors
+        );
+      }
+      return false;
+    };
+
     const explicitHeadPaths = new Set<string>();
     for (const route of host.routes) {
       const normPath = normStatic(route.path);
       if (route.method === 'HEAD' || route.method === 'ALL') {
         explicitHeadPaths.add(normPath);
       }
-      const rawH = route.handlers[0] as any;
       const eligible =
         route.method !== 'ALL' &&
         !route.path.includes('*') &&
         !route.path.includes('?') &&
         !route.path.includes('(') &&
         !route.path.includes('{') &&
-        route.handlers.length === 1 &&
-        !rawH?.__idempotencyCommit &&
-        !rawH?.__isDerive &&
-        !rawH?.__isCors &&
+        isEligibleHandlers(route.handlers) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic);
       if (!eligible) recordSkipped(route.method, normPath);
     }
@@ -250,16 +261,14 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
     for (const route of host.routes) {
       const normPath = normStatic(route.path);
       const rawHandler = route.handlers[0] as any;
+      const isSingle = route.handlers.length === 1;
       const isEligible =
         route.method !== 'ALL' &&
         !route.path.includes('*') &&
         !route.path.includes('?') &&
         !route.path.includes('(') &&
         !route.path.includes('{') &&
-        route.handlers.length === 1 &&
-        !rawHandler?.__idempotencyCommit &&
-        !rawHandler?.__isDerive &&
-        !rawHandler?.__isCors &&
+        isEligibleHandlers(route.handlers) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic) &&
         !isShadowed(route.method, normPath);
 
@@ -274,7 +283,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         routes[normPath] = methodMap;
       }
 
-      if (isProd && isPureStaticStringFn(rawHandler)) {
+      if (isSingle && isProd && isPureStaticStringFn(rawHandler)) {
         const res = new Response(rawHandler());
         methodMap[route.method] = route.method === 'HEAD'
           ? new Response(null, { status: res.status, headers: res.headers })
@@ -291,7 +300,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         autoHeadPaths.delete(normPath);
       }
 
-      if (isProd && isTrulyZeroArg(rawHandler)) {
+      if (isSingle && isProd && isTrulyZeroArg(rawHandler)) {
         const isAsync = rawHandler.constructor?.name === 'AsyncFunction';
         const isHead = route.method === 'HEAD';
         const toZeroRes = isHead
@@ -331,7 +340,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         continue;
       }
 
-      const compiledFn = host.compileHandler([rawHandler], false);
+      const compiledFn = host.compileHandler(route.handlers, false);
       const hasParams = normPath.includes(':');
       const isHeadRoute = route.method === 'HEAD';
       methodMap[route.method] = (req: any, server?: any) => {
@@ -345,7 +354,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
           ctx = new Context(false);
         }
         ctx.req = req;
-        ctx._peerIp = extractPeerIp(req, server);
+        ctx._peerSource = server;
         if (hasParams) ctx.params = req.params;
         const finishRes = (v: Response) => {
           if (!isHeadRoute) return v;

@@ -66,7 +66,7 @@ export const bunDriver: RuntimeDriver = {
                 }
               }
               (req as any)[TRUSTED_FRAMING] = true;
-              return opts.fetch(req, srv?.requestIP?.(req)?.address);
+              return opts.fetch(req, srv);
             },
             websocket: wsCfg.adapter
           })
@@ -79,7 +79,7 @@ export const bunDriver: RuntimeDriver = {
             ...(tls ? { tls } : {}),
             fetch(req: Request, srv: any) {
               (req as any)[TRUSTED_FRAMING] = true;
-              return opts.fetch(req, srv?.requestIP?.(req)?.address);
+              return opts.fetch(req, srv);
             }
           });
     } catch (err: any) {

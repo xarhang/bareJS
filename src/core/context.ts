@@ -127,10 +127,33 @@ export interface UploadStreamPart {
   value?: string;
 }
 
-import { isTrustedProxyIp } from './proxy-ip';
+import { extractPeerIp, isTrustedProxyIp } from './proxy-ip';
 import { createSseResponse } from './sse';
 import { parseMultipartUpload, streamMultipartUpload } from './multipart';
 export { isTrustedProxyIp };
+
+function parseStrictNonNegInt(raw: string): number {
+  let start = 0;
+  let end = raw.length;
+  while (start < end) {
+    const c = raw.charCodeAt(start);
+    if (c === 32 || c === 9) start++;
+    else break;
+  }
+  while (end > start) {
+    const c = raw.charCodeAt(end - 1);
+    if (c === 32 || c === 9) end--;
+    else break;
+  }
+  if (start === end) return NaN;
+  let n = 0;
+  for (let i = start; i < end; i++) {
+    const c = raw.charCodeAt(i);
+    if (c < 48 || c > 57) return NaN;
+    n = n * 10 + (c - 48);
+  }
+  return n;
+}
 
 /** BareJS `Context` class. */
 export class Context {
@@ -144,7 +167,19 @@ export class Context {
   public _cookies: Record<string, string> | undefined = undefined;
   public _setCookies: string[] | undefined = undefined;
   public _requestId: string | undefined = undefined;
-  public _peerIp: string | undefined = undefined;
+  public _peerIpVal: string | undefined = undefined;
+  public _peerSource: any = undefined;
+  public get _peerIp(): string | undefined {
+    if (this._peerIpVal === undefined && this._peerSource !== undefined) {
+      this._peerIpVal = extractPeerIp(this.req, this._peerSource);
+      this._peerSource = undefined;
+    }
+    return this._peerIpVal;
+  }
+  public set _peerIp(v: string | undefined) {
+    this._peerIpVal = v;
+    this._peerSource = undefined;
+  }
   public _trustProxy: boolean | string[] = false;
   public _detached: boolean = false;
   public _poolDetached: boolean = false;
@@ -449,8 +484,7 @@ export class Context {
       const lenHeader = headers.get("content-length");
       let lenNum = NaN;
       if (lenHeader !== null) {
-        const trimmed = lenHeader.trim();
-        lenNum = trimmed.length > 0 && /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+        lenNum = parseStrictNonNegInt(lenHeader);
         if (Number.isInteger(lenNum) && lenNum > maxBytes) {
           const err: any = new Error("Payload Too Large");
           err.status = 413;
@@ -531,7 +565,8 @@ export class Context {
     this._setCookies = undefined;
     this.body = undefined;
     this._requestId = undefined;
-    this._peerIp = undefined;
+    this._peerIpVal = undefined;
+    this._peerSource = undefined;
     this._detached = false;
     this._poolDetached = false;
     this._defers = undefined;
@@ -547,6 +582,7 @@ export class Context {
    */
   public detach(): this {
     this._poolDetached = true;
+    void this._peerIp;
     if (this.params && this.params !== EMPTY_PARAMS) {
       this.params = { ...this.params };
     }

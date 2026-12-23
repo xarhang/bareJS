@@ -5,6 +5,7 @@ import { RadixNode } from '../src/core/radix';
 import { EdgeRadixNode } from '../src/edge/radix';
 import { createInterpretedFetch } from '../src/core/interpreted-fetch';
 import { buildBunRoutes, buildUwsRoutes, type NativeRouteHost } from '../src/core/native-routes';
+import { Type } from '@sinclair/typebox';
 
 describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
   describe('1. Radix Precedence, Backtracking, Wildcards & Query Isolation', () => {
@@ -499,6 +500,108 @@ describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
       });
       expect(buildUwsRoutes(optShadowHost)).toBeUndefined();
       expect(buildBunRoutes(optShadowHost)).toBeUndefined();
+    });
+
+    it('resolves server.requestIP lazily on buildBunRoutes without leaking across pooled contexts', async () => {
+      const app = new BareJS()
+        .get('/fast', () => ({ ok: true }))
+        .get('/ip', (ctx: Context) => ({ first: ctx.ip, second: ctx.ip }))
+        .get('/detach-ip', (ctx: Context) => {
+          ctx.detach();
+          return { ip: ctx._peerIpVal };
+        });
+
+      const routes = buildBunRoutes(app as any)!;
+      expect(routes['/fast']?.GET).toBeDefined();
+      expect(routes['/ip']?.GET).toBeDefined();
+      expect(routes['/detach-ip']?.GET).toBeDefined();
+
+      let calls = 0;
+      const makeServer = (addr: string) => ({
+        requestIP: () => {
+          calls++;
+          return { address: addr };
+        }
+      });
+
+      // Route that never touches ctx.ip must invoke requestIP 0 times
+      const rFast = await routes['/fast'].GET(new Request('http://localhost/fast'), makeServer('198.51.100.1'));
+      expect(await rFast.json()).toEqual({ ok: true });
+      expect(calls).toBe(0);
+
+      // Route that reads ctx.ip twice must invoke requestIP exactly once (cached)
+      const rIp1 = await routes['/ip'].GET(new Request('http://localhost/ip'), makeServer('203.0.113.10'));
+      expect(await rIp1.json()).toEqual({ first: '203.0.113.10', second: '203.0.113.10' });
+      expect(calls).toBe(1);
+
+      // Pooled Context reuse must not leak prior IP or _peerSource
+      const rIp2 = await routes['/ip'].GET(new Request('http://localhost/ip'), makeServer('203.0.113.20'));
+      expect(await rIp2.json()).toEqual({ first: '203.0.113.20', second: '203.0.113.20' });
+      expect(calls).toBe(2);
+
+      // ctx.detach() must materialize _peerIp before returning
+      const rDetach = await routes['/detach-ip'].GET(new Request('http://localhost/detach-ip'), makeServer('192.0.2.99'));
+      expect(await rDetach.json()).toEqual({ ip: '192.0.2.99' });
+      expect(calls).toBe(3);
+
+      // Next pooled request after a non-detached /fast with a server must still resolve its own IP
+      const rFast2 = await routes['/fast'].GET(new Request('http://localhost/fast'), makeServer('198.51.100.2'));
+      expect(await rFast2.json()).toEqual({ ok: true });
+      expect(calls).toBe(3);
+      const rIp3 = await routes['/ip'].GET(new Request('http://localhost/ip'), makeServer('203.0.113.30'));
+      expect(await rIp3.json()).toEqual({ first: '203.0.113.30', second: '203.0.113.30' });
+      expect(calls).toBe(4);
+    });
+
+    it('promotes schema-validated [schemaMw, handler] routes into buildBunRoutes with stripping, 400, and 413', async () => {
+      const app = new BareJS()
+        .post(
+          '/users',
+          {
+            body: Type.Object({ name: Type.String(), age: Type.Number() }),
+            response: Type.Object({ ok: Type.Boolean(), name: Type.String() }),
+            maxBodySize: 64
+          },
+          (ctx: Context) => ({ ok: true, name: ctx.body.name, secret: 'leaked' })
+        )
+        .get('/public/:id', (ctx: Context) => ({ id: ctx.params.id }))
+        .get('/public/admin', (ctx: Context, next: any) => ctx.status(401).json({ error: 'nope' }), () => 'secret');
+
+      const routes = buildBunRoutes(app as any)!;
+      expect(routes['/users']?.POST).toBeDefined();
+      // Custom middleware on /public/admin must still block /public/:id promotion
+      expect(routes['/public/:id']).toBeUndefined();
+
+      const validBody = JSON.stringify({ name: 'Alice', age: 25 });
+      const rOk = await routes['/users'].POST(
+        new Request('http://localhost/users', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'content-length': String(validBody.length) },
+          body: validBody
+        })
+      );
+      expect(rOk.status).toBe(200);
+      expect(await rOk.json()).toEqual({ ok: true, name: 'Alice' });
+
+      const badBody = JSON.stringify({ name: 'Alice', age: 'not-a-number' });
+      const rBad = await routes['/users'].POST(
+        new Request('http://localhost/users', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'content-length': String(badBody.length) },
+          body: badBody
+        })
+      );
+      expect(rBad.status).toBe(400);
+
+      const bigBody = JSON.stringify({ name: 'A'.repeat(128), age: 25 });
+      const rBig = await routes['/users'].POST(
+        new Request('http://localhost/users', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'content-length': String(bigBody.length) },
+          body: bigBody
+        })
+      );
+      expect(rBig.status).toBe(413);
     });
   });
 });

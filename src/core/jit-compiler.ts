@@ -248,7 +248,8 @@ export function compileBareApp(host: BareCompilerHost): void {
         ${ctxVar}._setCookies = undefined;
         ${ctxVar}._headers = undefined;
         ${ctxVar}._requestId = undefined;
-        ${ctxVar}._peerIp = undefined;
+        ${ctxVar}._peerIpVal = undefined;
+        ${ctxVar}._peerSource = undefined;
         ${ctxVar}._rFilter = undefined;
         ${ctxVar}._defers = undefined;
         ${ctxVar}._abortController = undefined;
@@ -520,7 +521,7 @@ export function compileBareApp(host: BareCompilerHost): void {
 
     try {
       ${ctxVar}.req = req;
-      ${ctxVar}._peerIp = extractPeerIp(req, peerIp);
+      ${ctxVar}._peerSource = peerIp;
 
       ${staticFastPathCode}
 

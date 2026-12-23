@@ -41,14 +41,13 @@ export function createInterpretedFetch(deps: InterpretedFetchDeps): (req: Reques
     const rawSlice = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
     const collapsed = rawSlice.indexOf('//') !== -1 ? rawSlice.replace(/\/+/g, '/') : rawSlice;
     const rawPath = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
-    const ipStr = extractPeerIp(req, peerIp);
     const ctx = new Context(trustProxyBox.val);
     ctx.req = req;
-    ctx._peerIp = ipStr;
+    ctx._peerSource = peerIp;
     const start = isLog ? performance.now() : 0;
     const doLog = isLog
       ? emitStructuredLog
-        ? (status: number) => emitStructuredLog(req.method, url, status, performance.now() - start, ipStr)
+        ? (status: number) => emitStructuredLog(req.method, url, status, performance.now() - start, ctx._peerIp ?? extractPeerIp(req, peerIp))
         : (status: number) => {
             const duration = (performance.now() - start).toFixed(3);
             console.log(

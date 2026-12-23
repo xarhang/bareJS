@@ -133,6 +133,7 @@
     "test:deno": "deno test --allow-all --unstable-sloppy-imports --no-check --v8-flags=--expose-gc --config deno.test.json --ignore=tests/playwright.test.ts,tests/production-db.test.ts tests/ && deno run --allow-net --allow-read --allow-write --allow-env tests/deno-smoke.ts",
     "benchs": "NODE_ENV=production bun run benchmarks/index.ts",
     "bench": "NODE_ENV=production bun run benchmarks/head-to-head.ts",
+    "bench:http": "NODE_ENV=production bun run benchmarks/http-bun-bench.ts",
     "dev": "bun --watch examples/rest-api.ts",
     "build": "bun ./scripts/build.ts",
     "prepublishOnly": "bun run build"

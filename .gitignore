@@ -8,6 +8,7 @@ dist
 result.json
 fair-suite-result.json
 production-result.json
+http-bun-result.json
 
 # code coverage
 coverage

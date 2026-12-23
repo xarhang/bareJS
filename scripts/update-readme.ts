@@ -5,6 +5,7 @@ import { cpus } from 'os';
 const FILE = 'result.json';
 const FAIR_FILE = 'fair-suite-result.json';
 const PROD_FILE = 'production-result.json';
+const HTTP_BUN_FILE = 'http-bun-result.json';
 const README = 'README.md';
 const BENCHMARKS_MD = 'BENCHMARKS.md';
 
@@ -32,12 +33,29 @@ function fmtNs(ns: number): string {
   return `${(ns / 1000).toFixed(2)} µs`;
 }
 
+function fmtLatency(ns: number): string {
+  if (!ns || ns <= 0) return '—';
+  if (ns >= 1_000_000) return `${(ns / 1_000_000).toFixed(2)} ms`;
+  if (ns >= 1000) return `${(ns / 1000).toFixed(1)} µs`;
+  return `${Math.round(ns)} ns`;
+}
+
 function fmtCell(entry: { avg: number; min?: number; p99?: number } | undefined, isFastest: boolean): string {
   if (!entry || !entry.avg) return '—';
   const avgStr = fmtNs(entry.avg);
   const main = isFastest ? `**\`${avgStr}\`**` : `\`${avgStr}\``;
   if (entry.p99 && entry.p99 > 0) {
     return `${main}<br><sub>\`p99: ${fmtNs(entry.p99)}\`</sub>`;
+  }
+  return main;
+}
+
+function fmtRpsCell(entry: { rps?: number; avg?: number; p99?: number } | undefined, isFastest: boolean): string {
+  if (!entry || !entry.rps) return '—';
+  const rpsStr = `${Math.round(entry.rps).toLocaleString('en-US')} req/s`;
+  const main = isFastest ? `**\`${rpsStr}\`**` : `\`${rpsStr}\``;
+  if (entry.avg && entry.avg > 0 && entry.p99 && entry.p99 > 0) {
+    return `${main}<br><sub>\`avg: ${fmtLatency(entry.avg)} · p99: ${fmtLatency(entry.p99)}\`</sub>`;
   }
   return main;
 }
@@ -131,6 +149,46 @@ try {
         `${summaryTable}${envFooter}`
       );
       writeFileSync(README, readme);
+    }
+  }
+
+  if (existsSync(HTTP_BUN_FILE) && existsSync(BENCHMARKS_MD)) {
+    const httpScenarios: any[] = JSON.parse(readFileSync(HTTP_BUN_FILE, 'utf8'));
+    if (httpScenarios.length > 0) {
+      const httpRows = httpScenarios.map((s: any) => {
+        const list = s.results || [];
+        const bare = list.find((r: any) => r.name.toLowerCase().includes('barejs'));
+        const elysia = list.find((r: any) => r.name.toLowerCase().includes('elysia'));
+        const hono = list.find((r: any) => r.name.toLowerCase().includes('hono'));
+
+        const validRps = [bare?.rps, elysia?.rps, hono?.rps]
+          .filter((v): v is number => typeof v === 'number' && v > 0)
+          .sort((a, b) => b - a);
+        const maxRps = validRps[0] ?? 0;
+        const secondRps = validRps[1] ?? 0;
+        const clearWinner = maxRps > 0 && maxRps > secondRps * 1.10;
+
+        const bareCell = fmtRpsCell(bare, clearWinner && bare?.rps === maxRps);
+        const elysiaCell = fmtRpsCell(elysia, clearWinner && elysia?.rps === maxRps);
+        const honoCell = fmtRpsCell(hono, clearWinner && hono?.rps === maxRps);
+
+        return `| **${s.scenario}** | ${bareCell} | ${elysiaCell} | ${honoCell} |`;
+      });
+
+      const httpHeader = [
+        '| Endpoint | **BareJS** | **ElysiaJS** | **Hono** |',
+        '| :--- | :---: | :---: | :---: |',
+      ];
+      const httpTable = [...httpHeader, ...httpRows].join('\n');
+
+      let benchMd = readFileSync(BENCHMARKS_MD, 'utf8');
+      benchMd = replaceMarkerBlock(
+        benchMd,
+        '<!-- MARKER: HTTP_BUN_BENCH_START -->',
+        '<!-- MARKER: HTTP_BUN_BENCH_END -->',
+        `${httpTable}${envFooter}`
+      );
+      writeFileSync(BENCHMARKS_MD, benchMd);
     }
   }
 

@@ -51,6 +51,7 @@ jobs:
           bun run bench
           bun run benchmarks/fair-suite.ts
           bun run benchmarks/production-bench.ts
+          bun run benchmarks/http-bun-bench.ts
           if [ -f result.json ]; then
             cp result.json /tmp/result.json
           else

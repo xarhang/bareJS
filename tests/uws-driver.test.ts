@@ -231,6 +231,131 @@ describe('uWebSockets.js driver (serveUws)', () => {
       process.env.NODE_ENV = prevEnv;
     }
   });
+
+  it('uses fast UwsContext.query parser safely and reads UwsContext.ip lazily (sync-only / pre-await cached)', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    const { mockModule, routes } = createMockUws();
+    let addrCalls = 0;
+    let inCallback = false;
+    let calledOutsideSync = false;
+
+    const makeReq = (url: string, query: string = '') => ({
+      getMethod: () => 'GET',
+      getUrl: () => url,
+      getQuery: () => query,
+      getParameter: () => '',
+      getHeader: () => '',
+      forEach: () => {}
+    });
+
+    const makeRes = () => {
+      let status = '200 OK';
+      let body = '';
+      const resObj: any = {
+        writeStatus: (s: string) => { status = s; return resObj; },
+        writeHeader: () => resObj,
+        end: (b?: any) => { body = b ? Buffer.from(b).toString() : ''; },
+        cork: (fn: () => void) => fn(),
+        onAborted: () => {},
+        getRemoteAddressAsText: () => {
+          addrCalls++;
+          if (!inCallback) calledOutsideSync = true;
+          return Buffer.from('203.0.113.42');
+        },
+        _result: () => ({ status, body })
+      };
+      return resObj;
+    };
+
+    const handle = serveUws(
+      {
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch: () => new Response('nf', { status: 404 }),
+        uwsRoutes: [
+          {
+            method: 'GET',
+            path: '/q',
+            paramNames: [],
+            rawHandler: (ctx: any) => ({
+              space: ctx.query.a,
+              pct: ctx.query.b,
+              bad: ctx.query.c,
+              dup: ctx.query.d,
+              hasProto: Object.prototype.hasOwnProperty.call(ctx.query, '__proto__'),
+              hasCtor: Object.prototype.hasOwnProperty.call(ctx.query, 'constructor'),
+              hasPrototype: Object.prototype.hasOwnProperty.call(ctx.query, 'prototype')
+            }),
+            isPureStaticString: false,
+            isTrulyZeroArg: false
+          },
+          {
+            method: 'GET',
+            path: '/ip-sync',
+            paramNames: [],
+            rawHandler: (ctx: any) => ({ ip: ctx.ip }),
+            isPureStaticString: false,
+            isTrulyZeroArg: false
+          },
+          {
+            method: 'GET',
+            path: '/ip-async',
+            paramNames: [],
+            rawHandler: async (ctx: any) => {
+              await Promise.resolve();
+              return { ip: ctx.ip };
+            },
+            isPureStaticString: false,
+            isTrulyZeroArg: false
+          }
+        ]
+      },
+      mockModule
+    );
+    try {
+      await (handle as any).ready;
+
+      // 1. Query parser edge cases + zero getRemoteAddressAsText calls when ctx.ip is unused
+      const rQ = makeRes();
+      inCallback = true;
+      routes.get['/q']!(rQ, makeReq('/q', 'a=hello+world&b=foo%20bar&c=%ZZ&d=first&d=second&__proto__=x&constructor=y&prototype=z'));
+      inCallback = false;
+      expect(JSON.parse(rQ._result().body)).toEqual({
+        space: 'hello world',
+        pct: 'foo bar',
+        bad: '%ZZ',
+        dup: 'first',
+        hasProto: false,
+        hasCtor: false,
+        hasPrototype: false
+      });
+      expect(addrCalls).toBe(0);
+
+      // 2. Sync handler reading ctx.ip lazily reads once during sync tick
+      const rSync = makeRes();
+      inCallback = true;
+      routes.get['/ip-sync']!(rSync, makeReq('/ip-sync'));
+      inCallback = false;
+      expect(JSON.parse(rSync._result().body)).toEqual({ ip: '203.0.113.42' });
+      expect(addrCalls).toBe(1);
+      expect(calledOutsideSync).toBe(false);
+
+      // 3. Async handler caches ctx._peerIp BEFORE returning Promise, so post-await ctx.ip never calls uWS res
+      const rAsync = makeRes();
+      inCallback = true;
+      routes.get['/ip-async']!(rAsync, makeReq('/ip-async'));
+      inCallback = false;
+      await new Promise((r) => setTimeout(r, 15));
+      expect(JSON.parse(rAsync._result().body)).toEqual({ ip: '203.0.113.42' });
+      expect(addrCalls).toBe(2);
+      expect(calledOutsideSync).toBe(false);
+    } finally {
+      handle.stop();
+      if (prevEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevEnv;
+    }
+  });
 });
 
 describe('Structured JSON useLog()', () => {

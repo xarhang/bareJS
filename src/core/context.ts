@@ -1,5 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
+const _peek: ((p: any) => any) | undefined = (globalThis as any).Bun?.peek;
+/** @internal Marks Requests framed by a real HTTP server driver (Bun, Node, uWS) where Content-Length is enforced at the socket layer. */
+export const TRUSTED_FRAMING = Symbol('barejs.trustedFraming');
+
 const _sharedTextDecoder = new TextDecoder();
 const _sharedTextEncoder = new TextEncoder();
 const EMPTY_PARAMS: Params = Object.freeze({});
@@ -379,6 +383,8 @@ export class Context {
         chunks.push(value);
       }
     }
+    if (chunks.length === 0) return new Uint8Array(0);
+    if (chunks.length === 1) return chunks[0]!;
     const combined = new Uint8Array(received);
     let offset = 0;
     for (let i = 0; i < chunks.length; i++) {
@@ -441,14 +447,53 @@ export class Context {
     }
     if (isJson) {
       const lenHeader = headers.get("content-length");
+      let lenNum = NaN;
       if (lenHeader !== null) {
         const trimmed = lenHeader.trim();
-        const lenNum = trimmed.length > 0 && /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+        lenNum = trimmed.length > 0 && /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
         if (Number.isInteger(lenNum) && lenNum > maxBytes) {
           const err: any = new Error("Payload Too Large");
           err.status = 413;
           throw err;
         }
+      }
+      // Fast-path only when framed by a real HTTP server driver (socket enforces Content-Length)
+      // with an exact numeric Content-Length <= maxBytes and no Transfer-Encoding.
+      if (
+        (this.req as any)[TRUSTED_FRAMING] === true &&
+        lenHeader !== null &&
+        Number.isInteger(lenNum) &&
+        lenNum >= 0 &&
+        lenNum <= maxBytes &&
+        headers.get("transfer-encoding") === null
+      ) {
+        if (lenNum === 0) return (this.body = null);
+        const tp = this.req.text();
+        const peeked = _peek !== undefined ? _peek(tp) : tp;
+        if (typeof peeked === "string") {
+          if (peeked.length === 0) return (this.body = null);
+          try {
+            return this._parseAndSanitizeJson(peeked, maxBytes);
+          } catch (e: any) {
+            if (e?.status === 413) throw e;
+            return (this.body = null);
+          }
+        }
+        return tp.then(
+          (text) => {
+            if (text.length === 0) return (this.body = null);
+            try {
+              return this._parseAndSanitizeJson(text, maxBytes);
+            } catch (e: any) {
+              if (e?.status === 413) throw e;
+              return (this.body = null);
+            }
+          },
+          (e: any) => {
+            if (e?.status === 413) throw e;
+            return (this.body = null);
+          }
+        );
       }
       if (!this.req.body) return (this.body = null);
       return this.readBodyWithLimit(maxBytes).then(

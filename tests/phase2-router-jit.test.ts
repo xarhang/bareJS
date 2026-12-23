@@ -377,8 +377,8 @@ describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
         expect(rAsyncErr.status).toBe(500);
         expect(await rAsyncErr.json()).toEqual({ status: 500, message: 'Internal Server Error' });
 
-        // Note: /users/:id was skipped because GET had wildcard '/wild/*' in skippedMethods
-        expect(bunRoutes['/users/:id']).toBeUndefined();
+        // /users/:id is promoted because GET wildcard '/wild/*' is provably disjoint from '/users/:id'
+        expect(bunRoutes['/users/:id']).toBeDefined();
 
         // Now test parameterized route when no GET wildcard exists (with pool reuse & defer)
         const paramHost = makeHost({
@@ -435,6 +435,70 @@ describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
         isPureStaticString: false,
         isTrulyZeroArg: false
       });
+    });
+
+    it('promotes disjoint HTTP routes alongside wsRoutes in buildUwsRoutes() and skips overlapping paths', () => {
+      const host = makeHost({
+        wsRoutes: new Map<string, any>([
+          ['/ws', { message() {} }],
+          ['/rooms/:room', { message() {} }]
+        ]),
+        routes: [
+          { method: 'GET', path: '/baseline11', handlers: [(ctx: Context) => ctx.text('ok')] },
+          { method: 'GET', path: '/delay/:ms', handlers: [(ctx: Context) => ctx.text(ctx.params.ms)] },
+          { method: 'GET', path: '/ws', handlers: [() => 'ws-fallback'] },
+          { method: 'GET', path: '/rooms/:id', handlers: [(ctx: Context) => ctx.text(ctx.params.id)] }
+        ]
+      });
+      const uws = buildUwsRoutes(host)!;
+      expect(uws).toBeDefined();
+      const paths = uws.map((r) => r.path).sort();
+      expect(paths).toEqual(['/baseline11', '/delay/:ms']);
+    });
+
+    it('promotes disjoint param routes when middleware exists elsewhere, and fails closed on shadowing routes', () => {
+      const authMw = (_ctx: Context, next: any) => next();
+      const disjointHost = makeHost({
+        routes: [
+          { method: 'GET', path: '/json/:count', handlers: [authMw, (ctx: Context) => ctx.json({ c: ctx.params.count })] },
+          { method: 'GET', path: '/delay/:ms', handlers: [(ctx: Context) => ctx.text(ctx.params.ms)] },
+          { method: 'GET', path: '/static/:name', handlers: [(ctx: Context) => ctx.text(ctx.params.name)] }
+        ]
+      });
+      const uwsDisjoint = buildUwsRoutes(disjointHost)!;
+      expect(uwsDisjoint.map((r) => r.path).sort()).toEqual(['/delay/:ms', '/static/:name']);
+      const bunDisjoint = buildBunRoutes(disjointHost)!;
+      expect(Object.keys(bunDisjoint).sort()).toEqual(['/delay/:ms', '/static/:name']);
+
+      // Fail-closed: static admin route with middleware must block /users/:id promotion
+      const adminShadowHost = makeHost({
+        routes: [
+          { method: 'GET', path: '/users/:id', handlers: [(ctx: Context) => ctx.text(ctx.params.id)] },
+          { method: 'GET', path: '/users/admin', handlers: [authMw, () => 'secret'] }
+        ]
+      });
+      expect(buildUwsRoutes(adminShadowHost)).toBeUndefined();
+      expect(buildBunRoutes(adminShadowHost)).toBeUndefined();
+
+      // Fail-closed: wildcard /users/* must block /users/:id promotion
+      const wildShadowHost = makeHost({
+        routes: [
+          { method: 'GET', path: '/users/:id', handlers: [(ctx: Context) => ctx.text(ctx.params.id)] },
+          { method: 'GET', path: '/users/*', handlers: [authMw, () => 'wild'] }
+        ]
+      });
+      expect(buildUwsRoutes(wildShadowHost)).toBeUndefined();
+      expect(buildBunRoutes(wildShadowHost)).toBeUndefined();
+
+      // Fail-closed: optional /users/:id? must block /users/:id promotion
+      const optShadowHost = makeHost({
+        routes: [
+          { method: 'GET', path: '/users/:id', handlers: [(ctx: Context) => ctx.text(ctx.params.id)] },
+          { method: 'GET', path: '/users/:id?', handlers: [authMw, () => 'opt'] }
+        ]
+      });
+      expect(buildUwsRoutes(optShadowHost)).toBeUndefined();
+      expect(buildBunRoutes(optShadowHost)).toBeUndefined();
     });
   });
 });

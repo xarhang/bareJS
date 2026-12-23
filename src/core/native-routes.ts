@@ -1,7 +1,62 @@
-import { Context } from "./context";
+import { Context, TRUSTED_FRAMING } from "./context";
 import { isDevEnv, isProdEnv, isDebugUafEnv } from "./env";
 import { extractPeerIp } from "./proxy-ip";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
+
+const isStaticSegment = (seg: string): boolean =>
+  !seg.startsWith(':') &&
+  !seg.includes('*') &&
+  !seg.includes('?') &&
+  !seg.includes('(') &&
+  !seg.includes('{');
+
+const splitNormPath = (p: string): string[] =>
+  p === '/' ? [] : p.slice(1).split('/');
+
+/**
+ * Strictly fail-closed overlap check: returns `false` ONLY when `candidatePath`
+ * and `skippedPath` are provably disjoint (cannot match the same URL).
+ * Prevents promoted native routes (e.g. `/users/:id`) from shadowing or
+ * bypassing middleware on skipped routes (e.g. `/users/admin`, `/users/*`, `/users/:id?`).
+ */
+export function couldShadowSkippedRoute(candidatePath: string, skippedPath: string): boolean {
+  const candSegs = splitNormPath(candidatePath);
+  const skipSegs = splitNormPath(skippedPath);
+  const flexIdx = skipSegs.findIndex((seg) => seg.includes('*') || seg.includes('?'));
+  if (flexIdx !== -1) {
+    const limit = Math.min(flexIdx, candSegs.length);
+    for (let i = 0; i < limit; i++) {
+      const c = candSegs[i]!;
+      const s = skipSegs[i]!;
+      if (isStaticSegment(c) && isStaticSegment(s) && c !== s) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (candSegs.length !== skipSegs.length) return false;
+  for (let i = 0; i < candSegs.length; i++) {
+    const c = candSegs[i]!;
+    const s = skipSegs[i]!;
+    if (isStaticSegment(c) && isStaticSegment(s) && c !== s) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function couldOverlapWsRoutes(
+  wsRoutes: Map<string, WebSocketRouteHandler>,
+  candidatePath: string,
+  normStatic: (p: string) => string
+): boolean {
+  if (wsRoutes.size === 0) return false;
+  if (matchWsRoute(wsRoutes, candidatePath)) return true;
+  for (const wsPath of wsRoutes.keys()) {
+    if (couldShadowSkippedRoute(candidatePath, normStatic(wsPath))) return true;
+  }
+  return false;
+}
 
 /** Configuration and type contract for `NativeRouteHost`. */
 export interface NativeRouteHost {
@@ -123,7 +178,33 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       return c.length > 1 && c.endsWith('/') ? c.slice(0, -1) : (c || '/');
     };
 
-    const skippedMethods = new Set<string>();
+    const skippedByMethod = new Map<string, string[]>();
+    const recordSkipped = (method: string, normPath: string) => {
+      let list = skippedByMethod.get(method);
+      if (!list) {
+        list = [];
+        skippedByMethod.set(method, list);
+      }
+      list.push(normPath);
+    };
+    const isShadowed = (method: string, normPath: string): boolean => {
+      const allList = skippedByMethod.get('ALL');
+      if (allList) {
+        for (let i = 0; i < allList.length; i++) {
+          if (couldShadowSkippedRoute(normPath, allList[i]!)) return true;
+        }
+      }
+      if (normPath.includes(':')) {
+        const mList = skippedByMethod.get(method);
+        if (mList) {
+          for (let i = 0; i < mList.length; i++) {
+            if (couldShadowSkippedRoute(normPath, mList[i]!)) return true;
+          }
+        }
+      }
+      return false;
+    };
+
     const explicitHeadPaths = new Set<string>();
     for (const route of host.routes) {
       const normPath = normStatic(route.path);
@@ -141,8 +222,8 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         !rawH?.__idempotencyCommit &&
         !rawH?.__isDerive &&
         !rawH?.__isCors &&
-        !matchWsRoute(host.wsRoutes, normPath);
-      if (!eligible) skippedMethods.add(route.method);
+        !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic);
+      if (!eligible) recordSkipped(route.method, normPath);
     }
 
     const autoHeadPaths = new Set<string>();
@@ -179,9 +260,8 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         !rawHandler?.__idempotencyCommit &&
         !rawHandler?.__isDerive &&
         !rawHandler?.__isCors &&
-        !matchWsRoute(host.wsRoutes, normPath) &&
-        !skippedMethods.has('ALL') &&
-        !(normPath.includes(':') && skippedMethods.has(route.method));
+        !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic) &&
+        !isShadowed(route.method, normPath);
 
       if (!isEligible) {
         deleteStaleEntry(normPath, route.method);
@@ -255,6 +335,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       const hasParams = normPath.includes(':');
       const isHeadRoute = route.method === 'HEAD';
       methodMap[route.method] = (req: any, server?: any) => {
+        (req as any)[TRUSTED_FRAMING] = true;
         let ctx: Context;
         if (poolState.top > 0) {
           const slot = --poolState.top;
@@ -324,7 +405,6 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       host.errorHandler !== undefined ||
       host._trustProxyBox.val ||
       host._hasDerive ||
-      host.wsRoutes.size > 0 ||
       host.routes.length === 0
     ) {
       return undefined;
@@ -344,8 +424,35 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       return c.length > 1 && c.endsWith('/') ? c.slice(0, -1) : (c || '/');
     };
 
-    const skippedMethods = new Set<string>();
+    const skippedByMethod = new Map<string, string[]>();
+    const recordSkipped = (method: string, normPath: string) => {
+      let list = skippedByMethod.get(method);
+      if (!list) {
+        list = [];
+        skippedByMethod.set(method, list);
+      }
+      list.push(normPath);
+    };
+    const isShadowed = (method: string, normPath: string): boolean => {
+      const allList = skippedByMethod.get('ALL');
+      if (allList) {
+        for (let i = 0; i < allList.length; i++) {
+          if (couldShadowSkippedRoute(normPath, allList[i]!)) return true;
+        }
+      }
+      if (normPath.includes(':')) {
+        const mList = skippedByMethod.get(method);
+        if (mList) {
+          for (let i = 0; i < mList.length; i++) {
+            if (couldShadowSkippedRoute(normPath, mList[i]!)) return true;
+          }
+        }
+      }
+      return false;
+    };
+
     for (const route of host.routes) {
+      const normPath = normStatic(route.path);
       const rawH = route.handlers[0] as any;
       const eligible =
         (route.method === 'GET' || route.method === 'HEAD' || route.method === 'DELETE' || route.method === 'OPTIONS') &&
@@ -356,8 +463,9 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         route.handlers.length === 1 &&
         !rawH?.__idempotencyCommit &&
         !rawH?.__isDerive &&
-        !rawH?.__isCors;
-      if (!eligible) skippedMethods.add(route.method);
+        !rawH?.__isCors &&
+        !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic);
+      if (!eligible) recordSkipped(route.method, normPath);
     }
 
     for (const route of host.routes) {
@@ -373,8 +481,8 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         !rawHandler?.__idempotencyCommit &&
         !rawHandler?.__isDerive &&
         !rawHandler?.__isCors &&
-        !skippedMethods.has('ALL') &&
-        !(normPath.includes(':') && skippedMethods.has(route.method));
+        !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic) &&
+        !isShadowed(route.method, normPath);
 
       if (!isEligible) {
         if (route.method === 'ALL') {

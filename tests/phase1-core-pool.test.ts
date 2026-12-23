@@ -3,7 +3,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BareJS } from '../src/core/bare';
-import { Context } from '../src/core/context';
+import { Context, TRUSTED_FRAMING } from '../src/core/context';
+import * as publicExports from '../src/index';
 import { EdgeContext } from '../src/edge/context';
 import { BareEdge } from '../src/edge';
 import {
@@ -621,6 +622,59 @@ describe('Phase 1: Core Primitives & Context Pool', () => {
         console.warn = origWarn;
         rmSync(dir, { recursive: true, force: true });
       }
+    });
+
+    it('keeps TRUSTED_FRAMING internal and enforces 413 on both trusted Content-Length and spoofed streams', async () => {
+      expect('TRUSTED_FRAMING' in publicExports).toBe(false);
+
+      const app = new BareJS();
+      app.post('/j', async (ctx) => ({ body: await ctx.jsonBody(64) }));
+
+      // 1. Trusted framing: Content-Length: 0 -> null body
+      const rZero = new Request('http://localhost/j', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': '0' },
+        body: ''
+      });
+      (rZero as any)[TRUSTED_FRAMING] = true;
+      expect(await (await app.fetch(rZero)).json()).toEqual({ body: null });
+
+      // 2. Trusted framing: valid JSON within limit
+      const payload = JSON.stringify({ hello: 'world' });
+      const rOk = new Request('http://localhost/j', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': String(payload.length) },
+        body: payload
+      });
+      (rOk as any)[TRUSTED_FRAMING] = true;
+      expect(await (await app.fetch(rOk)).json()).toEqual({ body: { hello: 'world' } });
+
+      // 3. Trusted framing: oversized Content-Length -> 413
+      const rTooBig = new Request('http://localhost/j', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': '100' },
+        body: 'x'.repeat(100)
+      });
+      (rTooBig as any)[TRUSTED_FRAMING] = true;
+      expect((await app.fetch(rTooBig)).status).toBe(413);
+
+      // 4. Untrusted synthetic ReadableStream with spoofed Content-Length -> early 413
+      let pulls = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(ctrl) {
+          pulls++;
+          if (pulls > 50) { ctrl.close(); return; }
+          ctrl.enqueue(new Uint8Array(64).fill(65));
+        }
+      });
+      const rSpoof = new Request('http://localhost/j', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': '5' },
+        body: stream,
+        duplex: 'half'
+      } as any);
+      expect((await app.fetch(rSpoof)).status).toBe(413);
+      expect(pulls).toBeLessThan(5);
     });
   });
 });

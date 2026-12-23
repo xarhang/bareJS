@@ -6,6 +6,7 @@ import { extname } from 'node:path';
 import { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
 import type { RuntimeDriver, RuntimeFileHandle, RuntimePasswordConfig, ServeOptions, ServerHandle } from './types';
+import { TRUSTED_FRAMING } from '../core/context';
 import { isDevEnv } from '../core/env';
 import { isValidHostHeader } from '../core/proxy-ip';
 import { serveUws, tryLoadUws } from './uws';
@@ -215,7 +216,9 @@ function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortS
     init.duplex = 'half';
   }
   try {
-    return { request: new Request(url, init) };
+    const webReq = new Request(url, init);
+    (webReq as any)[TRUSTED_FRAMING] = true;
+    return { request: webReq };
   } catch {
     return { errorStatus: 400 };
   }

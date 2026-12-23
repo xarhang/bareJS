@@ -1,4 +1,5 @@
 import type { RuntimeDriver, RuntimeFileHandle, RuntimePasswordConfig, ServeOptions, ServerHandle } from './types';
+import { TRUSTED_FRAMING } from '../core/context';
 import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
 
 const _zstd = typeof (globalThis as any).Bun?.zstdCompressSync === 'function'
@@ -64,6 +65,7 @@ export const bunDriver: RuntimeDriver = {
                   return doUpgrade();
                 }
               }
+              (req as any)[TRUSTED_FRAMING] = true;
               return opts.fetch(req, srv?.requestIP?.(req)?.address);
             },
             websocket: wsCfg.adapter
@@ -76,6 +78,7 @@ export const bunDriver: RuntimeDriver = {
             ...(routes ? { routes } : {}),
             ...(tls ? { tls } : {}),
             fetch(req: Request, srv: any) {
+              (req as any)[TRUSTED_FRAMING] = true;
               return opts.fetch(req, srv?.requestIP?.(req)?.address);
             }
           });

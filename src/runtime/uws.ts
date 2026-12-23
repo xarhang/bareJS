@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { ServeOptions, ServerHandle } from './types';
+import { TRUSTED_FRAMING } from '../core/context';
 import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
 import { isDevEnv, isProdEnv } from '../core/env';
 import { isValidHostHeader } from '../core/proxy-ip';
@@ -114,11 +115,43 @@ class UwsContext {
   get query(): Record<string, any> {
     if (!this._query) {
       const q: Record<string, any> = Object.create(null);
-      if (this._queryStr) {
-        const sp = new URLSearchParams(this._queryStr);
-        for (const [k, v] of sp) {
-          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-          if (!(k in q)) q[k] = v;
+      const qs = this._queryStr;
+      if (qs) {
+        let start = 0;
+        const len = qs.length;
+        const hasPlus = qs.indexOf('+') !== -1;
+        const hasPct = qs.indexOf('%') !== -1;
+        while (start < len) {
+          let amp = qs.indexOf('&', start);
+          if (amp === -1) amp = len;
+          if (amp > start) {
+            const eq = qs.indexOf('=', start);
+            let k: string;
+            let v: string;
+            if (eq !== -1 && eq < amp) {
+              k = qs.slice(start, eq);
+              v = qs.slice(eq + 1, amp);
+            } else {
+              k = qs.slice(start, amp);
+              v = '';
+            }
+            if (hasPlus) {
+              if (k.indexOf('+') !== -1) k = k.replaceAll('+', ' ');
+              if (v.indexOf('+') !== -1) v = v.replaceAll('+', ' ');
+            }
+            if (hasPct) {
+              if (k.indexOf('%') !== -1) {
+                try { k = decodeURIComponent(k); } catch { /* keep raw */ }
+              }
+              if (v.indexOf('%') !== -1) {
+                try { v = decodeURIComponent(v); } catch { /* keep raw */ }
+              }
+            }
+            if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype' && !(k in q)) {
+              q[k] = v;
+            }
+          }
+          start = amp + 1;
         }
       }
       this._query = q;
@@ -127,6 +160,13 @@ class UwsContext {
   }
 
   get ip(): string {
+    if (this._peerIp === undefined && this._inSync && this.res && !this._aborted) {
+      try {
+        this._peerIp = Buffer.from(this.res.getRemoteAddressAsText()).toString() || '127.0.0.1';
+      } catch {
+        this._peerIp = '127.0.0.1';
+      }
+    }
     return this._peerIp || '127.0.0.1';
   }
 
@@ -530,15 +570,18 @@ export function serveUws(
             ctx.params = p;
           }
         }
-        try {
-          ctx._peerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || '127.0.0.1';
-        } catch {}
-
         ctx._inSync = true;
         try {
           const out = fn(ctx);
           ctx._inSync = false;
           if (out && typeof out.then === 'function') {
+            if (ctx._peerIp === undefined) {
+              try {
+                ctx._peerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || '127.0.0.1';
+              } catch {
+                ctx._peerIp = '127.0.0.1';
+              }
+            }
             let aborted = false;
             let released = false;
             let abortCb: (() => void) | null = null;
@@ -659,6 +702,7 @@ export function serveUws(
           headers,
           body: bodyBuf && bodyBuf.length > 0 ? (bodyBuf as any) : undefined
         });
+        (webReq as any)[TRUSTED_FRAMING] = true;
       } catch {
         if (!aborted) {
           res.cork(() => {

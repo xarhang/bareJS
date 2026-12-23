@@ -121,7 +121,7 @@ const typedApp = app.route('/api/v1', api); // or app.use('/api/v1', api)
 - `ctx.params`: Route params (`Record<string, any>`, including `ctx.params['*']` for wildcards).
 - `ctx.query` / `ctx.getQuery(key)` / `ctx.queryAll(key)`: Lazy, prototype-pollution-safe query parser (fast-path when no `%` or `+`) with repeated query key support.
 - `await ctx.jsonBody(maxBytes = 1048576)`: Cached JSON body parser with native fast-path and `413` DoS limit.
-- `await ctx.upload({ maxFileSize, maxFiles, allowedTypes })`: Safe `multipart/form-data` parser; returns `{ fields, files }` with `safeName` (sanitized against path traversal) and enforces `413` (size/count) and `415` (MIME type).
+- `await ctx.upload({ maxFileSize, maxFiles, allowedTypes })`: Safe `multipart/form-data` parser; returns `{ fields, files }` where each file item has `{ fieldName, filename, safeName, type, size, file }` (`safeName` sanitized against path traversal; enforces `413` size/count and `415` MIME type).
 - `ctx.uploadStream({ maxFileSize, maxFiles, maxFieldSize, allowedTypes })`: True streaming `multipart/form-data` async generator yielding `{ type: 'field', fieldName, value }` and `{ type: 'file', fieldName, filename, safeName, contentType, stream }` (`ReadableStream<Uint8Array>`, $O(\text{chunk})$ memory).
 - `ctx.cookies`: Lazy parsed request cookies (`Record<string, string>`).
 - `await ctx.setCookie(name, value, { secret?, httpOnly?, sameSite?, secure?, maxAge?, expires?, domain?, path? })`: Defaults to `HttpOnly; SameSite=Lax; Path=/`. Pass `secret` for HMAC-SHA256 signing (sync on `Context`; async on `EdgeContext` when `secret` is set — `await` works everywhere).
@@ -150,7 +150,7 @@ const derivedApp = app.derive((ctx) => ({
   tenant: ctx.req.headers.get('x-tenant') || 'public'
 }));
 ```
-Derived properties are attached directly onto `ctx` with TypeScript inference (`BareJS<Derived>`), automatically dispose values implementing `Symbol.asyncDispose` / `Symbol.dispose` after the handler finishes, and clean up when `Context` returns to the pool. Named plugins (`{ name, seed?, install }`) and sub-apps (`new BareJS({ name, seed })`) are automatically deduplicated when mounted via `.use()` or `.route()`.
+Derived properties are attached directly onto `ctx` with TypeScript inference (`BareJS<Derived>`), automatically dispose `Symbol.asyncDispose` / `Symbol.dispose` on **both** the returned object itself and its property values via `ctx.defer()` (LIFO order: handler `ctx.defer()` callbacks run first, then derived disposables — even on errors), and clean up when `Context` returns to the pool. Named plugins (`{ name, seed?, install }`) and sub-apps (`new BareJS({ name, seed })`) are automatically deduplicated when mounted via `.use()` or `.route()`.
 
 ## 5. Built-in Security Middlewares, Pluggable Redis Store, Compression & Static Cache
 ```ts
@@ -181,6 +181,7 @@ const sf = createSingleflight();
 app.get('/report', () => sf.do('report-key', async () => ({ total: 100 })));
 
 // Auth & Hashing (HS256 sync fast-path + HS384/512, RS/PS/ES256-512, EdDSA, Post-Quantum ML-DSA-44/65/87, PEM/JWK/JWKS + revocationStore; rejects RFC 7515 crit headers; use jose middleware for JWE)
+// `bareAuth({ secret })` automatically checks the built-in in-memory revocation list populated by `revokeToken(tokenOrJti, ttlMs?)`; pass a shared `revocationStore` to both for multi-node setups.
 const hash = await Hash.make('password'); // Argon2id (64MB default)
 const ok = await Hash.verify('password', hash);
 const token = await createToken({ id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!);
@@ -220,7 +221,7 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 
 ## 8. Optional Subpaths, Macros & Observability
 - **Browser-Only Typed RPC Client (`barejs/client`)**: `import { bareRpc, bareClient, bareTransformer } from 'barejs/client'` — zero `node:*` imports, zero server code; ideal for React, Vue, Next.js, Vite, and browser bundles (`import type { App } from './server'`).
-- **MCP Server (`barejs/mcp`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, tools?, resources?, prompts? }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools (`detail: { mcp: true | false }`, `x-bare-mcp-depth` recursion guard) plus optional Resources and Prompts.
+- **MCP Server (`barejs/mcp`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, tools?, resources?, prompts? }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools (`detail: { mcp: true | false, operationId? }`, `x-bare-mcp-depth` recursion guard; default tool name is `detail.operationId` or `${method}_${segments}` with `:param` → `by_<param>` and `*` → `wildcard`, e.g. `DELETE /orders/:id` → `delete_orders_by_id`) plus optional Resources and Prompts.
 - **Live Visual DevTools (`barejs/devtools`)**: `app.use(devtools({ path: '/__bare' }))` — live dark-mode dashboard, SSE request waterfall, per-route p50/p95/p99 latency, redacted headers, and SSRF-safe replay (auto-disabled in `NODE_ENV=production`).
 - **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); await q.restore(); q.process('email', fn); q.enqueue('email', payload, { delayMs });` — in-process queue with exponential backoff, DLQ, claim-locked `BareStore` restart restore, and graceful `q.stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues).
 - **Distributed Cron Lock**: `app.cron('sync', 60_000, fn, { store, lockTtlMs: 55_000 })` — uses `store.incr()` so only 1 worker/pod executes per tick across `listenCluster()` / Kubernetes.
@@ -233,7 +234,7 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - **Durable Workflows (`barejs/workflow`)**: `defineWorkflow(name, async (input, step) => { await step.run(id, fn); await step.sleep(id, ms); await step.waitForEvent(id, eventName); }, { store, suspendOnSleep? })` — crash-resumable idempotent step replay with distributed per-run locks, dedicated event keys (`sendEvent(..., { bufferIfNotFound: true })`), and `resumeDue()` for cron/serverless wake-ups. `workflow.status(runId)` returns `WorkflowRunState` (`{ runId, name, status, input, output, error, waitingFor, wakeAt }` — use `.output`, not `.result`).
 - **MCP OAuth 2.1 (`barejs/mcp`)**: `mcp({ auth: { resource: 'https://api.example.com/mcp', authorizationServers: ['https://auth.example.com'], requiredScopes?, toolScopes?, verifyToken: async (token, ctx) => ({ sub, scopes }) | null } })` — serves RFC 9728 `/.well-known/oauth-protected-resource[/path]`, answers `401`/`403` with `WWW-Authenticate: Bearer ... resource_metadata="..."`, exposes the principal via `getMcpAuth(ctx)` (also `ctx.get('mcpAuth')`).
 - **Agents (`barejs/agent`)**: `createAgent({ model: openaiModel({ apiKey, model }) | anthropicModel(...), tools: [...await toolsFromApp(app, { filter?, exclude?, maxTools? }), ...toAgentTools(memory, scope)], interceptors: [tokenBudgetInterceptor({ maxTotalTokens }), toolApprovalInterceptor({ requireApprovalFor: ['delete_x'], approve })], maxSteps })` → `agent.run(text, { context: { req: ctx.req } })`, `agent.stream(text, { format: 'sse' | 'vercel' })`, `agent.asWorkflow(name, { store })` (each model/tool call is a durable step). `toolsFromApp(app)` requires `mcp()` installed on the app.
-- **Agent Memory (`barejs/memory`)**: `createMemory({ driver?, embed? })` → `save/get/update/delete/link/list/search(scope, ...)` where `scope = { tenantId, userId, namespace? }`. `toMcpTools(memory, (ctx) => scope)` exposes `memory_*` tools; scope is resolved from the request, never from tool arguments.
+- **Agent Memory (`barejs/memory`)**: `createMemory({ driver?, embed? })` → `save(scope, { content, id?, tags?, metadata?, ttlMs? })`, `get(scope, id)`, `update(scope, id, patch)`, `delete(scope, id)`, `link(scope, fromId, toId)`, `list(scope, opts?)`, `search(scope, query, { limit?, tags?, minScore?, includeLinked? })` where `scope = { tenantId, userId, namespace? }`. `toMcpTools(memory, (ctx) => scope)` exposes `memory_*` tools; scope is resolved from the request, never from tool arguments.
 - **HTML Templates (`barejs/html`)**: `html\`<h1>Hello ${name}</h1>${raw('<span>✓</span>')}\`.toResponse()` — auto-escapes XSS, supports nested `html`, arrays, and falsy values.
 - **Dynamic ETag (`barejs/etag`)**: `app.use(etag())` (weak `Bun.hash`/FNV-1a default) or `etag({ weak: false })` (strong SHA-256) with `304 Not Modified`.
 - **AWS Lambda (`barejs/aws-lambda`)**: `export const handler = awsLambda(app)` (alias `handle`) — supports API Gateway v1, v2, ALB, `Set-Cookie`, and binary base64.
@@ -366,9 +367,10 @@ app.post('/upload', async (ctx) => {
     maxFiles: 3,                  // -> 413 if exceeded
     allowedTypes: ['image/png', 'image/jpeg', 'application/pdf'] // -> 415 if unsupported
   });
+  // Each item in `files` has `{ fieldName, filename, safeName, type, size, file }`.
   return {
     fields,
-    uploaded: files.map((f) => ({ safeName: f.safeName, size: f.size, type: f.type }))
+    uploaded: files.map((f) => ({ safeName: f.safeName, size: f.size, type: f.type, fileName: f.file.name }))
   };
 });
 
@@ -448,7 +450,7 @@ app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256'], jwksUri: 'https://aut
 ## 4. Type-Safe Context Derivation (`app.derive`), Plugins & Lifecycle Hooks
 
 ```typescript
-// Enrich ctx with full TypeScript inference (auto-cleaned on pool release)
+// Enrich ctx with full TypeScript inference (auto-disposes Symbol.asyncDispose/Symbol.dispose on BOTH the returned object and its properties via ctx.defer() in LIFO order, after handler defers — even on error)
 const appWithContext = app.derive((ctx) => ({
   requestTime: Date.now(),
   traceId: ctx.requestId
@@ -724,7 +726,8 @@ const app = new BareJS()
     body: Type.Object({ item: Type.String(), qty: Type.Integer() }),
     detail: { summary: 'Create a new order' }
   }, (ctx) => ({ created: ctx.body }))
-  .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // Exposes POST /orders as an MCP Tool!
+  .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // Exposes POST /orders as tool `post_orders`!
+// Default tool name: `detail.operationId` or `${method}_${segments}` (`:param` -> `by_<param>`, `*` -> `wildcard`, e.g. `DELETE /orders/:id` -> `delete_orders_by_id`).
 ```
 
 ### MCP OAuth 2.1 (`barejs/mcp` `auth`)
@@ -962,7 +965,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `ctx.getQuery(k)` / `ctx.queryAll(k)` | `string \| undefined` / `string[]` | Safe single-key lookup or all repeated query values in order. |
 | `ctx.body` | `any` (typed when schema present) | Validated & parsed request body (when route schema is attached). |
 | `await ctx.jsonBody(maxBytes?)` | `default: 1_048_576` (1 MB) | Parses & caches JSON body; enforces `413 Payload Too Large` on oversized payloads. |
-| `await ctx.upload(opts?)` | `{ maxFileSize?, maxFiles?, allowedTypes? }` | Safe `multipart/form-data` upload parser (default 5 MB/file, 10 files). |
+| `await ctx.upload(opts?)` | `{ maxFileSize?, maxFiles?, allowedTypes? }` | Safe `multipart/form-data` upload parser (default 5 MB/file, 10 files); returns `{ fields, files }` where each file has `{ fieldName, filename, safeName, type, size, file }`. |
 | `ctx.uploadStream(opts?)` | `AsyncGenerator<UploadStreamPart>` | Streaming `multipart/form-data` parser (`ReadableStream` per file part, $O(\text{chunk})$ memory). |
 | `ctx.cookies` | `Record<string, string>` | Lazy parsed request cookies (null-prototype object). |
 | `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }` (HMAC-SHA256 `secret` signing works on both `Context` and `EdgeContext`). Sync (`this`) on `Context`; returns `Promise<this>` on `EdgeContext` when `secret` is set (Web Crypto), so `await` is safe everywhere. |
@@ -1024,7 +1027,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `publicKey` / `jwksUri` | `string \| CryptoKey \| BareJwk` / `string` | — | SPKI PEM string, `CryptoKey`, JWK object (`BareJwk`), or remote JWKS endpoint (`kty: RSA \| EC \| OKP \| AKP`) with `kid` caching and 15s refresh cooldown. Rejects `alg: none`, `crit` headers (RFC 7515 §4.1.11 fail-closed), and non-canonical signatures. |
 | `issuer` / `audience` | `string \| string[]` | — | Optional `iss` and `aud` claim validation. |
 | `cookieName` | `string` | — | Also read JWT from an `HttpOnly` cookie if `Authorization` header is absent. |
-| `revocationStore` | `RevocationStore` | — | Optional store (`isRevoked(jti)`) for immediate token revocation. |
+| `revocationStore` | `RevocationStore` | in-memory list | Optional shared store (`isRevoked(jti)`) for multi-node revocation; `bareAuth({ secret })` automatically checks the built-in in-memory revocation list populated by `revokeToken(tokenOrJti, ttlMs?)`. |
 
 > **Need JWE (encrypted JWTs) or custom RFC 7515 `crit` extensions?** Pair BareJS with [`jose`](https://github.com/panva/jose) in a 10-line middleware — see [`docs/cookbook.md`](cookbook.md#11-asymmetric-jwt-eddsa--ps256--ml-dsa-jwks--external-jose-jwe).
 
@@ -1121,11 +1124,11 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 | :--- | :---: | :--- |
 | `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->26.8 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->5.6 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
-| `barejs/mcp` | Edge-safe · 0 deps | `mcp({ path?: '/mcp', name?, version?, expose?: 'all' \| 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, forwardHeaders?, tools?, resources?, prompts?, auth?: { resource, authorizationServers, verifyToken, scopesSupported?, requiredScopes?, toolScopes?, resourceDocumentation?, protectDiscovery? } })` + `getMcpAuth(ctx)` (OAuth 2.1 / RFC 9728) — Auto-discovers routes & schemas as MCP `2025-03-26` tools (supports `detail: { mcp: true \| false }`, `x-bare-mcp-depth` recursion guard; mount `.use(mcp(...))` **after** route definitions so auto-discovery sees all annotated routes) plus optional Resources & Prompts. |
+| `barejs/mcp` | Edge-safe · 0 deps | `mcp({ path?: '/mcp', name?, version?, expose?: 'all' \| 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, forwardHeaders?, tools?, resources?, prompts?, auth?: { resource, authorizationServers, verifyToken, scopesSupported?, requiredScopes?, toolScopes?, resourceDocumentation?, protectDiscovery? } })` + `getMcpAuth(ctx)` (OAuth 2.1 / RFC 9728) — Auto-discovers routes & schemas as MCP `2025-03-26` tools (supports `detail: { mcp: true \| false, operationId? }`, `x-bare-mcp-depth` recursion guard; mount `.use(mcp(...))` **after** route definitions so auto-discovery sees all annotated routes; default tool name is `detail.operationId` or `${method}_${segments}` with `:param` → `by_<param>` and `*` → `wildcard`, e.g. `DELETE /orders/:id` → `delete_orders_by_id`) plus optional Resources & Prompts. |
 | `barejs/devtools` | Server · 0 deps | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
 | `barejs/workflow` | Edge-safe · 0 deps | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs?, suspendOnSleep?, lockTtlMs?, lockRetryMs?, lockTimeoutMs? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, 2-arg `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `resumeDue()`, `sendEvent(runId, evt, payload, { bufferIfNotFound? })`, `status(runId)` (returns `WorkflowRunState`: `{ runId, name, status, input, output, error, waitingFor, wakeAt }` — `.output`, not `.result`) with distributed per-run locks and dedicated event keys. |
 | `barejs/agent` | Edge-safe · 0 deps | `createAgent({ model, tools?, system?, interceptors?, maxSteps?, maxToolResultChars? })` → `.run(input, { signal?, context?, history?, onEvent? })`, `.stream(input, { format?: 'sse' \| 'vercel' })`, `.asWorkflow(name, workflowOptions?)`; adapters `openaiModel`, `anthropicModel`; bridges `toolsFromApp(app, { path?, headers?, filter?, exclude?, maxTools? })`, `toolsFromMcp(url, { headers?, filter?, exclude?, maxTools? })`; `tokenBudgetInterceptor`, `toolApprovalInterceptor` |
-| `barejs/memory` | Edge-safe · 0 deps | `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save/get/update/delete/link/list/search(scope, …)` with `scope = { tenantId, userId, namespace? }`; `memoryDriver()`, `storeMemoryDriver(BareStore)`, `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)` |
+| `barejs/memory` | Edge-safe · 0 deps | `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save(scope, { content, id?, tags?, metadata?, ttlMs? })`, `get(scope, id)`, `update(scope, id, patch)`, `delete(scope, id)`, `link(scope, fromId, toId)`, `list(scope, opts?)`, `search(scope, query, { limit?, tags?, minScore?, includeLinked? })` (returns `{ record, score }[]`) with `scope = { tenantId, userId, namespace? }`; `memoryDriver()`, `storeMemoryDriver(BareStore)`, `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)` |
 | `barejs/store` | Edge-safe · 0 deps | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })` (single-node disk), `upstashStore({ url, token, prefix? })` (multi-node/serverless), `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
 | `barejs/jsx` | Edge-safe · 0 deps | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` (auto-merges `class` + `className`). |
 | `barejs/webhooks` | Edge-safe · 0 deps | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', format?: 'timestamped' \| 'hex' \| 'sha256-prefix', toleranceSec?: 300, maxBytes?: 1_048_576 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }` — send `header` as `x-bare-signature`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
@@ -1135,7 +1138,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 | `barejs/aws-lambda` | Serverless · 0 deps | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
 | `barejs/cache` | Edge-safe · 0 deps | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
 | `barejs/etag` | Edge-safe · 0 deps | `etag({ weak?: true })` — Weak (`Bun.hash`/FNV-1a) or strong (SHA-256) ETag + `304 Not Modified`. |
-| `barejs/ai` | Edge-safe · 0 deps | `aiStream(async (emit) => { ... })` (SSE), `aiDataStream(async (emit) => { ... })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. |
+| `barejs/ai` | Edge-safe · 0 deps | `aiStream(async (emit) => { ... })` (SSE), `aiDataStream(async (emit) => { ... })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` with client-disconnect `AbortSignal`. `AiUsage` uses `{ promptTokens?, completionTokens?, totalTokens? }`. |
 | `barejs/ssg` | Build-time · 0 deps | `toSSG(app, { dir?, routes?, dirIndex?, fs?, origin? })` — Build-time Static Site Generator with fail-closed path-traversal guard. |
 | `barejs/html` | Edge-safe · 0 deps | `html\`...\``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
 | `barejs/cloudflare-pages` | Edge · 0 deps | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
@@ -1166,7 +1169,10 @@ Copy-pasteable, production-hardened patterns using BareJS built-in APIs and zero
 ```typescript
 import { BareJS, bareAuth, createToken, Hash, Type } from 'barejs';
 
-const SECRET = process.env.JWT_SECRET!;
+const SECRET = process.env.JWT_SECRET;
+if (!SECRET || SECRET.length < 32) {
+  throw new Error('JWT_SECRET must be at least 32 characters');
+}
 const revoked = new Set<string>();
 
 const app = new BareJS()
@@ -1187,7 +1193,7 @@ const app = new BareJS()
     if (!valid) return ctx.problem(401, 'Invalid credentials');
     const token = await createToken({ sub: 'u_1', role: 'admin', jti: crypto.randomUUID() }, SECRET, { expiresIn: '15m' });
     await ctx.setCookie('session', token, { httpOnly: true, secure: true, sameSite: 'Lax', maxAge: 900 });
-    return { token };
+    return { user: { id: 'u_1', role: 'admin' } };
   })
   .group('/admin', bareAuth({
     secret: SECRET,
@@ -1270,7 +1276,7 @@ const app = new BareJS()
     const conn = await pool.acquire();
     return {
       db: conn,
-      // Automatically invoked AFTER the handler finishes (or throws)!
+      // Automatically invoked via ctx.defer() in LIFO order AFTER handler ctx.defer() callbacks (even on error)!
       [Symbol.asyncDispose]: async () => { await conn.release(); }
     };
   })

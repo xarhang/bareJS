@@ -101,9 +101,10 @@ app.post('/upload', async (ctx) => {
     maxFiles: 3,                  // -> 413 if exceeded
     allowedTypes: ['image/png', 'image/jpeg', 'application/pdf'] // -> 415 if unsupported
   });
+  // Each item in `files` has `{ fieldName, filename, safeName, type, size, file }`.
   return {
     fields,
-    uploaded: files.map((f) => ({ safeName: f.safeName, size: f.size, type: f.type }))
+    uploaded: files.map((f) => ({ safeName: f.safeName, size: f.size, type: f.type, fileName: f.file.name }))
   };
 });
 
@@ -183,7 +184,7 @@ app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256'], jwksUri: 'https://aut
 ## 4. Type-Safe Context Derivation (`app.derive`), Plugins & Lifecycle Hooks
 
 ```typescript
-// Enrich ctx with full TypeScript inference (auto-cleaned on pool release)
+// Enrich ctx with full TypeScript inference (auto-disposes Symbol.asyncDispose/Symbol.dispose on BOTH the returned object and its properties via ctx.defer() in LIFO order, after handler defers — even on error)
 const appWithContext = app.derive((ctx) => ({
   requestTime: Date.now(),
   traceId: ctx.requestId
@@ -459,7 +460,8 @@ const app = new BareJS()
     body: Type.Object({ item: Type.String(), qty: Type.Integer() }),
     detail: { summary: 'Create a new order' }
   }, (ctx) => ({ created: ctx.body }))
-  .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // Exposes POST /orders as an MCP Tool!
+  .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // Exposes POST /orders as tool `post_orders`!
+// Default tool name: `detail.operationId` or `${method}_${segments}` (`:param` -> `by_<param>`, `*` -> `wildcard`, e.g. `DELETE /orders/:id` -> `delete_orders_by_id`).
 ```
 
 ### MCP OAuth 2.1 (`barejs/mcp` `auth`)

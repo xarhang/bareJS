@@ -388,8 +388,9 @@ describe('Round 4 Wave 3 & 4 Regressions (Cross-Runtime)', () => {
     for await (const part of streamMultipartUpload(new Request('http://localhost/u', {
       method: 'POST',
       headers: { 'content-type': `multipart/form-data; boundary=${b}` },
-      body
-    }))) {
+      body,
+      duplex: 'half'
+    } as any))) {
       if (part.type === 'file') {
         const text = await new Response(part.stream).text();
         parts.push({ type: 'file', filename: part.filename, text });

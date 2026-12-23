@@ -2,6 +2,17 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.3.8] - 2026-12-23
+
+### Performance
+- **Lazy `server.requestIP(req)` / `Context._peerIp` (`src/core/context.ts`, `src/runtime/bun.ts`, `src/core/native-routes.ts`, `src/core/jit-compiler.ts`, `src/core/interpreted-fetch.ts`)**: Replaced eager `srv.requestIP(req)` calls on every incoming request with lazy `_peerIpVal` / `_peerSource` resolution (0 `requestIP` calls on routes that never read `ctx.ip`), cached on first read, materialized on `ctx.detach()`, and reserved in `DERIVE_RESERVED` (`src/core/bare.ts`).
+- **Schema-validated route promotion & hoisted closures (`src/core/native-routes.ts`)**: Promoted `[schemaValidator, handler]` routes into `Bun.serve({ routes })` while preserving fail-closed shadowing against skipped middleware/wildcard/optional routes; hoisted `stripHeadBody`, `recycle`, and `finishAndRecycle` out of per-request callbacks and specialized `HEAD` vs non-`HEAD` wrappers.
+- **Zero-alloc `Content-Length` parsing & body-only TypeBox fast-path (`src/core/context.ts`, `src/security/validators.ts`)**: Replaced the `Content-Length` regex with zero-alloc `parseStrictNonNegInt()`, hoisted `handleBodyParseError`, and added a compile-time body-only TypeBox fast-path (no `{ ok, data }` allocation or `try/catch` around `Check()`) while preserving all security checks (`maxBodySize`, `413`, `400`, prototype-pollution sanitization).
+
+### Benchmarks & Testing
+- **Isolated-process `Bun.serve` HTTP benchmark (`benchmarks/http-bun-bench.ts`, `scripts/update-readme.ts`, `BENCHMARKS.md`, `.github/workflows/bench.yml`)**: Added `bun run bench:http` comparing BareJS, Elysia, and Hono in isolated child processes over 32 concurrent HTTP/1.1 keep-alive connections (pre-flight `200` + `400`/`422` validation checks, 0 errors), wired into CI and `BENCHMARKS.md`.
+- Added regression tests for lazy `requestIP` (0 calls when unused, caching, pool isolation, `detach()`) and schema-validated route promotion (`stripUnknown`/response stripping, `400`, `413`, fail-closed custom middleware) — **942 tests across 74 files** passing on Bun, Node.js 22/24, and Deno 2.x.
+
 ## [0.3.7] - 2026-12-23
 
 ### Performance

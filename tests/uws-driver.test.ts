@@ -283,6 +283,7 @@ describe('uWebSockets.js driver (serveUws)', () => {
               pct: ctx.query.b,
               bad: ctx.query.c,
               dup: ctx.query.d,
+              seedAll: ctx.queryAll('seed'),
               hasProto: Object.prototype.hasOwnProperty.call(ctx.query, '__proto__'),
               hasCtor: Object.prototype.hasOwnProperty.call(ctx.query, 'constructor'),
               hasPrototype: Object.prototype.hasOwnProperty.call(ctx.query, 'prototype')
@@ -319,13 +320,14 @@ describe('uWebSockets.js driver (serveUws)', () => {
       // 1. Query parser edge cases + zero getRemoteAddressAsText calls when ctx.ip is unused
       const rQ = makeRes();
       inCallback = true;
-      routes.get['/q']!(rQ, makeReq('/q', 'a=hello+world&b=foo%20bar&c=%ZZ&d=first&d=second&__proto__=x&constructor=y&prototype=z'));
+      routes.get['/q']!(rQ, makeReq('/q', 'a=hello+world&b=foo%20bar&c=%ZZ&d=first&d=second&seed=abcdefgh&%73eed=zzzzzzzz&__proto__=x&constructor=y&prototype=z'));
       inCallback = false;
       expect(JSON.parse(rQ._result().body)).toEqual({
         space: 'hello world',
         pct: 'foo bar',
         bad: '%ZZ',
         dup: 'first',
+        seedAll: ['abcdefgh', 'zzzzzzzz'],
         hasProto: false,
         hasCtor: false,
         hasPrototype: false

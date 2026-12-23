@@ -159,6 +159,46 @@ class UwsContext {
     return this._query;
   }
 
+  /** All values for a (possibly repeated) query key, in order. */
+  public queryAll(key: string): string[] {
+    const out: string[] = [];
+    const qs = this._queryStr;
+    if (!qs) return out;
+    let start = 0;
+    const len = qs.length;
+    const hasPlus = qs.indexOf('+') !== -1;
+    const hasPct = qs.indexOf('%') !== -1;
+    while (start < len) {
+      let amp = qs.indexOf('&', start);
+      if (amp === -1) amp = len;
+      if (amp > start) {
+        const eq = qs.indexOf('=', start);
+        let k: string;
+        let v: string;
+        if (eq !== -1 && eq < amp) {
+          k = qs.slice(start, eq);
+          v = qs.slice(eq + 1, amp);
+        } else {
+          k = qs.slice(start, amp);
+          v = '';
+        }
+        if (hasPlus && k.indexOf('+') !== -1) k = k.replaceAll('+', ' ');
+        if (hasPct && k.indexOf('%') !== -1) {
+          try { k = decodeURIComponent(k); } catch { /* keep raw */ }
+        }
+        if (k === key) {
+          if (hasPlus && v.indexOf('+') !== -1) v = v.replaceAll('+', ' ');
+          if (hasPct && v.indexOf('%') !== -1) {
+            try { v = decodeURIComponent(v); } catch { /* keep raw */ }
+          }
+          out.push(v);
+        }
+      }
+      start = amp + 1;
+    }
+    return out;
+  }
+
   get ip(): string {
     if (this._peerIp === undefined && this._inSync && this.res && !this._aborted) {
       try {

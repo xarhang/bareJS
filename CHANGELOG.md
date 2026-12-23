@@ -2,6 +2,21 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.3.7] - 2026-12-23
+
+### Performance
+- **Fail-closed native route promotion & WebSocket parity (`src/core/native-routes.ts`)**: Added `couldShadowSkippedRoute()` and `couldOverlapWsRoutes()` so disjoint parameterized routes (e.g. `/delay/:ms`, `/static/:name`) stay on Bun's native router and uWS Tier-1 even when other routes carry middleware, while strictly blocking any route that could shadow skipped middleware/wildcard/optional routes. Removed the blanket `host.wsRoutes.size > 0` bailout in `buildUwsRoutes()`.
+- **uWebSockets.js driver fast-paths (`src/runtime/uws.ts`)**: Replaced `new URLSearchParams()` in `UwsContext.query` with a zero-allocation `indexOf('&')`/`indexOf('=')` parser (preserving `+`/`%20`/`%ZZ`, first-value semantics, and `__proto__`/`constructor`/`prototype` guards), added `UwsContext.queryAll(key)` parity with `Context.queryAll()`, and made `UwsContext.ip` lazy during sync callbacks with pre-await caching for async handlers (zero C++ UB).
+- **Trusted-framing JSON fast-path & single-chunk zero-copy (`src/core/context.ts`, `src/runtime/bun.ts`, `src/runtime/node.ts`, `src/runtime/uws.ts`, `src/core/native-routes.ts`)**: Added internal `TRUSTED_FRAMING` `Symbol` (not exported publicly) stamped only by real HTTP drivers so `jsonBody()` uses `req.text()` + `Bun.peek` when `Content-Length <= maxBytes` and `Transfer-Encoding` is absent (~**1.82x faster** live `Bun.serve` POST JSON: `490.8 µs` → `270.1 µs`). Untrusted/synthetic `ReadableStream` bodies continue using `readBodyWithLimit()` (now zero-copy when `chunks.length === 1`).
+
+### Security Examples & Documentation
+- **Hardened runnable examples (`examples/rest-api.ts`, `examples/saas-production-api.ts`)**: Require password verification via `Hash.verify()` and fail-fast secret checks (no hardcoded production fallbacks); switched SaaS example to Cookie-only EdDSA JWT auth with `csrf()` Origin + double-submit token guards, `csrfToken` SPA bootstrap for cross-origin setups, `SameSite=Lax` vs `None` notes, and full CSRF negative/positive E2E verification.
+- **Error masking & API consistency (`docs/`, `llms.txt`, `skills/barejs/SKILL.md`)**: Masked 5xx `err.message` in production across `app.onError()` examples, clarified `createSingleflight()` (`sf.do()` vs `sf()`) and `await ctx.setCookie()` (sync `Context` vs async `EdgeContext` with `secret`), and documented external payment provider `idempotencyKey` requirements in `docs/cookbook.md`.
+- **Docs7 & AI Agent navigation (`docs/docs.json`, `llms.txt`, `.github/workflows/docs.yml`)**: Added Docs7 config with bidirectional drift check, removed unverified `github.io` Context7 Ask tags in favor of the live Docs7 `/ask` search endpoint, added Quick Task → API Map to `llms.txt`, and trimmed redundant `SKILL.md` duplication from `llms-full.txt`.
+
+### Testing
+- Added 1,000-concurrent Context Pool isolation stress test, fail-closed native-route overlap & WS parity tests, `UwsContext.query`/`queryAll`/lazy-IP tests, and `TRUSTED_FRAMING` 413 regression tests — **940 tests across 74 files** passing on Bun, Node.js 22/24, and Deno 2.x.
+
 ## [0.3.6] - 2026-12-22
 
 ### Bug Fixes

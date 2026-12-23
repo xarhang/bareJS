@@ -16,15 +16,15 @@ Bold values indicate a **mean** latency more than 10% faster than the runner-up;
 
 | Scenario | **BareJS** | **ElysiaJS** | **Hono** |
 | :--- | :---: | :---: | :---: |
-| **1. 100 Routes + Dynamic Params** | **`572 ns`**<br><sub>`p99: 2.82 µs`</sub> | `741 ns`<br><sub>`p99: 3.12 µs`</sub> | `1.62 µs`<br><sub>`p99: 5.70 µs`</sub> |
-| **2. 10 Middlewares + Deep Path** | **`484 ns`**<br><sub>`p99: 1.49 µs`</sub> | `721 ns`<br><sub>`p99: 3.10 µs`</sub> | `2.65 µs`<br><sub>`p99: 7.52 µs`</sub> |
-| **3. POST JSON + Schema Validation** | `3.01 µs`<br><sub>`p99: 11.95 µs`</sub> | `1.82 µs`<br><sub>`p99: 8.02 µs`</sub> | `1.93 µs`<br><sub>`p99: 8.16 µs`</sub> |
-| **4. Async Handler + Query Parsing** | **`703 ns`**<br><sub>`p99: 2.79 µs`</sub> | `830 ns`<br><sub>`p99: 3.06 µs`</sub> | `1.36 µs`<br><sub>`p99: 4.15 µs`</sub> |
-| **5. Response Schema Secret Stripping** | **`439 ns`**<br><sub>`p99: 1.58 µs`</sub> | `486 ns`<br><sub>`p99: 1.75 µs`</sub> | — |
-| **6. SQLite Report (`SUM`/`AVG`/`GROUP BY`)** | `14.41 µs`<br><sub>`p99: 14.85 µs`</sub> | `14.20 µs`<br><sub>`p99: 14.27 µs`</sub> | `16.82 µs`<br><sub>`p99: 17.27 µs`</sub> |
-| **7. SQLite Write (`POST` + Validate + `INSERT`)** | `6.60 µs`<br><sub>`p99: 6.92 µs`</sub> | `10.33 µs`<br><sub>`p99: 28.33 µs`</sub> | `7.23 µs`<br><sub>`p99: 7.50 µs`</sub> |
+| **1. 100 Routes + Dynamic Params** | **`875 ns`**<br><sub>`p99: 3.92 µs`</sub> | `1.12 µs`<br><sub>`p99: 4.90 µs`</sub> | `2.50 µs`<br><sub>`p99: 9.23 µs`</sub> |
+| **2. 10 Middlewares + Deep Path** | **`746 ns`**<br><sub>`p99: 2.89 µs`</sub> | `1.02 µs`<br><sub>`p99: 4.31 µs`</sub> | `3.75 µs`<br><sub>`p99: 10.56 µs`</sub> |
+| **3. POST JSON + Schema Validation** | `4.37 µs`<br><sub>`p99: 21.00 µs`</sub> | `2.67 µs`<br><sub>`p99: 14.88 µs`</sub> | `2.74 µs`<br><sub>`p99: 11.47 µs`</sub> |
+| **4. Async Handler + Query Parsing** | **`1.04 µs`**<br><sub>`p99: 3.79 µs`</sub> | `1.19 µs`<br><sub>`p99: 4.66 µs`</sub> | `2.04 µs`<br><sub>`p99: 8.19 µs`</sub> |
+| **5. Response Schema Secret Stripping** | `670 ns`<br><sub>`p99: 2.43 µs`</sub> | `719 ns`<br><sub>`p99: 2.55 µs`</sub> | — |
+| **6. SQLite Report (`SUM`/`AVG`/`GROUP BY`)** | `19.39 µs`<br><sub>`p99: 19.89 µs`</sub> | `19.74 µs`<br><sub>`p99: 20.46 µs`</sub> | `23.31 µs`<br><sub>`p99: 24.09 µs`</sub> |
+| **7. SQLite Write (`POST` + Validate + `INSERT`)** | **`9.02 µs`**<br><sub>`p99: 9.31 µs`</sub> | `14.92 µs`<br><sub>`p99: 46.49 µs`</sub> | `10.31 µs`<br><sub>`p99: 10.40 µs`</sub> |
 
-> Last Updated: 2026-12-23 (github action — `linux`, Intel(R) Xeon(R) 6975P-C, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.5`)
+> Last Updated: 2026-12-23 (github action — `linux`, INTEL(R) XEON(R) PLATINUM 8573C, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.5`)
 
 <!-- MARKER: MULTI_BENCH_END -->
 
@@ -43,7 +43,14 @@ Measured over real loopback HTTP/1.1 keep-alive TCP sockets using [`benchmarks/h
 
 <!-- MARKER: HTTP_BUN_BENCH_START -->
 
-_Pending next `bench.yml` CI run — run `bun run bench:http` locally to reproduce._
+| Endpoint | **BareJS** | **ElysiaJS** | **Hono** |
+| :--- | :---: | :---: | :---: |
+| **1. GET /ping (Plaintext)** | **`167,630 req/s`**<br><sub>`avg: 190.9 µs · p99: 376.0 µs`</sub> | `147,639 req/s`<br><sub>`avg: 217.4 µs · p99: 847.2 µs`</sub> | `142,944 req/s`<br><sub>`avg: 224.2 µs · p99: 752.7 µs`</sub> |
+| **2. GET /users/:id (Dynamic Param + JSON)** | `129,931 req/s`<br><sub>`avg: 246.3 µs · p99: 870.5 µs`</sub> | `138,800 req/s`<br><sub>`avg: 230.1 µs · p99: 831.5 µs`</sub> | `124,092 req/s`<br><sub>`avg: 258.1 µs · p99: 846.4 µs`</sub> |
+| **3. POST /users (JSON + Schema Validation)** | `78,763 req/s`<br><sub>`avg: 405.3 µs · p99: 1.16 ms`</sub> | `93,886 req/s`<br><sub>`avg: 341.1 µs · p99: 1.05 ms`</sub> | `87,649 req/s`<br><sub>`avg: 365.2 µs · p99: 1.04 ms`</sub> |
+| **4. GET /search (Query Parsing + JSON)** | `117,322 req/s`<br><sub>`avg: 273.0 µs · p99: 888.9 µs`</sub> | `125,125 req/s`<br><sub>`avg: 255.9 µs · p99: 874.7 µs`</sub> | `113,388 req/s`<br><sub>`avg: 282.2 µs · p99: 860.7 µs`</sub> |
+
+> Last Updated: 2026-12-23 (github action — `linux`, INTEL(R) XEON(R) PLATINUM 8573C, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.5`)
 
 <!-- MARKER: HTTP_BUN_BENCH_END -->
 

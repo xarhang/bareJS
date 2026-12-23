@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798018186351,
+  "lastUpdate": 1798019444703,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10779,6 +10779,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4951.632293908895,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "f42606611eb1b85e413b30f8ad1416a51a7cb929",
+          "message": "fix(core,client): dispose top-level derive objects, fix bareRpc method-segment types, and polish AI docs",
+          "timestamp": "2026-12-23T09:49:14Z",
+          "tree_id": "6a7a56da614743837b5554a7c14f0bfa148224d3",
+          "url": "https://github.com/xarhang/bareJS/commit/f42606611eb1b85e413b30f8ad1416a51a7cb929"
+        },
+        "date": 1798019444362,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 874.6365795187263,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1071.8382029749926,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4593.00060384737,
             "unit": "undefined"
           }
         ]

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798019444703,
+  "lastUpdate": 1798020548793,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10818,6 +10818,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4593.00060384737,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "ef56b064489ca2f09c0780f481a8463d32ce57a6",
+          "message": "fix(core,edge,queue,devtools): unify setNotFound/onError/generators, defer restore pump, and fix BareEdge devtools",
+          "timestamp": "2026-12-23T10:07:38Z",
+          "tree_id": "1200983d5ad540d4461fef248e942d21c0ece638",
+          "url": "https://github.com/xarhang/bareJS/commit/ef56b064489ca2f09c0780f481a8463d32ce57a6"
+        },
+        "date": 1798020548478,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1171.74531516184,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1575.2383673020931,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5498.525968339508,
             "unit": "undefined"
           }
         ]

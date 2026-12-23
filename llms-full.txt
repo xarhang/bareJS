@@ -929,6 +929,7 @@ await server.stop(true);
 | `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
 | `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
 | Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
+| Generator streaming, `onError()` non-`Response`, `basicAuth()` `{ user, username }`, `barejs/mcp`, `barejs/ssg`, `barejs/devtools`, `barejs/metrics` latency | Yes | Yes |
 | `bareClient` / `bareRpc` | Yes | Yes |
 
 ### Debugging routes (Development DX)
@@ -1654,14 +1655,14 @@ BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capa
 - **Patch releases (`0.3.x`):** Backwards-compatible bug fixes, security hardening, and performance improvements.
 - **Minor releases (`0.x.0`):** May introduce breaking changes or remove previously `@deprecated` aliases, always documented with migration steps in `CHANGELOG.md` and this guide.
 - **Full SemVer stability guarantee:** Begins at `v1.0.0`.
-- **Verification baseline:** Every release is verified by **942 automated tests across 74 test suites** (plus a 5-layer autonomous bug-hunter and clean-consumer tarball E2E) on **Bun**, **Node.js 22 & 24**, and **Deno 2.x**.
+- **Verification baseline:** Every release is verified by **964 automated tests across 76 test suites** (plus a 5-layer autonomous bug-hunter and clean-consumer tarball E2E) on **Bun**, **Node.js 22 & 24**, and **Deno 2.x**.
 
 ### Known Caveats & Production Trade-Offs
 
 - **LIFO Context Pooling (`ctx.detach()`):** Core `Context` objects are recycled across requests to minimize GC overhead. If you pass `ctx` into a detached background task (`setTimeout`, `queueMicrotask`, fire-and-forget job), call `ctx.detach()` synchronously inside the handler so `ctx` is never recycled while still in use (this also materializes `ctx.ip` and clones `ctx.params`).
 - **In-Process Defaults vs Multi-Pod Deployments:** Default stores for `rateLimit()`, `idempotency()`, `memoryStore()`, and `barejs/queue` are **in-process**. For multi-instance / Kubernetes deployments, configure a shared store (`redisStore()` from `'barejs'`, `upstashStore()` from `'barejs/store'`, or an external queue such as BullMQ / SQS).
-- **`uWebSockets.js` Accelerator (`barejs/node`):** Optional acceleration requires Node.js `>= 22` and `uWebSockets.js` installed. Routes using `POST` bodies, middlewares, or streaming fall back to `app.fetch()`. Unlike `Context.text()`, `UwsContext.text()` does not set a default `Content-Type` header automatically — call `ctx.setHeader('content-type', 'text/plain; charset=utf-8').text(...)` explicitly when strict `Content-Type` matching is required on uWS Tier-1 routes.
-- **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports (26.8 KB gz). Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
+- **`uWebSockets.js` Accelerator (`barejs/node`):** Optional acceleration requires Node.js `>= 22` and `uWebSockets.js` installed. `UwsContext.text()` sets `content-type: text/plain; charset=utf-8` by default, and handlers referencing unsupported `Context` APIs (e.g., cookies, `defer`, `sse`, `upload`) automatically fall back to Tier-2 `app.fetch()`.
+- **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports (27.7 KB gz). Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
 - **Synthetic `app.fetch(new Request(...))` vs Live HTTP Framing:** When calling `app.fetch(new Request(...))` directly (tests, micro-benchmarks, Edge), BareJS enforces streaming byte-limit checking via `readBodyWithLimit()` to guard against forged `Content-Length` OOM DoS. Over real HTTP drivers (`Bun.serve`, `nodeDriver`, `uWebSockets.js`), BareJS enables its internal `TRUSTED_FRAMING` fast-path for `Content-Length <= maxBodySize` without `Transfer-Encoding`.
 
 ### Deprecated Aliases & Migration Guide

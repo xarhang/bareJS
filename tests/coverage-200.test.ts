@@ -96,7 +96,8 @@ describe("100% Line & Function Coverage + 200+ Total Tests Suite (50 Tests)", ()
     ]);
     const props = spec.paths["/zod-enum"].post.requestBody.content["application/json"].schema.properties;
     expect(props.role).toEqual({ type: "string", enum: ["ADMIN", "USER"] });
-    expect(props.meta).toEqual({ type: "object" });
+    // Zod 4 emits its own JSON Schema, where "any" is the empty schema
+    expect([{}, { type: "object" }]).toContainEqual(props.meta);
   });
 
   test("5. csrf() handles malformed ctx.req.url gracefully in catch block", () => {

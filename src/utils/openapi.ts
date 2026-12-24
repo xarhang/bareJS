@@ -1,3 +1,5 @@
+import { objectSchemaProps, unwrapZod, zodArrayElement, zodTypeName } from '../security/zod-compat';
+
 const STATUS_CODE_RE = /^[1-5][0-9]{2}$/;
 const isStatusResponseMap = (schema: any): boolean => {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return false;
@@ -38,16 +40,17 @@ export interface OpenAPIOptions {
 const zodToJsonSchema = (schema: any): Record<string, any> => {
   if (!schema || !schema._def) return { type: 'object' };
   const def = schema._def;
-  const typeName = def.typeName;
+  const typeName = zodTypeName(schema);
 
   if (typeName === 'ZodObject') {
-    const shape = typeof def.shape === 'function' ? def.shape() : def.shape;
+    const shape = objectSchemaProps(schema);
     const properties: Record<string, any> = {};
     const required: string[] = [];
     for (const [k, v] of Object.entries(shape || {})) {
       const child = v as any;
       properties[k] = zodToJsonSchema(child);
-      if (child?._def?.typeName !== 'ZodOptional' && child?._def?.typeName !== 'ZodDefault') {
+      const childType = zodTypeName(child);
+      if (childType !== 'ZodOptional' && childType !== 'ZodDefault') {
         required.push(k);
       }
     }
@@ -55,34 +58,45 @@ const zodToJsonSchema = (schema: any): Record<string, any> => {
   }
   if (typeName === 'ZodString') {
     const out: Record<string, any> = { type: 'string' };
+    if (def.format === 'email' || def.format === 'uuid') out.format = def.format; // Zod 4 z.email() / z.uuid()
     for (const c of def.checks || []) {
+      const v4 = c._zod?.def;
       if (c.kind === 'min') out.minLength = c.value;
       else if (c.kind === 'max') out.maxLength = c.value;
       else if (c.kind === 'email') out.format = 'email';
       else if (c.kind === 'uuid') out.format = 'uuid';
+      else if (v4?.check === 'min_length') out.minLength = v4.minimum;
+      else if (v4?.check === 'max_length') out.maxLength = v4.maximum;
+      else if (v4?.check === 'string_format' && (v4.format === 'email' || v4.format === 'uuid')) out.format = v4.format;
     }
     return out;
   }
   if (typeName === 'ZodNumber') {
     const out: Record<string, any> = { type: 'number' };
+    if (typeof def.format === 'string' && def.format.includes('int')) out.type = 'integer'; // Zod 4 z.int()
     for (const c of def.checks || []) {
+      const v4 = c._zod?.def;
       if (c.kind === 'int') out.type = 'integer';
       else if (c.kind === 'min') out[c.inclusive === false ? 'exclusiveMinimum' : 'minimum'] = c.value;
       else if (c.kind === 'max') out[c.inclusive === false ? 'exclusiveMaximum' : 'maximum'] = c.value;
+      else if (v4?.check === 'number_format' && String(v4.format).includes('int')) out.type = 'integer';
+      else if (v4?.check === 'greater_than') out[v4.inclusive ? 'minimum' : 'exclusiveMinimum'] = v4.value;
+      else if (v4?.check === 'less_than') out[v4.inclusive ? 'maximum' : 'exclusiveMaximum'] = v4.value;
     }
     return out;
   }
   if (typeName === 'ZodNullable') return { anyOf: [zodToJsonSchema(def.innerType), { type: 'null' }] };
   if (typeName === 'ZodBoolean') return { type: 'boolean' };
-  if (typeName === 'ZodArray') return { type: 'array', items: zodToJsonSchema(def.type) };
-  if (typeName === 'ZodOptional' || typeName === 'ZodDefault') return zodToJsonSchema(def.innerType);
-  if (typeName === 'ZodEffects') return zodToJsonSchema(def.schema);
-  if (typeName === 'ZodLiteral') return { const: def.value };
+  if (typeName === 'ZodArray') return { type: 'array', items: zodToJsonSchema(zodArrayElement(schema)) };
+  if (typeName === 'ZodLiteral') {
+    return Array.isArray(def.values) && def.values.length !== 1 ? { enum: def.values } : { const: def.values?.[0] ?? def.value };
+  }
   if (typeName === 'ZodDate') return { type: 'string', format: 'date-time' };
   if (typeName === 'ZodRecord') return { type: 'object', additionalProperties: zodToJsonSchema(def.valueType) };
   if (typeName === 'ZodUnion' && Array.isArray(def.options)) return { anyOf: def.options.map(zodToJsonSchema) };
-  if (typeName === 'ZodEnum') return { type: 'string', enum: def.values };
-  return { type: 'object' };
+  if (typeName === 'ZodEnum') return { type: 'string', enum: def.values ?? Object.values(def.entries ?? {}) };
+  const inner = unwrapZod(schema);
+  return inner !== schema ? zodToJsonSchema(inner) : { type: 'object' };
 };
 
 const extractSchema = (schema: any): Record<string, any> => {

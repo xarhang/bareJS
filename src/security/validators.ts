@@ -11,6 +11,7 @@ import type { Context, Middleware, Next } from '../core/context';
 import { isProdEnv } from '../core/env';
 import { DEFAULT_FORMATS, compileNativeCheck } from './native-schema';
 import { createProjectorEngine, isStatusResponseMap } from './response-projector';
+import { objectSchemaProps, unwrapZod, zodArrayElement, zodTypeName } from './zod-compat';
 
 export { isStatusResponseMap };
 
@@ -406,22 +407,18 @@ export const createResponseFilter = (rawSchema: any): ((val: any, status?: numbe
 
 const collectPrimitiveTypes = (node: any, out: Set<string>): void => {
   if (!node || typeof node !== 'object') return;
-  let cur = node;
-  while (cur?._def) {
-    const tn = cur._def.typeName;
-    if (tn === 'ZodOptional' || tn === 'ZodDefault' || tn === 'ZodNullable') {
-      cur = cur._def.innerType;
-    } else if (tn === 'ZodEffects') {
-      cur = cur._def.schema;
-    } else if (tn === 'ZodUnion' && Array.isArray(cur._def.options)) {
+  const cur = unwrapZod(node);
+  if (!cur) return;
+  if (cur._def) {
+    const tn = zodTypeName(cur);
+    if (tn === 'ZodUnion' && Array.isArray(cur._def.options)) {
       for (let i = 0; i < cur._def.options.length; i++) {
         collectPrimitiveTypes(cur._def.options[i], out);
       }
-      return;
-    } else {
+    } else if (tn) {
       out.add(tn);
-      return;
     }
+    return;
   }
   const unions = cur.anyOf || cur.oneOf;
   if (Array.isArray(unions)) {
@@ -459,11 +456,7 @@ export const buildHeaderObject = (
       }
     }
   }
-  let cur = unwrapSchema(rawSchema);
-  while (cur?._def?.typeName === 'ZodEffects') {
-    cur = cur._def.schema;
-  }
-  const props = cur?.properties || (cur?._def?.shape ? (typeof cur._def.shape === 'function' ? cur._def.shape() : cur._def.shape) : null);
+  const props = objectSchemaProps(unwrapSchema(rawSchema));
   if (props && typeof props === 'object') {
     const toDelete: string[] = [];
     for (const dk of Object.keys(props)) {
@@ -486,11 +479,7 @@ const isNumericString = (v: string): boolean => v.length <= 128 && NUMERIC_RE.te
 
 /** BareJS exported `coerceFields`. */
 export const coerceFields = (obj: Record<string, any>, rawSchema: any): Record<string, any> => {
-  let cur = unwrapSchema(rawSchema);
-  while (cur?._def?.typeName === 'ZodEffects') {
-    cur = cur._def.schema;
-  }
-  const props = cur?.properties || (cur?._def?.shape ? (typeof cur._def.shape === 'function' ? cur._def.shape() : cur._def.shape) : null);
+  const props = objectSchemaProps(unwrapSchema(rawSchema));
   if (!props) return obj;
   const out: Record<string, any> = { ...obj };
   for (const [k, propSchema] of Object.entries<any>(props)) {
@@ -544,27 +533,15 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   const queryArrayKeys: string[] = [];
   const queryArrayNumeric = new Set<string>();
   {
-    let qs: any = querySchema;
-    while (qs?._def?.schema) qs = qs._def.schema;
-    const qProps = qs?.properties || (qs?._def?.shape ? (typeof qs._def.shape === 'function' ? qs._def.shape() : qs._def.shape) : null);
-    const unwrapZod = (node: any): any => {
-      let cur = node;
-      while (cur?._def) {
-        const tn = cur._def.typeName;
-        if (tn === 'ZodOptional' || tn === 'ZodDefault' || tn === 'ZodNullable') cur = cur._def.innerType;
-        else if (tn === 'ZodEffects') cur = cur._def.schema;
-        else break;
-      }
-      return cur;
-    };
+    const qProps = objectSchemaProps(querySchema);
     if (qProps) {
       for (const [k, rawPs] of Object.entries<any>(qProps)) {
         const ps = unwrapZod(rawPs);
-        const isArr = ps?.type === 'array' || ps?._def?.typeName === 'ZodArray';
+        const isArr = ps?.type === 'array' || zodTypeName(ps) === 'ZodArray';
         if (!isArr) continue;
         queryArrayKeys.push(k);
-        const inner = unwrapZod(ps.items ?? ps._def?.type);
-        const it = inner?.type ?? inner?._def?.typeName;
+        const inner = unwrapZod(ps.items ?? zodArrayElement(ps));
+        const it = zodTypeName(inner) ?? inner?.type;
         if (it === 'number' || it === 'integer' || it === 'ZodNumber') queryArrayNumeric.add(k);
       }
     }

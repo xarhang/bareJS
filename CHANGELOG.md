@@ -8,15 +8,25 @@ All notable changes to **BareJS** are documented in this file.
 - **`idempotency()`**: a key reused with a different body now returns `422 IDEMPOTENCY_KEY_REUSED`. The default scope is the `Authorization` header plus the new `scopeCookies` option; without `scopeCookies` or `keyScope`, a key reused with different cookies returns `409 IDEMPOTENCY_SCOPE_MISMATCH` instead of running the handler again. Custom stores must keep the new `cookieTag` and `bodyHash` entry fields.
 - **`barejs/queue`**: `restore()` now also re-runs jobs that were running when the process stopped (at-least-once delivery). A job that has used all its attempts moves to the dead-letter queue instead.
 - **uWebSockets.js TLS**: inline PEM or byte `tls` values now throw a clear error, because uWebSockets.js only loads files.
+- **Handlers that return `Uint8Array`, `ArrayBuffer`, `Blob` or `ReadableStream`** now send those bytes on every runtime, with the content type set on `ctx`, the `Blob` type, or `application/octet-stream`. They were serialized to JSON such as `{"0":1}` before. A response schema does not apply to them.
+- **WebSocket binary messages on uWebSockets.js** arrive as `Buffer`, as on Bun and Node.js.
 
 ### Bug Fixes
 - **uWebSockets.js Tier 1**: handlers that pass `ctx` to a helper, or use a `Context` member Tier 1 does not implement, now run on Tier 2 instead of failing with `500`; `ctx.rawText(max)` / `ctx.rawBytes(max)` enforce `max` with `413`; `compress()` honours `Cache-Control: no-transform`, skips `206` and SSE, and weakens strong ETags.
 - **Zod 4**: query, params, header and cookie coercion, repeated query arrays, and OpenAPI generation now work with Zod 4 as well as Zod 3.
 - **`staticFile()`**: sends the full file when `If-Range` is present (its validators are weak) and for multi-range requests.
+- **`staticFile()` as a route handler** (`app.get('/*', staticFile(dir))`): a missing file now answers with the `404` handler instead of `200 null`.
+- **`barejs/workflow`**: a step that runs longer than `lockTtlMs` no longer runs a second time on another worker; runs that go to sleep at the same time are all resumed; a sleep longer than `ttlMs` no longer loses the run; an in-memory `step.sleep()` over 24.8 days no longer ends at once; a received event is saved before its buffer is deleted.
+- **`barejs/memory`**: records saved by several processes at the same time are all listed, and overlapping `update()`, `link()`, `save()` and `delete()` calls in one process no longer overwrite each other.
+- **`toolsFromMcp()`**: returns when the reply arrives instead of waiting for the server to close its SSE stream, and reads multi-line SSE data.
+- **uWebSockets.js Tier 1**: string results have a `content-type`, headers set on `ctx` are added to a returned `Response`, and handlers that read `arguments` run on Tier 2.
 
 ### Performance
 - **`ctx.rawText()` / `ctx.rawBytes()`**: read the body directly when a real HTTP server enforces `Content-Length`.
 - **`compress()`**: JSON routes compress the serialized body directly instead of reading the `Response` back.
+- **`staticFile()`**: small files on Node.js are read at once instead of through a stream, and metadata cache hits skip the async file system queue.
+- **JSON bodies on `barejs/edge`**: parsed without a `JSON.parse` reviver.
+- **`barejs/memory`**: `search()` keeps the tokens of stored records, and `list()` reads records in parallel.
 
 ## [0.3.10] - 2026-12-23
 

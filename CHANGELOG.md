@@ -2,6 +2,11 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **`ctx.getHeader()` / `ctx.header()`** now work on every engine and route. Before, only the uWebSockets.js fast path had them, so in 0.3.11 a uWS handler that used one and also passed `ctx` to a helper failed with a 500.
+
 ## [0.3.11] - 2026-12-24
 
 This release fixes security problems and changes some behaviour. See [Upgrading to 0.3.11](./docs/migration.md#upgrading-to-0311).

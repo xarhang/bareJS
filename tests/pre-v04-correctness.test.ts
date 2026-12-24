@@ -67,6 +67,20 @@ describe('uWebSockets.js Tier 1 parity', () => {
     expect(uwsHarness(app).tier1).toEqual(['GET /plain', 'POST /raw']);
   });
 
+  it('reads request headers with getHeader() on every engine', async () => {
+    const helper = (_c: any) => 'done';
+    const app: any = new BareJS();
+    app.get('/plain', (ctx: any) => ctx.json([ctx.getHeader('X-T') ?? null, ctx.header('x-none') ?? null]));
+    app.get('/helper', (ctx: any) => { helper(ctx); return ctx.json([ctx.getHeader('X-T') ?? null, ctx.header('x-none') ?? null]); });
+    const { call, tier1 } = uwsHarness(app);
+    expect(tier1).toEqual(['GET /plain']);
+    expect(JSON.parse(String(call('get /plain', { 'x-t': 'v' }).body))).toEqual(['v', null]);
+    for (const path of ['/plain', '/helper']) {
+      const res = await app.fetch(new Request(`http://h${path}`, { headers: { 'x-t': 'v' } }));
+      expect(await res.json()).toEqual(['v', null]);
+    }
+  });
+
   it('enforces the rawText()/rawBytes() limit', () => {
     const app: any = new BareJS();
     app.post('/t', (ctx: any) => ctx.text(ctx.rawText(10)));

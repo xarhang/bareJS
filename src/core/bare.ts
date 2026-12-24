@@ -816,7 +816,7 @@ export class BareJS<
     '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
     '_requestId', '_peerIp', '_peerIpVal', '_peerSource', '_trustProxy', '_detached', '_poolDetached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight',
-    '_rFilter', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
+    '_rFilter', '_keepRawJson', '_rawJson', '_jsonKeepingRaw', '_trustedLength', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
   ]);
   public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes, Macros> {
     this._hasDerive = true;
@@ -908,6 +908,7 @@ export class BareJS<
       const innerPipeline = pipeline.filter((fn) => !fn?.__compress);
       const innerCompiled = this.compileHandler(innerPipeline, isLog);
       return (ctx: Context, doLog?: any) => {
+        ctx._keepRawJson = true;
         const res = innerCompiled(ctx, doLog);
         if (res && typeof res.then === 'function') {
           return res.then((r: any) => applyCompress(ctx, r));
@@ -1140,6 +1141,8 @@ export class BareJS<
       } else if (res !== null && typeof res === 'object' && typeof res.next === 'function') {
         ctx.detach();
         outRes = genToRes(res, finalStatus, ctx._headers);
+      } else if (ctx._keepRawJson) {
+        outRes = ctx._jsonKeepingRaw(res ?? null, finalStatus);
       } else if (finalStatus === 200 && !ctx._headers) {
         outRes = Response.json(res ?? null);
       } else if (finalStatus === 200 && ctx._headers === lastHdrs) {

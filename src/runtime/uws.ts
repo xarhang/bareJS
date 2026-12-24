@@ -298,13 +298,15 @@ class UwsContext {
     return this.getHeader(key);
   }
 
-  public rawBytes(): Uint8Array {
-    return this._rawBody ?? EMPTY_U8;
+  public rawBytes(maxBytes: number = 10 * 1024 * 1024): Uint8Array {
+    const b = this._rawBody ?? EMPTY_U8;
+    if (b.byteLength > maxBytes) throw Object.assign(new Error('Payload Too Large'), { status: 413 });
+    return b;
   }
 
-  public rawText(): string {
-    const b = this._rawBody;
-    if (!b || b.byteLength === 0) return '';
+  public rawText(maxBytes: number = 10 * 1024 * 1024): string {
+    const b = this.rawBytes(maxBytes);
+    if (b.byteLength === 0) return '';
     return Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('utf8');
   }
 
@@ -315,6 +317,24 @@ class UwsContext {
 
   public get<T = any>(key: string): T | undefined {
     return this._store ? this._store.get(key) : undefined;
+  }
+
+  /** Same skip rules as the Web-Standard `compress()` path. */
+  private _tryCompress(res: any, raw: Uint8Array, defaultContentType: string, code: number): boolean {
+    const h = this._headers;
+    if (!this._compressRaw || !this._acceptEnc || code === 206 || h?.['content-encoding']) return false;
+    if (h?.['cache-control']?.toLowerCase().includes('no-transform')) return false;
+    const ct = h?.['content-type'] || defaultContentType;
+    if (ct.toLowerCase().includes('text/event-stream')) return false;
+    const comp = this._compressRaw(this._acceptEnc, raw, ct);
+    if (!comp) return false;
+    const etag = h?.['etag'];
+    if (etag && !etag.startsWith('W/')) h!['etag'] = `W/${etag}`;
+    res.writeHeader('content-encoding', comp.encoding);
+    this._writeVaryAcceptEncoding(res);
+    this._flushHeaders(res, false, defaultContentType, true);
+    res.end(comp.data);
+    return true;
   }
 
   private _writeVaryAcceptEncoding(res: any): void {
@@ -365,18 +385,7 @@ class UwsContext {
       this._endHead(res, Buffer.byteLength(payload));
       return;
     }
-    const ct = this._headers?.['content-type'] || 'application/json';
-    if (this._compressRaw && this._acceptEnc && !this._headers?.['content-encoding']) {
-      const rawBuf = Buffer.from(payload);
-      const comp = this._compressRaw(this._acceptEnc, rawBuf, ct);
-      if (comp) {
-        res.writeHeader('content-encoding', comp.encoding);
-        this._writeVaryAcceptEncoding(res);
-        this._flushHeaders(res, false, 'application/json', true);
-        res.end(comp.data);
-        return;
-      }
-    }
+    if (this._compressRaw && this._acceptEnc && this._tryCompress(res, Buffer.from(payload), 'application/json', code)) return;
     this._flushHeaders(res, false, 'application/json', false);
     res.end(payload);
   }
@@ -407,18 +416,7 @@ class UwsContext {
       this._endHead(res, Buffer.byteLength(data));
       return;
     }
-    const ct = this._headers?.['content-type'] || 'text/plain; charset=utf-8';
-    if (this._compressRaw && this._acceptEnc && !this._headers?.['content-encoding']) {
-      const rawBuf = Buffer.from(data);
-      const comp = this._compressRaw(this._acceptEnc, rawBuf, ct);
-      if (comp) {
-        res.writeHeader('content-encoding', comp.encoding);
-        this._writeVaryAcceptEncoding(res);
-        this._flushHeaders(res, false, 'text/plain; charset=utf-8', true);
-        res.end(comp.data);
-        return;
-      }
-    }
+    if (this._compressRaw && this._acceptEnc && this._tryCompress(res, Buffer.from(data), 'text/plain; charset=utf-8', code)) return;
     this._flushHeaders(res, false, 'text/plain; charset=utf-8', false);
     res.end(data);
   }
@@ -449,17 +447,9 @@ class UwsContext {
       this._endHead(res, buf.byteLength);
       return;
     }
-    const ct = this._headers?.['content-type'] || contentType;
-    if (this._compressRaw && this._acceptEnc && !this._headers?.['content-encoding']) {
+    if (this._compressRaw && this._acceptEnc) {
       const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-      const comp = this._compressRaw(this._acceptEnc, u8, ct);
-      if (comp) {
-        res.writeHeader('content-encoding', comp.encoding);
-        this._writeVaryAcceptEncoding(res);
-        this._flushHeaders(res, false, contentType, true);
-        res.end(comp.data);
-        return;
-      }
+      if (this._tryCompress(res, u8, contentType, code)) return;
     }
     this._flushHeaders(res, false, contentType, false);
     res.end(buf);
@@ -723,6 +713,17 @@ const UWS_METHOD_MAP: Record<string, string> = {
   PATCH: 'patch'
 };
 
+/** uWebSockets.js only loads TLS material from disk, so inline PEM would otherwise be used as a file name. */
+function assertUwsTlsFiles(tls: NonNullable<ServeOptions['tls']>): void {
+  for (const [name, value] of [['key', tls.keyFileName ?? tls.key], ['cert', tls.certFileName ?? tls.cert], ['ca', tls.ca]] as const) {
+    if (value !== undefined && (typeof value !== 'string' || value.includes('-----BEGIN'))) {
+      throw new Error(
+        `[BareJS] uWebSockets.js needs a file path for tls.${name}, not inline PEM. Write it to a file, or use engine: 'http'.`
+      );
+    }
+  }
+}
+
 /** BareJS `serveUws` helper function. */
 export function serveUws(
   opts: ServeOptions & { uwsRoutes?: UwsRouteEntry[] },
@@ -730,6 +731,7 @@ export function serveUws(
 ): ServerHandle {
   const isTls = Boolean(opts.tls);
   const isNativeUws = typeof uwsMod?.SHARED_COMPRESSOR === 'number' || typeof uwsMod?.DISABLED === 'number';
+  if (opts.tls) assertUwsTlsFiles(opts.tls);
   const app = opts.tls
     ? uwsMod.SSLApp({
         key_file_name: opts.tls.keyFileName ?? (typeof opts.tls.key === 'string' ? opts.tls.key : undefined),

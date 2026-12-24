@@ -123,18 +123,39 @@ const app = new BareJS()
 
 BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capable core, evolving public surface):
 
-- **Patch releases (`0.3.x`):** Backwards-compatible bug fixes, security hardening, and performance improvements.
+- **Patch releases (`0.3.x`):** Bug fixes, security hardening, and performance improvements. A fix can change behaviour before `v1.0.0`; such changes are listed under "Breaking Changes" or "Security" in `CHANGELOG.md`. `0.3.11` is one of these: see [Upgrading to 0.3.11](#upgrading-to-0311).
 - **Minor releases (`0.x.0`):** May introduce breaking changes or remove previously `@deprecated` aliases, always documented with migration steps in `CHANGELOG.md` and this guide.
 - **Full SemVer stability guarantee:** Begins at `v1.0.0`.
-- **Verification baseline:** Every release is verified by **964 automated tests across 76 test suites** (plus a 5-layer autonomous bug-hunter and clean-consumer tarball E2E) on **Bun**, **Node.js 22 & 24**, and **Deno 2.x**.
+- **Verification baseline:** Every release is verified by **1,046 automated tests across 82 test suites** (plus a 5-layer autonomous bug-hunter and clean-consumer tarball E2E) on **Bun**, **Node.js 22 & 24**, and **Deno 2.x**.
 
 ### Known Caveats & Production Trade-Offs
 
 - **LIFO Context Pooling (`ctx.detach()`):** Core `Context` objects are recycled across requests to minimize GC overhead. If you pass `ctx` into a detached background task (`setTimeout`, `queueMicrotask`, fire-and-forget job), call `ctx.detach()` synchronously inside the handler so `ctx` is never recycled while still in use (this also materializes `ctx.ip` and clones `ctx.params`).
-- **In-Process Defaults vs Multi-Pod Deployments:** Default stores for `rateLimit()`, `idempotency()`, `memoryStore()`, and `barejs/queue` are **in-process**. For multi-instance / Kubernetes deployments, configure a shared store (`redisStore()` from `'barejs'`, `upstashStore()` from `'barejs/store'`, or an external queue such as BullMQ / SQS).
+- **In-Process Defaults vs Multi-Pod Deployments:** Default stores for `rateLimit()`, `idempotency()`, `memoryStore()`, and `barejs/queue` are **in-process**. For multi-instance / Kubernetes deployments, configure a shared store (`redisStore()` from `'barejs'`, `upstashStore()` or `d1Store(env.DB)` from `'barejs/store'`, or an external queue such as BullMQ / SQS).
 - **`uWebSockets.js` Accelerator (`barejs/node`):** Optional acceleration requires Node.js `>= 22` and `uWebSockets.js` installed. `UwsContext.text()` sets `content-type: text/plain; charset=utf-8` by default, and handlers referencing unsupported `Context` APIs (e.g., cookies, `defer`, `sse`, `upload`) automatically fall back to Tier-2 `app.fetch()`.
-- **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports (27.7 KB gz). Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
+- **WebSocket clients behind auth middleware:** Middleware registered before `app.ws()` runs on the upgrade request, and browsers cannot set `Authorization` on a WebSocket. Authenticate sockets with a cookie or a query token, or register public sockets before the auth middleware.
+- **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports (28.7 KB gz). Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
 - **Synthetic `app.fetch(new Request(...))` vs Live HTTP Framing:** When calling `app.fetch(new Request(...))` directly (tests, micro-benchmarks, Edge), BareJS enforces streaming byte-limit checking via `readBodyWithLimit()` to guard against forged `Content-Length` OOM DoS. Over real HTTP drivers (`Bun.serve`, `nodeDriver`, `uWebSockets.js`), BareJS enables its internal `TRUSTED_FRAMING` fast-path for `Content-Length <= maxBodySize` without `Transfer-Encoding`.
+
+### Upgrading to 0.3.11
+
+`0.3.11` fixes security problems in WebSocket upgrades and `mcp()`, so upgrade even if some of these changes affect you. `^0.3.10` picks it up automatically.
+
+| If you use | What changed | What to do |
+| :--- | :--- | :--- |
+| `app.ws()` after `app.use(auth)` | Middleware and `onRequest` hooks now run on the upgrade | Let browsers authenticate with a cookie or query token, or register public sockets before the auth middleware |
+| `app.ws()` from a page on another host | The upgrade answers `403 WS_ORIGIN_FORBIDDEN` | List the page's origin in the route's `allowedOrigins` |
+| `mcp()` | Requires `Content-Type: application/json`; browser origins other than loopback are refused | List browser origins in `allowedOrigins` |
+| `staticFile()` with dotfiles | Dotfiles answer `404`, except under `/.well-known` | Serve such a file with its own route |
+| `staticFile()` as a route handler | A missing file answers `404` instead of `200 null` | Nothing |
+| `rateLimit()` with IPv6 clients | Clients are grouped by `/64` | Pass `keyGenerator` for another grouping |
+| `sendWebhook()` through `HTTP_PROXY` on Bun | Requests go straight to the checked address | Pass `fetchImpl: fetch` to use the proxy; the address is then not pinned |
+| `idempotency()` with cookie sessions | A key reused with different cookies answers `409`, with a different body `422` | Set `scopeCookies: ['session']` or `keyScope` |
+| A custom idempotency store | Entries have two new fields | Store and return `cookieTag` and `bodyHash` |
+| `kvStore()` for idempotency, workflows, memory, cron or queue restore | Throws, because KV cannot hold a lock | Use `d1Store(env.DB)` |
+| `barejs/queue` with a `store` | `restore()` also re-runs jobs that were running when the process stopped | Make job handlers idempotent |
+| Handlers that return bytes, a `Blob` or a stream | The bytes are sent as they are instead of as JSON | Set the content type with `ctx.setHeader()` if `application/octet-stream` is wrong |
+| `uWebSockets.js` with inline PEM in `tls` | Throws | Pass file paths, or use `engine: 'http'` |
 
 ### Deprecated Aliases & Migration Guide
 

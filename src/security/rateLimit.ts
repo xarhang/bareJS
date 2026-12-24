@@ -1,5 +1,6 @@
 import type { Context, Middleware } from '../core/context';
 import type { RateLimitStore } from './store';
+import { parseIpv6Groups } from '../core/proxy-ip';
 
 /** Configuration and type contract for `RateLimitOptions`. */
 export interface RateLimitOptions {
@@ -12,6 +13,20 @@ export interface RateLimitOptions {
   store?: RateLimitStore;
 }
 
+/** One IPv6 client usually controls a whole /64, so every address in it shares a key. */
+const ipKey = (ip: string): string => {
+  if (ip.indexOf(':') === -1) return ip;
+  const g = parseIpv6Groups(ip.split('%', 1)[0]!);
+  if (!g) return ip;
+  if (g[5] === 0xffff && !g[0] && !g[1] && !g[2] && !g[3] && !g[4]) {
+    return `${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}`;
+  }
+  return `${g.slice(0, 4).map((n) => n.toString(16)).join(':')}::/64`;
+};
+
+/** How many of the oldest buckets to look at for one that may be evicted when the table is full. */
+const EVICTION_SCAN = 32;
+
 interface RateBucket {
   count: number;
   resetAt: number;
@@ -23,7 +38,7 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
   const max = options.max ?? 100;
   const message = options.message ?? 'Too many requests, please try again later.';
   const maxEntries = Math.max(1, options.maxEntries ?? 10_000);
-  const keyGenerator = options.keyGenerator ?? ((ctx: Context) => ctx.ip);
+  const keyGenerator = options.keyGenerator ?? ((ctx: Context) => ipKey(ctx.ip));
   const store = options.store;
   const maxStr = String(max);
 
@@ -82,13 +97,23 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
       }
       let storeKey = key;
       if (buckets.size >= maxEntries && !buckets.has(key)) {
-        // Table is full of live buckets: never evict them (would let a flooder reset a victim's counter).
-        // Fold overflow keys into one shared bucket instead.
-        storeKey = '\0__overflow__';
-        const ob = buckets.get(storeKey);
-        if (ob && now < ob.resetAt) {
-          ob.count++;
-          return finalizeBucket(ctx, ob.count, ob.resetAt, now, next);
+        // Table is full of live buckets. Drop the oldest one that is not being limited, so new clients
+        // keep working and a limited client stays limited. Share one bucket only if there is none.
+        let scanned = 0;
+        for (const [k, v] of buckets) {
+          if (v.count < max) {
+            buckets.delete(k);
+            break;
+          }
+          if (++scanned === EVICTION_SCAN) break;
+        }
+        if (buckets.size >= maxEntries) {
+          storeKey = '\0__overflow__';
+          const ob = buckets.get(storeKey);
+          if (ob && now < ob.resetAt) {
+            ob.count++;
+            return finalizeBucket(ctx, ob.count, ob.resetAt, now, next);
+          }
         }
       }
       bucket = { count: 1, resetAt: now + windowMs };

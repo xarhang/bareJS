@@ -19,7 +19,7 @@ function ipv4ToInt(ip: string): number | null {
   return n >>> 0;
 }
 
-function parseIpv6Groups(addr: string): number[] | null {
+export function parseIpv6Groups(addr: string): number[] | null {
   if (!addr || addr.indexOf(':') === -1 || addr.indexOf(':::') !== -1) return null;
   const halves = addr.split('::');
   if (halves.length > 2) return null;

@@ -5,6 +5,9 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import { createHash } from 'node:crypto';
+import { STATUS_CODES } from 'node:http';
+import { isValidHostHeader } from '../core/proxy-ip';
+import { authorizeWsUpgrade } from '../core/ws-adapter';
 import { matchWsRoute, attachWsPubSub } from '../core/ws-match';
 import type { ServeOptions } from './types';
 
@@ -37,6 +40,31 @@ const buildWsFrame = (opcode: number, payload: Buffer): Buffer => {
     header.writeBigUInt64BE(BigInt(len), 2);
   }
   return Buffer.concat([header, payload]);
+};
+
+const toUpgradeRequest = (req: IncomingMessage, socket: any): Request | null => {
+  const host = req.headers?.host ?? 'localhost';
+  const path = req.url || '/';
+  if (!isValidHostHeader(host) || path.charCodeAt(0) !== 47) return null;
+  const headers = new Headers();
+  try {
+    for (const [name, value] of Object.entries(req.headers ?? {})) {
+      if (Array.isArray(value)) for (const v of value) headers.append(name, v);
+      else if (value !== undefined) headers.set(name, value);
+    }
+    return new Request(`${socket.encrypted ? 'https' : 'http'}://${host}${path}`, { headers });
+  } catch {
+    return null;
+  }
+};
+
+const writeUpgradeRejection = async (socket: any, res: Response): Promise<void> => {
+  const body = Buffer.from(await res.arrayBuffer());
+  let head = `HTTP/1.1 ${res.status} ${STATUS_CODES[res.status] ?? ''}\r\n`;
+  res.headers.forEach((value, name) => {
+    if (name !== 'connection' && name !== 'content-length' && name !== 'transfer-encoding') head += `${name}: ${value}\r\n`;
+  });
+  socket.write(Buffer.concat([Buffer.from(`${head}Connection: close\r\nContent-Length: ${body.length}\r\n\r\n`), body]));
 };
 
 /** BareJS `attachNodeWebSocket` helper function. */
@@ -370,33 +398,28 @@ export function attachNodeWebSocket(
       return;
     }
     try {
-      let extra: { query?: any; headers?: any } | undefined;
-      if (matched.handler.__validateUpgrade) {
-        const vr = await matched.handler.__validateUpgrade(req.url || '/', req.headers as Record<string, string>);
-        if (socket.destroyed) {
-          detachPreUpgradeError();
-          return;
-        }
-        if (!vr?.ok) {
-          try {
-            socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-          } catch {}
-          detachPreUpgradeError();
-          socket.destroy();
-          return;
-        }
-        extra = { query: vr.query, headers: vr.headers };
+      const upgradeReq = toUpgradeRequest(req, socket);
+      const result = upgradeReq
+        ? await (wsCfg.authorize
+            ? wsCfg.authorize(matched, upgradeReq, req.socket?.remoteAddress)
+            : authorizeWsUpgrade(matched, upgradeReq))
+        : { ok: false as const, response: new Response(null, { status: 400 }) };
+      if (socket.destroyed) {
+        detachPreUpgradeError();
+        return;
+      }
+      if (!result.ok) {
+        try { await writeUpgradeRejection(socket, result.response); } catch {}
+        detachPreUpgradeError();
+        socket.destroy();
+        return;
       }
       const wss = await getWss();
       if (socket.destroyed) {
         detachPreUpgradeError();
         return;
       }
-      const data = {
-        ...matched.handler,
-        ...(matched.params ? { params: matched.params } : {}),
-        ...(extra || {})
-      };
+      const data = result.data;
       detachPreUpgradeError();
       if (!wss) {
         handleNativeWsUpgrade(req, socket, head, data);

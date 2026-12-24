@@ -177,7 +177,7 @@ app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256', 'EdDSA'], jwksUri: 'ht
 ```
 
 ## 6. Real-Time, RPC, OpenAPI & Client
-- **WebSocket**: `app.ws('/ws/chat', { open(ws){}, message(ws, msg){}, close(ws){}, drain(ws){} })` (Native on Bun, built-in RFC 6455 or optional `ws` on Node.js, `Deno.upgradeWebSocket` on Deno)
+- **WebSocket**: `app.ws('/ws/chat', { allowedOrigins: ['https://app.example.com'], open(ws){}, message(ws, msg){}, close(ws){}, drain(ws){} })` (Native on Bun, built-in RFC 6455 or optional `ws` on Node.js, `Deno.upgradeWebSocket` on Deno). Earlier middleware runs on the upgrade; cross-host browser origins need `allowedOrigins`
 - **SSE**: `ctx.sse(async (send, close) => { send(data, event?, id?); })` or `ctx.sse(asyncIterable)` (works across Bun, Node.js, Deno)
 - **JSON-RPC 2.0**: `app.rpc('/rpc', { add: ({ a, b }, ctx) => a + b })` (supports single, batch, notifications, and standard `-32700`/`-32600`/`-32601`/`-32603` error codes)
 - **OpenAPI 3.1 + Scalar UI**: `app.docs('/docs', { title: 'My API', version: '1.0.0' })` (serves `/docs` & `/docs/json` with full `params`, `query`, `headers`, `body`, `response`, and `detail`)
@@ -229,7 +229,7 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - **Observability (`tracing`, `serverTiming`)**: `app.use(tracing({ serverTiming: 'app', onSpan }))` — zero-dep W3C `traceparent` + `Server-Timing` header.
 
 ## Stability & Deprecations
-- **Pre-1.0 (`0.3.x`)**: Active pre-1.0 branch (942 tests / 74 suites across Bun, Node.js 22/24, Deno 2.x). Patch releases are backwards-compatible; minor `0.x.0` releases may remove deprecated aliases; full SemVer stability starts at `v1.0.0`.
+- **Pre-1.0 (`0.3.x`)**: Active pre-1.0 branch (1,046 tests / 82 suites across Bun, Node.js 22/24, Deno 2.x). Patch releases can change behaviour when a fix needs it (`0.3.11` does: see [Upgrading to 0.3.11](https://xarhang-barejs.docs7.io/migration)); minor `0.x.0` releases may remove deprecated aliases; full SemVer stability starts at `v1.0.0`.
 - **Deprecated aliases (scheduled for removal in `v1.0.0`)**:
   - `bareTreaty` → use `bareRpc` (`'barejs'` or `'barejs/client'`).
   - Root `type BareStore` from `'barejs'` → use `type SecurityStore` from `'barejs'` (for `redisStore`, `rateLimit`, `idempotency`, revocation), or `type BareStore` from `'barejs/store'` for the generic KV store interface.

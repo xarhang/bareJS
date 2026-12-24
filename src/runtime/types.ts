@@ -1,4 +1,4 @@
-import type { WebSocketRouteHandler } from '../core/ws-match';
+import type { WebSocketRouteHandler, WsUpgradeAuthorizer } from '../core/ws-match';
 
 /** Configuration and type contract for `ServeTlsOptions`. */
 export interface ServeTlsOptions {
@@ -36,6 +36,8 @@ export interface ServeOptions {
   wsMaxPayloadLength?: number;
   uwsRoutes?: any[];
   ws?: {
+    /** Runs middleware, origin and schema checks before an upgrade (defaults to origin and schema checks). */
+    authorize?: WsUpgradeAuthorizer;
     routes: Map<string, WebSocketRouteHandler>;
     adapter: {
       open(ws: any): void;

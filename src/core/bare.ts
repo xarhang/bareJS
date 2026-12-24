@@ -11,10 +11,10 @@ import type { RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
-import type { WebSocketRouteHandler } from "./ws-match";
+import type { WebSocketRouteHandler, WsMatchResult, WsUpgradeResult } from "./ws-match";
 import { requireAtomicStore } from "../utils/store-lock";
 import { isRawBody, rawBodyResponse, type RawBody } from "./raw-body";
-import { wrapWsHandlerWithValidation } from "./ws-adapter";
+import { authorizeWsUpgrade, wrapWsHandlerWithValidation } from "./ws-adapter";
 import { startCluster, type ClusterListenOptions } from "./cluster";
 import { canUseJit, compileBareApp } from "./jit-compiler";
 import { buildBunRoutes, buildUwsRoutes } from "./native-routes";
@@ -190,6 +190,14 @@ export interface BareJSOptions {
   seed?: unknown;
 }
 
+const WS_GRANT_KEY = '\0wsGrant';
+
+/** Carries a WebSocket route's params into its middleware, and the accepted context state back out. */
+interface WsGrant {
+  params: Record<string, string>;
+  data?: { store: Map<string, any>; user?: any };
+}
+
 /** BareJS `BareJS` class. */
 export class BareJS<
   Derived extends Record<string, any> = {},
@@ -211,6 +219,7 @@ export class BareJS<
   private macros: Record<string, MacroDefinition<any, any, any>> = Object.create(null);
 
   protected override _onRouteMutate(): void {
+    this._wsGates = new WeakMap();
     if (this.compiled) {
       this.compiled = false;
       this.fetch = this._lazyFetch;
@@ -512,7 +521,10 @@ export class BareJS<
     Macros
   > {
     const normalized = (this.prefix + '/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-    this.wsRoutes.set(normalized, wrapWsHandlerWithValidation(handler as WebSocketRouteHandler));
+    this.wsRoutes.set(normalized, {
+      ...wrapWsHandlerWithValidation(handler as WebSocketRouteHandler),
+      __middleware: [...this.groupMiddleware]
+    });
     return this as any;
   }
 
@@ -721,13 +733,73 @@ export class BareJS<
     return sub;
   }
 
-  protected override _onMergeRouter(prefix: string, router: BareRouter<any>): void {
+  protected override _onMergeRouter(prefix: string, router: BareRouter<any>, middleware: any[]): void {
     const childWs: Map<string, WebSocketRouteHandler> | undefined = (router as any).wsRoutes;
     if (!childWs || childWs.size === 0) return;
     for (const [wsPath, handler] of childWs) {
       const full = (prefix ? `${prefix}/${wsPath}` : wsPath).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-      this.wsRoutes.set(full, handler);
+      this.wsRoutes.set(full, { ...handler, __middleware: [...middleware, ...(handler.__middleware ?? [])] });
     }
+  }
+
+  private _wsGates = new WeakMap<WebSocketRouteHandler, BareJS<any, any, any>[]>();
+  private _wsGrants = new WeakMap<Request, WsGrant>();
+
+  /**
+   * App whose only route runs a WebSocket route's middleware, so an upgrade is checked by the same
+   * engine as an HTTP request (error handler, `ctx` helpers and response formatting included).
+   */
+  private _wsGate(handler: WebSocketRouteHandler, runRequestHooks: boolean): BareJS<any, any, any> {
+    let gates = this._wsGates.get(handler);
+    if (!gates) this._wsGates.set(handler, (gates = []));
+    let gate = gates[Number(runRequestHooks)];
+    if (!gate) {
+      BareJS._skipBootstrap = true;
+      try {
+        gate = new BareJS();
+      } finally {
+        BareJS._skipBootstrap = false;
+      }
+      gate.errorHandler = this.errorHandler;
+      gate._trustProxyBox = this._trustProxyBox;
+      if (runRequestHooks) gate.requestHooks = this.requestHooks;
+      const grants = this._wsGrants;
+      gate.use((ctx: Context, next: () => any) => {
+        const grant = grants.get(ctx.req)!;
+        ctx.params = grant.params;
+        ctx.set(WS_GRANT_KEY, grant);
+        return next();
+      }, ...(handler.__middleware ?? []));
+      const accept = (ctx: Context) => {
+        const grant: WsGrant = ctx.get(WS_GRANT_KEY);
+        const store = new Map(ctx.store);
+        store.delete(WS_GRANT_KEY);
+        grant.data = { store, ...(ctx.user ? { user: ctx.user } : {}) };
+        return new Response(null, { status: 204 });
+      };
+      gate.get('/', accept);
+      gate.get('/*', accept);
+      gates[Number(runRequestHooks)] = gate;
+    }
+    return gate;
+  }
+
+  /** @internal Runs `onRequest` hooks, middleware, origin and schema checks for a WebSocket upgrade. */
+  public _authorizeWs(
+    matched: WsMatchResult,
+    req: Request,
+    peerIp?: any,
+    runRequestHooks = true
+  ): WsUpgradeResult | Promise<WsUpgradeResult> {
+    const { handler } = matched;
+    const run = (handler.__middleware?.length ?? 0) > 0 || (runRequestHooks && this.requestHooks.length > 0);
+    if (!run) return authorizeWsUpgrade(matched, req);
+    return authorizeWsUpgrade(matched, req, async () => {
+      const grant: WsGrant = { params: matched.params ?? {} };
+      this._wsGrants.set(req, grant);
+      const response = await this._wsGate(handler, runRequestHooks).fetch(req, peerIp);
+      return grant.data && response.status < 400 ? { ok: true, data: grant.data } : { ok: false, response };
+    });
   }
 
   protected override _add(method: string, path: string, handlers: any[]): this {
@@ -1526,7 +1598,9 @@ export class BareJS<
       fetch(req: Request, peerIp?: string) {
         return self.fetch(req, peerIp);
       },
-      ws: hasWs ? { routes: wsRoutes, adapter: this.wsAdapter } : undefined
+      ws: hasWs
+        ? { routes: wsRoutes, adapter: this.wsAdapter, authorize: (m, req, ip) => this._authorizeWs(m, req, ip) }
+        : undefined
     });
 
     this.server = server;

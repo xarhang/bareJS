@@ -87,19 +87,17 @@ export const createInMemoryWsClient = <In = any, Out = In>(
       serverWs.close(1002, 'WS_NOT_FOUND');
       return;
     }
-    if (matchedHandler.__validateUpgrade) {
-      try {
-        const vr = await matchedHandler.__validateUpgrade(url, headers);
-        if (!vr?.ok) {
-          serverWs.close(1008, vr?.code || 'WS_UPGRADE_INVALID');
-          return;
-        }
-        if (vr.query !== undefined) serverWs.data.query = vr.query;
-        if (vr.headers !== undefined) serverWs.data.headers = vr.headers;
-      } catch {
-        serverWs.close(1008, 'WS_UPGRADE_INVALID');
+    try {
+      const result = await app._authorizeWs(matched, new Request(new URL(url, 'http://localhost').href, { headers }));
+      if (!result.ok) {
+        const body = await result.response.json().catch(() => null);
+        serverWs.close(1008, body?.code || 'WS_UPGRADE_INVALID');
         return;
       }
+      serverWs.data = result.data;
+    } catch {
+      serverWs.close(1008, 'WS_UPGRADE_INVALID');
+      return;
     }
     if (readyState !== 0) return;
     readyState = 1; // OPEN

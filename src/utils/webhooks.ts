@@ -40,7 +40,12 @@ export interface SendWebhookOptions {
   fetchImpl?: typeof fetch;
   /** Allow following HTTP 3xx redirects (default: `false`, uses `redirect: 'manual'` to avoid leaking HMAC/body). */
   allowRedirects?: boolean;
-  /** Allow sending webhooks to loopback/private/link-local/metadata IPs & hosts (default: `false` when using global `fetch`). */
+  /**
+   * Allow sending webhooks to loopback/private/link-local/metadata IPs & hosts (default: `false` when using global `fetch`).
+   * On Bun, Node.js and Deno every hostname is resolved once per attempt, all its addresses are checked, and the
+   * connection goes to a checked address, so a changing DNS answer cannot redirect it. Redirects are checked the same way.
+   * These requests do not use `HTTP_PROXY`. With your own `fetchImpl`, names are checked but the connection is yours.
+   */
   allowPrivateIps?: boolean;
 }
 
@@ -335,6 +340,133 @@ const isPrivateOrReservedHost = (rawHostname: string): boolean => {
   return false;
 };
 
+type NodeNet = { dns: any; http: any; https: any };
+
+const loadNodeModule = (name: string): Promise<any> => {
+  const proc = (globalThis as any).process;
+  // `getBuiltinModule` is missing before Node.js 20.16; the variable keeps bundlers from resolving the import
+  const id = `node:${name}`;
+  return Promise.resolve(proc.getBuiltinModule ? proc.getBuiltinModule(id) : import(id));
+};
+
+/**
+ * DNS and HTTP modules, or `undefined` on edge runtimes, which have no DNS API. Cloudflare Workers can expose
+ * `node:dns`, but its requests cannot reach private networks.
+ */
+const loadNodeNet = async (): Promise<NodeNet | undefined> => {
+  const g = globalThis as any;
+  if (!g.process?.versions?.node || g.navigator?.userAgent === 'Cloudflare-Workers') return undefined;
+  const [dns, http, https] = await Promise.all(['dns/promises', 'http', 'https'].map(loadNodeModule));
+  return { dns, http, https };
+};
+
+/** Rejects when `signal` aborts first; `dns.lookup()` cannot be cancelled. */
+const withSignal = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> =>
+  new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    promise.then(resolve, reject);
+  });
+
+const blockedError = (hostname: string): Error =>
+  Object.assign(new Error(`[BareJS Webhooks] Blocked webhook request to private/loopback host: ${hostname}`), { blocked: true });
+
+/** Addresses of `hostname`. Throws a blocked error when the name or any of its addresses is private. */
+const resolvePublic = async (hostname: string, net: NodeNet | undefined, signal: AbortSignal): Promise<string[]> => {
+  if (isPrivateOrReservedHost(hostname)) throw blockedError(hostname);
+  if (hostname.startsWith('[')) return [hostname.slice(1, -1)];
+  if (/^[\d.]+$/.test(hostname) || !net) return [hostname];
+  const found: Array<{ address: string }> = await withSignal(net.dns.lookup(hostname, { all: true }), signal);
+  if (found.some((a) => isPrivateOrReservedHost(a.address))) throw blockedError(hostname);
+  return found.map((a) => a.address);
+};
+
+type WebhookReply = { status: number; location: string | null };
+
+/** POSTs to exactly `address`, while TLS and the `Host` header still use the hostname of `url`. */
+const requestAddress = (
+  net: NodeNet,
+  url: URL,
+  address: string,
+  init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }
+): Promise<WebhookReply> =>
+  new Promise((resolve, reject) => {
+    const isTls = url.protocol === 'https:';
+    const isIp = url.hostname.startsWith('[') || /^[\d.]+$/.test(url.hostname);
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(init.headers)) headers[name.toLowerCase()] = value;
+    delete headers['transfer-encoding'];
+    headers.host = url.host;
+    if (init.body !== undefined) headers['content-length'] = String(_enc.encode(init.body).byteLength);
+    const req = (isTls ? net.https : net.http).request(
+      {
+        host: address,
+        port: url.port || (isTls ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method: init.method,
+        headers,
+        agent: false,
+        signal: init.signal,
+        ...(isTls && !isIp ? { servername: url.hostname.replace(/\.$/, '') } : {})
+      },
+      (res: any) => {
+        res.on('error', () => {});
+        resolve({ status: res.statusCode ?? 0, location: res.headers.location ?? null });
+        res.destroy();
+      }
+    );
+    req.on('error', reject);
+    req.end(init.body);
+  });
+
+/** Only a failure to connect may move on to the next address: after that, the receiver may have the request. */
+const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL', 'ConnectionRefused']);
+
+const MAX_REDIRECTS = 5;
+
+/** Sends one attempt, checking the target host and that of every redirect. */
+const sendChecked = async (
+  target: URL,
+  headers: Record<string, string>,
+  body: string,
+  signal: AbortSignal,
+  options: SendWebhookOptions
+): Promise<WebhookReply> => {
+  const net = await loadNodeNet();
+  let url = target;
+  let init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal } =
+    { method: 'POST', headers, body, signal };
+  for (let hop = 0; ; hop++) {
+    const addresses = await resolvePublic(url.hostname, net, signal);
+    let reply: WebhookReply | undefined;
+    if (options.fetchImpl || !net) {
+      const res = await (options.fetchImpl ?? fetch)(url.href, { ...init, redirect: 'manual' });
+      reply = { status: res.status, location: res.headers.get('location') };
+      try { await res.body?.cancel(); } catch {}
+    } else {
+      for (let i = 0; !reply; i++) {
+        try {
+          reply = await requestAddress(net, url, addresses[i]!, init);
+        } catch (err: any) {
+          if (i === addresses.length - 1 || !CONNECT_ERRORS.has(err?.code)) throw err;
+        }
+      }
+    }
+    const isRedirect = [301, 302, 303, 307, 308].includes(reply.status);
+    if (!options.allowRedirects || !isRedirect || reply.location === null) return reply;
+    if (hop === MAX_REDIRECTS) throw new Error('[BareJS Webhooks] Too many redirects');
+    const next = new URL(reply.location, url);
+    if (next.protocol !== 'http:' && next.protocol !== 'https:') throw blockedError(next.href);
+    const kept = Object.entries(init.headers).filter(([name]) => {
+      const n = name.toLowerCase();
+      if (next.origin !== url.origin && ['authorization', 'cookie', 'proxy-authorization', 'host'].includes(n)) return false;
+      return reply!.status >= 307 || !n.startsWith('content-');
+    });
+    init = { ...init, headers: Object.fromEntries(kept) };
+    if (reply.status < 307) init = { method: 'GET', headers: init.headers, signal };
+    url = next;
+  }
+};
+
 /**
  * Signs and dispatches an outgoing webhook with automatic exponential backoff retries
  * on network errors, 429, and 5xx responses.
@@ -355,9 +487,7 @@ export const sendWebhook = async (
   }
   const shouldBlockPrivate =
     options.allowPrivateIps === false || (options.allowPrivateIps !== true && !options.fetchImpl);
-  if (shouldBlockPrivate && isPrivateOrReservedHost(parsedUrl.hostname)) {
-    throw new Error(`[BareJS Webhooks] Blocked webhook request to private/loopback host: ${parsedUrl.hostname}`);
-  }
+  if (shouldBlockPrivate && isPrivateOrReservedHost(parsedUrl.hostname)) throw blockedError(parsedUrl.hostname);
 
   const rawBody = typeof payload === 'string' ? payload : JSON.stringify(payload);
   const headerName = options.header ?? 'x-bare-signature';
@@ -376,19 +506,21 @@ export const sendWebhook = async (
       [headerName]: signed.header
     };
     try {
-      const res = await doFetch(url, {
-        method: 'POST',
-        headers,
-        body: rawBody,
-        redirect: redirectMode,
-        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(timeoutMs) : undefined
-      });
-      lastStatus = res.status;
-      try { await res.body?.cancel(); } catch {}
-      if (res.ok || (res.status >= 300 && res.status < 500 && res.status !== 429)) {
-        return { ok: res.ok, status: res.status, attempts: attempt };
+      const signal = AbortSignal.timeout(timeoutMs);
+      let status: number;
+      if (shouldBlockPrivate) {
+        status = (await sendChecked(parsedUrl, headers, rawBody, signal, options)).status;
+      } else {
+        const res = await doFetch(url, { method: 'POST', headers, body: rawBody, redirect: redirectMode, signal });
+        status = res.status;
+        try { await res.body?.cancel(); } catch {}
       }
-    } catch {
+      lastStatus = status;
+      if (status >= 200 && status < 500 && status !== 429) {
+        return { ok: status < 300, status, attempts: attempt };
+      }
+    } catch (err: any) {
+      if (err?.blocked) throw err;
       lastStatus = 0;
     }
     if (attempt <= retries) {

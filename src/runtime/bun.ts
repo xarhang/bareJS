@@ -1,6 +1,7 @@
 import type { RuntimeDriver, RuntimeFileHandle, RuntimePasswordConfig, ServeOptions, ServerHandle } from './types';
 import { TRUSTED_FRAMING } from '../core/context';
-import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
+import { authorizeWsUpgrade } from '../core/ws-adapter';
+import { matchWsRoute, type WebSocketRouteHandler, type WsUpgradeResult } from '../core/ws-match';
 
 const _zstd = typeof (globalThis as any).Bun?.zstdCompressSync === 'function'
   ? (data: Uint8Array): Uint8Array => (globalThis as any).Bun.zstdCompressSync(data)
@@ -40,33 +41,12 @@ export const bunDriver: RuntimeDriver = {
               if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
                 const matched = matchWsRoute(wsCfg.routes, req.url);
                 if (matched) {
-                  const doUpgrade = (extra?: { query?: any; headers?: any }) => {
-                    const data = {
-                      ...matched.handler,
-                      ...(matched.params ? { params: matched.params } : {}),
-                      ...(extra || {})
-                    };
-                    return srv.upgrade(req, { data }) ? (undefined as any) : new Response('Upgrade failed', { status: 400 });
+                  const finish = (result: WsUpgradeResult): any => {
+                    if (!result.ok) return result.response;
+                    return srv.upgrade(req, { data: result.data }) ? undefined : new Response('Upgrade failed', { status: 400 });
                   };
-                  const validate = matched.handler.__validateUpgrade;
-                  if (validate) {
-                    const vr = validate(req);
-                    if (vr && typeof (vr as any).then === 'function') {
-                      return (vr as Promise<any>).then((r) =>
-                        r?.ok
-                          ? doUpgrade({ query: r.query, headers: r.headers })
-                          : Response.json({ status: 'error', code: r?.code || 'WS_UPGRADE_INVALID', error: r?.error }, { status: 400 })
-                      );
-                    }
-                    if (!(vr as any)?.ok) {
-                      return Response.json(
-                        { status: 'error', code: (vr as any)?.code || 'WS_UPGRADE_INVALID', error: (vr as any)?.error },
-                        { status: 400 }
-                      );
-                    }
-                    return doUpgrade({ query: (vr as any).query, headers: (vr as any).headers });
-                  }
-                  return doUpgrade();
+                  const result = wsCfg.authorize ? wsCfg.authorize(matched, req, srv) : authorizeWsUpgrade(matched, req);
+                  return result instanceof Promise ? result.then(finish) : finish(result);
                 }
               }
               (req as any)[TRUSTED_FRAMING] = true;

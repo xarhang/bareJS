@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798079393711,
+  "lastUpdate": 1798106534258,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10970,6 +10970,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5329.683913469901,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "771e47b82c4bf6f61e569e0e62d7da08d0926125",
+          "message": "feat(store)!: d1Store and atomic locks; refuse Cloudflare KV where a lock is needed\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01KxfHNcF2UkFS3HnfmduvsU",
+          "timestamp": "2026-12-24T17:00:14+07:00",
+          "tree_id": "84d40ae828ae268873ece067305970263cdc4a60",
+          "url": "https://github.com/xarhang/bareJS/commit/771e47b82c4bf6f61e569e0e62d7da08d0926125"
+        },
+        "date": 1798106533779,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1284.2483649619385,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1667.3317976119079,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5436.7457452808285,
             "unit": "undefined"
           }
         ]

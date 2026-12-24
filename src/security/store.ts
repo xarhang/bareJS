@@ -12,6 +12,10 @@ export interface CachedIdempotentEntry {
   /** Replayed safe headers (Location, Content-Location, ETag) */
   headers?: Record<string, string>;
   expiresAt: number;
+  /** Hash of the cookies the response was produced for (custom stores must round-trip this field). */
+  cookieTag?: string;
+  /** Hash of the request body the response was produced for (custom stores must round-trip this field). */
+  bodyHash?: string;
 }
 
 /** Configuration and type contract for `IdempotencyStore`. */
@@ -132,6 +136,8 @@ export const redisStore = (client: any, options: RedisStoreOptions = {}): BareSt
             rawBody: bytes.buffer,
             contentType: parsed.contentType,
             headers: parsed.headers,
+            cookieTag: parsed.cookieTag,
+            bodyHash: parsed.bodyHash,
             expiresAt: parsed.expiresAt
           };
         }
@@ -146,6 +152,8 @@ export const redisStore = (client: any, options: RedisStoreOptions = {}): BareSt
         status: entry.status,
         expiresAt: entry.expiresAt
       };
+      if (entry.cookieTag) serializable.cookieTag = entry.cookieTag;
+      if (entry.bodyHash) serializable.bodyHash = entry.bodyHash;
       if (entry.rawBody !== undefined) {
         const bytes = new Uint8Array(entry.rawBody);
         let bin = '';

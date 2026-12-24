@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Context, Middleware } from '../core/context';
 import type { CachedIdempotentEntry, IdempotencyStore } from './store';
+import { type IdempotencyTags, hasComparableBody, idempotencyMismatch, pickScopeCookies } from './idempotency-guard';
 
 /** Configuration and type contract for `IdempotencyOptions`. */
 export interface IdempotencyOptions {
@@ -14,9 +15,15 @@ export interface IdempotencyOptions {
   store?: IdempotencyStore;
   /**
    * Scope string mixed into the cache key so one caller can never replay another caller's response.
-   * Default: SHA-256 of the Authorization and Cookie headers.
+   * Default: SHA-256 of the Authorization header and `scopeCookies`. Without `scopeCookies`, a key reused with
+   * different cookies is answered with `409` (never replayed, never executed again).
    */
   keyScope?: (ctx: Context) => string | undefined;
+  /**
+   * Names of the cookies that identify the caller (e.g. `['session']`). Only these are mixed into the default scope,
+   * so other cookies may change between retries. Ignored when `keyScope` is set.
+   */
+  scopeCookies?: string[];
 }
 
 const REPLAY_HEADERS = ['location', 'content-location', 'etag'];
@@ -43,14 +50,47 @@ const pickReplayHeadersFromCtx = (ctx: Context): Record<string, string> | undefi
   return out;
 };
 
-const defaultKeyScope = (ctx: Context): string => {
+const defaultKeyScope = (scopeCookies: string[] | undefined) => (ctx: Context): string => {
   const a = ctx.req.headers.get('authorization') || '';
-  const c = ctx.req.headers.get('cookie') || '';
+  const c = scopeCookies ? pickScopeCookies(ctx.req.headers.get('cookie') || '', scopeCookies) : '';
   if (!a && !c) return '';
   return createHash('sha256').update(a).update('\0').update(c).digest('hex');
 };
 
-const buildReplayResponse = (existing: CachedIdempotentEntry): Response => {
+const hashCookies = (ctx: Context): string => {
+  const c = ctx.req.headers.get('cookie');
+  return c ? createHash('sha256').update(c).digest('hex') : '';
+};
+
+/** Hashes the request body through a clone, so the handler can still read it. */
+const hashBody = (ctx: Context): string | undefined | Promise<string | undefined> => {
+  const req = ctx.req;
+  if (!hasComparableBody(req)) return undefined;
+  if (req.bodyUsed || typeof req.clone !== 'function') {
+    return ctx.body === undefined ? undefined : createHash('sha256').update(JSON.stringify(ctx.body) ?? '').digest('hex');
+  }
+  if (!req.body) return createHash('sha256').digest('hex');
+  return (async () => {
+    try {
+      const reader = req.clone().body!.getReader();
+      const hash = createHash('sha256');
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return hash.digest('hex');
+        hash.update(value);
+      }
+    } catch {
+      return undefined; // unreadable body: the handler reports the real error
+    }
+  })();
+};
+
+const timedOut = (): Response =>
+  Response.json({ status: 'error', code: 'REQUEST_TIMEOUT', message: 'Request Timeout' }, { status: 408 });
+
+const buildReplayResponse = (existing: CachedIdempotentEntry, tags: IdempotencyTags): Response => {
+  const mismatch = idempotencyMismatch(existing, tags);
+  if (mismatch) return mismatch;
   if (isNullBodyStatus(existing.status)) {
     return new Response(null, {
       status: existing.status,
@@ -115,7 +155,8 @@ const extractIdemKey = (ctx: Context, headerName: string, keyScope: (ctx: Contex
 export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
   const headerName = (options.headerName || 'idempotency-key').toLowerCase();
   const ttlMs = options.ttlMs ?? 300_000;
-  const keyScope = options.keyScope ?? defaultKeyScope;
+  const keyScope = options.keyScope ?? defaultKeyScope(options.scopeCookies);
+  const checkCookies = !options.keyScope && !options.scopeCookies;
   const maxKeys = options.maxKeys ?? 10_000;
   const externalStore = options.store;
 
@@ -129,10 +170,16 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         return undefined;
       }
 
+      const tags: IdempotencyTags = { cookieTag: checkCookies ? hashCookies(ctx) : '', bodyHash: await hashBody(ctx) };
+      if ((ctx as any)._detached) {
+        (ctx as any)._idempotencyKey = undefined;
+        return timedOut();
+      }
+
       const existing = await externalStore.get(key);
       if (existing && Date.now() < existing.expiresAt) {
         (ctx as any)._idempotencyKey = undefined;
-        return buildReplayResponse(existing);
+        return buildReplayResponse(existing, tags);
       }
 
       let acquired = false;
@@ -179,10 +226,11 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
       if (recheck && Date.now() < recheck.expiresAt) {
         (ctx as any)._idempotencyKey = undefined;
         await externalStore.release(key, lockToken);
-        return buildReplayResponse(recheck);
+        return buildReplayResponse(recheck, tags);
       }
 
       (ctx as any)._idempotencyKey = key;
+      (ctx as any)._idemTags = tags;
       (ctx as any)._idemExtToken = lockToken;
       (ctx as any)._idemReleasePromise = undefined;
       (ctx as any)._idemInFlight = hasAcquireToken
@@ -218,6 +266,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
     (mw as any).__idempotencyCommit = (ctx: Context, resVal: any, status: number) => {
       const key = (ctx as any)._idempotencyKey;
       if (!key) return;
+      const tags: IdempotencyTags = (ctx as any)._idemTags;
       const isResp = resVal instanceof Response;
       const isGenerator = resVal !== null && typeof resVal === 'object' && typeof resVal.next === 'function';
       const isStream = isGenerator || (isResp && ((resVal.headers.get('content-type') || '').includes('text/event-stream') || (resVal as any)[Symbol.for('barejs.streaming')] === true));
@@ -235,20 +284,20 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
           if (!(ctx as any)._detached && !isStream && status >= 200 && status < 300) {
             if (isResp) {
               if (nullBody) {
-                await externalStore.set(key, { status, body: null, headers: respHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
+                await externalStore.set(key, { ...tags, status, body: null, headers: respHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
               } else if (clonedRes) {
                 const buf = await clonedRes.arrayBuffer();
                 if (!(ctx as any)._detached) {
-                  await externalStore.set(key, { status, rawBody: buf, contentType: ct, headers: mergeReplayHeaders(ctx, clonedRes), expiresAt: Date.now() + ttlMs }, ttlMs);
+                  await externalStore.set(key, { ...tags, status, rawBody: buf, contentType: ct, headers: mergeReplayHeaders(ctx, clonedRes), expiresAt: Date.now() + ttlMs }, ttlMs);
                 }
               }
             } else if (nullBody) {
-              await externalStore.set(key, { status, body: null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
+              await externalStore.set(key, { ...tags, status, body: null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
             } else if (typeof resVal === 'string') {
               const rawBuf = _idemEncoder.encode(resVal).buffer;
-              await externalStore.set(key, { status, rawBody: rawBuf, contentType: ctxCt || 'text/plain; charset=utf-8', headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
+              await externalStore.set(key, { ...tags, status, rawBody: rawBuf, contentType: ctxCt || 'text/plain; charset=utf-8', headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
             } else {
-              await externalStore.set(key, { status, body: resVal ?? null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
+              await externalStore.set(key, { ...tags, status, body: resVal ?? null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs }, ttlMs);
             }
           }
         } catch {
@@ -297,11 +346,18 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
 
   const mw: Middleware = (ctx: Context) => {
     const key = extractIdemKey(ctx, headerName, keyScope);
-    if (!key) {
-      (ctx as any)._idempotencyKey = undefined;
-      return undefined;
+    (ctx as any)._idempotencyKey = undefined;
+    if (!key) return undefined;
+    const cookieTag = checkCookies ? hashCookies(ctx) : '';
+    const bodyHash = hashBody(ctx);
+    if (bodyHash !== undefined && typeof bodyHash !== 'string') {
+      return bodyHash.then((h) => ((ctx as any)._detached ? timedOut() : begin(ctx, key, { cookieTag, bodyHash: h })));
     }
+    return begin(ctx, key, { cookieTag, bodyHash });
+  };
 
+  // Synchronous from lookup to lock, so concurrent duplicates cannot both pass.
+  const begin = (ctx: Context, key: string, tags: IdempotencyTags): Response | undefined => {
     const now = Date.now();
     const existing = cache.get(key);
     if (existing) {
@@ -309,7 +365,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         cache.delete(key);
         cache.set(key, existing);
         (ctx as any)._idempotencyKey = undefined;
-        return buildReplayResponse(existing);
+        return buildReplayResponse(existing, tags);
       }
       cache.delete(key);
     }
@@ -330,6 +386,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
     inFlight.set(key, { token, expiresAt: now + ttlMs });
     (ctx as any)._idempotencyKey = key;
     (ctx as any)._idemToken = token;
+    (ctx as any)._idemTags = tags;
     (ctx as any)._idemInFlight = {
       delete: (k: string) => {
         const cur = inFlight.get(k);
@@ -360,6 +417,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
   (mw as any).__idempotencyCommit = (ctx: Context, resVal: any, status: number) => {
     const key = (ctx as any)._idempotencyKey;
     if (!key) return;
+    const tags: IdempotencyTags = (ctx as any)._idemTags;
     const isResp = resVal instanceof Response;
     const isGenerator = resVal !== null && typeof resVal === 'object' && typeof resVal.next === 'function';
     const isStream = isGenerator || (isResp && ((resVal.headers.get('content-type') || '').includes('text/event-stream') || (resVal as any)[Symbol.for('barejs.streaming')] === true));
@@ -369,6 +427,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         if (nullBody) {
           evictIfNeeded();
           cache.set(key, {
+            ...tags,
             status,
             body: null,
             headers: mergeReplayHeaders(ctx, resVal),
@@ -388,6 +447,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
             if ((ctx as any)._detached) return;
             evictIfNeeded();
             cache.set(key, {
+              ...tags,
               status,
               rawBody: buf,
               contentType: ct,
@@ -404,9 +464,10 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
       const ctxHdrs = pickReplayHeadersFromCtx(ctx);
       evictIfNeeded();
       if (nullBody) {
-        cache.set(key, { status, body: null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs });
+        cache.set(key, { ...tags, status, body: null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs });
       } else if (typeof resVal === 'string') {
         cache.set(key, {
+          ...tags,
           status,
           rawBody: _idemEncoder.encode(resVal).buffer,
           contentType: ctx._headers?.['content-type'] || 'text/plain; charset=utf-8',
@@ -415,6 +476,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
         });
       } else {
         cache.set(key, {
+          ...tags,
           status,
           body: resVal ?? null,
           headers: ctxHdrs,

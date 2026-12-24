@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798106985820,
+  "lastUpdate": 1798107712833,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11085,6 +11085,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5382.23302999663,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "6df89439cfceae76bbaea9f45515ff646aa258d6",
+          "message": "fix(context): ctx.getHeader() and ctx.header() on every engine\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01KxfHNcF2UkFS3HnfmduvsU",
+          "timestamp": "2026-12-24T17:20:11+07:00",
+          "tree_id": "c0318ae7872ef74f80dfdcfd0327e99fb21059b9",
+          "url": "https://github.com/xarhang/bareJS/commit/6df89439cfceae76bbaea9f45515ff646aa258d6"
+        },
+        "date": 1798107712392,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 872.6825761155742,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1131.8791536561496,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4385.708897922313,
             "unit": "undefined"
           }
         ]

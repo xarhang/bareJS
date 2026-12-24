@@ -2,6 +2,22 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased]
+
+### Breaking Changes
+- **`idempotency()`**: a key reused with a different body now returns `422 IDEMPOTENCY_KEY_REUSED`. The default scope is the `Authorization` header plus the new `scopeCookies` option; without `scopeCookies` or `keyScope`, a key reused with different cookies returns `409 IDEMPOTENCY_SCOPE_MISMATCH` instead of running the handler again. Custom stores must keep the new `cookieTag` and `bodyHash` entry fields.
+- **`barejs/queue`**: `restore()` now also re-runs jobs that were running when the process stopped (at-least-once delivery). A job that has used all its attempts moves to the dead-letter queue instead.
+- **uWebSockets.js TLS**: inline PEM or byte `tls` values now throw a clear error, because uWebSockets.js only loads files.
+
+### Bug Fixes
+- **uWebSockets.js Tier 1**: handlers that pass `ctx` to a helper, or use a `Context` member Tier 1 does not implement, now run on Tier 2 instead of failing with `500`; `ctx.rawText(max)` / `ctx.rawBytes(max)` enforce `max` with `413`; `compress()` honours `Cache-Control: no-transform`, skips `206` and SSE, and weakens strong ETags.
+- **Zod 4**: query, params, header and cookie coercion, repeated query arrays, and OpenAPI generation now work with Zod 4 as well as Zod 3.
+- **`staticFile()`**: sends the full file when `If-Range` is present (its validators are weak) and for multi-range requests.
+
+### Performance
+- **`ctx.rawText()` / `ctx.rawBytes()`**: read the body directly when a real HTTP server enforces `Content-Length`.
+- **`compress()`**: JSON routes compress the serialized body directly instead of reading the `Response` back.
+
 ## [0.3.10] - 2026-12-23
 
 ### Performance (uWebSockets.js Tier-1 Overhaul)

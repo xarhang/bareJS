@@ -5,8 +5,8 @@ We only provide security updates for the latest stable version of BareJS.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.2.x   | ✅ Supported       |
-| < 0.2.0 | ❌ Not Supported   |
+| 0.3.x   | ✅ Supported       |
+| < 0.3.0 | ❌ Not Supported   |
 
 ## 🐛 Reporting a Vulnerability
 We take the security of BareJS seriously. If you find a vulnerability, please do not open a public issue. Instead, follow this process:
@@ -27,7 +27,7 @@ We take the security of BareJS seriously. If you find a vulnerability, please do
   * Flood-resistant in-memory `rateLimit` (live victim buckets are never evicted under key-flooding; overflow keys fold into a shared overflow bucket).
   * Safe timer clamping (`<= 2^31 - 1`) in `timeout()` and half-open probe deadlines in `circuitBreaker()`.
 * **Idempotency Isolation (`idempotency`, `redisStore`)**:
-  * Caller-scoped idempotency cache keys (SHA-256 of `Authorization` + `Cookie` by default, or custom `keyScope(ctx)`) to prevent cross-user replay leaks.
+  * Caller-scoped idempotency cache keys (SHA-256 of `Authorization` + `scopeCookies`, or custom `keyScope(ctx)`; a cookie or body mismatch is refused, never replayed) to prevent cross-user replay leaks.
   * Token-verified distributed lock ownership (`acquireToken` / `release`) and replay of `Location`, `Content-Location`, and `ETag` headers.
 * **Schema Validation & Mass-Assignment Prevention (`typebox`, `zod`, `native`)**:
   * Recursive `additionalProperties`, `patternProperties`, `dependentRequired`, tuple `items`, deep `const`/`enum`, `multipleOf`, `uniqueItems`, and `not` validation.

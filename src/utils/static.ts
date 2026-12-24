@@ -1,4 +1,5 @@
 import { resolve, sep } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
 import { stat, realpath } from 'node:fs/promises';
 import { runtime } from '../runtime';
 import { isProdEnv } from '../core/env';
@@ -132,10 +133,10 @@ export const staticFile = (
     let cacheValidated = false;
     if (cached && Date.now() < cached.expiresAt) {
       try {
-        const [realRoot, liveReal] = await Promise.all([
-          getRealRoot(),
-          realpath(cached.sourcePath)
-        ]);
+        // Every cache hit is still checked for symlink changes. For a file whose path was just
+        // resolved, that takes microseconds here but tens of them through the async thread pool.
+        const realRoot = await getRealRoot();
+        const liveReal = realpathSync.native(cached.sourcePath);
         const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
         if (liveReal !== realRoot && !liveReal.startsWith(realPrefix)) {
           metaCache!.delete(filePath);
@@ -144,7 +145,7 @@ export const staticFile = (
         if (liveReal !== cached.realFile) {
           metaCache!.delete(filePath);
         } else {
-          const st = await stat(liveReal);
+          const st = statSync(liveReal);
           if (!st.isFile()) {
             metaCache!.delete(filePath);
             return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
@@ -314,7 +315,7 @@ export const staticFile = (
 
     if (file.type) headers['Content-Type'] = file.type;
     headers['Content-Length'] = String(fileSize);
-    return new Response(method === 'HEAD' ? null : (fileSize === 0 ? '' : file.full()), { status: 200, headers });
+    return new Response(method === 'HEAD' ? null : (fileSize === 0 ? '' : file.full(fileSize)), { status: 200, headers });
   };
   (mw as any).__isStatic = true;
   return mw;

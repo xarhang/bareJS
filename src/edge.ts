@@ -12,6 +12,7 @@ import { rateLimit } from './security/rateLimit';
 import { timeout } from './security/timeout';
 import { findRouteIssues, suggestRoute } from './core/route-diagnostics';
 import { isDevEnv } from './core/env';
+import { isRawBody, rawBodyResponse } from './core/raw-body';
 import { circuitBreaker } from './security/resilience';
 import { redisStore, type SecurityStore } from './security/store';
 import {
@@ -334,6 +335,7 @@ export class BareEdge<Env = Record<string, any>> {
       return this.applyCtxHeaders(new Response(null, { status: ctx._status }), ctx);
     }
     if (typeof out === 'string') return ctx.text(out);
+    if (isRawBody(out)) return this.applyCtxHeaders(rawBodyResponse(out, ctx._status, ctx._headers), ctx);
     if (out === null || out === undefined) {
       const code = ctx._status !== 200 ? ctx._status : 204;
       return this.applyCtxHeaders(new Response(null, { status: code }), ctx);

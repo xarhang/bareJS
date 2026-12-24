@@ -518,6 +518,42 @@ const resolveDepthHeader = (baseHeaders: Record<string, string> | undefined, ctx
   return undefined;
 };
 
+/** Reads an SSE body until the JSON-RPC reply with `id` arrives. A server may keep the stream open after it. */
+const readSseReply = async (res: Response, id: number | undefined): Promise<any> => {
+  if (!res.body) return undefined;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  let data: string[] = [];
+  const takeLine = (line: string): any => {
+    if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    if (line !== '' || data.length === 0) return undefined;
+    const event = data.join('\n');
+    data = [];
+    try {
+      const m = JSON.parse(event);
+      return m?.id === id ? m : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      pending += done ? `${decoder.decode()}\n\n` : decoder.decode(value, { stream: true });
+      const lines = pending.split('\n');
+      pending = lines.pop()!;
+      for (const line of lines) {
+        const reply = takeLine(line.replace(/\r$/, ''));
+        if (reply) return reply;
+      }
+      if (done) return undefined;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+};
+
 /** Discovers the tools of a Streamable HTTP MCP server and returns them as executable agent tools. */
 export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promise<AgentTool[]> => {
   const f = o.fetchImpl ?? fetch;
@@ -550,17 +586,8 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
       res.body?.cancel().catch(() => {});
       return undefined;
     }
-    const text = await res.text();
-    let msg: any;
-    if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
-      for (const line of text.split('\n')) {
-        if (!line.startsWith('data:')) continue;
-        try {
-          const m = JSON.parse(line.slice(5).trim());
-          if (m?.id === id) { msg = m; break; }
-        } catch {}
-      }
-    } else msg = JSON.parse(text);
+    const isSse = (res.headers.get('content-type') ?? '').includes('text/event-stream');
+    const msg: any = isSse ? await readSseReply(res, id) : JSON.parse(await res.text());
     if (!msg) throw new Error('MCP: empty response');
     if (msg.error) throw new Error(`MCP error ${msg.error.code}: ${msg.error.message}`);
     return msg.result;

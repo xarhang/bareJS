@@ -222,7 +222,8 @@ export const kvStore = (kv: KvNamespaceLike, options: { prefix?: string } = {}):
     },
     async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
       const now = Date.now();
-      const existing = await this.get<{ count: number; resetAt: number }>(key);
+      const raw = await this.get<{ count: number; resetAt: number } | number>(key);
+      const existing = typeof raw === 'number' ? { count: raw, resetAt: now + ttlMs } : raw;
       if (!existing || now >= existing.resetAt) {
         const next = { count: 1, resetAt: now + ttlMs };
         await this.set(key, next, ttlMs);

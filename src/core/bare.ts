@@ -891,7 +891,7 @@ export class BareJS<
     '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
     '_requestId', '_peerIp', '_peerIpVal', '_peerSource', '_trustProxy', '_detached', '_poolDetached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight',
-    '_rFilter', '_keepRawJson', '_rawJson', '_jsonKeepingRaw', '_trustedLength', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
+    '_rFilter', '_keepRawJson', '_rawJson', '_rawBody', '_jsonKeepingRaw', '_trustedLength', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
   ]);
   public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes, Macros> {
     this._hasDerive = true;

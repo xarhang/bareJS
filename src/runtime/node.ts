@@ -9,6 +9,7 @@ import type { RuntimeDriver, RuntimeFileHandle, RuntimePasswordConfig, ServeOpti
 import { TRUSTED_FRAMING } from '../core/context';
 import { isDevEnv } from '../core/env';
 import { isValidHostHeader } from '../core/proxy-ip';
+import { readBodyStart } from './body-start';
 import { serveUws, tryLoadUws } from './uws';
 import { attachNodeWebSocket } from './node-ws';
 
@@ -244,10 +245,16 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
     headersObj['connection'] = 'close';
   }
 
-  res.writeHead(webRes.status, headersObj);
-  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  const status = webRes.status;
+  const setLength = (length: number) => {
+    if (status !== 204 && status !== 304 && headersObj['content-length'] === undefined && headersObj['transfer-encoding'] === undefined) {
+      headersObj['content-length'] = String(length);
+    }
+  };
 
   if (!webRes.body) {
+    if (res.req?.method !== 'HEAD') setLength(0);
+    res.writeHead(status, headersObj);
     res.end();
     return;
   }
@@ -266,9 +273,30 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
       await reader.cancel().catch(() => {});
       return;
     }
+    const start = await readBodyStart(reader);
+    if (res.destroyed || res.writableEnded) {
+      await reader.cancel().catch(() => {});
+      return;
+    }
+    if (start.complete) {
+      setLength(start.chunk?.byteLength ?? 0);
+      res.writeHead(status, headersObj);
+      res.end(start.chunk);
+      return;
+    }
+    res.writeHead(status, headersObj);
+    res.flushHeaders();
+    let buffered = start.chunk;
     while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      let value = buffered;
+      if (value) {
+        buffered = undefined;
+      } else {
+        const read = await (start.next ?? reader.read());
+        start.next = undefined;
+        if (read.done) break;
+        value = read.value;
+      }
       if (res.destroyed || res.writableEnded) {
         await reader.cancel().catch(() => {});
         break;
@@ -285,6 +313,10 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
         }
       }
     }
+  } catch (err) {
+    // A body that fails halfway must not look like a complete response
+    if (res.headersSent) res.destroy();
+    throw err;
   } finally {
     res.off('close', onClientClose);
     sock?.off('close', onClientClose);

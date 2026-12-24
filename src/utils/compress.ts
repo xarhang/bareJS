@@ -1,6 +1,7 @@
 import type { Context, Middleware, Next } from '../core/context';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { runtime } from '../runtime';
+import { keepTextType } from '../core/content-type';
 
 /** Type definition for `CompressionEncoding`. */
 export type CompressionEncoding = 'zstd' | 'br' | 'gzip';
@@ -82,6 +83,7 @@ export const compress = (options: CompressOptions = {}): Middleware => {
 
   const compressedResponse = (res: Response, raw: Uint8Array, encoding: CompressionEncoding): Response => {
     const headers = new Headers(res.headers);
+    keepTextType(headers, raw);
     const etag = headers.get('etag');
     if (etag && !etag.startsWith('W/')) headers.set('ETag', `W/${etag}`);
     headers.set('Content-Encoding', encoding);

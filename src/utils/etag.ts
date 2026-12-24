@@ -5,6 +5,7 @@
  */
 
 import type { Context, Middleware, Next } from '../core/context';
+import { keepTextType } from '../core/content-type';
 
 /** Configuration and type contract for `EtagOptions`. */
 export interface EtagOptions {
@@ -247,6 +248,7 @@ export const etag = (options: EtagOptions = {}): Middleware => {
       }
 
       const outHeaders = new Headers(response.headers);
+      keepTextType(outHeaders, bytes);
       outHeaders.set('etag', tag);
       return new Response(method === 'HEAD' ? null : (bytes as any), {
         status: response.status,

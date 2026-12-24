@@ -20,6 +20,8 @@ export interface UwsRouteEntry {
   usesHeaders?: boolean;
   usesReq?: boolean;
   compressRaw?: (acceptEncoding: string | null, raw: Uint8Array, contentType: string) => { encoding: string; data: Uint8Array } | null;
+  /** The `compress()` step for a handler that returns a `Response`. */
+  compressResponse?: (ctx: any, res: Response) => Response | Promise<Response>;
 }
 
 const EMPTY_U8 = new Uint8Array(0);
@@ -90,6 +92,7 @@ class UwsContext {
   public _peerIp: string | undefined = undefined;
   public _rawBody: Uint8Array | undefined = undefined;
   public _compressRaw: UwsRouteEntry['compressRaw'] = undefined;
+  public _compressResponse: UwsRouteEntry['compressResponse'] = undefined;
   public _acceptEnc: string | undefined = undefined;
   public _responded: boolean = false;
   public _inSync: boolean = false;
@@ -143,6 +146,7 @@ class UwsContext {
     this._peerIp = undefined;
     this._rawBody = undefined;
     this._compressRaw = undefined;
+    this._compressResponse = undefined;
     this._acceptEnc = undefined;
     this._responded = false;
     this._inSync = false;
@@ -475,7 +479,7 @@ class UwsContext {
   }
 
   public html(data: string, status?: number): undefined {
-    this.setHeader('content-type', 'text/html; charset=utf-8');
+    if (!this._headers?.['content-type']) this.setHeader('content-type', 'text/html; charset=utf-8');
     return this.text(data, status);
   }
 
@@ -657,6 +661,46 @@ function withCtxHeaders(webRes: Response, ctx: UwsContext | null): Response {
   return new Response(webRes.body, { status: webRes.status, statusText: webRes.statusText, headers });
 }
 
+/** Sends a `Response` returned on the fast path, with the headers set on `ctx` and the route's `compress()`. */
+function writeCtxResponse(
+  res: any,
+  out: Response,
+  ctx: UwsContext | null,
+  isAborted?: () => boolean,
+  onAbort?: (cb: () => void) => void,
+  onComplete?: () => void,
+  method?: string
+): void {
+  const webRes = withCtxHeaders(out, ctx);
+  const compress = ctx?._compressResponse;
+  const accept = ctx?._acceptEnc;
+  if (!compress || !accept) {
+    writeWebResponseToUws(res, webRes, isAborted, onAbort, onComplete, method);
+    return;
+  }
+  const done = compress({ req: { method, headers: new Headers({ 'accept-encoding': accept }) } }, webRes);
+  if (done instanceof Response) {
+    writeWebResponseToUws(res, done, isAborted, onAbort, onComplete, method);
+    return;
+  }
+  let aborted = isAborted;
+  if (!aborted) {
+    let gone = false;
+    res.onAborted(() => { gone = true; });
+    aborted = () => gone;
+  }
+  done.then(
+    (compressed) => {
+      if (aborted!()) onComplete?.();
+      else writeWebResponseToUws(res, compressed, aborted, onAbort, onComplete, method);
+    },
+    (err) => {
+      if (!aborted!()) res.cork(() => writeUwsError(res, err));
+      onComplete?.();
+    }
+  );
+}
+
 function writeOutToUws(
   res: any,
   ctx: UwsContext | null,
@@ -668,7 +712,7 @@ function writeOutToUws(
 ): void {
   if (ctx?._responded) { onComplete?.(); return; }
   if (out instanceof Response) {
-    writeWebResponseToUws(res, withCtxHeaders(out, ctx), isAborted, onAbort, onComplete, method ?? ctx?._method);
+    writeCtxResponse(res, out, ctx, isAborted, onAbort, onComplete, method ?? ctx?._method);
     return;
   }
   if (out instanceof Uint8Array || out instanceof ArrayBuffer) {
@@ -951,6 +995,7 @@ export function serveUws(
             if (snapPeerIp !== undefined) ctx._peerIp = snapPeerIp;
             if (compressRaw) {
               ctx._compressRaw = compressRaw;
+          ctx._compressResponse = r.compressResponse;
               ctx._acceptEnc = acceptEnc;
             }
             ctx._inSync = true;
@@ -964,7 +1009,7 @@ export function serveUws(
                   (v: any) => {
                     if (!aborted && !ctx._responded) {
                       if (v instanceof Response) {
-                        writeWebResponseToUws(res, withCtxHeaders(v, ctx), () => aborted, onAbort, decInFlight, r.method);
+                        writeCtxResponse(res, v, ctx, () => aborted, onAbort, decInFlight, r.method);
                       } else {
                         res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort, undefined, r.method));
                         decInFlight();
@@ -1061,6 +1106,7 @@ export function serveUws(
         ctx._method = r.method;
         if (compressRaw) {
           ctx._compressRaw = compressRaw;
+          ctx._compressResponse = r.compressResponse;
           ctx._acceptEnc = req && typeof req.getHeader === 'function'
             ? (req.getHeader('accept-encoding') || undefined)
             : undefined;
@@ -1120,7 +1166,7 @@ export function serveUws(
               (v: any) => {
                 if (!aborted && !ctx._responded) {
                   if (v instanceof Response) {
-                    writeWebResponseToUws(res, withCtxHeaders(v, ctx), () => aborted, onAbort, decInFlight, r.method);
+                    writeCtxResponse(res, v, ctx, () => aborted, onAbort, decInFlight, r.method);
                   } else {
                     res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort, undefined, r.method));
                     decInFlight();

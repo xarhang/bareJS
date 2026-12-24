@@ -9,6 +9,7 @@ const _sharedTextEncoder = new TextEncoder();
 const EMPTY_PARAMS: Params = Object.freeze({});
 const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } };
 const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
+const BYTES_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'application/octet-stream' } };
 
 
 /** Type definition for `Params`. */
@@ -729,6 +730,45 @@ export class Context {
       : { 'content-type': 'text/plain; charset=utf-8' };
     const body = code === 204 || code === 205 || code === 304 ? null : content;
     return this._applyCookies(new Response(body, { status: code, headers }));
+  }
+
+  /**
+   * Returns a binary response with the given `contentType` (default `'application/octet-stream'`).
+   * On the uWebSockets.js Tier-1 fast path this writes directly via `res.end(buf)` without streaming overhead.
+   */
+  public bytes(
+    data: Uint8Array | ArrayBuffer,
+    contentType: string = 'application/octet-stream',
+    status?: number
+  ): Response {
+    const code = status ?? this._status;
+    if (!this._headers && !this._setCookies && code === 200 && contentType === 'application/octet-stream') {
+      return new Response(data as any, BYTES_200_INIT);
+    }
+    const headers: Record<string, string> = this._headers
+      ? { ...this._headers }
+      : {};
+    if (!headers['content-type']) headers['content-type'] = contentType;
+    const body = code === 204 || code === 205 || code === 304 ? null : (data as any);
+    return this._applyCookies(new Response(body, { status: code, headers }));
+  }
+
+  /**
+   * Reads the raw request body bytes with a size limit (default 10 MiB, throwing status 413 if exceeded).
+   * Synchronous on the uWebSockets.js Tier-1 fast path; returns a Promise on Web-Standard runtimes.
+   */
+  public rawBytes(maxBytes: number = 10 * 1024 * 1024): Uint8Array | Promise<Uint8Array> {
+    if (!this.req.body) return Promise.resolve(new Uint8Array(0));
+    return this.readBodyWithLimit(maxBytes);
+  }
+
+  /**
+   * Reads the raw request body as a UTF-8 string with a size limit (default 10 MiB, throwing status 413 if exceeded).
+   * Synchronous on the uWebSockets.js Tier-1 fast path; returns a Promise on Web-Standard runtimes.
+   */
+  public rawText(maxBytes: number = 10 * 1024 * 1024): string | Promise<string> {
+    if (!this.req.body) return Promise.resolve('');
+    return this.readBodyWithLimit(maxBytes).then((bytes) => _sharedTextDecoder.decode(bytes));
   }
 
   public redirect(url: string, status: number = 302): Response {

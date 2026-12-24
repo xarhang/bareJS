@@ -453,6 +453,10 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       rawHandler: Function;
       isPureStaticString: boolean;
       isTrulyZeroArg: boolean;
+      usesIp?: boolean;
+      usesHeaders?: boolean;
+      usesReq?: boolean;
+      compressRaw?: (acceptEncoding: string | null, raw: Uint8Array, contentType: string) => { encoding: string; data: Uint8Array } | null;
     };
     const uwsMap = new Map<string, UwsRouteEntry>();
     const normStatic = (p: string) => {
@@ -488,48 +492,96 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
     };
 
     const UNSUPPORTED_UWS_CTX_RE = /\b(?:cookies|setCookie|getSignedCookie|deleteCookie|send|problem|sse|defer|signal|onAbort|detach|requestId|getQuery|queryAll|user|jsonBody|upload|uploadStream|store)\b|\.(?:get|set)\s*\(/;
-    const isUwsCompatibleHandler = (rawH: any): boolean => {
+    const isUwsMethodEligible = (method: string): boolean =>
+      method === 'GET' ||
+      method === 'HEAD' ||
+      method === 'DELETE' ||
+      method === 'OPTIONS' ||
+      method === 'POST' ||
+      method === 'PUT' ||
+      method === 'PATCH';
+    const extractUwsHandlers = (route: any): { rawHandler: any; compressRaw?: UwsRouteEntry['compressRaw'] } | null => {
+      if (route.handlers.length === 1) {
+        return { rawHandler: route.handlers[0] };
+      }
+      if (route.handlers.length === 2 && typeof route.handlers[0]?.__compressRaw === 'function') {
+        return { rawHandler: route.handlers[1], compressRaw: route.handlers[0].__compressRaw };
+      }
+      return null;
+    };
+    const isUwsCompatibleHandler = (rawH: any, method: string): boolean => {
       if (typeof rawH !== 'function') return false;
       if (isPureStaticStringFn(rawH) || isTrulyZeroArg(rawH)) return true;
       try {
-        return !UNSUPPORTED_UWS_CTX_RE.test(Function.prototype.toString.call(rawH));
+        const src = Function.prototype.toString.call(rawH);
+        if (UNSUPPORTED_UWS_CTX_RE.test(src)) return false;
+        // Body methods using ctx.req directly or delegating ctx to an external helper stay on Tier 2
+        if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
+          if (/\breq\b/.test(src)) return false;
+          if (analyzeHandlerFlags(rawH).passesCtxArg) return false;
+        }
+        return true;
       } catch {
         return false;
+      }
+    };
+    const analyzeHandlerFlags = (rawH: Function) => {
+      try {
+        const src = Function.prototype.toString.call(rawH);
+        const passesCtxArg = (() => {
+          const m = src.match(/^(?:async\s*)?(?:function\s*[\w$]*\s*)?\(\s*([a-zA-Z_$][\w$]*)/)
+            || src.match(/^(?:async\s*)?([a-zA-Z_$][\w$]*)\s*=>/);
+          if (!m) return true;
+          const param = m[1]!;
+          const bodyIdx = src.indexOf('=>') !== -1 ? src.indexOf('=>') + 2 : src.indexOf('{');
+          if (bodyIdx < 0) return true;
+          const body = src.slice(bodyIdx);
+          const escaped = param.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return new RegExp(`[\\(,]\\s*${escaped}\\s*(?=[,)])`).test(body);
+        })();
+        const usesIp = passesCtxArg || /\bip\b/.test(src);
+        const usesHeaders = passesCtxArg || /\b(?:headers|getHeader|header|_reqHeaders|req)\b/.test(src);
+        const usesReq = passesCtxArg || /\breq\b/.test(src);
+        return { usesIp, usesHeaders, usesReq, passesCtxArg };
+      } catch {
+        return { usesIp: true, usesHeaders: true, usesReq: true, passesCtxArg: true };
       }
     };
 
     for (const route of host.routes) {
       const normPath = normStatic(route.path);
-      const rawH = route.handlers[0] as any;
+      const extracted = extractUwsHandlers(route);
+      const rawH = extracted?.rawHandler as any;
       const eligible =
-        (route.method === 'GET' || route.method === 'HEAD' || route.method === 'DELETE' || route.method === 'OPTIONS') &&
+        isUwsMethodEligible(route.method) &&
         !route.path.includes('*') &&
         !route.path.includes('?') &&
         !route.path.includes('(') &&
         !route.path.includes('{') &&
-        route.handlers.length === 1 &&
+        extracted !== null &&
         !rawH?.__idempotencyCommit &&
         !rawH?.__isDerive &&
         !rawH?.__isCors &&
-        isUwsCompatibleHandler(rawH) &&
+        isUwsCompatibleHandler(rawH, route.method) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic);
       if (!eligible) recordSkipped(route.method, normPath);
     }
 
     for (const route of host.routes) {
       const normPath = normStatic(route.path);
-      const rawHandler = route.handlers[0] as any;
+      const extracted = extractUwsHandlers(route);
+      const rawHandler = extracted?.rawHandler as any;
       const isEligible =
-        (route.method === 'GET' || route.method === 'HEAD' || route.method === 'DELETE' || route.method === 'OPTIONS') &&
+        isUwsMethodEligible(route.method) &&
         !route.path.includes('*') &&
         !route.path.includes('?') &&
         !route.path.includes('(') &&
         !route.path.includes('{') &&
-        route.handlers.length === 1 &&
+        extracted !== null &&
         !rawHandler?.__idempotencyCommit &&
         !rawHandler?.__isDerive &&
         !rawHandler?.__isCors &&
-        isUwsCompatibleHandler(rawHandler) &&
+        isUwsCompatibleHandler(rawHandler, route.method) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic) &&
         !isShadowed(route.method, normPath);
 
@@ -553,13 +605,18 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         }
       }
 
+      const flags = analyzeHandlerFlags(rawHandler);
       uwsMap.set(`${route.method}\0${normPath}`, {
         method: route.method,
         path: normPath,
         paramNames,
         rawHandler,
-        isPureStaticString: isPureStaticStringFn(rawHandler),
-        isTrulyZeroArg: isTrulyZeroArg(rawHandler)
+        isPureStaticString: !extracted!.compressRaw && isPureStaticStringFn(rawHandler),
+        isTrulyZeroArg: isTrulyZeroArg(rawHandler),
+        usesIp: flags.usesIp,
+        usesHeaders: flags.usesHeaders,
+        usesReq: flags.usesReq,
+        ...(extracted!.compressRaw ? { compressRaw: extracted!.compressRaw } : {})
       });
     }
 

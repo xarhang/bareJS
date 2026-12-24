@@ -2,6 +2,21 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.3.10] - 2026-12-23
+
+### Performance (uWebSockets.js Tier-1 Overhaul)
+- **Tier-1 `POST` / `PUT` / `PATCH` & Zero-Stream Binary Responses (`src/core/native-routes.ts`, `src/runtime/uws.ts`, `src/core/context.ts`)**: Promoted compatible body routes onto uWS Tier-1 `res.onData` with owned-buffer copies (100% UAF-free for sync & async handlers) and `maxRequestBodySize` `413` enforcement; added `ctx.bytes()`, `ctx.rawBytes()`, and `ctx.rawText()` helpers working identically across Bun, Node.js, Deno, Edge, and uWS Tier-1 (synchronous zero-Promise path on uWS Tier-1).
+- **Tier-1 Native `compress()` Middleware (`src/utils/compress.ts`, `src/core/native-routes.ts`, `src/runtime/uws.ts`)**: Exposed internal `__compressRaw` so single-middleware `compress()` routes run directly on uWS Tier-1 with `Vary: Accept-Encoding`, `minSize`/`maxSize`, and MIME checks (no `new Request`/`ReadableStream` fallback).
+- **Lazy Headers, Lazy `store`, Lazy `peerIp` & O(1) Host Check (`src/runtime/uws.ts`)**: Switched native uWS Tier-1 Host validation to O(1) `req.getHeader('host')` (zero `req.forEach` allocation); lazily initialized `UwsContext.store`, `_reqHeaders`, and async `peerIp` snapshots (preserving delegated `(ctx) => helper(ctx)` safety).
+
+### Protocol Compliance & Bun 1.5.0 Options
+- **WebSocket `maxPayloadLength` (`src/runtime/uws.ts`, `src/runtime/types.ts`)**: Defaulted uWS `app.ws` `maxPayloadLength` to `16 MiB` (configurable via `wsMaxPayloadLength`), fixing all 7 Autobahn 64 KiB payload failures (`237/244` → `244/244`).
+- **HTTP/1.1 Compliance (`src/runtime/uws.ts`)**: Fixed `COMP-HEAD-CL-MATCHES-GET` using `res.endWithoutBody(byteLength)` on both Tier-1 and Tier-2 `HEAD` responses, `COMP-ABSOLUTE-FORM` (`http://`/`https://` request-targets parsed safely per RFC 9112 §3.2.2), and `COMP-UNKNOWN-METHOD` (returning `501 Not Implemented` instead of `404`).
+- **Bun 1.5.0 Server Options (`src/runtime/types.ts`, `src/runtime/bun.ts`, `src/core/bare.ts`)**: Forwarded `http2`, `http3`, and `idleTimeout` options from `app.listen()` to `Bun.serve()`.
+
+### Testing
+- Added `tests/uws-tier1-and-compliance.test.ts` covering WS `maxPayloadLength`, `HEAD` `Content-Length`, absolute-form URIs, `501` unknown methods, O(1) native Host checks, Tier-1 `POST` (`rawText`/`rawBytes`, multi-chunk, `413`, async UAF safety), Tier-1 `compress()`, `ctx.bytes()`, and Bun 1.5 options forwarding. Updated `tests/phase2-router-jit.test.ts` for Tier-1 `POST` promotion.
+
 ## [0.3.9] - 2026-12-23
 
 ### Bug Fixes (Rounds 1–4 Exhaustive Audit — 76 Confirmed Fixes)

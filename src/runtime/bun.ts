@@ -31,6 +31,9 @@ export const bunDriver: RuntimeDriver = {
             hostname: opts.hostname,
             reusePort: opts.reusePort,
             maxRequestBodySize: opts.maxRequestBodySize,
+            ...(opts.idleTimeout !== undefined ? { idleTimeout: opts.idleTimeout } : {}),
+            ...(opts.http2 !== undefined ? { http2: opts.http2 } : {}),
+            ...(opts.http3 !== undefined ? { http3: opts.http3 } : {}),
             ...(routes ? { routes } : {}),
             ...(tls ? { tls } : {}),
             fetch(req: Request, srv: any) {
@@ -70,19 +73,22 @@ export const bunDriver: RuntimeDriver = {
               return opts.fetch(req, srv);
             },
             websocket: wsCfg.adapter
-          })
+          } as any)
         : Bun.serve({
             port: opts.port,
             hostname: opts.hostname,
             reusePort: opts.reusePort,
             maxRequestBodySize: opts.maxRequestBodySize,
+            ...(opts.idleTimeout !== undefined ? { idleTimeout: opts.idleTimeout } : {}),
+            ...(opts.http2 !== undefined ? { http2: opts.http2 } : {}),
+            ...(opts.http3 !== undefined ? { http3: opts.http3 } : {}),
             ...(routes ? { routes } : {}),
             ...(tls ? { tls } : {}),
             fetch(req: Request, srv: any) {
               (req as any)[TRUSTED_FRAMING] = true;
               return opts.fetch(req, srv);
             }
-          });
+          } as any);
     } catch (err: any) {
       if (err?.code === 'EADDRINUSE' || /in use/i.test(err?.message || '')) {
         throw new Error(`[BareJS] Port ${opts.port} is already in use on ${opts.hostname}. Choose a different port or stop the existing process.`);

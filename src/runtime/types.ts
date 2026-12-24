@@ -26,6 +26,14 @@ export interface ServeOptions {
   routes?: Record<string, any>;
   engine?: 'auto' | 'http' | 'uws';
   tls?: ServeTlsOptions;
+  /** Enable HTTP/2 (supported by Bun 1.5+) */
+  http2?: boolean;
+  /** Enable HTTP/3 over QUIC (supported by Bun 1.5+ with TLS) */
+  http3?: boolean;
+  /** Idle connection timeout in seconds (forwarded to runtime server when supported) */
+  idleTimeout?: number;
+  /** Maximum WebSocket message payload length in bytes (uWebSockets.js; default 16 MiB) */
+  wsMaxPayloadLength?: number;
   uwsRoutes?: any[];
   ws?: {
     routes: Map<string, WebSocketRouteHandler>;

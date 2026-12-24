@@ -1433,7 +1433,7 @@ export class BareJS<
     port?: number,
     hostname: string = '0.0.0.0',
     reusePort: boolean = true,
-    options: { maxRequestBodySize?: number; trustProxy?: boolean | string[]; engine?: 'auto' | 'http' | 'uws'; tls?: ServeTlsOptions } = {}
+    options: { maxRequestBodySize?: number; trustProxy?: boolean | string[]; engine?: 'auto' | 'http' | 'uws'; tls?: ServeTlsOptions; http2?: boolean; http3?: boolean; idleTimeout?: number; wsMaxPayloadLength?: number } = {}
   ): any {
     if (options.trustProxy !== undefined) {
       this.trustProxy(options.trustProxy);
@@ -1488,6 +1488,10 @@ export class BareJS<
       routes: bunRoutes,
       engine: options.engine,
       tls: options.tls,
+      http2: options.http2,
+      http3: options.http3,
+      idleTimeout: options.idleTimeout,
+      wsMaxPayloadLength: options.wsMaxPayloadLength,
       uwsRoutes,
       fetch(req: Request, peerIp?: string) {
         return self.fetch(req, peerIp);

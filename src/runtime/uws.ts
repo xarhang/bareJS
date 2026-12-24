@@ -14,7 +14,16 @@ export interface UwsRouteEntry {
   rawHandler: Function;
   isPureStaticString: boolean;
   isTrulyZeroArg: boolean;
+  usesIp?: boolean;
+  usesHeaders?: boolean;
+  usesReq?: boolean;
+  compressRaw?: (acceptEncoding: string | null, raw: Uint8Array, contentType: string) => { encoding: string; data: Uint8Array } | null;
 }
+
+const EMPTY_U8 = new Uint8Array(0);
+const STANDARD_HTTP_METHODS = new Set([
+  'GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'CONNECT', 'TRACE'
+]);
 
 const HTTP_STATUS_TEXT: Record<number, string> = {
   200: '200 OK',
@@ -36,6 +45,7 @@ const HTTP_STATUS_TEXT: Record<number, string> = {
   422: '422 Unprocessable Entity',
   429: '429 Too Many Requests',
   500: '500 Internal Server Error',
+  501: '501 Not Implemented',
   502: '502 Bad Gateway',
   503: '503 Service Unavailable'
 };
@@ -63,7 +73,7 @@ export function tryLoadUws(): any | null {
 class UwsContext {
   public res: any = null;
   public params: Record<string, string> = {};
-  public store: Map<string, any> = new Map();
+  public _store: Map<string, any> | undefined = undefined;
   public _status: number = 200;
   public _headers: Record<string, string> | undefined = undefined;
   public _setCookies: string[] | undefined = undefined;
@@ -72,17 +82,51 @@ class UwsContext {
   public _url: string = '/';
   public _method: string = 'GET';
   public _isTls: boolean = false;
-  public _reqHeaders: Record<string, string> | undefined = undefined;
+  public _uwsReq: any = null;
+  public _reqHeadersObj: Record<string, string> | undefined = undefined;
   public _req: Request | undefined = undefined;
   public _peerIp: string | undefined = undefined;
+  public _rawBody: Uint8Array | undefined = undefined;
+  public _compressRaw: UwsRouteEntry['compressRaw'] = undefined;
+  public _acceptEnc: string | undefined = undefined;
   public _responded: boolean = false;
   public _inSync: boolean = false;
   public _aborted: boolean = false;
 
+  get store(): Map<string, any> {
+    if (!this._store) this._store = new Map();
+    return this._store;
+  }
+
+  get _reqHeaders(): Record<string, string> | undefined {
+    if (this._reqHeadersObj === undefined && this._inSync && this._uwsReq && typeof this._uwsReq.forEach === 'function') {
+      const h: Record<string, string> = Object.create(null);
+      this._uwsReq.forEach((k: string, v: string) => {
+        h[k] = v;
+      });
+      this._reqHeadersObj = h;
+    }
+    return this._reqHeadersObj;
+  }
+
+  set _reqHeaders(v: Record<string, string> | undefined) {
+    this._reqHeadersObj = v;
+  }
+
+  public _snapshotHeaders(): void {
+    if (this._reqHeadersObj === undefined && this._uwsReq && typeof this._uwsReq.forEach === 'function') {
+      const h: Record<string, string> = Object.create(null);
+      this._uwsReq.forEach((k: string, v: string) => {
+        h[k] = v;
+      });
+      this._reqHeadersObj = h;
+    }
+  }
+
   public reset(): void {
     this.res = null;
     this.params = {};
-    if (this.store.size > 0) this.store.clear();
+    if (this._store && this._store.size > 0) this._store.clear();
     this._status = 200;
     this._headers = undefined;
     this._setCookies = undefined;
@@ -91,9 +135,13 @@ class UwsContext {
     this._url = '/';
     this._method = 'GET';
     this._isTls = false;
-    this._reqHeaders = undefined;
+    this._uwsReq = null;
+    this._reqHeadersObj = undefined;
     this._req = undefined;
     this._peerIp = undefined;
+    this._rawBody = undefined;
+    this._compressRaw = undefined;
+    this._acceptEnc = undefined;
     this._responded = false;
     this._inSync = false;
     this._aborted = false;
@@ -102,11 +150,12 @@ class UwsContext {
   get req(): Request {
     if (!this._req) {
       const qs = this._queryStr ? `?${this._queryStr}` : '';
-      const rawHost = (this._reqHeaders?.host || 'localhost').trim();
+      const hdrs = this._reqHeaders;
+      const rawHost = (hdrs?.host || 'localhost').trim();
       const host = isValidHostHeader(rawHost) ? rawHost : 'localhost';
       this._req = new Request(`${this._isTls ? 'https' : 'http'}://${host}${this._url}${qs}`, {
         method: this._method,
-        headers: this._reqHeaders
+        headers: hdrs
       });
     }
     return this._req;
@@ -236,11 +285,27 @@ class UwsContext {
   }
 
   public getHeader(key: string): string | undefined {
-    return this._reqHeaders?.[key.toLowerCase()];
+    const lower = key.toLowerCase();
+    if (this._reqHeadersObj !== undefined) return this._reqHeadersObj[lower];
+    if (this._inSync && this._uwsReq && typeof this._uwsReq.getHeader === 'function') {
+      const v = this._uwsReq.getHeader(lower);
+      return v === '' ? undefined : v;
+    }
+    return undefined;
   }
 
   public header(key: string): string | undefined {
     return this.getHeader(key);
+  }
+
+  public rawBytes(): Uint8Array {
+    return this._rawBody ?? EMPTY_U8;
+  }
+
+  public rawText(): string {
+    const b = this._rawBody;
+    if (!b || b.byteLength === 0) return '';
+    return Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('utf8');
   }
 
   public set(key: string, val: any): this {
@@ -249,17 +314,26 @@ class UwsContext {
   }
 
   public get<T = any>(key: string): T | undefined {
-    return this.store.get(key);
+    return this._store ? this._store.get(key) : undefined;
   }
 
-  private _flushJson(res: any, payload: string): void {
-    const code = this._status;
-    if (code !== 200) res.writeStatus(statusLine(code));
-    const isNullBody = code === 204 || code === 205 || code === 304;
-    if (!isNullBody) res.writeHeader('content-type', 'application/json');
+  private _writeVaryAcceptEncoding(res: any): void {
+    const existing = this._headers?.['vary'];
+    if (!existing) {
+      res.writeHeader('vary', 'Accept-Encoding');
+    } else if (!existing.toLowerCase().split(',').some((s) => s.trim() === 'accept-encoding')) {
+      res.writeHeader('vary', `${existing}, Accept-Encoding`);
+    }
+  }
+
+  private _flushHeaders(res: any, isNullBody: boolean, defaultContentType: string, skipVary: boolean): void {
+    if (!isNullBody && !this._headers?.['content-type']) {
+      res.writeHeader('content-type', defaultContentType);
+    }
     if (this._headers) {
       for (const k in this._headers) {
-        if (isNullBody || k !== 'content-type') res.writeHeader(k, this._headers[k]);
+        if (skipVary && k === 'vary') continue;
+        res.writeHeader(k, this._headers[k]);
       }
     }
     if (this._setCookies) {
@@ -267,8 +341,44 @@ class UwsContext {
         res.writeHeader('set-cookie', this._setCookies[i]);
       }
     }
-    if (isNullBody || this._method === 'HEAD') res.end();
-    else res.end(payload);
+  }
+
+  private _endHead(res: any, byteLength: number): void {
+    if (typeof res.endWithoutBody === 'function') {
+      res.endWithoutBody(byteLength);
+    } else {
+      res.end();
+    }
+  }
+
+  private _flushJson(res: any, payload: string): void {
+    const code = this._status;
+    if (code !== 200) res.writeStatus(statusLine(code));
+    const isNullBody = code === 204 || code === 205 || code === 304;
+    if (isNullBody) {
+      this._flushHeaders(res, true, 'application/json', false);
+      res.end();
+      return;
+    }
+    if (this._method === 'HEAD') {
+      this._flushHeaders(res, false, 'application/json', false);
+      this._endHead(res, Buffer.byteLength(payload));
+      return;
+    }
+    const ct = this._headers?.['content-type'] || 'application/json';
+    if (this._compressRaw && this._acceptEnc && !this._headers?.['content-encoding']) {
+      const rawBuf = Buffer.from(payload);
+      const comp = this._compressRaw(this._acceptEnc, rawBuf, ct);
+      if (comp) {
+        res.writeHeader('content-encoding', comp.encoding);
+        this._writeVaryAcceptEncoding(res);
+        this._flushHeaders(res, false, 'application/json', true);
+        res.end(comp.data);
+        return;
+      }
+    }
+    this._flushHeaders(res, false, 'application/json', false);
+    res.end(payload);
   }
 
   public json(data: any): undefined {
@@ -287,19 +397,30 @@ class UwsContext {
   private _flushText(res: any, data: string, code: number): void {
     if (code !== 200) res.writeStatus(statusLine(code));
     const isNullBody = code === 204 || code === 205 || code === 304;
-    if (!isNullBody && !this._headers?.['content-type']) {
-      res.writeHeader('content-type', 'text/plain; charset=utf-8');
+    if (isNullBody) {
+      this._flushHeaders(res, true, 'text/plain; charset=utf-8', false);
+      res.end();
+      return;
     }
-    if (this._headers) {
-      for (const k in this._headers) res.writeHeader(k, this._headers[k]);
+    if (this._method === 'HEAD') {
+      this._flushHeaders(res, false, 'text/plain; charset=utf-8', false);
+      this._endHead(res, Buffer.byteLength(data));
+      return;
     }
-    if (this._setCookies) {
-      for (let i = 0; i < this._setCookies.length; i++) {
-        res.writeHeader('set-cookie', this._setCookies[i]);
+    const ct = this._headers?.['content-type'] || 'text/plain; charset=utf-8';
+    if (this._compressRaw && this._acceptEnc && !this._headers?.['content-encoding']) {
+      const rawBuf = Buffer.from(data);
+      const comp = this._compressRaw(this._acceptEnc, rawBuf, ct);
+      if (comp) {
+        res.writeHeader('content-encoding', comp.encoding);
+        this._writeVaryAcceptEncoding(res);
+        this._flushHeaders(res, false, 'text/plain; charset=utf-8', true);
+        res.end(comp.data);
+        return;
       }
     }
-    if (isNullBody || this._method === 'HEAD') res.end();
-    else res.end(data);
+    this._flushHeaders(res, false, 'text/plain; charset=utf-8', false);
+    res.end(data);
   }
 
   public text(data: string, status?: number): undefined {
@@ -311,6 +432,52 @@ class UwsContext {
       this._flushText(res, data, code);
     } else {
       res.cork(() => this._flushText(res, data, code));
+    }
+    return undefined;
+  }
+
+  private _flushBytes(res: any, buf: Uint8Array | ArrayBuffer, contentType: string, code: number): void {
+    if (code !== 200) res.writeStatus(statusLine(code));
+    const isNullBody = code === 204 || code === 205 || code === 304;
+    if (isNullBody) {
+      this._flushHeaders(res, true, contentType, false);
+      res.end();
+      return;
+    }
+    if (this._method === 'HEAD') {
+      this._flushHeaders(res, false, contentType, false);
+      this._endHead(res, buf.byteLength);
+      return;
+    }
+    const ct = this._headers?.['content-type'] || contentType;
+    if (this._compressRaw && this._acceptEnc && !this._headers?.['content-encoding']) {
+      const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+      const comp = this._compressRaw(this._acceptEnc, u8, ct);
+      if (comp) {
+        res.writeHeader('content-encoding', comp.encoding);
+        this._writeVaryAcceptEncoding(res);
+        this._flushHeaders(res, false, contentType, true);
+        res.end(comp.data);
+        return;
+      }
+    }
+    this._flushHeaders(res, false, contentType, false);
+    res.end(buf);
+  }
+
+  public bytes(
+    data: Uint8Array | ArrayBuffer,
+    contentType: string = 'application/octet-stream',
+    status?: number
+  ): undefined {
+    const res = this.res;
+    if (!res || this._responded || this._aborted) return undefined;
+    this._responded = true;
+    const code = status ?? this._status;
+    if (this._inSync) {
+      this._flushBytes(res, data, contentType, code);
+    } else {
+      res.cork(() => this._flushBytes(res, data, contentType, code));
     }
     return undefined;
   }
@@ -352,7 +519,8 @@ function writeWebResponseToUws(
   webRes: Response,
   isAborted?: () => boolean,
   onAbort?: (cb: () => void) => void,
-  onComplete?: () => void
+  onComplete?: () => void,
+  method?: string
 ): void {
   let completed = false;
   const finish = () => {
@@ -360,6 +528,33 @@ function writeWebResponseToUws(
     completed = true;
     onComplete?.();
   };
+  if (method === 'HEAD') {
+    const endHeadLen = (len: number) => {
+      if (isAborted?.()) { finish(); return; }
+      res.cork(() => {
+        writeUwsHeaders(res, webRes);
+        if (typeof res.endWithoutBody === 'function') res.endWithoutBody(len);
+        else res.end();
+      });
+      finish();
+    };
+    const clHeader = webRes.headers.get('content-length');
+    if (clHeader !== null) {
+      const cl = Number.parseInt(clHeader, 10);
+      if (webRes.body) { try { webRes.body.cancel().catch(() => {}); } catch {} }
+      endHeadLen(Number.isFinite(cl) && cl >= 0 ? cl : 0);
+      return;
+    }
+    if (!webRes.body) {
+      endHeadLen(0);
+      return;
+    }
+    webRes.arrayBuffer().then(
+      (ab) => endHeadLen(ab.byteLength),
+      () => endHeadLen(0)
+    );
+    return;
+  }
   if (!webRes.body) {
     if (isAborted?.()) { finish(); return; }
     res.cork(() => {
@@ -461,16 +656,32 @@ function writeOutToUws(
   out: any,
   isAborted?: () => boolean,
   onAbort?: (cb: () => void) => void,
-  onComplete?: () => void
+  onComplete?: () => void,
+  method?: string
 ): void {
   if (ctx?._responded) { onComplete?.(); return; }
   if (out instanceof Response) {
-    writeWebResponseToUws(res, out, isAborted, onAbort, onComplete);
+    writeWebResponseToUws(res, out, isAborted, onAbort, onComplete, method ?? ctx?._method);
+    return;
+  }
+  if (out instanceof Uint8Array || out instanceof ArrayBuffer) {
+    if (ctx) {
+      ctx.bytes(out);
+    } else if ((method ?? '') === 'HEAD' && typeof res.endWithoutBody === 'function') {
+      res.writeHeader('content-type', 'application/octet-stream');
+      res.endWithoutBody(out.byteLength);
+    } else {
+      res.writeHeader('content-type', 'application/octet-stream');
+      res.end(out);
+    }
+    onComplete?.();
     return;
   }
   if (typeof out === 'string') {
     if (ctx) {
       ctx.text(out);
+    } else if ((method ?? '') === 'HEAD' && typeof res.endWithoutBody === 'function') {
+      res.endWithoutBody(Buffer.byteLength(out));
     } else {
       res.end(out);
     }
@@ -480,8 +691,13 @@ function writeOutToUws(
   if (ctx) {
     ctx.json(out ?? null);
   } else {
+    const payload = JSON.stringify(out ?? null);
     res.writeHeader('content-type', 'application/json');
-    res.end(JSON.stringify(out ?? null));
+    if ((method ?? '') === 'HEAD' && typeof res.endWithoutBody === 'function') {
+      res.endWithoutBody(Buffer.byteLength(payload));
+    } else {
+      res.end(payload);
+    }
   }
   onComplete?.();
 }
@@ -501,7 +717,10 @@ const UWS_METHOD_MAP: Record<string, string> = {
   GET: 'get',
   HEAD: 'head',
   DELETE: 'del',
-  OPTIONS: 'options'
+  OPTIONS: 'options',
+  POST: 'post',
+  PUT: 'put',
+  PATCH: 'patch'
 };
 
 /** BareJS `serveUws` helper function. */
@@ -510,6 +729,7 @@ export function serveUws(
   uwsMod: any
 ): ServerHandle {
   const isTls = Boolean(opts.tls);
+  const isNativeUws = typeof uwsMod?.SHARED_COMPRESSOR === 'number' || typeof uwsMod?.DISABLED === 'number';
   const app = opts.tls
     ? uwsMod.SSLApp({
         key_file_name: opts.tls.keyFileName ?? (typeof opts.tls.key === 'string' ? opts.tls.key : undefined),
@@ -523,54 +743,62 @@ export function serveUws(
   const maxPool = 4096;
   let inFlight = 0;
 
-  // Tier 1: Direct uWS fast-path for bodyless methods (GET, HEAD, DELETE, OPTIONS)
+  const isHostValid = (req: any): boolean => {
+    if (!req) return true;
+    if (isNativeUws && typeof req.getHeader === 'function') {
+      const rawHost = req.getHeader('host');
+      if (rawHost && !isValidHostHeader(rawHost.trim())) return false;
+      return true;
+    }
+    if (typeof req.forEach === 'function') {
+      let host = 'localhost';
+      let hostCount = 0;
+      req.forEach((k: string, v: string) => {
+        if (k === 'host') {
+          hostCount++;
+          host = v.trim();
+        }
+      });
+      if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) return false;
+    }
+    return true;
+  };
+
+  const maxBody = opts.maxRequestBodySize ?? 10 * 1024 * 1024;
+
+  // Tier 1: Direct uWS fast-path (GET, HEAD, DELETE, OPTIONS, POST, PUT, PATCH)
   if (opts.uwsRoutes) {
     for (const r of opts.uwsRoutes) {
       const uwsMethod = UWS_METHOD_MAP[r.method];
       if (!uwsMethod) continue;
+      const isBodyMethod = r.method === 'POST' || r.method === 'PUT' || r.method === 'PATCH';
 
-      if (isProd && r.isPureStaticString) {
+      if (isProd && r.isPureStaticString && !isBodyMethod && !r.compressRaw) {
         const buf = Buffer.from(r.rawHandler());
         app[uwsMethod](r.path, (res: any, req: any) => {
-          if (req && typeof req.forEach === 'function') {
-            let host = 'localhost';
-            let hostCount = 0;
-            req.forEach((k: string, v: string) => {
-              if (k === 'host') {
-                hostCount++;
-                host = v.trim();
-              }
-            });
-            if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) {
-              res.writeStatus('400 Bad Request');
-              res.writeHeader('content-type', 'application/json');
-              res.end('{"status":"error","message":"Bad Request"}');
-              return;
-            }
+          if (!isHostValid(req)) {
+            res.writeStatus('400 Bad Request');
+            res.writeHeader('content-type', 'application/json');
+            res.end('{"status":"error","message":"Bad Request"}');
+            return;
           }
-          res.end(buf);
+          if (r.method === 'HEAD' && typeof res.endWithoutBody === 'function') {
+            res.endWithoutBody(buf.byteLength);
+          } else {
+            res.end(buf);
+          }
         });
         continue;
       }
 
-      if (isProd && r.isTrulyZeroArg) {
+      if (isProd && r.isTrulyZeroArg && !isBodyMethod && !r.compressRaw) {
         const fn = r.rawHandler;
         app[uwsMethod](r.path, (res: any, req: any) => {
-          if (req && typeof req.forEach === 'function') {
-            let host = 'localhost';
-            let hostCount = 0;
-            req.forEach((k: string, v: string) => {
-              if (k === 'host') {
-                hostCount++;
-                host = v.trim();
-              }
-            });
-            if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) {
-              res.writeStatus('400 Bad Request');
-              res.writeHeader('content-type', 'application/json');
-              res.end('{"status":"error","message":"Bad Request"}');
-              return;
-            }
+          if (!isHostValid(req)) {
+            res.writeStatus('400 Bad Request');
+            res.writeHeader('content-type', 'application/json');
+            res.end('{"status":"error","message":"Bad Request"}');
+            return;
           }
           try {
             const out = fn();
@@ -593,9 +821,9 @@ export function serveUws(
                 (v: any) => {
                   if (aborted) { decInFlight(); return; }
                   if (v instanceof Response) {
-                    writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight);
+                    writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight, r.method);
                   } else {
-                    res.cork(() => writeOutToUws(res, null, v, () => aborted, onAbort));
+                    res.cork(() => writeOutToUws(res, null, v, () => aborted, onAbort, undefined, r.method));
                     decInFlight();
                   }
                 },
@@ -606,7 +834,7 @@ export function serveUws(
               );
               return;
             }
-            writeOutToUws(res, null, out);
+            writeOutToUws(res, null, out, undefined, undefined, undefined, r.method);
           } catch (e) {
             writeUwsError(res, e);
           }
@@ -617,21 +845,183 @@ export function serveUws(
       const fn = r.rawHandler;
       const paramNames = r.paramNames;
       const pLen = paramNames.length;
+      const compressRaw = r.compressRaw;
+      const needsAsyncIp = r.usesIp !== false;
+      const needsAsyncHeaders = r.usesHeaders !== false;
+
+      if (isBodyMethod) {
+        app[uwsMethod](r.path, (res: any, req: any) => {
+          if (!isHostValid(req)) {
+            res.writeStatus('400 Bad Request');
+            res.writeHeader('content-type', 'application/json');
+            res.end('{"status":"error","message":"Bad Request"}');
+            return;
+          }
+          const queryStr = req && typeof req.getQuery === 'function' ? req.getQuery() : '';
+          const urlPath = req && typeof req.getUrl === 'function' ? req.getUrl() : r.path;
+          let params: Record<string, string> | undefined;
+          if (req && pLen > 0) {
+            params = {};
+            for (let i = 0; i < pLen; i++) {
+              const rawVal = req.getParameter(i);
+              if (typeof rawVal === 'string' && rawVal.indexOf('%') !== -1) {
+                try { params[paramNames[i]] = decodeURIComponent(rawVal); } catch { params[paramNames[i]] = rawVal; }
+              } else {
+                params[paramNames[i]] = rawVal;
+              }
+            }
+          }
+          const acceptEnc = compressRaw && req && typeof req.getHeader === 'function'
+            ? (req.getHeader('accept-encoding') || undefined)
+            : undefined;
+          let snapHeaders: Record<string, string> | undefined;
+          if (needsAsyncHeaders && req && typeof req.forEach === 'function') {
+            snapHeaders = Object.create(null);
+            req.forEach((k: string, v: string) => {
+              snapHeaders![k] = v;
+            });
+          }
+          let snapPeerIp: string | undefined;
+          if (needsAsyncIp) {
+            try {
+              snapPeerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || '127.0.0.1';
+            } catch {
+              snapPeerIp = '127.0.0.1';
+            }
+          }
+
+          let aborted = false;
+          let released = false;
+          let rejected = false;
+          let abortCb: (() => void) | null = null;
+          let activeCtx: UwsContext | null = null;
+          res.onAborted(() => {
+            aborted = true;
+            if (activeCtx && !released) activeCtx._aborted = true;
+            const cb = abortCb;
+            abortCb = null;
+            if (cb) { try { cb(); } catch {} }
+          });
+          const onAbort = (cb: () => void) => {
+            if (aborted) { try { cb(); } catch {} }
+            else abortCb = cb;
+          };
+
+          let chunks: Buffer[] | null = null;
+          let totalLen = 0;
+
+          const runHandler = (bodyBytes: Uint8Array) => {
+            if (aborted) return;
+            const ctx = pool.length > 0 ? pool.pop()! : new UwsContext();
+            activeCtx = ctx;
+            ctx.res = res;
+            ctx._isTls = isTls;
+            ctx._method = r.method;
+            ctx._queryStr = queryStr;
+            ctx._url = urlPath;
+            ctx._rawBody = bodyBytes;
+            if (params) ctx.params = params;
+            if (snapHeaders) ctx._reqHeadersObj = snapHeaders;
+            if (snapPeerIp !== undefined) ctx._peerIp = snapPeerIp;
+            if (compressRaw) {
+              ctx._compressRaw = compressRaw;
+              ctx._acceptEnc = acceptEnc;
+            }
+            ctx._inSync = true;
+            try {
+              const out = fn(ctx);
+              ctx._inSync = false;
+              if (out && typeof out.then === 'function') {
+                inFlight++;
+                const decInFlight = () => { inFlight = Math.max(0, inFlight - 1); };
+                out.then(
+                  (v: any) => {
+                    if (!aborted && !ctx._responded) {
+                      if (v instanceof Response) {
+                        writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight, r.method);
+                      } else {
+                        res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort, undefined, r.method));
+                        decInFlight();
+                      }
+                    } else {
+                      decInFlight();
+                    }
+                    released = true;
+                    activeCtx = null;
+                    ctx.reset();
+                    if (pool.length < maxPool) pool.push(ctx);
+                  },
+                  (e: any) => {
+                    if (!aborted && !ctx._responded) {
+                      res.cork(() => writeUwsError(res, e));
+                    }
+                    decInFlight();
+                    released = true;
+                    activeCtx = null;
+                    ctx.reset();
+                    if (pool.length < maxPool) pool.push(ctx);
+                  }
+                );
+                return;
+              }
+              if (!ctx._responded) {
+                res.cork(() => writeOutToUws(res, ctx, out, () => aborted, onAbort, undefined, r.method));
+              }
+              released = true;
+              activeCtx = null;
+              ctx.reset();
+              if (pool.length < maxPool) pool.push(ctx);
+            } catch (e) {
+              ctx._inSync = false;
+              if (!aborted && !ctx._responded) {
+                res.cork(() => writeUwsError(res, e));
+              }
+              released = true;
+              activeCtx = null;
+              ctx.reset();
+              if (pool.length < maxPool) pool.push(ctx);
+            }
+          };
+
+          res.onData((ab: ArrayBuffer, isLast: boolean) => {
+            if (aborted || rejected) return;
+            totalLen += ab.byteLength;
+            if (totalLen > maxBody) {
+              rejected = true;
+              res.cork(() => {
+                res.writeStatus('413 Payload Too Large');
+                res.writeHeader('content-type', 'application/json');
+                res.end(JSON.stringify({ status: 413, message: 'Payload Too Large' }));
+              });
+              return;
+            }
+            if (isLast && chunks === null) {
+              // Single-chunk fast path: copy owned bytes so async/closure usage can never UAF
+              const bodyBytes = ab.byteLength > 0 ? new Uint8Array(ab.slice(0)) : EMPTY_U8;
+              runHandler(bodyBytes);
+              return;
+            }
+            if (ab.byteLength > 0) {
+              const copy = Buffer.from(new Uint8Array(ab.slice(0)));
+              if (chunks === null) chunks = [copy];
+              else chunks.push(copy);
+            }
+            if (isLast) {
+              const bodyBytes = chunks === null || chunks.length === 0
+                ? EMPTY_U8
+                : chunks.length === 1
+                  ? chunks[0]!
+                  : Buffer.concat(chunks);
+              chunks = null;
+              runHandler(bodyBytes);
+            }
+          });
+        });
+        continue;
+      }
 
       app[uwsMethod](r.path, (res: any, req: any) => {
-        let host = 'localhost';
-        let hostCount = 0;
-        const h: Record<string, string> = Object.create(null);
-        if (req && typeof req.forEach === 'function') {
-          req.forEach((k: string, v: string) => {
-            if (k === 'host') {
-              hostCount++;
-              host = v.trim();
-            }
-            h[k] = v;
-          });
-        }
-        if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) {
+        if (!isHostValid(req)) {
           res.writeStatus('400 Bad Request');
           res.writeHeader('content-type', 'application/json');
           res.end('{"status":"error","message":"Bad Request"}');
@@ -641,8 +1031,14 @@ export function serveUws(
         const ctx = pool.length > 0 ? pool.pop()! : new UwsContext();
         ctx.res = res;
         ctx._isTls = isTls;
-        ctx._reqHeaders = h;
+        ctx._uwsReq = req;
         ctx._method = r.method;
+        if (compressRaw) {
+          ctx._compressRaw = compressRaw;
+          ctx._acceptEnc = req && typeof req.getHeader === 'function'
+            ? (req.getHeader('accept-encoding') || undefined)
+            : undefined;
+        }
         if (req) {
           if (typeof req.getQuery === 'function') ctx._queryStr = req.getQuery();
           if (typeof req.getUrl === 'function') {
@@ -667,13 +1063,17 @@ export function serveUws(
           const out = fn(ctx);
           ctx._inSync = false;
           if (out && typeof out.then === 'function') {
-            if (ctx._peerIp === undefined) {
+            if (needsAsyncHeaders) {
+              ctx._snapshotHeaders();
+            }
+            if (needsAsyncIp && ctx._peerIp === undefined) {
               try {
                 ctx._peerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || '127.0.0.1';
               } catch {
                 ctx._peerIp = '127.0.0.1';
               }
             }
+            ctx._uwsReq = null;
             let aborted = false;
             let released = false;
             let abortCb: (() => void) | null = null;
@@ -694,9 +1094,9 @@ export function serveUws(
               (v: any) => {
                 if (!aborted && !ctx._responded) {
                   if (v instanceof Response) {
-                    writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight);
+                    writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight, r.method);
                   } else {
-                    res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort));
+                    res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort, undefined, r.method));
                     decInFlight();
                   }
                 } else {
@@ -718,7 +1118,7 @@ export function serveUws(
             );
             return;
           }
-          if (!ctx._responded) writeOutToUws(res, ctx, out);
+          if (!ctx._responded) writeOutToUws(res, ctx, out, undefined, undefined, undefined, r.method);
           ctx.reset();
           if (pool.length < maxPool) pool.push(ctx);
         } catch (e) {
@@ -731,7 +1131,7 @@ export function serveUws(
     }
   }
 
-  // Tier 2: Full Web-Standard Request/Response fallback for POST/PUT/PATCH, middlewares, 404, etc.
+  // Tier 2: Full Web-Standard Request/Response fallback for complex middlewares, 404, absolute-form URIs, etc.
   app.any('/*', (res: any, req: any) => {
     let aborted = false;
     let abortCb: (() => void) | null = null;
@@ -747,12 +1147,41 @@ export function serveUws(
     };
 
     const method = req.getMethod().toUpperCase();
+    if (!STANDARD_HTTP_METHODS.has(method)) {
+      if (!aborted) {
+        res.cork(() => {
+          res.writeStatus('501 Not Implemented');
+          res.writeHeader('content-type', 'application/json');
+          res.end('{"status":"error","message":"Not Implemented"}');
+        });
+      }
+      return;
+    }
+
     const rawUrlPath = req.getUrl();
     let urlPath: string;
+    let queryStr = req.getQuery();
+    let fallbackHost: string | undefined;
     if (method === 'OPTIONS' && rawUrlPath === '*') {
       urlPath = '/';
     } else if (rawUrlPath.startsWith('/')) {
       urlPath = rawUrlPath;
+    } else if (rawUrlPath.startsWith('http://') || rawUrlPath.startsWith('https://')) {
+      try {
+        const parsed = new URL(rawUrlPath);
+        urlPath = parsed.pathname || '/';
+        if (!queryStr && parsed.search) queryStr = parsed.search.slice(1);
+        fallbackHost = parsed.host;
+      } catch {
+        if (!aborted) {
+          res.cork(() => {
+            res.writeStatus('400 Bad Request');
+            res.writeHeader('content-type', 'application/json');
+            res.end('{"status":"error","message":"Bad Request"}');
+          });
+        }
+        return;
+      }
     } else {
       if (!aborted) {
         res.cork(() => {
@@ -763,9 +1192,9 @@ export function serveUws(
       }
       return;
     }
-    const queryStr = req.getQuery();
+
     const headers = new Headers();
-    let host = 'localhost';
+    let host = fallbackHost || 'localhost';
     let hostCount = 0;
     let invalidHeader = false;
     req.forEach((k: string, v: string) => {
@@ -820,7 +1249,7 @@ export function serveUws(
       Promise.resolve(opts.fetch(webReq, peerIp)).then(
         (webRes) => {
           if (aborted) { decInFlight(); return; }
-          writeWebResponseToUws(res, webRes, () => aborted, onAbort, decInFlight);
+          writeWebResponseToUws(res, webRes, () => aborted, onAbort, decInFlight, method);
         },
         (e) => {
           if (!aborted) res.cork(() => writeUwsError(res, e));
@@ -836,7 +1265,6 @@ export function serveUws(
 
     const chunks: Buffer[] = [];
     let totalLen = 0;
-    const maxBody = opts.maxRequestBodySize ?? 10 * 1024 * 1024;
     let rejected = false;
 
     res.onData((ab: ArrayBuffer, isLast: boolean) => {
@@ -889,6 +1317,7 @@ export function serveUws(
     };
 
     app.ws('/*', {
+      maxPayloadLength: opts.wsMaxPayloadLength ?? 16 * 1024 * 1024,
       upgrade(res: any, req: any, context: any) {
         const urlPath = req.getUrl();
         const queryStr = req.getQuery();

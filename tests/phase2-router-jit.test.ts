@@ -411,17 +411,18 @@ describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
       }
     });
 
-    it('extracts eligible GET/HEAD/DELETE/OPTIONS routes and param names in buildUwsRoutes()', () => {
+    it('extracts eligible GET/HEAD/DELETE/OPTIONS/POST routes and param names in buildUwsRoutes()', () => {
       const host = makeHost({
         routes: [
           { method: 'GET', path: '/health', handlers: [() => 'ok'] },
           { method: 'DELETE', path: '/orgs/:orgId/users/:userId', handlers: [(ctx: Context) => ctx.json(ctx.params)] },
-          { method: 'POST', path: '/ignored-post', handlers: [(ctx: Context) => ctx.text('p')] }
+          { method: 'POST', path: '/fast-post', handlers: [(ctx: Context) => ctx.text('p')] },
+          { method: 'POST', path: '/req-post', handlers: [(ctx: Context) => ctx.req.text()] }
         ]
       });
       const uws = buildUwsRoutes(host)!;
       expect(uws).toBeDefined();
-      expect(uws.length).toBe(2);
+      expect(uws.length).toBe(3);
       expect(uws[0]).toMatchObject({
         method: 'GET',
         path: '/health',
@@ -433,6 +434,13 @@ describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
         method: 'DELETE',
         path: '/orgs/:orgId/users/:userId',
         paramNames: ['orgId', 'userId'],
+        isPureStaticString: false,
+        isTrulyZeroArg: false
+      });
+      expect(uws[2]).toMatchObject({
+        method: 'POST',
+        path: '/fast-post',
+        paramNames: [],
         isPureStaticString: false,
         isTrulyZeroArg: false
       });

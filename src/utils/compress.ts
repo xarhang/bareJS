@@ -191,6 +191,29 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     })();
   };
 
+  const compressRaw = (
+    accept: string | null,
+    raw: Uint8Array,
+    contentType: string
+  ): { encoding: CompressionEncoding; data: Uint8Array } | null => {
+    if (!accept) return null;
+    if (raw.byteLength < minSize || raw.byteLength > maxSize) return null;
+    if (contentType && !COMPRESSIBLE_RE.test(contentType)) return null;
+    const chosen = negotiate(accept);
+    if (!chosen) return null;
+    let compressed: Uint8Array;
+    if (chosen === 'zstd') {
+      compressed = runtime.zstd!(raw);
+    } else if (chosen === 'br') {
+      compressed = brotliCompressSync(raw, {
+        params: { [zlibConstants.BROTLI_PARAM_QUALITY]: Math.min(11, Math.max(1, level)) }
+      });
+    } else {
+      compressed = runtime.gzip(raw, level);
+    }
+    return { encoding: chosen, data: compressed };
+  };
+
   const mw: Middleware = (ctx: Context, next?: Next) => {
     const res = next ? next() : undefined;
     if (res && typeof res.then === 'function') {
@@ -199,5 +222,6 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     return applyCompress(ctx, res);
   };
   (mw as any).__compress = applyCompress;
+  (mw as any).__compressRaw = compressRaw;
   return mw;
 };

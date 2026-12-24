@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { BareJS, bareTreaty, bareTransformer, rateLimit, idempotency } from '../src/index';
 import { BareJS as BareEdge } from '../src/edge';
 import { otel } from '../src/utils/otel';
@@ -160,20 +161,8 @@ describe('RPC Streaming/Transformer, ctx.signal, barejs/otel, barejs/store, bare
     expect(r2.headers.get('X-Idempotent-Replayed')).toBe('true');
     expect(chargeCalls).toBe(1);
 
-    // 2. sqliteStore (mock compatible with bun:sqlite / node:sqlite / better-sqlite3)
-    const rows = new Map<string, { v: string; expires_at: number }>();
-    const sql = sqliteStore({
-      exec() {},
-      prepare(query: string) {
-        return {
-          get(k: string) { return rows.get(k); },
-          run(...args: any[]) {
-            if (query.startsWith('DELETE')) rows.delete(args[0]);
-            else rows.set(args[0], { v: args[1], expires_at: args[2] });
-          }
-        };
-      }
-    });
+    // 2. sqliteStore
+    const sql = sqliteStore(new Database(':memory:') as any);
     await sql.set('session:1', { user: 'alice' }, 60_000);
     expect(await sql.get('session:1')).toEqual({ user: 'alice' });
     expect((await sql.incr('hits', 60_000)).count).toBe(1);

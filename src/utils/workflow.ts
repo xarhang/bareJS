@@ -5,7 +5,7 @@
  */
 
 import { memoryStore, type BareStore } from './store';
-import { createStoreLock } from './store-lock';
+import { createStoreLock, requireAtomicStore } from './store-lock';
 
 /** Configuration and type contract for `WorkflowStepContext`. */
 export interface WorkflowStepContext {
@@ -48,7 +48,7 @@ export interface WorkflowRunState<Out = any> {
 
 /** Configuration and type contract for `WorkflowOptions`. */
 export interface WorkflowOptions {
-  /** Durable backing store (defaults to in-memory `memoryStore()`; pass `upstashStore()` / `kvStore()` / SQLite for crash durability). */
+  /** Durable backing store (defaults to in-memory `memoryStore()`; pass `sqliteStore()`, `upstashStore()` or `d1Store()` for crash durability). */
   store?: BareStore;
   /** Optional key TTL in ms for persisted workflow state (default: 7 days). */
   ttlMs?: number;
@@ -116,6 +116,7 @@ export const defineWorkflow = <In = any, Out = any>(
   const lockTtlMs = options.lockTtlMs === undefined ? 30_000 : Math.max(0, Math.floor(options.lockTtlMs));
   const lockRetryMs = Math.max(5, Math.floor(options.lockRetryMs ?? 25));
   const lockTimeoutMs = Math.max(lockRetryMs, Math.floor(options.lockTimeoutMs ?? 5_000));
+  if (lockTtlMs > 0) requireAtomicStore(store, 'defineWorkflow()', 'set lockTtlMs: 0');
   const lock = createStoreLock(store, {
     ttlMs: lockTtlMs,
     retryMs: lockRetryMs,

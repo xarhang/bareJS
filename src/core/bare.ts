@@ -12,6 +12,7 @@ import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
 import type { WebSocketRouteHandler } from "./ws-match";
+import { requireAtomicStore } from "../utils/store-lock";
 import { isRawBody, rawBodyResponse, type RawBody } from "./raw-body";
 import { wrapWsHandlerWithValidation } from "./ws-adapter";
 import { startCluster, type ClusterListenOptions } from "./cluster";
@@ -39,7 +40,7 @@ export interface CronOptions {
   /** Optional error handler when the cron callback throws or rejects */
   onError?: (err: any) => void;
   /** Optional distributed store (e.g. from `barejs/store`) so multi-worker / Kubernetes pods never run the same cron tick twice. */
-  store?: { incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> };
+  store?: { incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }>; readonly atomic?: boolean };
   /** Distributed lock TTL in ms (default: `Math.max(1000, Math.floor(intervalMs * 0.9))`). */
   lockTtlMs?: number;
 }
@@ -324,6 +325,7 @@ export class BareJS<
       throw new RangeError(`cron("${name}") intervalMs must be a positive finite number`);
     }
     const distStore = options.store;
+    if (distStore) requireAtomicStore(distStore, `cron("${name}")`);
     const lockTtlMs = options.lockTtlMs ?? Math.max(1000, Math.floor(intervalMs * 0.9));
     let running = false;
     const tick = async () => {

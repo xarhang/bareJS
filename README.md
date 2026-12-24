@@ -92,7 +92,7 @@ Import only what you need — every optional module ships as a standalone tree-s
 | `barejs/workflow` | Edge-safe · 0 deps | **Durable multi-step workflows** (`defineWorkflow`, `step.run`, `step.sleep`, `step.waitForEvent`, `resumeDue()`) with distributed per-run locks & dedicated event keys |
 | `barejs/agent` | Edge-safe · 0 deps | Zero-dep **AI agent runtime** (`createAgent`): tool loop, loop interceptors (token budget, human approval), OpenAI-compatible + Anthropic adapters, `toolsFromApp`/`toolsFromMcp`, SSE / Vercel stream, crash-resumable `asWorkflow()` |
 | `barejs/memory` | Edge-safe · 0 deps | Tenant/user-isolated **agent memory** (`createMemory`): multilingual `Intl.Segmenter` BM25 + optional vector/RRF search, links, TTL, `memoryDriver`/`storeMemoryDriver(BareStore)`, `toMcpTools()`/`toAgentTools()` |
-| `barejs/store` | Edge-safe · 0 deps | Unified **`BareStore`** (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`) |
+| `barejs/store` | Edge-safe · 0 deps | Unified **`BareStore`** (`memoryStore`, `sqliteStore`, `upstashStore`, `d1Store`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`) |
 | `barejs/jsx` | Edge-safe · 0 deps | Zero-dep JSX/TSX SSR (`jsx-runtime`, async components, streaming `<Suspense>`, `renderToReadableStream`) |
 | `barejs/webhooks` | Edge-safe · 0 deps | Web Crypto HMAC-SHA256 `verifyWebhook()` (replay window + key rotation) & SSRF-hardened retrying `sendWebhook()` dispatcher |
 | `barejs/otel` | Edge-safe · 0 deps | Zero-dependency **OpenTelemetry OTLP/HTTP** trace exporter (`otel()`, `createOtlpExporter()`) for Grafana/Datadog/Honeycomb |
@@ -282,7 +282,7 @@ See **[BENCHMARKS.md](./BENCHMARKS.md)** for all 7 scenarios & reproduction step
 
 - **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search, sticky TOC, and live benchmark dashboard.
 - **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Benchmarks](./BENCHMARKS.md)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
-- **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->79<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
+- **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->80<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
 - **License:** [MIT](./LICENSE) — Maintained by [xarhang](https://github.com/xarhang).
 
 <sub>*Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*</sub>

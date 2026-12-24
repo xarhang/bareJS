@@ -6,6 +6,10 @@ export const TRUSTED_FRAMING = Symbol('barejs.trustedFraming');
 
 const _sharedTextDecoder = new TextDecoder();
 const _sharedTextEncoder = new TextEncoder();
+const limitRaw = (bytes: Uint8Array, maxBytes: number): Uint8Array => {
+  if (bytes.byteLength > maxBytes) throw Object.assign(new Error('Payload Too Large'), { status: 413 });
+  return bytes;
+};
 const EMPTY_PARAMS: Params = Object.freeze({});
 const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } };
 const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
@@ -194,6 +198,8 @@ export class Context {
   public _keepRawJson: boolean = false;
   /** @internal The last kept `json()` response and its body, so `compress()` need not read it back. */
   public _rawJson: { res: Response; text: string } | undefined = undefined;
+  /** @internal The body read by `rawText()`/`rawBytes()`, so both can be called again. */
+  public _rawBody: Promise<string | Uint8Array> | undefined = undefined;
   constructor(trustProxy: boolean | string[] = false) {
     this._trustProxy = trustProxy;
   }
@@ -572,6 +578,7 @@ export class Context {
     this._rFilter = undefined;
     this._keepRawJson = false;
     this._rawJson = undefined;
+    this._rawBody = undefined;
     return this;
   }
 
@@ -732,7 +739,7 @@ export class Context {
       return new Response(content, HTML_200_INIT);
     }
     const headers: Record<string, string> = this._headers
-      ? { ...this._headers, 'content-type': 'text/html; charset=utf-8' }
+      ? { 'content-type': 'text/html; charset=utf-8', ...this._headers }
       : { 'content-type': 'text/html; charset=utf-8' };
     const body = code === 204 || code === 205 || code === 304 ? null : content;
     return this._applyCookies(new Response(body, { status: code, headers }));
@@ -744,7 +751,7 @@ export class Context {
       return new Response(content, TEXT_200_INIT);
     }
     const headers: Record<string, string> = this._headers
-      ? { ...this._headers, 'content-type': 'text/plain; charset=utf-8' }
+      ? { 'content-type': 'text/plain; charset=utf-8', ...this._headers }
       : { 'content-type': 'text/plain; charset=utf-8' };
     const body = code === 204 || code === 205 || code === 304 ? null : content;
     return this._applyCookies(new Response(body, { status: code, headers }));
@@ -778,9 +785,15 @@ export class Context {
   public rawBytes(maxBytes: number = 10 * 1024 * 1024): Uint8Array | Promise<Uint8Array> {
     const len = this._trustedLength();
     if (len > maxBytes) return Promise.reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
-    if (len > 0) return this.req.arrayBuffer().then((ab) => new Uint8Array(ab));
-    if (!this.req.body) return Promise.resolve(new Uint8Array(0));
-    return this.readBodyWithLimit(maxBytes);
+    if (this._rawBody !== undefined) {
+      return this._rawBody.then((raw) => limitRaw(typeof raw === 'string' ? _sharedTextEncoder.encode(raw) : raw, maxBytes));
+    }
+    if (len <= 0 && !this.req.body) return Promise.resolve(new Uint8Array(0));
+    const body = len > 0
+      ? this.req.arrayBuffer().then((ab) => new Uint8Array(ab))
+      : this.readBodyWithLimit(maxBytes);
+    this._rawBody = body;
+    return body;
   }
 
   /**
@@ -790,9 +803,13 @@ export class Context {
   public rawText(maxBytes: number = 10 * 1024 * 1024): string | Promise<string> {
     const len = this._trustedLength();
     if (len > maxBytes) return Promise.reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
-    if (len > 0) return this.req.text();
-    if (!this.req.body) return Promise.resolve('');
-    return this.readBodyWithLimit(maxBytes).then((bytes) => _sharedTextDecoder.decode(bytes));
+    if (this._rawBody !== undefined || (len <= 0 && this.req.body)) {
+      return Promise.resolve(this.rawBytes(maxBytes)).then((bytes) => _sharedTextDecoder.decode(bytes));
+    }
+    if (len <= 0) return Promise.resolve('');
+    const body = this.req.text();
+    this._rawBody = body;
+    return body;
   }
 
   public redirect(url: string, status: number = 302): Response {

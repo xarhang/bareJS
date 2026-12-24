@@ -6,6 +6,16 @@ All notable changes to **BareJS** are documented in this file.
 
 ### Fixed
 - **`ctx.getHeader()` / `ctx.header()`** now work on every engine and route. Before, only the uWebSockets.js fast path had them, so in 0.3.11 a uWS handler that used one and also passed `ctx` to a helper failed with a 500.
+- **`ctx.text()` / `ctx.html()`** keep a `Content-Type` set with `ctx.setHeader()` on every engine. Before, `ctx.setHeader('Content-Type', 'text/csv').text(...)` was sent as `text/plain` on Bun and Node.js, and since 0.3.11 on some uWebSockets.js routes.
+- **`ctx.rawText()` / `ctx.rawBytes()`** can be called more than once in a request. The second call used to fail with a 500 outside the uWebSockets.js fast path.
+- **`compress()`** on uWebSockets.js also compresses a `Response` returned by the handler, not only `ctx.*` helpers and plain values.
+- **`compress()` / `etag()` / `cache()`** on Bun keep the text type of `new Response('text')`. Browsers received `application/octet-stream`, or no type, and could download the page instead of showing it.
+- **`barejs/aws-lambda`**: bytes returned without a `Content-Type` are sent as base64. They were decoded as text and damaged.
+- **`bareTransformer`** has no limit on the number of values. Past about 10,000 it dropped the rest of the data without an error.
+- **Node.js**: when a response stream fails halfway, the connection is closed, so the client can tell that the body is incomplete. It used to end like a complete response.
+
+### Performance
+- **Node.js**: a response that is already in memory goes out in one write with a `Content-Length` instead of as a chunked stream, about 15% less CPU per request in a local measurement. Streams and SSE still send their headers at once.
 
 ## [0.3.11] - 2026-12-24
 

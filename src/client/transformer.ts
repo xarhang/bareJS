@@ -10,7 +10,6 @@ export interface BareTransformer {
 
 const BARE_TAG = '$bare';
 const MAX_TRANSFORM_DEPTH = 64;
-const MAX_TRANSFORM_NODES = 10_000;
 const MAX_BIGINT_DIGITS = 1000;
 const MAX_REGEXP_LENGTH = 256;
 const VALID_REGEXP_FLAGS_RE = /^[dgimsuvy]*$/;
@@ -224,18 +223,18 @@ const BLOCKED_URL_PROTOCOLS = new Set(['javascript:', 'data:', 'vbscript:']);
 function _serializeValue(
   val: any,
   depth: number,
-  active: WeakSet<object>,
-  budget: { count: number }
+  seen: WeakMap<object, any>
 ): any {
   if (val === null || val === undefined) return val;
   const t = typeof val;
   if (t === 'bigint') {
-    if (depth > MAX_TRANSFORM_DEPTH || ++budget.count > MAX_TRANSFORM_NODES) return undefined;
+    if (depth > MAX_TRANSFORM_DEPTH) return undefined;
     return { [BARE_TAG]: 'bigint', v: val.toString() };
   }
   if (t !== 'object') return val;
-  if (depth > MAX_TRANSFORM_DEPTH || ++budget.count > MAX_TRANSFORM_NODES) return undefined;
-  if (active.has(val)) return undefined;
+  if (depth > MAX_TRANSFORM_DEPTH) return undefined;
+  // `undefined` while the value is still being visited, so a cycle is dropped; a shared value is converted once
+  if (seen.has(val)) return seen.get(val);
   if (val instanceof Date) {
     return Number.isNaN(val.getTime())
       ? { [BARE_TAG]: 'date', v: 'Invalid Date' }
@@ -244,58 +243,55 @@ function _serializeValue(
   if (val instanceof RegExp) return { [BARE_TAG]: 'regexp', v: [val.source, val.flags] };
   if (val instanceof URL) return { [BARE_TAG]: 'url', v: val.href };
 
-  active.add(val);
-  try {
-    if (val instanceof Map) {
-      const entries: Array<[any, any]> = [];
-      for (const [k, v] of val.entries()) {
-        if (budget.count >= MAX_TRANSFORM_NODES) break;
-        entries.push([
-          _serializeValue(k, depth + 1, active, budget),
-          _serializeValue(v, depth + 1, active, budget)
-        ]);
-      }
-      return { [BARE_TAG]: 'map', v: entries };
-    }
-    if (val instanceof Set) {
-      const items: any[] = [];
-      for (const v of val.values()) {
-        if (budget.count >= MAX_TRANSFORM_NODES) break;
-        items.push(_serializeValue(v, depth + 1, active, budget));
-      }
-      return { [BARE_TAG]: 'set', v: items };
-    }
-    if (Array.isArray(val)) {
-      const arr: any[] = [];
-      for (let i = 0; i < val.length; i++) {
-        if (budget.count >= MAX_TRANSFORM_NODES) break;
-        arr.push(_serializeValue(val[i], depth + 1, active, budget));
-      }
-      return arr;
-    }
-    const out: Record<string, any> = {};
-    for (const k of Object.keys(val)) {
-      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-      if (budget.count >= MAX_TRANSFORM_NODES) break;
-      out[k] = _serializeValue(val[k], depth + 1, active, budget);
-    }
-    if (Object.hasOwn(out, BARE_TAG)) {
-      return { [BARE_TAG]: 'escaped', v: out };
-    }
-    return out;
-  } finally {
-    active.delete(val);
-  }
+  seen.set(val, undefined);
+  const out = _serializeObject(val, depth, seen);
+  seen.set(val, out);
+  return out;
 }
 
-function _deserializeValue(val: any, depth: number, budget: { count: number }): any {
-  if (val === null || val === undefined || typeof val !== 'object') return val;
-  if (depth > MAX_TRANSFORM_DEPTH || ++budget.count > MAX_TRANSFORM_NODES) return undefined;
+function _serializeObject(val: any, depth: number, seen: WeakMap<object, any>): any {
+  if (val instanceof Map) {
+    const entries: Array<[any, any]> = [];
+    for (const [k, v] of val.entries()) {
+      entries.push([
+        _serializeValue(k, depth + 1, seen),
+        _serializeValue(v, depth + 1, seen)
+      ]);
+    }
+    return { [BARE_TAG]: 'map', v: entries };
+  }
+  if (val instanceof Set) {
+    const items: any[] = [];
+    for (const v of val.values()) {
+      items.push(_serializeValue(v, depth + 1, seen));
+    }
+    return { [BARE_TAG]: 'set', v: items };
+  }
   if (Array.isArray(val)) {
     const arr: any[] = [];
     for (let i = 0; i < val.length; i++) {
-      if (budget.count >= MAX_TRANSFORM_NODES) break;
-      arr.push(_deserializeValue(val[i], depth + 1, budget));
+      arr.push(_serializeValue(val[i], depth + 1, seen));
+    }
+    return arr;
+  }
+  const out: Record<string, any> = {};
+  for (const k of Object.keys(val)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    out[k] = _serializeValue(val[k], depth + 1, seen);
+  }
+  if (Object.hasOwn(out, BARE_TAG)) {
+    return { [BARE_TAG]: 'escaped', v: out };
+  }
+  return out;
+}
+
+function _deserializeValue(val: any, depth: number): any {
+  if (val === null || val === undefined || typeof val !== 'object') return val;
+  if (depth > MAX_TRANSFORM_DEPTH) return undefined;
+  if (Array.isArray(val)) {
+    const arr: any[] = [];
+    for (let i = 0; i < val.length; i++) {
+      arr.push(_deserializeValue(val[i], depth + 1));
     }
     return arr;
   }
@@ -312,8 +308,7 @@ function _deserializeValue(val: any, depth: number, budget: { count: number }): 
             const out: Record<string, any> = {};
             for (const k of Object.keys(val.v)) {
               if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-              if (budget.count >= MAX_TRANSFORM_NODES) break;
-              out[k] = _deserializeValue(val.v[k], depth + 1, budget);
+              out[k] = _deserializeValue(val.v[k], depth + 1);
             }
             return out;
           }
@@ -339,11 +334,10 @@ function _deserializeValue(val: any, depth: number, budget: { count: number }): 
           if (Array.isArray(val.v) && val.v.every((e: any) => Array.isArray(e) && e.length === 2)) {
             const entries: Array<[any, any]> = [];
             for (let i = 0; i < val.v.length; i++) {
-              if (budget.count >= MAX_TRANSFORM_NODES) break;
               const pair = val.v[i] as [any, any];
               entries.push([
-                _deserializeValue(pair[0], depth + 1, budget),
-                _deserializeValue(pair[1], depth + 1, budget)
+                _deserializeValue(pair[0], depth + 1),
+                _deserializeValue(pair[1], depth + 1)
               ]);
             }
             return new Map(entries);
@@ -353,8 +347,7 @@ function _deserializeValue(val: any, depth: number, budget: { count: number }): 
           if (Array.isArray(val.v)) {
             const s = new Set<any>();
             for (let i = 0; i < val.v.length; i++) {
-              if (budget.count >= MAX_TRANSFORM_NODES) break;
-              s.add(_deserializeValue(val.v[i], depth + 1, budget));
+              s.add(_deserializeValue(val.v[i], depth + 1));
             }
             return s;
           }
@@ -389,14 +382,13 @@ function _deserializeValue(val: any, depth: number, budget: { count: number }): 
   const out: Record<string, any> = {};
   for (const k of Object.keys(val)) {
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    if (budget.count >= MAX_TRANSFORM_NODES) break;
-    out[k] = _deserializeValue(val[k], depth + 1, budget);
+    out[k] = _deserializeValue(val[k], depth + 1);
   }
   return out;
 }
 
 /** BareJS exported `bareTransformer`. */
 export const bareTransformer: BareTransformer = {
-  serialize: (v: any) => _serializeValue(v, 0, new WeakSet(), { count: 0 }),
-  deserialize: (v: any) => _deserializeValue(v, 0, { count: 0 })
+  serialize: (v: any) => _serializeValue(v, 0, new WeakMap()),
+  deserialize: (v: any) => _deserializeValue(v, 0)
 };

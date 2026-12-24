@@ -254,6 +254,7 @@ export function compileBareApp(host: BareCompilerHost): void {
         ${ctxVar}._rFilter = undefined;
         ${ctxVar}._keepRawJson = false;
         ${ctxVar}._rawJson = undefined;
+        ${ctxVar}._rawBody = undefined;
         ${ctxVar}._defers = undefined;
         ${ctxVar}._abortController = undefined;
         ${ctxVar}._aborted = false;

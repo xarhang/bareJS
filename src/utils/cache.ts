@@ -157,12 +157,20 @@ export const cache = (options: CacheOptions = {}): Middleware => {
 
       let out = res;
       if (cacheControl || vary) {
-        const headers = new Headers(res.headers);
-        if (cacheControl && !headers.has('cache-control')) {
-          headers.set('cache-control', cacheControl);
+        const apply = (headers: Headers) => {
+          if (cacheControl && !headers.has('cache-control')) {
+            headers.set('cache-control', cacheControl);
+          }
+          if (vary) mergeVary(headers, vary);
+        };
+        try {
+          apply(res.headers);
+        } catch {
+          // Immutable headers, as on a response from fetch()
+          const headers = new Headers(res.headers);
+          apply(headers);
+          out = new Response(res.body, { status: res.status, statusText: res.statusText, headers });
         }
-        if (vary) mergeVary(headers, vary);
-        out = new Response(res.body, { status: res.status, statusText: res.statusText, headers });
       }
 
       if (webCache && cacheReq && method === 'GET') {

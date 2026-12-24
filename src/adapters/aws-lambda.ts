@@ -5,6 +5,7 @@
  */
 
 import { isValidHostHeader } from '../core/proxy-ip';
+import { isUtf8Text } from '../core/content-type';
 
 /** Configuration and type contract for `LambdaEvent`. */
 export interface LambdaEvent {
@@ -212,10 +213,9 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
     });
     if (rawSetCookies.length > 0) cookies.push(...rawSetCookies);
 
-    const binary = isBinaryResponse(res.headers);
-    const body = binary
-      ? toBase64(new Uint8Array(await res.arrayBuffer()))
-      : await res.text();
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const binary = isBinaryResponse(res.headers) || (!res.headers.has('content-type') && !isUtf8Text(bytes));
+    const body = binary ? toBase64(bytes) : new TextDecoder().decode(bytes);
 
     if (isV2) {
       return {

@@ -464,6 +464,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       usesHeaders?: boolean;
       usesReq?: boolean;
       compressRaw?: (acceptEncoding: string | null, raw: Uint8Array, contentType: string) => { encoding: string; data: Uint8Array } | null;
+      compressResponse?: (ctx: any, res: Response) => Response | Promise<Response>;
     };
     const uwsMap = new Map<string, UwsRouteEntry>();
     const normStatic = (p: string) => {
@@ -507,12 +508,12 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       method === 'POST' ||
       method === 'PUT' ||
       method === 'PATCH';
-    const extractUwsHandlers = (route: any): { rawHandler: any; compressRaw?: UwsRouteEntry['compressRaw'] } | null => {
+    const extractUwsHandlers = (route: any): { rawHandler: any; compressRaw?: UwsRouteEntry['compressRaw']; compressResponse?: UwsRouteEntry['compressResponse'] } | null => {
       if (route.handlers.length === 1) {
         return { rawHandler: route.handlers[0] };
       }
       if (route.handlers.length === 2 && typeof route.handlers[0]?.__compressRaw === 'function') {
-        return { rawHandler: route.handlers[1], compressRaw: route.handlers[0].__compressRaw };
+        return { rawHandler: route.handlers[1], compressRaw: route.handlers[0].__compressRaw, compressResponse: route.handlers[0].__compress };
       }
       return null;
     };
@@ -635,7 +636,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         usesIp: flags.usesIp,
         usesHeaders: flags.usesHeaders,
         usesReq: flags.usesReq,
-        ...(extracted!.compressRaw ? { compressRaw: extracted!.compressRaw } : {})
+        ...(extracted!.compressRaw ? { compressRaw: extracted!.compressRaw, compressResponse: extracted!.compressResponse } : {})
       });
     }
 

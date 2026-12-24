@@ -180,7 +180,7 @@ app.listen(3000);
 
 ## 4. Distributed Rate-Limiting, Caching & Idempotency with `barejs/store`
 
-Switch seamlessly from local dev (`memoryStore()` / `sqliteStore(db)`) to multi-region production (`upstashStore()` / `kvStore(env.KV)`):
+Switch seamlessly from local dev (`memoryStore()` / `sqliteStore(db)`) to multi-region production (`upstashStore()`, or `d1Store(env.DB)` on Cloudflare):
 
 ```typescript
 import { BareJS, rateLimit, idempotency } from 'barejs';
@@ -198,6 +198,8 @@ const app = new BareJS()
   .post('/payments', idempotency({ store: toIdempotencyStore(store), ttlMs: 300_000 }), (ctx) => ({ charged: true }));
 ```
 
+> **Cloudflare:** Workers KV is eventually consistent and has no atomic operations, so it cannot hold a lock. `toIdempotencyStore()`, `defineWorkflow()`, `storeMemoryDriver()`, `app.cron({ store })` and `queue.restore()` throw when they get a `kvStore()`. Bind a D1 database and use `d1Store(env.DB)` (it creates its own table). `kvStore()` remains fine for `cache()` and approximate rate limits.
+
 ---
 
 ## 5. Durable Multi-Step Order Workflow + Signed Webhooks
@@ -210,7 +212,7 @@ import { upstashStore } from 'barejs/store';
 import { defineWorkflow } from 'barejs/workflow';
 import { verifyWebhook } from 'barejs/webhooks';
 
-// Use sqliteStore(db) for single-node persistent disk, or upstashStore(...) for multi-node/serverless
+// Use sqliteStore(db) for single-node persistent disk, upstashStore(...) for multi-node/serverless, or d1Store(env.DB) on Cloudflare
 const store = upstashStore({
   url: process.env.UPSTASH_REDIS_REST_URL!,
   token: process.env.UPSTASH_REDIS_REST_TOKEN!
@@ -320,7 +322,7 @@ const store = upstashStore({
 const workerId = process.env.POD_NAME || process.env.BARE_WORKER_ID || 'primary';
 const jobs = createQueue({ concurrency: 4, store, storeKey: `app:queue:email:${workerId}` })
   .process('welcome', async (p: { to: string }) => { /* send email */ });
-await jobs.restore(); // Resume any pending jobs after a restart (claim-locked against concurrent boots)
+await jobs.restore(); // Re-run pending and interrupted jobs after a restart (at-least-once, claim-locked against concurrent boots)
 
 const app = new BareJS()
   .use(healthcheck({ path: '/healthz' }))

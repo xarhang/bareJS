@@ -55,7 +55,7 @@ Search endpoint: `https://xarhang-barejs.docs7.io/ask?q=<keywords>`. It returns 
 - `barejs/workflow`: `defineWorkflow`, `type WorkflowStepContext`, `type WorkflowOptions` (durable memoized workflows with distributed per-run locks, dedicated event keys, `suspendOnSleep`, and `resumeDue()`)
 - `barejs/agent`: `createAgent`, `openaiModel`, `anthropicModel`, `toolsFromApp`, `toolsFromMcp`, `tokenBudgetInterceptor`, `toolApprovalInterceptor`, `type AgentModel`, `type AgentTool`, `type AgentInterceptor` (zero-dep tool-calling agent loop; `run`/`stream`/`asWorkflow`)
 - `barejs/memory`: `createMemory`, `memoryDriver`, `storeMemoryDriver`, `toMcpTools`, `toAgentTools`, `type MemoryScope`, `type MemoryDriver` (tenant/user-isolated agent memory, BM25 + optional vector RRF)
-- `barejs/store`: `memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`, `type BareStore` (pluggable KV store)
+- `barejs/store`: `memoryStore`, `sqliteStore`, `upstashStore`, `d1Store`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`, `type BareStore` (pluggable KV store)
 - `barejs/webhooks`: `verifyWebhook`, `signWebhookPayload`, `sendWebhook` (HMAC-SHA256 verification & SSRF-hardened retry sender; `signWebhookPayload(payload, secret)` returns `{ timestamp, signature, header }` where `header` is sent as `x-bare-signature`)
 - `barejs/otel`: `otel`, `createOtlpExporter`, `type OtelMiddlewareOptions` (W3C `traceparent` + OTLP/HTTP exporter)
 - `barejs/queue`: `createQueue`, `type QueueOptions` (in-process persistent background job queue with retries, DLQ & claim-locked `restore()`)
@@ -174,7 +174,7 @@ app.use(compress({ minSize: 1024, encodings: ['zstd', 'br', 'gzip'] })); // Nego
 app.use(rateLimit({ windowMs: 60_000, max: 100, store })); // Omit store for zero-overhead in-memory Map
 app.use(staticFile('public', { maxAge: 3600, etag: true, cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 } }));
 
-// Idempotency-Key double-charge & race condition guard (409 IDEMPOTENT_IN_FLIGHT + X-Idempotent-Replayed: true)
+// Idempotency-Key double-charge & race condition guard (409 IDEMPOTENT_IN_FLIGHT + X-Idempotent-Replayed: true; reused key: 422 on a different body, 409 on different cookies unless scopeCookies/keyScope is set)
 app.post('/pay', idempotency({ ttlMs: 86_400_000, maxKeys: 10_000, store, keyScope: (ctx) => ctx.user?.id }), (ctx) => ({ paid: true }));
 
 // Thundering-herd / Cache-stampede request coalescer
@@ -225,14 +225,14 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - **Browser-Only Typed RPC Client (`barejs/client`)**: `import { bareRpc, bareClient, bareTransformer } from 'barejs/client'` — zero `node:*` imports, zero server code; ideal for React, Vue, Next.js, Vite, and browser bundles (`import type { App } from './server'`).
 - **MCP Server (`barejs/mcp`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, tools?, resources?, prompts? }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools (`detail: { mcp: true | false, operationId? }`, `x-bare-mcp-depth` recursion guard; default tool name is `detail.operationId` or `${method}_${segments}` with `:param` → `by_<param>` and `*` → `wildcard`, e.g. `DELETE /orders/:id` → `delete_orders_by_id`) plus optional Resources and Prompts.
 - **Live Visual DevTools (`barejs/devtools`)**: `app.use(devtools({ path: '/__bare' }))` — live dark-mode dashboard, SSE request waterfall, per-route p50/p95/p99 latency, redacted headers, and SSRF-safe replay (auto-disabled in `NODE_ENV=production`).
-- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); q.process('email', fn); await q.restore(); q.enqueue('email', payload, { delayMs });` — in-process queue with exponential backoff, DLQ, claim-locked `BareStore` restart restore (register `process()` before `restore()` for multi-job-type queues; if `restore()` runs before any `process()`, pumping waits until handlers are registered), and graceful `q.stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues).
+- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); q.process('email', fn); await q.restore() /* at-least-once: interrupted jobs re-run */; q.enqueue('email', payload, { delayMs });` — in-process queue with exponential backoff, DLQ, claim-locked `BareStore` restart restore (register `process()` before `restore()` for multi-job-type queues; if `restore()` runs before any `process()`, pumping waits until handlers are registered), and graceful `q.stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues).
 - **Distributed Cron Lock**: `app.cron('sync', 60_000, fn, { store, lockTtlMs: 55_000 })` — uses `store.incr()` so only 1 worker/pod executes per tick across `listenCluster()` / Kubernetes.
 - **Signed Webhooks (`barejs/webhooks`)**: `app.post('/webhooks', verifyWebhook({ secret, toleranceSec: 300 }), handler)` + `sendWebhook(url, payload, { secret, retries: 3 })` — Web Crypto HMAC-SHA256, replay window, secret rotation.
 - **Prometheus Metrics (`barejs/metrics`)**: `app.use(metrics('/metrics'))` — exports `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, and custom counters/gauges with ID/UUID path normalization.
 - **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` (SSE), `aiDataStream(async (emit) => { emit.text('Hi'); emit.toolCall(...); emit.finish(); })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` — automatic `AbortSignal` cancellation on disconnect & production error masking.
 - **Client Disconnect, Pool Detach & Streaming RPC**: `ctx.signal` / `ctx.onAbort(cb)` on `Context` & `EdgeContext`; `ctx.detach()` retires a `Context` from the LIFO pool for safe background tasks; `ctx.json()` automatically strips secret fields on routes with a `response` schema (including Standard Schema v1 libraries exposing `~standard.jsonSchema.output`); `bareRpc(app, { transformer: bareTransformer })` preserves full types even with inline per-route middlewares, round-trips `Date`/`Map`/`Set`/`BigInt`/`RegExp`/`URL`, and decodes SSE as `AsyncIterable<T>` — **two-sided**: server JSON/SSE handlers must wrap rich-type payloads with `bareTransformer.serialize(data)` (and call `bareTransformer.deserialize(...)` on transformed request bodies).
 - **OpenTelemetry OTLP (`barejs/otel`)**: `app.use(otel({ url, serviceName, headers }))` — zero-dep OTLP/HTTP JSON (`v1/traces`) batch exporter.
-- **Unified Store (`barejs/store`)**: `memoryStore()`, `sqliteStore(db)` (single-node disk), `upstashStore({ url, token })` (multi-node/serverless), `kvStore(env.KV)` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()` for distributed `rateLimit()`, `cache()`, `idempotency()`, and workflows.
+- **Unified Store (`barejs/store`)**: `memoryStore()`, `sqliteStore(db)` (single-node disk), `upstashStore({ url, token })` (multi-node/serverless), `d1Store(env.DB)` (Cloudflare, atomic), `kvStore(env.KV)` (cache and approximate rate limits only: no locks) + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()` for distributed `rateLimit()`, `cache()`, `idempotency()`, and workflows.
 - **Durable Workflows (`barejs/workflow`)**: `defineWorkflow(name, async (input, step) => { await step.run(id, fn); await step.sleep(id, ms); await step.waitForEvent(id, eventName); }, { store, suspendOnSleep? })` — crash-resumable idempotent step replay with distributed per-run locks, dedicated event keys (`sendEvent(..., { bufferIfNotFound: true })`), and `resumeDue()` for cron/serverless wake-ups. `workflow.status(runId)` returns `WorkflowRunState` (`{ runId, name, status, input, output, error, waitingFor, wakeAt }` — use `.output`, not `.result`).
 - **MCP OAuth 2.1 (`barejs/mcp`)**: `mcp({ auth: { resource: 'https://api.example.com/mcp', authorizationServers: ['https://auth.example.com'], requiredScopes?, toolScopes?, verifyToken: async (token, ctx) => ({ sub, scopes }) | null } })` — serves RFC 9728 `/.well-known/oauth-protected-resource[/path]`, answers `401`/`403` with `WWW-Authenticate: Bearer ... resource_metadata="..."`, exposes the principal via `getMcpAuth(ctx)` (also `ctx.get('mcpAuth')`).
 - **Agents (`barejs/agent`)**: `createAgent({ model: openaiModel({ apiKey, model }) | anthropicModel(...), tools: [...await toolsFromApp(app, { filter?, exclude?, maxTools? }), ...toAgentTools(memory, scope)], interceptors: [tokenBudgetInterceptor({ maxTotalTokens }), toolApprovalInterceptor({ requireApprovalFor: ['delete_x'], approve })], maxSteps })` → `agent.run(text, { context: { req: ctx.req } })`, `agent.stream(text, { format: 'sse' | 'vercel' })`, `agent.asWorkflow(name, { store })` (each model/tool call is a durable step). `toolsFromApp(app)` requires `mcp()` installed on the app.
@@ -988,7 +988,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `ctx.send(msg, extra?)` | `Response` | Returns standardized `{ status, msg, ...extra }` JSON response. |
 | `ctx.html(html, status?)` | `Response` | Returns `text/html; charset=utf-8` response. |
 | `ctx.text(text, status?)` | `Response` | Returns `text/plain; charset=utf-8` response. |
-| `ctx.bytes(data, contentType?, status?)` | `Response` | Returns a binary response (`Uint8Array \| ArrayBuffer`, default `'application/octet-stream'`); writes directly via `res.end(buf)` on the uWS Tier-1 fast path. |
+| `ctx.bytes(data, contentType?, status?)` | `Response` | Returns a binary response (`Uint8Array \| ArrayBuffer`, default `'application/octet-stream'`); writes directly via `res.end(buf)` on the uWS Tier-1 fast path. Handlers may also return `Uint8Array`, `ArrayBuffer`, `Blob` or `ReadableStream` directly. |
 | `ctx.rawBytes(maxBytes?)` | `Uint8Array \| Promise<Uint8Array>` | Reads raw request body bytes with a size limit (default `10 MiB`, throws `413`); synchronous on uWS Tier-1 with owned-buffer copy (0 UAF). |
 | `ctx.rawText(maxBytes?)` | `string \| Promise<string>` | Reads raw request body as UTF-8 with a size limit (default `10 MiB`, throws `413`); synchronous on uWS Tier-1. |
 | `ctx.redirect(url, status?)` | `Response` | Returns HTTP redirect response (default `302`). |
@@ -1086,7 +1086,10 @@ app.use(securityHeaders({
 | `ttlMs` | `number` | `300_000` | Replay cache TTL in ms (5 minutes). |
 | `maxKeys` | `number` | `10_000` | Bounded in-memory LRU cap. |
 | `store` | `IdempotencyStore` | in-memory | Distributed store (use `toIdempotencyStore(store)` from `barejs/store` or `redisStore()`). |
-| `keyScope` | `(ctx: Context) => string \| undefined` | SHA-256 of Auth/Cookie | Isolates keys per caller to prevent cross-user replay. |
+| `scopeCookies` | `string[]` | — | Names of the cookies that identify the caller (e.g. `['session']`). Other cookies may then change between retries. |
+| `keyScope` | `(ctx: Context) => string \| undefined` | SHA-256 of `Authorization` + `scopeCookies` | Isolates keys per caller. Use a stable user id (e.g. `(ctx) => ctx.user?.id`) when tokens or session cookies rotate. |
+
+A repeated key never runs the handler twice within `ttlMs`: the same request replays the first response, a different body returns `422 IDEMPOTENCY_KEY_REUSED`, and (without `scopeCookies` or `keyScope`) different cookies return `409 IDEMPOTENCY_SCOPE_MISMATCH`. Multipart bodies are not compared. Custom stores must keep the `cookieTag` and `bodyHash` fields of each entry.
 
 ### `csrf(options)` & `circuitBreaker(options)` & `compress(options)`
 - **`csrf({ allowedOrigins?, ignoreMethods?, cookieName?, headerName?, requireToken?, allowMissingOrigin? })`**: Origin/Fetch-Metadata CSRF guard for state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`). Defaults: `cookieName: 'csrf_token'`, `headerName: 'x-csrf-token'`. With `requireToken: true`, the middleware validates the double-submit cookie/header; your app sets the CSRF token cookie (e.g. on `GET /auth/csrf` or login).
@@ -1128,18 +1131,18 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->27.7 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->28.5 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->5.7 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp({ path?: '/mcp', name?, version?, expose?: 'all' \| 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, forwardHeaders?, tools?, resources?, prompts?, auth?: { resource, authorizationServers, verifyToken, scopesSupported?, requiredScopes?, toolScopes?, resourceDocumentation?, protectDiscovery? } })` + `getMcpAuth(ctx)` (OAuth 2.1 / RFC 9728) — Auto-discovers routes & schemas as MCP `2025-03-26` tools (supports `detail: { mcp: true \| false, operationId? }`, `x-bare-mcp-depth` recursion guard; mount `.use(mcp(...))` **after** route definitions so auto-discovery sees all annotated routes; default tool name is `detail.operationId` or `${method}_${segments}` with `:param` → `by_<param>` and `*` → `wildcard`, e.g. `DELETE /orders/:id` → `delete_orders_by_id`) plus optional Resources & Prompts. |
 | `barejs/devtools` | Server · 0 deps | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
 | `barejs/workflow` | Edge-safe · 0 deps | `defineWorkflow(name, async (input, step) => ..., { store?, ttlMs?, suspendOnSleep?, lockTtlMs?, lockRetryMs?, lockTimeoutMs? })` — `step.run(id, fn)`, `step.sleep(id, ms)`, 2-arg `step.waitForEvent(id, eventName)`, `start()`, `resume()`, `resumeDue()`, `sendEvent(runId, evt, payload, { bufferIfNotFound? })`, `status(runId)` (returns `WorkflowRunState`: `{ runId, name, status, input, output, error, waitingFor, wakeAt }` — `.output`, not `.result`) with distributed per-run locks and dedicated event keys. |
 | `barejs/agent` | Edge-safe · 0 deps | `createAgent({ model, tools?, system?, interceptors?, maxSteps?, maxToolResultChars? })` → `.run(input, { signal?, context?, history?, onEvent? })`, `.stream(input, { format?: 'sse' \| 'vercel' })`, `.asWorkflow(name, workflowOptions?)`; adapters `openaiModel`, `anthropicModel`; bridges `toolsFromApp(app, { path?, headers?, filter?, exclude?, maxTools? })`, `toolsFromMcp(url, { headers?, filter?, exclude?, maxTools? })`; `tokenBudgetInterceptor`, `toolApprovalInterceptor` |
-| `barejs/memory` | Edge-safe · 0 deps | `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save(scope, { content, id?, tags?, metadata?, ttlMs? })`, `get(scope, id)`, `update(scope, id, patch)`, `delete(scope, id)`, `link(scope, fromId, toId)`, `list(scope, opts?)`, `search(scope, query, { limit?, tags?, minScore?, includeLinked? })` (returns `{ record, score }[]`) with `scope = { tenantId, userId, namespace? }`; `memoryDriver()`, `storeMemoryDriver(BareStore)`, `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)` |
-| `barejs/store` | Edge-safe · 0 deps | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })` (single-node disk), `upstashStore({ url, token, prefix? })` (multi-node/serverless), `kvStore(binding, { prefix? })` + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
+| `barejs/memory` | Edge-safe · 0 deps | `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save(scope, { content, id?, tags?, metadata?, ttlMs? })`, `get(scope, id)`, `update(scope, id, patch)`, `delete(scope, id)`, `link(scope, fromId, toId)`, `list(scope, opts?)`, `search(scope, query, { limit?, tags?, minScore?, includeLinked? })` (returns `{ record, score }[]`) with `scope = { tenantId, userId, namespace? }`; `memoryDriver()`, `storeMemoryDriver(BareStore, { prefix?, lock? })` (writes to one scope are serialized across processes), `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)` |
+| `barejs/store` | Edge-safe · 0 deps | `memoryStore({ maxEntries? })`, `sqliteStore(db, { tableName? })` (single-node disk), `upstashStore({ url, token, prefix? })` (multi-node/serverless), `d1Store(env.DB, { tableName? })` (Cloudflare Workers; atomic), `kvStore(binding, { prefix? })` (eventually consistent and not atomic: for `cache()` and approximate rate limits; features that need a lock throw) + bridges. Custom stores may add atomic `lock(key, token, ttlMs)` / `unlock(key, token)`. Bridges: `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()`. |
 | `barejs/jsx` | Edge-safe · 0 deps | `jsx`, `jsxs`, `Fragment`, `Suspense`, `renderToString`, `renderToReadableStream`, `htmlResponse`, `streamResponse` (auto-merges `class` + `className`). |
 | `barejs/webhooks` | Edge-safe · 0 deps | `verifyWebhook({ secret: string \| string[], header?: 'x-bare-signature', format?: 'timestamped' \| 'hex' \| 'sha256-prefix', toleranceSec?: 300, maxBytes?: 1_048_576 })`, `signWebhookPayload(payload, secret)` (returns `{ timestamp, signature, header }` — send `header` as `x-bare-signature`), `sendWebhook(url, payload, { secret, retries?, backoffMs? })`. |
 | `barejs/otel` | Edge-safe · 0 deps | `otel({ url, serviceName?, serviceVersion?, headers?, batchSize?: 32, flushIntervalMs?: 5000 })`, `createOtlpExporter(opts)` — OTLP/HTTP JSON (`v1/traces`) exporter for Grafana/Datadog/Honeycomb/Jaeger. |
-| `barejs/queue` | Edge-safe · 0 deps | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter?: (job: DeadLetterJob) => void })` — In-process typed background queue with delayed jobs, DLQ, optional `BareStore` restart persistence + claim-locked `await q.restore({ claimLockMs? })`, `drain()`, `stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues). |
+| `barejs/queue` | Edge-safe · 0 deps | `createQueue<JobMap>({ concurrency?: 4, retries?: 3, backoffMs?: 100, maxBackoffMs?: 30_000, maxQueueSize?: 10_000, store?, storeKey?, onDeadLetter?: (job: DeadLetterJob) => void })` — In-process typed background queue with delayed jobs, DLQ, optional `BareStore` restart persistence + claim-locked `await q.restore({ claimLockMs? })` (at-least-once: a job that was running when the process stopped runs again, so make handlers idempotent), `drain()`, `stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues). |
 | `barejs/metrics` | Edge-safe · 0 deps | `const prom = metrics(pathOrOpts?: string \| { path?: '/metrics', prefix?: 'barejs_', buckets?, maxRoutes? })` — Prometheus exporter (`http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`); call `prom.incCounter(name, help, labels?, value?)` and `prom.setGauge(name, help, value, labels?)` on the returned plugin instance. |
 | `barejs/aws-lambda` | Serverless · 0 deps | `awsLambda(app)` / `handle(app)` — API Gateway v1/v2 & ALB, cookies, binary base64. |
 | `barejs/cache` | Edge-safe · 0 deps | `cache({ cacheControl?, vary?, cacheName?, cache?, keyGenerator?, wait?, cacheableStatuses? })`. |
@@ -1346,7 +1349,7 @@ app.listen(3000);
 
 ## 4. Distributed Rate-Limiting, Caching & Idempotency with `barejs/store`
 
-Switch seamlessly from local dev (`memoryStore()` / `sqliteStore(db)`) to multi-region production (`upstashStore()` / `kvStore(env.KV)`):
+Switch seamlessly from local dev (`memoryStore()` / `sqliteStore(db)`) to multi-region production (`upstashStore()`, or `d1Store(env.DB)` on Cloudflare):
 
 ```typescript
 import { BareJS, rateLimit, idempotency } from 'barejs';
@@ -1364,6 +1367,8 @@ const app = new BareJS()
   .post('/payments', idempotency({ store: toIdempotencyStore(store), ttlMs: 300_000 }), (ctx) => ({ charged: true }));
 ```
 
+> **Cloudflare:** Workers KV is eventually consistent and has no atomic operations, so it cannot hold a lock. `toIdempotencyStore()`, `defineWorkflow()`, `storeMemoryDriver()`, `app.cron({ store })` and `queue.restore()` throw when they get a `kvStore()`. Bind a D1 database and use `d1Store(env.DB)` (it creates its own table). `kvStore()` remains fine for `cache()` and approximate rate limits.
+
 ---
 
 ## 5. Durable Multi-Step Order Workflow + Signed Webhooks
@@ -1376,7 +1381,7 @@ import { upstashStore } from 'barejs/store';
 import { defineWorkflow } from 'barejs/workflow';
 import { verifyWebhook } from 'barejs/webhooks';
 
-// Use sqliteStore(db) for single-node persistent disk, or upstashStore(...) for multi-node/serverless
+// Use sqliteStore(db) for single-node persistent disk, upstashStore(...) for multi-node/serverless, or d1Store(env.DB) on Cloudflare
 const store = upstashStore({
   url: process.env.UPSTASH_REDIS_REST_URL!,
   token: process.env.UPSTASH_REDIS_REST_TOKEN!
@@ -1486,7 +1491,7 @@ const store = upstashStore({
 const workerId = process.env.POD_NAME || process.env.BARE_WORKER_ID || 'primary';
 const jobs = createQueue({ concurrency: 4, store, storeKey: `app:queue:email:${workerId}` })
   .process('welcome', async (p: { to: string }) => { /* send email */ });
-await jobs.restore(); // Resume any pending jobs after a restart (claim-locked against concurrent boots)
+await jobs.restore(); // Re-run pending and interrupted jobs after a restart (at-least-once, claim-locked against concurrent boots)
 
 const app = new BareJS()
   .use(healthcheck({ path: '/healthz' }))
@@ -1697,7 +1702,7 @@ const { data } = await api.users({ id: 42 }).get();
 The root package export `type BareStore` from `'barejs'` collided in name with the generic KV `BareStore` interface exported from `'barejs/store'`. Root `BareStore` is now a `@deprecated` alias for `SecurityStore` (`RateLimitStore & IdempotencyStore & RevocationStore`) and is scheduled for removal in **`v1.0.0`**.
 
 - Use **`SecurityStore` from `'barejs'`** when typing `redisStore()`, `rateLimit()`, `idempotency()`, or JWT revocation stores.
-- Use **`BareStore` from `'barejs/store'`** when typing the generic KV store interface (`memoryStore()`, `sqliteStore()`, `upstashStore()`, `kvStore()`) and its adapters (`toRateLimitStore()`, `toIdempotencyStore()`, `toCacheStore()`).
+- Use **`BareStore` from `'barejs/store'`** when typing the generic KV store interface (`memoryStore()`, `sqliteStore()`, `upstashStore()`, `d1Store()`, `kvStore()`) and its adapters (`toRateLimitStore()`, `toIdempotencyStore()`, `toCacheStore()`).
 
 ```typescript
 // Before (deprecated root alias)
@@ -2358,7 +2363,7 @@ import { otel } from 'barejs/otel';
 import { metrics } from 'barejs/metrics';
 import { memoryStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';
 
-const store = memoryStore(); // Swap for sqliteStore(db), upstashStore(...), or kvStore(env.KV)
+const store = memoryStore(); // Swap for sqliteStore(db), upstashStore(...), or d1Store(env.DB)
 const otelMw = otel({
   url: process.env.OTLP_URL || 'http://localhost:4318/v1/traces',
   serviceName: 'barejs-demo',

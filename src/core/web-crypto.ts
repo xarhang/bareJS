@@ -50,8 +50,8 @@ export const timingSafeEqualStr = (a: string, b: string): boolean => {
 };
 
 /** BareJS exported `sha256Hex`. */
-export const sha256Hex = async (input: string): Promise<string> => {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', _enc.encode(input)));
+export const sha256Hex = async (input: string | Uint8Array): Promise<string> => {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', (typeof input === 'string' ? _enc.encode(input) : input) as any));
   let hex = '';
   for (let i = 0; i < digest.length; i++) {
     hex += digest[i]!.toString(16).padStart(2, '0');

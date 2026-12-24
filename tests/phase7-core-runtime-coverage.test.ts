@@ -1,3 +1,4 @@
+import { authorizeWsUpgrade } from '../src/core/ws-adapter';
 import { describe, it, expect } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { startCluster } from '../src/core/cluster';
@@ -281,6 +282,7 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
     it('covers createInMemoryWsClient throwing upgrade & raw JSON fallback and createNetworkWsClient lifecycle', async () => {
       // 1. In-memory client with throwing __validateUpgrade
       const fakeApp = {
+        _authorizeWs: (m: any, req: Request) => authorizeWsUpgrade(m, req),
         wsRoutes: new Map<string, any>([
           [
             '/boom',

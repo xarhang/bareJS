@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { ServeOptions, ServerHandle } from './types';
 import { TRUSTED_FRAMING } from '../core/context';
+import { authorizeWsUpgrade } from '../core/ws-adapter';
 import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
 import { isDevEnv, isProdEnv } from '../core/env';
 import { isRawBody, rawBodyResponse } from '../core/raw-body';
@@ -1346,8 +1347,8 @@ export function serveUws(
       upgrade(res: any, req: any, context: any) {
         const urlPath = req.getUrl();
         const queryStr = req.getQuery();
-        const fullUrl = `http://localhost${urlPath}${queryStr ? `?${queryStr}` : ''}`;
-        const matched = matchWsRoute(wsCfg.routes, fullUrl);
+        const pathAndQuery = `${urlPath}${queryStr ? `?${queryStr}` : ''}`;
+        const matched = matchWsRoute(wsCfg.routes, pathAndQuery);
         if (!matched) {
           res.writeStatus('404 Not Found').end();
           return;
@@ -1355,54 +1356,40 @@ export function serveUws(
         const wsKey = req.getHeader('sec-websocket-key');
         const wsProto = req.getHeader('sec-websocket-protocol');
         const wsExt = req.getHeader('sec-websocket-extensions');
-        const validate = matched.handler.__validateUpgrade;
-        if (!validate) {
-          const handler: any = {
-            ...matched.handler,
-            ...(matched.params ? { params: matched.params } : {})
-          };
-          res.upgrade({ handler, wrapped: null }, wsKey, wsProto, wsExt, context);
+        const host = req.getHeader('host') || 'localhost';
+        let webReq: Request;
+        let peerIp = '127.0.0.1';
+        try {
+          if (!isValidHostHeader(host)) throw new TypeError('Invalid Host header');
+          const headers = new Headers();
+          req.forEach((k: string, v: string) => { headers.append(k, v); });
+          webReq = new Request(`${opts.tls ? 'https' : 'http'}://${host}${pathAndQuery}`, { headers });
+        } catch {
+          res.writeStatus('400 Bad Request').end();
+          return;
+        }
+        try {
+          peerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || peerIp;
+        } catch {}
+
+        const doUp = (data: any) => res.upgrade({ handler: data, wrapped: null }, wsKey, wsProto, wsExt, context);
+        const result = wsCfg.authorize ? wsCfg.authorize(matched, webReq, peerIp) : authorizeWsUpgrade(matched, webReq);
+        if (!(result instanceof Promise) && result.ok) {
+          doUp(result.data);
           return;
         }
 
-        const hdrs: Record<string, string> = {};
-        req.forEach((k: string, v: string) => {
-          const lower = k.toLowerCase();
-          if (lower !== '__proto__' && lower !== 'constructor' && lower !== 'prototype') hdrs[lower] = v;
-        });
-
-        const finishUpgrade = (vr: any, isAsync: boolean) => {
-          if (!vr?.ok) {
-            const body = JSON.stringify({ status: 'error', code: vr?.code || 'WS_UPGRADE_INVALID', error: vr?.error });
-            const sendErr = () => {
-              res.writeStatus('400 Bad Request').writeHeader('content-type', 'application/json').end(body);
-            };
-            if (isAsync) res.cork(sendErr);
-            else sendErr();
-            return;
-          }
-          const handler: any = {
-            ...matched.handler,
-            ...(matched.params ? { params: matched.params } : {}),
-            ...(vr.query !== undefined ? { query: vr.query } : {}),
-            ...(vr.headers !== undefined ? { headers: vr.headers } : {})
-          };
-          const doUp = () => res.upgrade({ handler, wrapped: null }, wsKey, wsProto, wsExt, context);
-          if (isAsync) res.cork(doUp);
-          else doUp();
-        };
-
-        const vr = validate(fullUrl, hdrs);
-        if (vr && typeof (vr as any).then === 'function') {
-          let aborted = false;
-          res.onAborted(() => { aborted = true; });
-          (vr as Promise<any>).then(
-            (resolved) => { if (!aborted) finishUpgrade(resolved, true); },
-            () => { if (!aborted) finishUpgrade({ ok: false, code: 'WS_UPGRADE_INVALID' }, true); }
-          );
-          return;
-        }
-        finishUpgrade(vr, false);
+        let aborted = false;
+        res.onAborted(() => { aborted = true; });
+        Promise.resolve(result)
+          .then((r) => {
+            if (aborted) return;
+            if (r.ok) res.cork(() => doUp(r.data));
+            else writeWebResponseToUws(res, r.response, () => aborted);
+          })
+          .catch((e) => {
+            if (!aborted) res.cork(() => writeUwsError(res, e));
+          });
       },
       open(ws: any) {
         wsCfg.adapter.open(getWrapped(ws));

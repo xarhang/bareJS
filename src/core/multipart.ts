@@ -174,8 +174,8 @@ export async function* streamMultipartUpload(
       return 'no';
     };
 
-    const findVerifiedBoundary = (haystack: Uint8Array, needle: Uint8Array): { idx: number; needMore: boolean } => {
-      let from = 0;
+    const findVerifiedBoundary = (haystack: Uint8Array, needle: Uint8Array, start = 0): { idx: number; needMore: boolean } => {
+      let from = start;
       while (from <= haystack.byteLength - needle.byteLength) {
         const pos = indexOfBytes(haystack, needle, from);
         if (pos === -1) return { idx: -1, needMore: false };
@@ -187,10 +187,21 @@ export async function* streamMultipartUpload(
       return { idx: -1, needMore: false };
     };
 
+    let growBuf: ArrayBuffer | null = null;
     const concatBytes = (a: Uint8Array, b: Uint8Array): Uint8Array => {
       if (a.byteLength === 0) return b;
       if (b.byteLength === 0) return a;
-      const out = new Uint8Array(a.byteLength + b.byteLength);
+      const total = a.byteLength + b.byteLength;
+      const end = a.byteOffset + total;
+      // `a` always ends where the used part of growBuf ends, so appending in place overwrites nothing
+      if (growBuf && a.buffer === growBuf && end <= growBuf.byteLength) {
+        const joined = new Uint8Array(growBuf, a.byteOffset, total);
+        joined.set(b, a.byteLength);
+        return joined;
+      }
+      // Leave room to grow once a part spans many chunks, or small chunks would copy it over and over
+      growBuf = a.byteLength > 4096 ? new ArrayBuffer(total * 2) : null;
+      const out = growBuf ? new Uint8Array(growBuf, 0, total) : new Uint8Array(total);
       out.set(a, 0);
       out.set(b, a.byteLength);
       return out;
@@ -374,8 +385,9 @@ export async function* streamMultipartUpload(
             throw Object.assign(new Error(`Too many fields (max ${maxFields})`), { status: 413 });
           }
           fieldCount++;
+          let scanned = 0;
           while (true) {
-            const found = findVerifiedBoundary(buf, partBoundary);
+            const found = findVerifiedBoundary(buf, partBoundary, scanned);
             if (found.idx !== -1) {
               if (found.idx > maxFieldSize) {
                 throw Object.assign(new Error(`Field size exceeds ${maxFieldSize} bytes`), { status: 413 });
@@ -387,6 +399,8 @@ export async function* streamMultipartUpload(
               }
               break;
             }
+            // A boundary and the padding after it can still be split across chunks
+            scanned = Math.max(0, buf.byteLength - partBoundary.byteLength - 66);
             if (buf.byteLength - partBoundary.byteLength > maxFieldSize) {
               throw Object.assign(new Error(`Field size exceeds ${maxFieldSize} bytes`), { status: 413 });
             }

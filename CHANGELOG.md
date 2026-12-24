@@ -2,7 +2,18 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.3.11] - 2026-12-24
+
+This release fixes security problems and changes some behaviour. See [Upgrading to 0.3.11](./docs/migration.md#upgrading-to-0311).
+
+### Security
+- **`app.ws()`**: middleware registered before the route (`app.use`, groups, mounted routers) and `onRequest` hooks now run on the upgrade request, and a refusal is sent as a normal HTTP response. Accepted sockets get `ws.data.user` and `ws.data.store`. Browsers cannot set `Authorization` on a WebSocket, so use cookies or a query token, or register public sockets before the auth middleware.
+- **`app.ws()`**: a browser `Origin` from another host gets `403 WS_ORIGIN_FORBIDDEN` unless it is in the route's `allowedOrigins`.
+- **`mcp()`**: requires `Content-Type: application/json`, and refuses a browser `Origin` that is neither loopback nor in `allowedOrigins`.
+- **`sendWebhook()`**: hostnames are resolved and checked for private addresses on every attempt and redirect, and the connection goes to the checked address, so a changing DNS answer cannot reach a private host (Bun, Node.js, Deno). These requests no longer use `HTTP_PROXY` on Bun; pass `fetchImpl` for that.
+- **`staticFile()`**: dotfiles are treated as missing, except under `/.well-known`.
+- **`rateLimit()`**: the default key groups IPv6 clients by `/64`, and a full table drops its oldest unlimited client instead of putting all new clients in one bucket.
+- **`ctx.uploadStream()`**: a text field that arrives in many small chunks takes CPU time in proportion to its size, no longer to its square.
 
 ### Breaking Changes
 - **`idempotency()`**: a key reused with a different body now returns `422 IDEMPOTENCY_KEY_REUSED`. The default scope is the `Authorization` header plus the new `scopeCookies` option; without `scopeCookies` or `keyScope`, a key reused with different cookies returns `409 IDEMPOTENCY_SCOPE_MISMATCH` instead of running the handler again. Custom stores must keep the new `cookieTag` and `bodyHash` entry fields.

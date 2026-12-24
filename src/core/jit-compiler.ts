@@ -1,7 +1,7 @@
 import { Context } from "./context";
 import { RadixNode } from "./radix";
 import { isDevEnv, isDebugUafEnv } from "./env";
-import type { WebSocketRouteHandler } from "./ws-match";
+import type { WebSocketRouteHandler, WsMatchResult, WsUpgradeResult } from "./ws-match";
 import { wrapDenoWsFetch } from "./ws-adapter";
 import { createInterpretedFetch } from "./interpreted-fetch";
 import { extractPeerIp } from "./proxy-ip";
@@ -13,6 +13,7 @@ export interface BareCompilerHost {
   routes: Array<{ method: string; path: string; handlers: any[] }>;
   groupMiddleware: any[];
   wsRoutes: Map<string, WebSocketRouteHandler>;
+  _authorizeWs(matched: WsMatchResult, req: Request, peerIp?: any, runRequestHooks?: boolean): WsUpgradeResult | Promise<WsUpgradeResult>;
   requestHooks: Array<(...args: any[]) => any>;
   responseHooks: Array<(...args: any[]) => any>;
   _useLog: boolean;
@@ -605,7 +606,7 @@ export function compileBareApp(host: BareCompilerHost): void {
         });
     const denoUpgrade = (globalThis as any).Deno?.upgradeWebSocket;
     host.hotFetch = host.wsRoutes.size > 0 && typeof denoUpgrade === 'function'
-      ? wrapDenoWsFetch(host.wsRoutes, denoUpgrade, compiledFetch)
+      ? wrapDenoWsFetch(host.wsRoutes, denoUpgrade, compiledFetch, (m, req, peerIp) => host._authorizeWs(m, req, peerIp, false))
       : compiledFetch;
     if (host.routes.some((r) => r.method === 'GET' || r.method === 'HEAD' || r.method === 'ALL')) {
       const baseHotFetch = host.hotFetch!;

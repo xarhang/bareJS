@@ -262,7 +262,7 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     return new BareRouter(prefix, middleware);
   }
 
-  protected _onMergeRouter(_prefix: string, _router: BareRouter<any>): void {}
+  protected _onMergeRouter(_prefix: string, _router: BareRouter<any>, _middleware: any[]): void {}
 
   public group(path: string, callback: (router: BareRouter<any>) => void): this;
   public group(path: string, ...args: [...Middleware[], (router: BareRouter<any>) => void]): this;
@@ -275,12 +275,13 @@ export class BareRouter<Routes extends RouteSchema = {}> {
 
     callback(subRouter);
     this.routes.push(...subRouter.routes);
-    this._onMergeRouter("", subRouter);
+    this._onMergeRouter("", subRouter, []);
     this._onRouteMutate?.();
     return this;
   }
 
-  private _mountRouter(prefix: string, router: BareRouter<any>) {
+  private _mountRouter(prefix: string, router: BareRouter<any>, prefixMws: any[] = []) {
+    const middleware = [...this.groupMiddleware, ...prefixMws];
     const base = (this.prefix + "/" + prefix).replace(/\/+/g, "/").replace(/\/$/, "");
     for (const r of router.routes) {
       let fullPath = (base + "/" + r.path).replace(/\/+/g, "/");
@@ -288,10 +289,10 @@ export class BareRouter<Routes extends RouteSchema = {}> {
       this.routes.push({
         method: r.method,
         path: fullPath || "",
-        handlers: [...this.groupMiddleware, ...r.handlers]
+        handlers: [...middleware, ...r.handlers]
       });
     }
-    this._onMergeRouter(base, router);
+    this._onMergeRouter(base, router, middleware);
     this._onRouteMutate?.();
   }
 
@@ -347,13 +348,7 @@ export class BareRouter<Routes extends RouteSchema = {}> {
         throw new TypeError(`BareRouter.use("${prefixOrMw}", ...) requires a BareRouter instance`);
       }
       for (let i = 0; i < prefixRouters.length; i++) {
-        const prevLen = this.routes.length;
-        this._mountRouter(prefixOrMw, prefixRouters[i]);
-        if (prefixMws.length > 0) {
-          for (let j = prevLen; j < this.routes.length; j++) {
-            this.routes[j].handlers = [...this.groupMiddleware, ...prefixMws, ...this.routes[j].handlers.slice(this.groupMiddleware.length)];
-          }
-        }
+        this._mountRouter(prefixOrMw, prefixRouters[i], prefixMws);
       }
       this._onRouteMutate?.();
       return this;

@@ -1,5 +1,48 @@
 import { compileSingleSchema, buildHeaderObject, coerceFields } from '../security/validators';
-import { matchWsRoute, attachWsPubSub, type WebSocketRouteHandler } from './ws-match';
+import { isAllowedOrigin } from './origin';
+import {
+  matchWsRoute,
+  attachWsPubSub,
+  type WebSocketRouteHandler,
+  type WsMatchResult,
+  type WsUpgradeAuthorizer,
+  type WsUpgradeResult
+} from './ws-match';
+
+const rejectUpgrade = (status: number, code: string, error?: any): WsUpgradeResult => ({
+  ok: false,
+  response: Response.json({ status: 'error', code, error }, { status })
+});
+
+/** Checks the `Origin` header, then the `query`/`headers` schemas, of a matched upgrade request. */
+export function authorizeWsUpgrade(
+  matched: WsMatchResult,
+  req: Request,
+  gate?: () => Promise<WsUpgradeResult>
+): WsUpgradeResult | Promise<WsUpgradeResult> {
+  const { handler, params } = matched;
+  if (!isAllowedOrigin(req, handler.allowedOrigins)) {
+    return rejectUpgrade(403, 'WS_ORIGIN_FORBIDDEN', 'Origin is not allowed. Add it to `allowedOrigins`.');
+  }
+  const validate = (extra?: any): WsUpgradeResult | Promise<WsUpgradeResult> => {
+    const base = { ...handler, ...(params ? { params } : {}), ...extra };
+    if (!handler.__validateUpgrade) return { ok: true, data: base };
+    const finish = (r: any): WsUpgradeResult =>
+      r?.ok
+        ? {
+            ok: true,
+            data: {
+              ...base,
+              ...(r.query !== undefined ? { query: r.query } : {}),
+              ...(r.headers !== undefined ? { headers: r.headers } : {})
+            }
+          }
+        : rejectUpgrade(400, r?.code || 'WS_UPGRADE_INVALID', r?.error);
+    const out: any = handler.__validateUpgrade(req.url, req.headers as any);
+    return out && typeof out.then === 'function' ? (out as Promise<any>).then(finish) : finish(out);
+  };
+  return gate ? gate().then((r) => (r.ok ? validate(r.data) : r)) : validate();
+}
 
 /**
  * Wraps a WebSocketRouteHandler with pre-compiled fail-closed body/query/headers validation.
@@ -143,20 +186,18 @@ export function wrapWsHandlerWithValidation(handler: WebSocketRouteHandler): Web
 export function wrapDenoWsFetch(
   wsRoutes: Map<string, WebSocketRouteHandler>,
   denoUpgrade: (req: Request) => { socket: WebSocket; response: Response },
-  compiledFetch: (req: Request, peerIp?: any) => any
+  compiledFetch: (req: Request, peerIp?: any) => any,
+  authorize: WsUpgradeAuthorizer = (matched, req) => authorizeWsUpgrade(matched, req)
 ): (req: Request, peerIp?: any) => any {
   const denoWsTopics = new Map<string, Set<any>>();
   return (req: Request, peerIp?: any) => {
     if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
       const matched = matchWsRoute(wsRoutes, req.url);
       if (matched) {
-        const completeDenoUpgrade = (extra?: { query?: any; headers?: any }) => {
+        const completeDenoUpgrade = (result: WsUpgradeResult) => {
+          if (!result.ok) return result.response;
           const { socket, response } = denoUpgrade(req);
-          (socket as any).data = {
-            ...matched.handler,
-            ...(matched.params ? { params: matched.params } : {}),
-            ...(extra || {})
-          };
+          (socket as any).data = result.data;
           const cleanupTopics = attachWsPubSub(denoWsTopics, socket);
           if (matched.handler.open) socket.onopen = () => matched.handler.open!(socket);
           if (matched.handler.message) {
@@ -171,25 +212,8 @@ export function wrapDenoWsFetch(
           };
           return response;
         };
-        const validate = matched.handler.__validateUpgrade;
-        if (validate) {
-          const vr = validate(req);
-          if (vr && typeof (vr as any).then === 'function') {
-            return (vr as Promise<any>).then((r) =>
-              r?.ok
-                ? completeDenoUpgrade({ query: r.query, headers: r.headers })
-                : Response.json({ status: 'error', code: r?.code || 'WS_UPGRADE_INVALID', error: r?.error }, { status: 400 })
-            );
-          }
-          if (!(vr as any)?.ok) {
-            return Response.json(
-              { status: 'error', code: (vr as any)?.code || 'WS_UPGRADE_INVALID', error: (vr as any)?.error },
-              { status: 400 }
-            );
-          }
-          return completeDenoUpgrade({ query: (vr as any).query, headers: (vr as any).headers });
-        }
-        return completeDenoUpgrade();
+        const result = authorize(matched, req, peerIp);
+        return result instanceof Promise ? result.then(completeDenoUpgrade) : completeDenoUpgrade(result);
       }
     }
     return compiledFetch(req, peerIp);

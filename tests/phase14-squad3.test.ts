@@ -1,3 +1,4 @@
+import { authorizeWsUpgrade } from '../src/core/ws-adapter';
 import { describe, expect, test } from 'bun:test';
 import { BareJS, bareClient, bareRpc, bareTransformer } from '../src/index';
 import { BareEdge, EdgeContext } from '../src/edge';
@@ -594,6 +595,7 @@ describe('Phase 14 Squad 3 Audit Fixes (F1–F23)', () => {
     let rejectedMsgCalls = 0;
     let rejectedOpenCalls = 0;
     const rejectedApp = {
+      _authorizeWs: (m: any, req: Request) => authorizeWsUpgrade(m, req),
       wsRoutes: new Map<string, any>([
         [
           '/secure',
@@ -628,6 +630,7 @@ describe('Phase 14 Squad 3 Audit Fixes (F1–F23)', () => {
     // Valid upgrade flushes pre-open buffered messages AFTER open() completes
     const order: string[] = [];
     const okApp = {
+      _authorizeWs: (m: any, req: Request) => authorizeWsUpgrade(m, req),
       wsRoutes: new Map<string, any>([
         [
           '/ok',

@@ -117,6 +117,11 @@ export const staticFile = (
       return ctx.status(400).send('Bad Request');
     }
 
+    // Dotfiles (.env, .git, ...) are treated as missing; /.well-known is public by definition (RFC 8615)
+    if (decodedPath.split(/[\\/]/).some((seg) => seg.charCodeAt(0) === 46 && seg !== '.well-known' && seg !== '.' && seg !== '..')) {
+      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+    }
+
     const relativePath = decodedPath.replace(/^\/+/, '');
     const filePath = resolve(rootDir, relativePath);
 

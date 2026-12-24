@@ -68,7 +68,7 @@ bunx jsr add @xarhang/barejs         # Bun via JSR
 - **Bun:** `import { BareJS } from 'barejs'; app.listen(3000);` *(or `Bun.serve({ fetch: app.fetch })` — auto-extracts `server.requestIP(req)` for `ctx.ip` & `rateLimit()`)*
 - **Node.js:** `import { BareJS } from 'barejs'; app.listen(3000);` *(auto-resolves to `barejs/node` via conditional export; auto-uses `uWebSockets.js` if installed, or native `node:http` + built-in RFC 6455 WS & `scrypt`)*
 - **Deno:** `Deno.serve({ port: 3000 }, app.fetch);` *(auto-extracts `info.remoteAddr.hostname` for `ctx.ip` & `rateLimit()`)*
-- **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;` *(Cloudflare Workers, Vercel Edge, Deno Deploy — <!-- AUTO:EDGE_SIZE -->28.5 KB gz<!-- /AUTO:EDGE_SIZE -->, zero `node:*` imports)*
+- **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;` *(Cloudflare Workers, Vercel Edge, Deno Deploy — <!-- AUTO:EDGE_SIZE -->28.7 KB gz<!-- /AUTO:EDGE_SIZE -->, zero `node:*` imports)*
 - **Frontend / Browser RPC:** `import { bareRpc } from 'barejs/client';` *(<!-- AUTO:CLIENT_SIZE -->5.7 KB gz<!-- /AUTO:CLIENT_SIZE -->, zero `node:*`, zero server code)*
 - **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);` *(API Gateway v1/v2 & ALB)*
 - **Meta Frameworks:** `const app = new BareJS({ prefix: '/api' }); export const GET = app.fetch;` *(Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start — [recipes](./docs/integrations.md))*
@@ -85,7 +85,7 @@ Import only what you need — every optional module ships as a standalone tree-s
 | :--- | :---: | :--- |
 | `barejs` | Bun · Deno · Node | Core engine + built-in security, resilience, OpenAPI, WebSockets, SSE, RPC, Cron |
 | `barejs/node` | Node.js `>= 20` | Node.js driver (`node:http`, native RFC 6455 WS, `scrypt`, optional `uWebSockets.js` + `uWS.SSLApp`) |
-| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->28.5 KB gz<!-- /AUTO:EDGE_SIZE -->`) | Zero-`node:*`, zero-external-dep Edge runtime with full Web Crypto auth/cookies/CSRF/idempotency |
+| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->28.7 KB gz<!-- /AUTO:EDGE_SIZE -->`) | Zero-`node:*`, zero-external-dep Edge runtime with full Web Crypto auth/cookies/CSRF/idempotency |
 | `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->5.7 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code |
 | `barejs/mcp` | Edge-safe · 0 deps | 1-line **MCP (Model Context Protocol 2025-03-26)** Streamable HTTP server (Tools, Resources & Prompts) with opt-in **OAuth 2.1 / RFC 9728**, `expose: 'annotated'`, and `maxDepth` recursion guard |
 | `barejs/devtools` | Server · 0 deps | Live dark-mode **DevTools UI** (`/__bare`), SSE waterfall, per-route p50/p95/p99 latency, redacted headers, SSRF-safe replay |
@@ -94,7 +94,7 @@ Import only what you need — every optional module ships as a standalone tree-s
 | `barejs/memory` | Edge-safe · 0 deps | Tenant/user-isolated **agent memory** (`createMemory`): multilingual `Intl.Segmenter` BM25 + optional vector/RRF search, links, TTL, `memoryDriver`/`storeMemoryDriver(BareStore)`, `toMcpTools()`/`toAgentTools()` |
 | `barejs/store` | Edge-safe · 0 deps | Unified **`BareStore`** (`memoryStore`, `sqliteStore`, `upstashStore`, `d1Store`, `kvStore`, `toRateLimitStore`, `toCacheStore`, `toIdempotencyStore`) |
 | `barejs/jsx` | Edge-safe · 0 deps | Zero-dep JSX/TSX SSR (`jsx-runtime`, async components, streaming `<Suspense>`, `renderToReadableStream`) |
-| `barejs/webhooks` | Edge-safe · 0 deps | Web Crypto HMAC-SHA256 `verifyWebhook()` (replay window + key rotation) & SSRF-hardened retrying `sendWebhook()` dispatcher |
+| `barejs/webhooks` | Edge-safe · 0 deps | Web Crypto HMAC-SHA256 `verifyWebhook()` (replay window + key rotation) & SSRF-hardened (DNS-pinned) retrying `sendWebhook()` dispatcher |
 | `barejs/otel` | Edge-safe · 0 deps | Zero-dependency **OpenTelemetry OTLP/HTTP** trace exporter (`otel()`, `createOtlpExporter()`) for Grafana/Datadog/Honeycomb |
 | `barejs/queue` | Edge-safe · 0 deps | In-process **Job Queue** (`createQueue`): concurrency limit, delayed jobs, exponential backoff retries, Dead-Letter Queue, claim-locked `restore()` |
 | `barejs/metrics` | Edge-safe · 0 deps | Zero-dep **Prometheus `/metrics`** exporter (`http_requests_total`, duration histograms, auto ID/UUID path normalization) |
@@ -151,7 +151,7 @@ Everything below ships in `barejs` with full TypeScript types — **0 runtime de
 | **Typed RPC, Docs & AI/MCP** | `bareRpc(app \| url)` (chained Proxy RPC + typed `.subscribe()` WebSockets), `bareClient(app \| url)` (with non-throwing `client.safe.*`), `app.docs()` (**OpenAPI 3.1** + Scalar UI), `app.rpc()` (**JSON-RPC 2.0**), `barejs/mcp` (**MCP Server**), `barejs/ai` (**LLM SSE Streaming**) |
 | **Auth & Security** | `bareAuth()` (16 JWS algs: HS/RS/PS/ES256–512, EdDSA, Post-Quantum ML-DSA-44/65/87 + PEM/JWK/JWKS + `createToken`, `revokeToken`, `isTokenRevoked`), `basicAuth()`, `hasRole()`, `Hash` (Argon2id/bcrypt/scrypt), HMAC-signed `HttpOnly` cookies (`ctx.setCookie` / `ctx.getSignedCookie`), `cors()`, `csrf()`, `securityHeaders()`, `rateLimit()`, `trustProxy` CIDR allowlist, `barejs/webhooks` (HMAC-SHA256 + replay window), CRLF injection guards |
 | **Resilience, Jobs & State** | `idempotency()` (`409` in-flight + `X-Idempotent-Replayed`), `createSingleflight()`, `circuitBreaker()`, `timeout()`, `redisStore()` (`Bun.redis` / `ioredis`), `app.cron()`, `barejs/queue` (background jobs + DLQ), `app.onDrain()` |
-| **Real-Time, Files & HTML** | `app.ws('/ws/:room')` (fail-closed schemas + pub/sub), `ctx.sse()`, **Generator Streaming** (`function*` / `async function*`), `file()` 1-liner (root jail + download), `staticFile()` (ETag/`304`/Range `206`/SPA), `ctx.upload()` / `ctx.uploadStream()`, `compress()` (`zstd`/`br`/`gzip`), `html`/`raw` (`barejs/html`), `etag()` (`barejs/etag`) |
+| **Real-Time, Files & HTML** | `app.ws('/ws/:room')` (middleware + origin checks on upgrade, fail-closed schemas, pub/sub), `ctx.sse()`, **Generator Streaming** (`function*` / `async function*`), `file()` 1-liner (root jail + download), `staticFile()` (ETag/`304`/Range `206`/SPA), `ctx.upload()` / `ctx.uploadStream()`, `compress()` (`zstd`/`br`/`gzip`), `html`/`raw` (`barejs/html`), `etag()` (`barejs/etag`) |
 | **Observability & DevTools** | `barejs/devtools` (Live Visual Dashboard + Replay), `barejs/metrics` (Prometheus `/metrics`), W3C `tracing()` (`traceparent` + `Server-Timing`), `serverTiming()`, `logger()`, `app.useLog({ format: 'json' })`, `healthcheck()` |
 | **External Interop** | Standard `Request`/`Response` works directly with **Next.js**, **Astro**, **SvelteKit**, **Nuxt**, **Remix**, **SolidStart**, **TanStack Start**, **Better-Auth**, **GraphQL Yoga**, **Auth0**, **Clerk**, **Sentry**, **OpenTelemetry** ([recipes](./docs/integrations.md)) |
 
@@ -282,7 +282,7 @@ See **[BENCHMARKS.md](./BENCHMARKS.md)** for all 7 scenarios & reproduction step
 
 - **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search, sticky TOC, and live benchmark dashboard.
 - **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Benchmarks](./BENCHMARKS.md)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
-- **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->80<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
+- **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->82<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
 - **License:** [MIT](./LICENSE) — Maintained by [xarhang](https://github.com/xarhang).
 
 <sub>*Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*</sub>

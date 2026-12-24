@@ -24,7 +24,7 @@ We take the security of BareJS seriously. If you find a vulnerability, please do
   * Argon2id password hashing via `Bun.password` (`Hash.make` / `Hash.verify`).
 * **Request & Body DoS Protection (`jsonBody`, `upload`, `rateLimit`, `timeout`, `circuitBreaker`)**:
   * Streaming byte-limit enforcement (`readBodyWithLimit`) for chunked and oversized JSON/multipart payloads (`413 Payload Too Large`) before buffering into memory.
-  * Flood-resistant in-memory `rateLimit` (live victim buckets are never evicted under key-flooding; overflow keys fold into a shared overflow bucket).
+  * Flood-resistant in-memory `rateLimit` (a client that is over its limit is never evicted by key-flooding, and IPv6 clients are counted per `/64`).
   * Safe timer clamping (`<= 2^31 - 1`) in `timeout()` and half-open probe deadlines in `circuitBreaker()`.
 * **Idempotency Isolation (`idempotency`, `redisStore`)**:
   * Caller-scoped idempotency cache keys (SHA-256 of `Authorization` + `scopeCookies`, or custom `keyScope(ctx)`; a cookie or body mismatch is refused, never replayed) to prevent cross-user replay leaks.
@@ -35,7 +35,9 @@ We take the security of BareJS seriously. If you find a vulnerability, please do
 * **Header, Cookie, CSRF, CORS & Static File Hardening**:
   * CRLF / control-character stripping in `x-request-id`, `setCookie`, and SSE `id`/`event` fields; canonical `getSignedCookie` verification with `timingSafeEqual`.
   * `trustProxy` CIDR/IP allowlist (`app.trustProxy(['10.0.0.0/8', '127.0.0.1'])`) preventing `x-forwarded-for` spoofing from untrusted peers.
-  * Scoped and global `cors()` `Vary` header merging and `OPTIONS` preflight synthesis; `realpath()` symlink defense in `staticFile()`.
+  * Scoped and global `cors()` `Vary` header merging and `OPTIONS` preflight synthesis; `realpath()` symlink defense and hidden dotfiles in `staticFile()`.
+  * `app.ws()` upgrades run earlier middleware and refuse browser origins from other hosts unless they are in `allowedOrigins`; `mcp()` requires JSON and checks `Origin`.
+  * `sendWebhook()` checks every address a hostname resolves to, and connects to a checked address on every attempt and redirect.
 
 ---
 

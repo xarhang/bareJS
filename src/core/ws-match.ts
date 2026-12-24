@@ -8,18 +8,35 @@ export interface WebSocketRouteHandler<Body = string | Buffer, Query = any, Head
   headers?: any;
   /** Optional schema describing outgoing server messages (for typed bareTreaty/bareClient) */
   response?: any;
+  /**
+   * Extra browser origins allowed to connect, e.g. `['https://app.example.com']` (`'*'` allows any).
+   * Same-host origins and clients that send no `Origin` header are always allowed.
+   */
+  allowedOrigins?: string[];
   /** Optional error callback when an incoming WS message fails `body` validation */
   onValidationError?: (ws: any, error: { code: string; error: any; raw: any }) => void;
   open?: (ws: any) => void;
   message?: (ws: any, message: Body) => void | Promise<void>;
   close?: (ws: any, code: number, reason: string) => void;
   drain?: (ws: any) => void;
+  /** @internal Middleware registered before this route; it runs on the upgrade request. */
+  __middleware?: any[];
   /** @internal Pre-compiled fail-closed upgrade validator (only present when query/headers schema is set) */
   __validateUpgrade?: (urlOrReq: string | Request, headers?: Record<string, string> | Headers) =>
     | { ok: true; query?: Query; headers?: Headers }
     | { ok: false; code: string; error: any }
     | Promise<{ ok: true; query?: Query; headers?: Headers } | { ok: false; code: string; error: any }>;
 }
+
+/** Outcome of the checks that run before a WebSocket upgrade. */
+export type WsUpgradeResult = { ok: true; data: any } | { ok: false; response: Response };
+
+/** Decides whether a matched upgrade request may open a WebSocket, and builds its `ws.data`. */
+export type WsUpgradeAuthorizer = (
+  matched: WsMatchResult,
+  req: Request,
+  peerIp?: any
+) => WsUpgradeResult | Promise<WsUpgradeResult>;
 
 /** Configuration and type contract for `WsMatchResult`. */
 export interface WsMatchResult {

@@ -4,6 +4,7 @@
  * @module
  */
 
+import { isAllowedOrigin } from '../core/origin';
 import type { Context } from '../core/context';
 import { generateOpenAPISpec } from './openapi';
 
@@ -109,6 +110,11 @@ export interface McpOptions {
   include?: (route: { method: string; path: string }) => boolean;
   /** Path prefixes to exclude from MCP tool discovery (auto-excludes MCP path, `/docs`, `/__bare`, `/health`). */
   exclude?: string[];
+  /**
+   * Browser origins allowed to call the endpoint, e.g. `['https://app.example.com']` (`'*'` allows any).
+   * Clients that send no `Origin` header, and pages served from the same loopback host, are always allowed.
+   */
+  allowedOrigins?: string[];
   /** Incoming HTTP headers forwarded to in-memory `app.fetch()` during `tools/call`. */
   forwardHeaders?: string[];
   /** Optional custom standalone MCP tools exposed alongside auto-discovered BareJS routes. */
@@ -582,8 +588,16 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v;
 
       app.post(endpoint, async (ctx: Context) => {
+        if (!isAllowedOrigin(ctx.req, options.allowedOrigins, true)) {
+          return jsonRpcErr(null, -32600, 'Forbidden: Origin is not allowed. Add it to `allowedOrigins`.', 403);
+        }
         const denied = await authenticate(ctx);
         if (denied) return denied;
+        // A cross-origin page can send other types without a CORS preflight
+        const mediaType = ctx.req.headers.get('content-type')?.split(';', 1)[0]!.trim().toLowerCase();
+        if (mediaType !== 'application/json') {
+          return jsonRpcErr(null, -32600, 'Unsupported Media Type: Content-Type must be application/json', 415);
+        }
         const clHeader = ctx.req.headers.get('content-length');
         if (clHeader !== null) {
           const cl = Number(clHeader.trim());

@@ -262,7 +262,12 @@ export const staticFile = (
     }
 
     const rangeHeader = ctx.req.headers?.get?.('range');
-    if (rangeHeader && rangeHeader.startsWith('bytes=') && fileSize > 0) {
+    // Ignore Range (send the full 200) for multi-range requests, and whenever If-Range is present: the
+    // validators here are weak, and RFC 9110 §13.1.5 requires a strong match before sending a partial body.
+    if (
+      rangeHeader && rangeHeader.startsWith('bytes=') && fileSize > 0 &&
+      rangeHeader.indexOf(',') === -1 && !ctx.req.headers.get('if-range')
+    ) {
       const rangeSpec = rangeHeader.slice(6);
       const parts = rangeSpec.split('-');
       if (parts.length !== 2) {

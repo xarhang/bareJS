@@ -57,7 +57,8 @@ export interface ServerHandle {
 /** Configuration and type contract for `RuntimeFileHandle`. */
 export interface RuntimeFileHandle {
   readonly type: string;
-  full(): any;
+  /** The whole file. `size` is its known length in bytes, so a driver may read a small file at once. */
+  full(size?: number): any;
   slice(start: number, endExclusive: number): any;
 }
 

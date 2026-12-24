@@ -1,3 +1,4 @@
+import { isRawBody, rawBodyResponse } from './raw-body';
 import { Context, TRUSTED_FRAMING } from "./context";
 import { isDevEnv, isProdEnv, isDebugUafEnv } from "./env";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
@@ -133,7 +134,7 @@ function toZeroArgResponse(out: any): Response {
   if (out !== null && typeof out === 'object' && typeof out.next === 'function') {
     return zeroArgGeneratorToResponse(out);
   }
-  return Response.json(out ?? null);
+  return isRawBody(out) ? rawBodyResponse(out) : Response.json(out ?? null);
 }
 
 function zeroArgErrorRes(err: any): Response {
@@ -535,7 +536,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
     const usesOnlyUwsContextApi = (src: string): boolean => {
       const m = src.match(/^(?:async\s*)?(?:function\s*[\w$]*\s*)?\(\s*([a-zA-Z_$][\w$]*)\s*\)/)
         || src.match(/^(?:async\s*)?([a-zA-Z_$][\w$]*)\s*=>/);
-      if (!m) return false;
+      if (!m || /\barguments\b/.test(src)) return false;
       const escaped = m[1]!.replace(/\$/g, '\\$');
       const uses = src.slice(m[0].length).matchAll(new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)${escaped}(?![\\w$])(?:\\s*\\??\\.\\s*([\\w$]+))?`, 'g'));
       for (const u of uses) {

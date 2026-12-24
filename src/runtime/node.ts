@@ -62,6 +62,8 @@ async function verifyScrypt(data: string, hash: string): Promise<boolean> {
   return derived.length === expected.length && timingSafeEqual(derived, expected);
 }
 
+const SMALL_FILE_BYTES = 64 * 1024;
+
 const MIME_MAP: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
@@ -456,7 +458,12 @@ export const nodeDriver: RuntimeDriver = {
     const mime = MIME_MAP[ext] || 'application/octet-stream';
     return {
       type: mime,
-      full() {
+      full(size?: number) {
+        // Opening a stream costs far more than reading a small file
+        if (size !== undefined && size <= SMALL_FILE_BYTES) {
+          const data = readFileSync(path);
+          if (data.byteLength === size) return data;
+        }
         return Readable.toWeb(createReadStream(path));
       },
       slice(start: number, endExclusive: number) {

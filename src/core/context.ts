@@ -189,6 +189,10 @@ export class Context {
   public _abortCleanup: (() => void) | undefined = undefined;
   public _aborted: boolean = false;
   public _rFilter: ((data: any, status?: number) => any) | undefined = undefined;
+  /** @internal Set by `compress()` routes so `json()` keeps the serialized body for `_rawJson`. */
+  public _keepRawJson: boolean = false;
+  /** @internal The last kept `json()` response and its body, so `compress()` need not read it back. */
+  public _rawJson: { res: Response; text: string } | undefined = undefined;
   constructor(trustProxy: boolean | string[] = false) {
     this._trustProxy = trustProxy;
   }
@@ -406,6 +410,16 @@ export class Context {
     });
   }
 
+  /** `Content-Length` when a real HTTP server enforces it (same rule as the `jsonBody` fast path), otherwise -1. */
+  private _trustedLength(): number {
+    if ((this.req as any)[TRUSTED_FRAMING] !== true) return -1;
+    const headers = this.req.headers;
+    const raw = headers.get('content-length');
+    if (raw === null || headers.get('transfer-encoding') !== null) return -1;
+    const len = parseStrictNonNegInt(raw);
+    return Number.isSafeInteger(len) ? len : -1;
+  }
+
   private async readBodyWithLimit(maxBytes: number): Promise<Uint8Array> {
     const reader = this.req.body!.getReader();
     const chunks: Uint8Array[] = [];
@@ -577,6 +591,8 @@ export class Context {
     this._abortController = undefined;
     this._aborted = false;
     this._rFilter = undefined;
+    this._keepRawJson = false;
+    this._rawJson = undefined;
     return this;
   }
 
@@ -645,7 +661,9 @@ export class Context {
     let res: Response;
 
     const jsonVal = data === undefined ? null : data;
-    if (!this._headers) {
+    if (this._keepRawJson) {
+      res = this._jsonKeepingRaw(jsonVal, status);
+    } else if (!this._headers) {
       res = status === 200
         ? Response.json(jsonVal)
         : Response.json(jsonVal, { status });
@@ -660,6 +678,17 @@ export class Context {
     }
 
     return this._applyCookies(res);
+  }
+
+  /** @internal `Response.json()` that also records the serialized body for `compress()`. */
+  public _jsonKeepingRaw(data: any, status: number): Response {
+    const text = JSON.stringify(data) ?? 'null';
+    const headers: Record<string, string> = this._headers?.['content-type'] === undefined
+      ? { ...this._headers, 'content-type': 'application/json' }
+      : this._headers;
+    const res = new Response(text, { status, headers });
+    this._rawJson = { res, text };
+    return res;
   }
 
   public set(key: string, value: any): this {
@@ -758,6 +787,9 @@ export class Context {
    * Synchronous on the uWebSockets.js Tier-1 fast path; returns a Promise on Web-Standard runtimes.
    */
   public rawBytes(maxBytes: number = 10 * 1024 * 1024): Uint8Array | Promise<Uint8Array> {
+    const len = this._trustedLength();
+    if (len > maxBytes) return Promise.reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
+    if (len > 0) return this.req.arrayBuffer().then((ab) => new Uint8Array(ab));
     if (!this.req.body) return Promise.resolve(new Uint8Array(0));
     return this.readBodyWithLimit(maxBytes);
   }
@@ -767,6 +799,9 @@ export class Context {
    * Synchronous on the uWebSockets.js Tier-1 fast path; returns a Promise on Web-Standard runtimes.
    */
   public rawText(maxBytes: number = 10 * 1024 * 1024): string | Promise<string> {
+    const len = this._trustedLength();
+    if (len > maxBytes) return Promise.reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
+    if (len > 0) return this.req.text();
     if (!this.req.body) return Promise.resolve('');
     return this.readBodyWithLimit(maxBytes).then((bytes) => _sharedTextDecoder.decode(bytes));
   }

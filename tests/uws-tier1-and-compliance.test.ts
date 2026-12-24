@@ -104,6 +104,51 @@ function makeMockUws(isNative = false) {
 }
 
 describe('uWS Tier-1 Performance, Compliance & Bun 1.5 Options', () => {
+  it('sends raw bodies, string content types and ctx headers like the other engines', async () => {
+    const m = makeMockUws();
+    const app = new BareJS();
+    app.get('/bytes', () => new Uint8Array([1, 2]));
+    app.get('/text', () => 'hi');
+    app.get('/blob', (ctx) => {
+      ctx.setHeader('x-extra', '1');
+      return new Blob(['hi'], { type: 'image/png' });
+    });
+    app.get('/response', (ctx) => {
+      ctx.setHeader('x-extra', '1');
+      ctx.setHeader('x-own', 'context');
+      return new Response('hi', { headers: { 'x-own': 'response' } });
+    });
+    const routes = buildUwsRoutes(app as any);
+    const handle = serveUws({
+      port: 0, hostname: '127.0.0.1', reusePort: false, maxRequestBodySize: 1024,
+      fetch: (req) => app.fetch(req),
+      uwsRoutes: routes
+    }, m.mockModule);
+    const get = async (path: string) => {
+      const res = m.makeRes();
+      m.routes.get[path]!(res, m.makeReq('GET', path, '', [['host', 'example.com']]));
+      await new Promise((r) => setTimeout(r, 15));
+      return res._result();
+    };
+    try {
+      expect([...(await get('/bytes')).bodyBuf]).toEqual([1, 2]);
+      expect((await get('/text')).headerMap['content-type']).toMatch(/^text\/plain/);
+      const blob = await get('/blob');
+      expect(blob.body).toBe('hi');
+      expect(blob.headerMap).toMatchObject({ 'content-type': 'image/png', 'x-extra': '1' });
+      expect((await get('/response')).headerMap).toMatchObject({ 'x-extra': '1', 'x-own': 'response' });
+    } finally {
+      handle.stop(true);
+    }
+  });
+
+  it('keeps a handler that reads `arguments` off Tier-1', () => {
+    const app = new BareJS();
+    app.get('/args', function (ctx: any) { return ctx.text(arguments[0].req.url); } as any);
+    app.get('/plain', function (ctx: any) { return ctx.text('ok'); } as any);
+    expect(buildUwsRoutes(app as any).map((r) => r.path)).toEqual(['/plain']);
+  });
+
   it('sets WebSocket maxPayloadLength to 16 MiB by default and honors custom wsMaxPayloadLength', () => {
     const m1 = makeMockUws();
     const h1 = serveUws({

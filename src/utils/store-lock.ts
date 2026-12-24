@@ -1,7 +1,17 @@
 /**
- * Mutual exclusion on top of `BareStore.incr()`, shared by `barejs/workflow` and `barejs/memory`.
+ * Mutual exclusion on top of `BareStore`, shared by `barejs/workflow` and `barejs/memory`.
  */
 import type { BareStore } from './store';
+
+/** Throws when `store` cannot hold a lock. Failing here is better than a lock that lets two workers in. */
+export const requireAtomicStore = (store: { readonly atomic?: boolean }, feature: string, optOut = ''): void => {
+  if (store.atomic === false) {
+    throw new Error(
+      `[BareJS Store] ${feature} needs a store with atomic writes, and this one has none (Cloudflare KV is eventually consistent). ` +
+        `Use d1Store(env.DB) or upstashStore() instead${optOut ? `, or ${optOut} if only one worker writes` : ''}.`
+    );
+  }
+};
 
 /** Options for `createStoreLock`. */
 export interface StoreLockOptions {
@@ -21,24 +31,39 @@ export const createStoreLock = (store: BareStore, options: StoreLockOptions) => 
   const local = new Map<string, Promise<void>>();
 
   const acquireAndRun = async <T>(name: string, countKey: string, ownerKey: string, fn: () => Promise<T>): Promise<T> => {
-    if (ttlMs <= 0 || typeof store.incr !== 'function') return fn();
+    if (ttlMs <= 0 || (!store.lock && typeof store.incr !== 'function')) return fn();
+    const token = crypto.randomUUID();
+    const isOwner = async () => (await store.get<string>(ownerKey)) === token;
+    const { acquire, renew, release } = store.lock && store.unlock
+      ? {
+          acquire: () => store.lock!(ownerKey, token, ttlMs),
+          renew: () => store.lock!(ownerKey, token, ttlMs),
+          release: () => store.unlock!(ownerKey, token)
+        }
+      : {
+          acquire: async () => {
+            if ((await store.incr(countKey, ttlMs)).count !== 1) return false;
+            await store.set(ownerKey, token, ttlMs);
+            return true;
+          },
+          renew: async () => {
+            if (await isOwner()) await Promise.all([store.set(countKey, 1, ttlMs), store.set(ownerKey, token, ttlMs)]);
+          },
+          release: async () => {
+            if (await isOwner()) await Promise.all([store.del(countKey), store.del(ownerKey)]);
+          }
+        };
+
     const deadline = Date.now() + timeoutMs;
-    while ((await store.incr(countKey, ttlMs)).count !== 1) {
+    while (!(await acquire())) {
       if (Date.now() >= deadline) throw new Error(onTimeout(name));
       await new Promise<void>((r) => setTimeout(r, retryMs));
     }
-    const token = crypto.randomUUID();
-    await store.set(ownerKey, token, ttlMs);
-    const isOwner = async () => (await store.get<string>(ownerKey)) === token;
 
     // Without renewal, work that outlives ttlMs would let a second process in
-    let renewing: Promise<void> = Promise.resolve();
+    let renewing: Promise<unknown> = Promise.resolve();
     const timer = setInterval(() => {
-      renewing = renewing
-        .then(async () => {
-          if (await isOwner()) await Promise.all([store.set(countKey, 1, ttlMs), store.set(ownerKey, token, ttlMs)]);
-        })
-        .catch(() => {});
+      renewing = renewing.then<unknown>(renew).catch(() => {});
     }, Math.max(1, Math.floor(ttlMs / 3)));
     (timer as any).unref?.();
 
@@ -48,7 +73,7 @@ export const createStoreLock = (store: BareStore, options: StoreLockOptions) => 
       clearInterval(timer);
       await renewing;
       try {
-        if (await isOwner()) await Promise.all([store.del(countKey), store.del(ownerKey)]);
+        await release();
       } catch {
         // The lock expires on its own
       }

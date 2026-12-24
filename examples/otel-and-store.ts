@@ -8,7 +8,7 @@ import { otel } from '../src/utils/otel';
 import { metrics } from '../src/utils/metrics';
 import { memoryStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from '../src/utils/store';
 
-const store = memoryStore(); // Swap for sqliteStore(db), upstashStore(...), or kvStore(env.KV)
+const store = memoryStore(); // Swap for sqliteStore(db), upstashStore(...), or d1Store(env.DB)
 const otelMw = otel({
   url: process.env.OTLP_URL || 'http://localhost:4318/v1/traces',
   serviceName: 'barejs-demo',

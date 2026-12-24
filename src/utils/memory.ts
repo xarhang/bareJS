@@ -9,7 +9,7 @@
 import type { Context } from '../core/context';
 import type { McpCustomTool } from './mcp';
 import type { BareStore } from './store';
-import { createStoreLock } from './store-lock';
+import { createStoreLock, requireAtomicStore } from './store-lock';
 
 /** Isolation boundary. Every operation is confined to exactly one scope. */
 export interface MemoryScope {
@@ -49,6 +49,11 @@ export interface MemoryDriver {
   get(scope: Required<MemoryScope>, id: string): Promise<MemoryRecord | undefined>;
   delete(scope: Required<MemoryScope>, id: string): Promise<boolean>;
   list(scope: Required<MemoryScope>): Promise<MemoryRecord[]>;
+  /**
+   * Runs `fn` while no other process can run one for the same scope, so that a read and the write that
+   * depends on it are not split. Without it, writes are only ordered inside one process.
+   */
+  exclusive?<T>(scope: Required<MemoryScope>, fn: () => Promise<T>): Promise<T>;
 }
 
 /** Options for `createMemory`. */
@@ -163,15 +168,19 @@ export const memoryDriver = (options: { maxRecordsPerScope?: number } = {}): Mem
 /** Records read from the store at the same time by `list()`. */
 const LIST_BATCH = 50;
 
-/** Persists memories in any `BareStore` (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`). */
-export const storeMemoryDriver = (store: BareStore, options: { prefix?: string } = {}): MemoryDriver => {
+/**
+ * Persists memories in any `BareStore` (`memoryStore`, `sqliteStore`, `upstashStore`, `d1Store`).
+ * `lock: false` turns off locking between processes, for a store that only one worker writes to.
+ */
+export const storeMemoryDriver = (store: BareStore, options: { prefix?: string; lock?: boolean } = {}): MemoryDriver => {
+  if (options.lock !== false) requireAtomicStore(store, 'storeMemoryDriver()', 'set lock: false');
   const prefix = options.prefix ?? 'mem:';
   const e = encodeURIComponent;
   const base = (s: Required<MemoryScope>) => `${prefix}${e(s.tenantId)}:${e(s.userId)}:${e(s.namespace)}`;
   const recKey = (s: Required<MemoryScope>, id: string) => `${base(s)}:r:${e(id)}`;
   const idxKey = (s: Required<MemoryScope>) => `${base(s)}:idx`;
   const lock = createStoreLock(store, {
-    ttlMs: 10_000,
+    ttlMs: options.lock === false ? 0 : 10_000,
     retryMs: 10,
     timeoutMs: 10_000,
     onTimeout: () => '[barejs/memory] Memory index is locked by another process'
@@ -186,6 +195,7 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
   };
   const ttlOf = (r: MemoryRecord) => (r.expiresAt ? Math.max(1, r.expiresAt - Date.now()) : undefined);
   return {
+    exclusive: (s, fn) => withLock(`${base(s)}:write`, fn),
     async put(r) {
       const s = { tenantId: r.tenantId, userId: r.userId, namespace: r.namespace };
       await withLock(idxKey(s), async () => {
@@ -327,9 +337,11 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
     (await driver.list(s)).filter((r) => live(r) && sameScope(r, s));
 
   // Writes read a record before they replace it, so two of them in one scope must not overlap
+  const guarded = driver.exclusive?.bind(driver);
   const queues = new Map<string, Promise<void>>();
   const exclusive = <T>(s: Required<MemoryScope>, fn: () => Promise<T>): Promise<T> => {
     const key = scopeKey(s);
+    if (guarded) return guarded(s, fn);
     const next = (queues.get(key) ?? Promise.resolve()).then(fn);
     const settled: Promise<void> = next.then(() => {}, () => {}).finally(() => {
       if (queues.get(key) === settled) queues.delete(key);

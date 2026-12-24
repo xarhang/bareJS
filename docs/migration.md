@@ -163,7 +163,7 @@ const { data } = await api.users({ id: 42 }).get();
 The root package export `type BareStore` from `'barejs'` collided in name with the generic KV `BareStore` interface exported from `'barejs/store'`. Root `BareStore` is now a `@deprecated` alias for `SecurityStore` (`RateLimitStore & IdempotencyStore & RevocationStore`) and is scheduled for removal in **`v1.0.0`**.
 
 - Use **`SecurityStore` from `'barejs'`** when typing `redisStore()`, `rateLimit()`, `idempotency()`, or JWT revocation stores.
-- Use **`BareStore` from `'barejs/store'`** when typing the generic KV store interface (`memoryStore()`, `sqliteStore()`, `upstashStore()`, `kvStore()`) and its adapters (`toRateLimitStore()`, `toIdempotencyStore()`, `toCacheStore()`).
+- Use **`BareStore` from `'barejs/store'`** when typing the generic KV store interface (`memoryStore()`, `sqliteStore()`, `upstashStore()`, `d1Store()`, `kvStore()`) and its adapters (`toRateLimitStore()`, `toIdempotencyStore()`, `toCacheStore()`).
 
 ```typescript
 // Before (deprecated root alias)

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798050600756,
+  "lastUpdate": 1798079393711,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -10933,6 +10933,43 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4543.694559962133,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "xarhang",
+            "username": "xarhang",
+            "email": "32520448+xarhang@users.noreply.github.com"
+          },
+          "id": "07388a1b789953b8094ac7e22a40bfe58ea56989",
+          "message": "feat(uws,bun): Tier-1 POST/compress fast paths, compliance fixes, Bun 1.5 options (v0.3.10)",
+          "timestamp": "2026-12-24T02:28:05Z",
+          "url": "https://github.com/xarhang/bareJS/commit/07388a1b789953b8094ac7e22a40bfe58ea56989"
+        },
+        "date": 1798079393127,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 794.2185695958948,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1069.5252045076131,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5329.683913469901,
             "unit": "undefined"
           }
         ]

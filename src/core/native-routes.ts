@@ -423,6 +423,12 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
     return Object.keys(routes).length > 0 ? routes : undefined;
 }
 
+/** `Context` members that `UwsContext` implements with the same behaviour. */
+const UWS_CTX_MEMBERS = new Set([
+  'req', 'params', 'query', 'ip', 'status', 'setHeader', 'getHeader', 'header',
+  'json', 'text', 'html', 'bytes', 'redirect', 'rawBytes', 'rawText'
+]);
+
 /** BareJS `buildUwsRoutes` helper function. */
 export function buildUwsRoutes(host: NativeRouteHost): Array<{
   method: string;
@@ -515,15 +521,27 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       try {
         const src = Function.prototype.toString.call(rawH);
         if (UNSUPPORTED_UWS_CTX_RE.test(src)) return false;
-        // Body methods using ctx.req directly or delegating ctx to an external helper stay on Tier 2
+        // A helper that receives ctx may use any Context API, and Tier 1 only implements some of them
+        if (!usesOnlyUwsContextApi(src)) return false;
+        // Body methods using ctx.req directly stay on Tier 2
         if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
           if (/\breq\b/.test(src)) return false;
-          if (analyzeHandlerFlags(rawH).passesCtxArg) return false;
         }
         return true;
       } catch {
         return false;
       }
+    };
+    const usesOnlyUwsContextApi = (src: string): boolean => {
+      const m = src.match(/^(?:async\s*)?(?:function\s*[\w$]*\s*)?\(\s*([a-zA-Z_$][\w$]*)\s*\)/)
+        || src.match(/^(?:async\s*)?([a-zA-Z_$][\w$]*)\s*=>/);
+      if (!m) return false;
+      const escaped = m[1]!.replace(/\$/g, '\\$');
+      const uses = src.slice(m[0].length).matchAll(new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)${escaped}(?![\\w$])(?:\\s*\\??\\.\\s*([\\w$]+))?`, 'g'));
+      for (const u of uses) {
+        if (u[1] === undefined || !UWS_CTX_MEMBERS.has(u[1])) return false;
+      }
+      return true;
     };
     const analyzeHandlerFlags = (rawH: Function) => {
       try {

@@ -70,6 +70,31 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     return bestEnc;
   };
 
+  const encode = (raw: Uint8Array, encoding: CompressionEncoding): Uint8Array => {
+    if (encoding === 'zstd') return runtime.zstd!(raw);
+    if (encoding === 'br') {
+      return brotliCompressSync(raw, {
+        params: { [zlibConstants.BROTLI_PARAM_QUALITY]: Math.min(11, Math.max(1, level)) }
+      });
+    }
+    return runtime.gzip(raw, level);
+  };
+
+  const compressedResponse = (res: Response, raw: Uint8Array, encoding: CompressionEncoding): Response => {
+    const headers = new Headers(res.headers);
+    const etag = headers.get('etag');
+    if (etag && !etag.startsWith('W/')) headers.set('ETag', `W/${etag}`);
+    headers.set('Content-Encoding', encoding);
+    const existingVary = headers.get('Vary');
+    if (!existingVary) {
+      headers.set('Vary', 'Accept-Encoding');
+    } else if (!existingVary.toLowerCase().split(',').some((v) => v.trim() === 'accept-encoding')) {
+      headers.set('Vary', `${existingVary}, Accept-Encoding`);
+    }
+    headers.delete('Content-Length');
+    return new Response(encode(raw, encoding) as any, { status: res.status, headers });
+  };
+
   const STREAMING_BRAND = Symbol.for('barejs.streaming');
 
   const applyCompress = (ctx: Context, res: any): any => {
@@ -95,6 +120,13 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     if (clHeader !== null) {
       const cl = Number(clHeader);
       if (Number.isFinite(cl) && (cl < minSize || cl > maxSize)) return res;
+    }
+
+    // ctx.json() on this route kept the serialized body, so there is no need to read the Response back
+    const kept = ctx._rawJson;
+    if (kept !== undefined && kept.res === res && !res.bodyUsed) {
+      const raw = Buffer.from(kept.text);
+      return raw.byteLength < minSize || raw.byteLength > maxSize ? res : compressedResponse(res, raw, chosen);
     }
 
     return (async () => {
@@ -162,32 +194,7 @@ export const compress = (options: CompressOptions = {}): Middleware => {
         return new Response(raw as any, { status: res.status, statusText: res.statusText, headers: res.headers });
       }
 
-      let compressed: Uint8Array;
-      if (chosen === 'zstd') {
-        compressed = runtime.zstd!(raw);
-      } else if (chosen === 'br') {
-        compressed = brotliCompressSync(raw, {
-          params: { [zlibConstants.BROTLI_PARAM_QUALITY]: Math.min(11, Math.max(1, level)) }
-        });
-      } else {
-        compressed = runtime.gzip(raw, level);
-      }
-
-      const headers = new Headers(res.headers);
-      const etag = headers.get('etag');
-      if (etag && !etag.startsWith('W/')) {
-        headers.set('ETag', `W/${etag}`);
-      }
-      headers.set('Content-Encoding', chosen);
-      const existingVary = headers.get('Vary');
-      if (!existingVary) {
-        headers.set('Vary', 'Accept-Encoding');
-      } else if (!existingVary.toLowerCase().split(',').some((v) => v.trim() === 'accept-encoding')) {
-        headers.set('Vary', `${existingVary}, Accept-Encoding`);
-      }
-      headers.delete('Content-Length');
-
-      return new Response(compressed as any, { status: res.status, headers });
+      return compressedResponse(res, raw, chosen);
     })();
   };
 
@@ -201,17 +208,7 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     if (contentType && !COMPRESSIBLE_RE.test(contentType)) return null;
     const chosen = negotiate(accept);
     if (!chosen) return null;
-    let compressed: Uint8Array;
-    if (chosen === 'zstd') {
-      compressed = runtime.zstd!(raw);
-    } else if (chosen === 'br') {
-      compressed = brotliCompressSync(raw, {
-        params: { [zlibConstants.BROTLI_PARAM_QUALITY]: Math.min(11, Math.max(1, level)) }
-      });
-    } else {
-      compressed = runtime.gzip(raw, level);
-    }
-    return { encoding: chosen, data: compressed };
+    return { encoding: chosen, data: encode(raw, chosen) };
   };
 
   const mw: Middleware = (ctx: Context, next?: Next) => {

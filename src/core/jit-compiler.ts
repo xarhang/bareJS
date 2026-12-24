@@ -251,6 +251,8 @@ export function compileBareApp(host: BareCompilerHost): void {
         ${ctxVar}._peerIpVal = undefined;
         ${ctxVar}._peerSource = undefined;
         ${ctxVar}._rFilter = undefined;
+        ${ctxVar}._keepRawJson = false;
+        ${ctxVar}._rawJson = undefined;
         ${ctxVar}._defers = undefined;
         ${ctxVar}._abortController = undefined;
         ${ctxVar}._aborted = false;

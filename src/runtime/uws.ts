@@ -4,6 +4,7 @@ import type { ServeOptions, ServerHandle } from './types';
 import { TRUSTED_FRAMING } from '../core/context';
 import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
 import { isDevEnv, isProdEnv } from '../core/env';
+import { isRawBody, rawBodyResponse } from '../core/raw-body';
 import { isValidHostHeader } from '../core/proxy-ip';
 
 /** Configuration and type contract for `UwsRouteEntry`. */
@@ -640,6 +641,21 @@ function writeWebResponseToUws(
   pump();
 }
 
+/** Adds headers set through `ctx` to a returned `Response`, whose own headers win (except `vary`, which is merged). */
+function withCtxHeaders(webRes: Response, ctx: UwsContext | null): Response {
+  if (!ctx?._headers) return webRes;
+  const headers = new Headers(webRes.headers);
+  for (const [name, value] of Object.entries(ctx._headers)) {
+    const own = headers.get(name);
+    if (own === null) headers.set(name, value);
+    else if (name === 'vary') {
+      const seen = own.toLowerCase().split(',').map((v) => v.trim());
+      for (const v of value.split(',')) if (!seen.includes(v.trim().toLowerCase())) headers.append('vary', v.trim());
+    }
+  }
+  return new Response(webRes.body, { status: webRes.status, statusText: webRes.statusText, headers });
+}
+
 function writeOutToUws(
   res: any,
   ctx: UwsContext | null,
@@ -651,7 +667,7 @@ function writeOutToUws(
 ): void {
   if (ctx?._responded) { onComplete?.(); return; }
   if (out instanceof Response) {
-    writeWebResponseToUws(res, out, isAborted, onAbort, onComplete, method ?? ctx?._method);
+    writeWebResponseToUws(res, withCtxHeaders(out, ctx), isAborted, onAbort, onComplete, method ?? ctx?._method);
     return;
   }
   if (out instanceof Uint8Array || out instanceof ArrayBuffer) {
@@ -667,7 +683,13 @@ function writeOutToUws(
     onComplete?.();
     return;
   }
+  if (isRawBody(out)) {
+    const raw = rawBodyResponse(out, ctx?._status, ctx?._headers);
+    writeWebResponseToUws(res, withCtxHeaders(raw, ctx), isAborted, onAbort, onComplete, method ?? ctx?._method);
+    return;
+  }
   if (typeof out === 'string') {
+    if (!ctx) res.writeHeader('content-type', 'text/plain;charset=utf-8');
     if (ctx) {
       ctx.text(out);
     } else if ((method ?? '') === 'HEAD' && typeof res.endWithoutBody === 'function') {
@@ -784,6 +806,7 @@ export function serveUws(
             res.end('{"status":"error","message":"Bad Request"}');
             return;
           }
+          res.writeHeader('content-type', 'text/plain;charset=utf-8');
           if (r.method === 'HEAD' && typeof res.endWithoutBody === 'function') {
             res.endWithoutBody(buf.byteLength);
           } else {
@@ -940,7 +963,7 @@ export function serveUws(
                   (v: any) => {
                     if (!aborted && !ctx._responded) {
                       if (v instanceof Response) {
-                        writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight, r.method);
+                        writeWebResponseToUws(res, withCtxHeaders(v, ctx), () => aborted, onAbort, decInFlight, r.method);
                       } else {
                         res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort, undefined, r.method));
                         decInFlight();
@@ -1096,7 +1119,7 @@ export function serveUws(
               (v: any) => {
                 if (!aborted && !ctx._responded) {
                   if (v instanceof Response) {
-                    writeWebResponseToUws(res, v, () => aborted, onAbort, decInFlight, r.method);
+                    writeWebResponseToUws(res, withCtxHeaders(v, ctx), () => aborted, onAbort, decInFlight, r.method);
                   } else {
                     res.cork(() => writeOutToUws(res, ctx, v, () => aborted, onAbort, undefined, r.method));
                     decInFlight();
@@ -1386,7 +1409,7 @@ export function serveUws(
       },
       message(ws: any, msg: ArrayBuffer, isBinary: boolean) {
         const payload = isBinary
-          ? (msg instanceof ArrayBuffer ? new Uint8Array(msg.slice(0)) : Uint8Array.from(msg))
+          ? Buffer.from(new Uint8Array(msg)) // copied: uWebSockets.js reuses the memory
           : Buffer.from(msg).toString('utf8');
         wsCfg.adapter.message(getWrapped(ws), payload);
       },

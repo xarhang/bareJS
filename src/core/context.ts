@@ -129,6 +129,7 @@ export interface UploadStreamPart {
 }
 
 import { extractPeerIp, isTrustedProxyIp } from './proxy-ip';
+import { parseSafeJson } from './safe-json';
 import { createSseResponse } from './sse';
 import { parseMultipartUpload, streamMultipartUpload } from './multipart';
 export { isTrustedProxyIp };
@@ -453,29 +454,7 @@ export class Context {
       err.status = 413;
       throw err;
     }
-    const parsed = JSON.parse(text);
-    if (
-      text.indexOf('__proto__') !== -1 ||
-      text.indexOf('constructor') !== -1 ||
-      text.indexOf('prototype') !== -1 ||
-      text.indexOf('\\u') !== -1
-    ) {
-      const stack: any[] = [parsed];
-      while (stack.length > 0) {
-        const cur = stack.pop();
-        if (!cur || typeof cur !== 'object') continue;
-        if (Array.isArray(cur)) {
-          for (let i = 0; i < cur.length; i++) stack.push(cur[i]);
-        } else {
-          if (Object.hasOwn(cur, '__proto__')) delete cur['__proto__'];
-          if (Object.hasOwn(cur, 'constructor')) delete cur['constructor'];
-          if (Object.hasOwn(cur, 'prototype')) delete cur['prototype'];
-          const keys = Object.keys(cur);
-          for (let i = 0; i < keys.length; i++) stack.push(cur[keys[i]!]);
-        }
-      }
-    }
-    return this.body = parsed;
+    return this.body = parseSafeJson(text);
   }
 
   public jsonBodySyncOrAsync(maxBytes: number = 1048576, throwOnSyntaxError: boolean = false): any {

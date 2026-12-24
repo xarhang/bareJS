@@ -12,6 +12,7 @@ import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
 import type { WebSocketRouteHandler } from "./ws-match";
+import { isRawBody, rawBodyResponse, type RawBody } from "./raw-body";
 import { wrapWsHandlerWithValidation } from "./ws-adapter";
 import { startCluster, type ClusterListenOptions } from "./cluster";
 import { canUseJit, compileBareApp } from "./jit-compiler";
@@ -847,9 +848,22 @@ export class BareJS<
 
   // inherited use() from BareRouter handles router merging now
 
+  private async staticMiss(ctx: Context): Promise<any> {
+    const out: any = await this.notFoundHandler(ctx);
+    if (out instanceof Response) return out;
+    const status = out?.status;
+    ctx.status(Number.isInteger(status) && status >= 200 && status <= 599 ? status : 404);
+    return typeof out === 'string' ? ctx.text(out) : out;
+  }
+
   private compileHandler(pipeline: any[], isLog: boolean): Function {
     if (pipeline.length === 0) {
       return () => undefined;
+    }
+
+    if (pipeline[pipeline.length - 1].__isStatic) {
+      // `staticFile()` as the route's handler has no later handler to fall through to when the file is missing
+      return this.compileHandler([...pipeline, (ctx: Context) => this.staticMiss(ctx)], isLog);
     }
 
     const applyCtxHeadersToRes = (res: Response, ctx: Context): Response => {
@@ -1079,7 +1093,7 @@ export class BareJS<
     const logStatusCode = isLog ? 'if (!ctx._detached) doLog(finalStatus);' : '';
 
     const buildResFinalize = `
-      let _outRes = res;
+      let _outRes = _r;
       if (ctx._headers || ctx._setCookies) _outRes = applyShortCircuit(_outRes, ctx);
       ${isLog ? 'if (!ctx._detached) doLog(_outRes.status);' : ''}
       return _outRes;
@@ -1122,6 +1136,11 @@ export class BareJS<
       const streamRes = new Response(stream, { status, headers: outHeaders });
       (streamRes as any)[Symbol.for('barejs.streaming')] = true;
       return streamRes;
+    };
+
+    const rawToResponse = (body: RawBody, ctx: Context): Response => {
+      if (body instanceof ReadableStream) ctx.detach();
+      return rawBodyResponse(body, ctx._status || 200, ctx._headers);
     };
 
     const buildNonResFinalize = `
@@ -1167,8 +1186,9 @@ export class BareJS<
 
     // Inline Finalizer
     const finalizeBody = `
-      if (res instanceof Response) {
-        ${idemCommit ? 'const ic = idemCommit(ctx, res, res.status); if (ic && ic.then) return ic.then(() => { ' + buildResFinalize + ' });' : ''}
+      const _r = res instanceof Response ? res : isRaw(res) ? rawToRes(res, ctx) : null;
+      if (_r) {
+        ${idemCommit ? 'const ic = idemCommit(ctx, _r, _r.status); if (ic && ic.then) return ic.then(() => { ' + buildResFinalize + ' });' : ''}
         ${buildResFinalize}
       }
       
@@ -1178,7 +1198,7 @@ export class BareJS<
     `;
     const finalizeCode = rFilter
       ? `
-      res = rFilter(res, ctx._status || 200);
+      if (!isRaw(res)) res = rFilter(res, ctx._status || 200);
       if (res && typeof res.then === 'function') {
         return res.then((v) => { res = v; ${finalizeBody} });
       }
@@ -1193,6 +1213,8 @@ export class BareJS<
       'applyShortCircuit',
       'noop',
       'genToRes',
+      'isRaw',
+      'rawToRes',
       ...(rFilter ? ['rFilter'] : []),
       ...(idemCommit ? ['idemCommit'] : []),
       ...(idemRelease ? ['idemRelease'] : [])
@@ -1201,6 +1223,8 @@ export class BareJS<
       applyCtxHeadersToRes,
       noop,
       generatorToResponse,
+      isRawBody,
+      rawToResponse,
       ...(rFilter ? [rFilter] : []),
       ...(idemCommit ? [idemCommit] : []),
       ...(idemRelease ? [idemRelease] : [])
@@ -1240,6 +1264,7 @@ export class BareJS<
         }
         if (rFilter) ctx._rFilter = rFilter;
         let res = await pipeline[len - 1]!(ctx, noop);
+        if (isRawBody(res)) res = rawToResponse(res, ctx);
         if (rFilter && !(res instanceof Response)) res = await rFilter(res, ctx._status || 200);
         if (res instanceof Response) {
           res = applyCtxHeadersToRes(res, ctx);

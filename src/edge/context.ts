@@ -3,6 +3,7 @@
  * Zero `node:*` imports.
  */
 import { hmacSha256Base64Url, hmacSha256VerifyBase64Url } from '../core/web-crypto';
+import { parseSafeJson } from '../core/safe-json';
 import { extractPeerIp, isTrustedProxyIp } from '../core/proxy-ip';
 
 /** BareJS exported `FORBIDDEN_KEYS`. */
@@ -13,7 +14,6 @@ const _edgeEncoder = new TextEncoder();
 const JSON_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } };
 const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } };
 const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
-const safeJsonReviver = (key: string, value: any) => (FORBIDDEN_KEYS.has(key) ? undefined : value);
 
 /** Type definition for `EdgeNext`. */
 export type EdgeNext = () => Promise<any> | any;
@@ -319,7 +319,7 @@ export class EdgeContext<Env = Record<string, any>> {
       throw err;
     }
     try {
-      this._jsonCache = raw ? JSON.parse(raw, safeJsonReviver) : null;
+      this._jsonCache = raw ? parseSafeJson(raw) : null;
     } catch {
       const err: any = new Error('Malformed JSON payload');
       err.status = 400;

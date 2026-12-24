@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798107712833,
+  "lastUpdate": 1798109172792,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11124,6 +11124,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4385.708897922313,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3fa4b2a7261c8366cdff30e055ce00b9ce1670c0",
+          "message": "fix: content types, repeated raw body reads, uWS compress, lambda bytes, large RPC data (#6)\n\n- text()/html() keep a Content-Type set with setHeader() on every engine\n- rawText()/rawBytes() can be called more than once per request\n- compress() on uWebSockets.js covers a returned Response\n- compress()/etag()/cache() keep the text type of new Response('text') on Bun\n- aws-lambda sends untyped bytes as base64\n- bareTransformer no longer drops data past 10,000 values\n- Node.js: buffered bodies go out in one write with Content-Length, and a\n  failed stream closes the connection\n\n\nClaude-Session: https://claude.ai/code/session_01KxfHNcF2UkFS3HnfmduvsU\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T10:44:18Z",
+          "tree_id": "6c8ccaa66c5125bd6bffecc7b51c00d8bd87e8a8",
+          "url": "https://github.com/xarhang/bareJS/commit/3fa4b2a7261c8366cdff30e055ce00b9ce1670c0"
+        },
+        "date": 1798109172559,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 513.2776511894525,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 696.4062375170522,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3547.2796725450066,
             "unit": "undefined"
           }
         ]

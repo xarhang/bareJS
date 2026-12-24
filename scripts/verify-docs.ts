@@ -128,7 +128,7 @@ const EXPECTED_EXPORTS: Record<string, string[]> = {
     'tracing', 'serverTiming', 'html', 'raw', 'escapeHtml', 'etag', 'bareClient', 'bareTreaty', 'bareTransformer'
   ],
   'dist/client.js': ['bareRpc', 'bareClient', 'bareTreaty', 'bareTransformer'],
-  'dist/store.js': ['memoryStore', 'sqliteStore', 'upstashStore', 'kvStore', 'toRateLimitStore', 'toCacheStore', 'toIdempotencyStore'],
+  'dist/store.js': ['memoryStore', 'sqliteStore', 'upstashStore', 'd1Store', 'kvStore', 'toRateLimitStore', 'toCacheStore', 'toIdempotencyStore'],
   'dist/workflow.js': ['defineWorkflow'],
   'dist/webhooks.js': ['verifyWebhook', 'signWebhookPayload', 'sendWebhook'],
   'dist/otel.js': ['otel', 'createOtlpExporter'],

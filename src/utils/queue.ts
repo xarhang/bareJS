@@ -4,6 +4,8 @@
  * @module
  */
 
+import { requireAtomicStore } from './store-lock';
+
 /** Configuration and type contract for `QueuePersistStore`. */
 export interface QueuePersistStore {
   get<T = any>(key: string): Promise<T | undefined>;
@@ -11,6 +13,8 @@ export interface QueuePersistStore {
   del(key: string): Promise<void>;
   /** Optional atomic increment (present on all `BareStore` implementations) used to guard `restore()` against duplicate claims across rolling-restart instances. */
   incr?(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }>;
+  /** `false` when `incr` is not atomic; `restore()` then needs `claimLockMs: 0`. */
+  readonly atomic?: boolean;
 }
 
 /** Configuration and type contract for `QueueOptions`. */
@@ -277,6 +281,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       const claimLockMs = opts?.claimLockMs === undefined ? 15_000 : Math.max(0, Math.floor(opts.claimLockMs));
       const lockKey = `${storeKey}:restore-lock`;
       if (claimLockMs > 0 && typeof persistStore.incr === 'function') {
+        requireAtomicStore(persistStore, 'queue.restore()', 'set claimLockMs: 0');
         const { count } = await persistStore.incr(lockKey, claimLockMs);
         if (count > 1) return 0;
       }

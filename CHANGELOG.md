@@ -10,6 +10,11 @@ All notable changes to **BareJS** are documented in this file.
 - **uWebSockets.js TLS**: inline PEM or byte `tls` values now throw a clear error, because uWebSockets.js only loads files.
 - **Handlers that return `Uint8Array`, `ArrayBuffer`, `Blob` or `ReadableStream`** now send those bytes on every runtime, with the content type set on `ctx`, the `Blob` type, or `application/octet-stream`. They were serialized to JSON such as `{"0":1}` before. A response schema does not apply to them.
 - **WebSocket binary messages on uWebSockets.js** arrive as `Buffer`, as on Bun and Node.js.
+- **`kvStore()` (Cloudflare KV)** is refused by everything that needs a lock: `toIdempotencyStore()`, `defineWorkflow()`, `storeMemoryDriver()`, `app.cron({ store })` and `queue.restore()`. KV has no atomic writes, so these locks let several Workers in. Use the new `d1Store(env.DB)`, or turn the lock off (`lockTtlMs: 0`, `lock: false`, `claimLockMs: 0`) if only one Worker writes.
+
+### Features
+- **`d1Store(env.DB)`** in `barejs/store`: a `BareStore` on Cloudflare D1 with atomic counters and locks.
+- **`BareStore`**: optional atomic `lock()` / `unlock()`, implemented by the memory, SQLite, Upstash and D1 stores.
 
 ### Bug Fixes
 - **uWebSockets.js Tier 1**: handlers that pass `ctx` to a helper, or use a `Context` member Tier 1 does not implement, now run on Tier 2 instead of failing with `500`; `ctx.rawText(max)` / `ctx.rawBytes(max)` enforce `max` with `413`; `compress()` honours `Cache-Control: no-transform`, skips `206` and SSE, and weakens strong ETags.
@@ -17,7 +22,8 @@ All notable changes to **BareJS** are documented in this file.
 - **`staticFile()`**: sends the full file when `If-Range` is present (its validators are weak) and for multi-range requests.
 - **`staticFile()` as a route handler** (`app.get('/*', staticFile(dir))`): a missing file now answers with the `404` handler instead of `200 null`.
 - **`barejs/workflow`**: a step that runs longer than `lockTtlMs` no longer runs a second time on another worker; runs that go to sleep at the same time are all resumed; a sleep longer than `ttlMs` no longer loses the run; an in-memory `step.sleep()` over 24.8 days no longer ends at once; a received event is saved before its buffer is deleted.
-- **`barejs/memory`**: records saved by several processes at the same time are all listed, and overlapping `update()`, `link()`, `save()` and `delete()` calls in one process no longer overwrite each other.
+- **`barejs/memory`**: records saved by several processes at the same time are all listed, and overlapping `update()`, `link()`, `save()` and `delete()` calls no longer overwrite each other, also between processes that share a store.
+- **`sqliteStore()`**: `incr()` is one atomic statement, so two processes can no longer both take the same lock, and a write waits up to 5 seconds for another process instead of failing at once.
 - **`toolsFromMcp()`**: returns when the reply arrives instead of waiting for the server to close its SSE stream, and reads multi-line SSE data.
 - **uWebSockets.js Tier 1**: string results have a `content-type`, headers set on `ctx` are added to a returned `Response`, and handlers that read `arguments` run on Tier 2.
 

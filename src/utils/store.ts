@@ -1,11 +1,12 @@
 /**
- * Unified pluggable KV store (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`) and middleware adapters.
+ * Unified pluggable KV store (`memoryStore`, `sqliteStore`, `upstashStore`, `d1Store`, `kvStore`) and middleware adapters.
  *
  * @module
  */
 
 import type { CachedIdempotentEntry, IdempotencyStore, RateLimitStore } from '../security/store';
 import type { CacheLike } from './cache';
+import { requireAtomicStore } from './store-lock';
 
 /**
  * Unified async key-value store interface shared across `rateLimit`, `cache`, `idempotency`,
@@ -17,6 +18,15 @@ export interface BareStore {
   del(key: string): Promise<void>;
   /** Atomically increments a numeric counter and sets TTL on first write. */
   incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }>;
+  /**
+   * Takes or renews the lock `key` for `token`, atomically. Returns `false` while another token holds it.
+   * Stores without it are locked through `incr()`.
+   */
+  lock?(key: string, token: string, ttlMs: number): Promise<boolean>;
+  /** Releases the lock `key` if `token` still holds it. */
+  unlock?(key: string, token: string): Promise<void>;
+  /** `false` when the store cannot update a key atomically. Features that need a lock refuse such a store. */
+  readonly atomic?: boolean;
   keys?(prefix?: string): Promise<string[]>;
   close?(): Promise<void> | void;
 }
@@ -87,6 +97,19 @@ export const memoryStore = (options: MemoryStoreOptions = {}): BareStore => {
       map.delete(key);
       map.set(key, existing);
       return { count: next, resetAt: existing.expiresAt || now + ttlMs };
+    },
+    async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
+      // No await in here: reading and writing must be one step
+      const held = map.get(key);
+      const now = Date.now();
+      if (held && held.value !== token && (held.expiresAt === 0 || now < held.expiresAt)) return false;
+      if (!held) pruneIfNeeded();
+      map.delete(key);
+      map.set(key, { value: token, expiresAt: now + ttlMs });
+      return true;
+    },
+    async unlock(key: string, token: string): Promise<void> {
+      if (map.get(key)?.value === token) map.delete(key);
     },
     async keys(prefix = ''): Promise<string[]> {
       const now = Date.now();
@@ -175,6 +198,15 @@ export const upstashStore = (options: UpstashStoreOptions): BareStore => {
       }
       return { count, resetAt: Date.now() + Math.max(0, pttl) };
     },
+    async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
+      const script =
+        "local v = redis.call('GET', KEYS[1]) if v and v ~= ARGV[1] then return 0 end redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]) return 1";
+      return Number(await exec(['EVAL', script, 1, k(key), token, Math.ceil(ttlMs)])) === 1;
+    },
+    async unlock(key: string, token: string): Promise<void> {
+      const script = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
+      await exec(['EVAL', script, 1, k(key), token]);
+    },
     async keys(prefixFilter = ''): Promise<string[]> {
       const fullPrefix = `${prefix}${prefixFilter}`;
       const escaped = fullPrefix.replace(/([*?[\]\\])/g, '\\$1');
@@ -203,12 +235,16 @@ export interface KvNamespaceLike {
 
 /**
  * Adapts a Cloudflare Workers KV namespace (or any compatible KV binding) to `BareStore`.
+ *
+ * KV is eventually consistent and has no atomic operations, so counters are approximate and locks are impossible.
+ * Workflows, memory, cron, queue restore and idempotency refuse this store: use `d1Store()` for them.
  */
 export const kvStore = (kv: KvNamespaceLike, options: { prefix?: string } = {}): BareStore => {
   const prefix = options.prefix ?? 'bare:';
   const k = (key: string) => `${prefix}${key}`;
 
   return {
+    atomic: false,
     async get<T = any>(key: string): Promise<T | undefined> {
       const val = await kv.get(k(key), 'json');
       return val === null || val === undefined ? undefined : (val as T);
@@ -222,8 +258,7 @@ export const kvStore = (kv: KvNamespaceLike, options: { prefix?: string } = {}):
     },
     async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
       const now = Date.now();
-      const raw = await this.get<{ count: number; resetAt: number } | number>(key);
-      const existing = typeof raw === 'number' ? { count: raw, resetAt: now + ttlMs } : raw;
+      const existing = await this.get<{ count: number; resetAt: number }>(key);
       if (!existing || now >= existing.resetAt) {
         const next = { count: 1, resetAt: now + ttlMs };
         await this.set(key, next, ttlMs);
@@ -257,8 +292,46 @@ export interface SqliteDatabaseLike {
   close?(): void;
 }
 
+/** Statements shared by `sqliteStore()` and `d1Store()`. Every write is one statement, so it is atomic across processes. */
+const sqlStatements = (tableName: string | undefined) => {
+  const table = tableName ?? 'bare_kv';
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(table)) {
+    throw new Error('[BareJS Store] Invalid SQLite tableName');
+  }
+  const t = `"${table}"`;
+  const upsert = `INSERT INTO ${t} (k, v, expires_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET`;
+  const expired = `${t}.expires_at > 0 AND ${t}.expires_at <= ?`;
+  return {
+    create: `CREATE TABLE IF NOT EXISTS ${t} (k TEXT PRIMARY KEY, v TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0)`,
+    /** k */
+    get: `SELECT v, expires_at FROM ${t} WHERE k = ?`,
+    /** k, v, expires_at */
+    set: `${upsert} v = excluded.v, expires_at = excluded.expires_at`,
+    /** k */
+    del: `DELETE FROM ${t} WHERE k = ?`,
+    /** k, now */
+    prune: `DELETE FROM ${t} WHERE k = ? AND ${expired}`,
+    /** pattern */
+    keys: `SELECT k, expires_at FROM ${t} WHERE k LIKE ? ESCAPE '\\'`,
+    /** k, '1', expires_at, now, now */
+    incr:
+      `${upsert} v = CASE WHEN ${expired} THEN '1' ELSE CAST(CAST(${t}.v AS INTEGER) + 1 AS TEXT) END, ` +
+      `expires_at = CASE WHEN ${t}.expires_at > ? THEN ${t}.expires_at ELSE excluded.expires_at END RETURNING v, expires_at`,
+    /** k, v, expires_at, now; returns a row when the lock was taken or renewed */
+    lock: `${upsert} v = excluded.v, expires_at = excluded.expires_at WHERE ${t}.v = excluded.v OR (${expired}) RETURNING k`,
+    /** k, v */
+    unlock: `DELETE FROM ${t} WHERE k = ? AND v = ?`
+  };
+};
+
+const parseSqlValue = (v: string): any => {
+  try { return JSON.parse(v); } catch { return v; }
+};
+
+const escapeLike = (prefix: string): string => `${prefix.replace(/[\\%_]/g, '\\$&')}%`;
+
 /**
- * Zero-dependency SQLite `BareStore` adapter.
+ * Zero-dependency SQLite `BareStore` adapter. Processes that open the same database file can share it.
  * Works with `bun:sqlite` (`new Database(...)`), Node.js `node:sqlite` (`new DatabaseSync(...)`),
  * or `better-sqlite3`.
  */
@@ -266,33 +339,35 @@ export const sqliteStore = (
   db: SqliteDatabaseLike,
   options: { tableName?: string } = {}
 ): BareStore => {
-  const table = options.tableName ?? 'bare_kv';
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(table)) {
-    throw new Error('[BareJS Store] Invalid SQLite tableName');
+  const sql = sqlStatements(options.tableName);
+  try {
+    // By default a write fails at once when another process is writing; wait for it unless a wait is already set
+    if (Object.values(db.prepare('PRAGMA busy_timeout').get() ?? {})[0] === 0) db.exec('PRAGMA busy_timeout = 5000');
+  } catch {
+    // Not every driver supports pragmas
   }
-  const quotedTable = `"${table}"`;
+  db.exec(sql.create);
 
-  db.exec(
-    `CREATE TABLE IF NOT EXISTS ${quotedTable} (k TEXT PRIMARY KEY, v TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0)`
-  );
-
-  const stmtGet = db.prepare(`SELECT v, expires_at FROM ${quotedTable} WHERE k = ?`);
-  const stmtSet = db.prepare(
-    `INSERT INTO ${quotedTable} (k, v, expires_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, expires_at = excluded.expires_at`
-  );
-  const stmtDel = db.prepare(`DELETE FROM ${quotedTable} WHERE k = ?`);
-  const stmtKeys = db.prepare(`SELECT k, expires_at FROM ${quotedTable} WHERE k LIKE ? ESCAPE '\\'`);
+  const stmtGet = db.prepare(sql.get);
+  const stmtSet = db.prepare(sql.set);
+  const stmtDel = db.prepare(sql.del);
+  const stmtPrune = db.prepare(sql.prune);
+  const stmtKeys = db.prepare(sql.keys);
+  const stmtIncr = db.prepare(sql.incr);
+  const stmtLock = db.prepare(sql.lock);
+  const stmtUnlock = db.prepare(sql.unlock);
   let closed = false;
 
   return {
     async get<T = any>(key: string): Promise<T | undefined> {
       const row = stmtGet.get(key);
       if (!row) return undefined;
-      if (row.expires_at > 0 && Date.now() >= row.expires_at) {
-        stmtDel.run(key);
+      const now = Date.now();
+      if (row.expires_at > 0 && now >= row.expires_at) {
+        stmtPrune.run(key, now);
         return undefined;
       }
-      try { return JSON.parse(row.v) as T; } catch { return row.v as unknown as T; }
+      return parseSqlValue(row.v);
     },
     async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
       const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0;
@@ -304,26 +379,24 @@ export const sqliteStore = (
     },
     async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
       const now = Date.now();
-      const row = stmtGet.get(key);
-      if (!row || (row.expires_at > 0 && now >= row.expires_at)) {
-        const resetAt = now + ttlMs;
-        stmtSet.run(key, '1', resetAt);
-        return { count: 1, resetAt };
-      }
-      const next = (Number(row.v) || 0) + 1;
-      const resetAt = row.expires_at > 0 ? row.expires_at : now + ttlMs;
-      stmtSet.run(key, String(next), resetAt);
-      return { count: next, resetAt };
+      const row = stmtIncr.get(key, '1', now + ttlMs, now, now);
+      return { count: Number(row.v), resetAt: Number(row.expires_at) };
+    },
+    async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
+      const now = Date.now();
+      return Boolean(stmtLock.get(key, JSON.stringify(token), now + ttlMs, now));
+    },
+    async unlock(key: string, token: string): Promise<void> {
+      stmtUnlock.run(key, JSON.stringify(token));
     },
     async keys(prefix = ''): Promise<string[]> {
       if (!stmtKeys.all) return [];
       const now = Date.now();
-      const escaped = prefix.replace(/[\\%_]/g, '\\$&');
-      const rows = stmtKeys.all(`${escaped}%`);
+      const rows = stmtKeys.all(escapeLike(prefix));
       const out: string[] = [];
       for (const r of rows) {
         if (r.expires_at > 0 && now >= r.expires_at) {
-          stmtDel.run(r.k);
+          stmtPrune.run(r.k, now);
           continue;
         }
         // SQLite LIKE is ASCII case-insensitive by default; enforce exact case-sensitive prefix isolation.
@@ -336,6 +409,73 @@ export const sqliteStore = (
       if (closed) return;
       closed = true;
       try { db.close?.(); } catch {}
+    }
+  };
+};
+
+/** The parts of a Cloudflare D1 binding that `d1Store()` uses. */
+export interface D1DatabaseLike {
+  prepare(sql: string): {
+    bind(...params: any[]): {
+      first(): Promise<any>;
+      run(): Promise<any>;
+      all(): Promise<{ results: any[] }>;
+    };
+  };
+}
+
+/**
+ * Cloudflare D1 `BareStore` adapter (`d1Store(env.DB)`). D1 runs each statement atomically on one primary
+ * database, so locks and counters hold across Workers. Pass the binding itself, not a read-replica session.
+ */
+export const d1Store = (db: D1DatabaseLike, options: { tableName?: string } = {}): BareStore => {
+  const sql = sqlStatements(options.tableName);
+  let created: Promise<unknown> | undefined;
+  const bind = async (statement: string, ...params: any[]) => {
+    created ??= db.prepare(sql.create).bind().run().catch((err) => {
+      created = undefined;
+      throw err;
+    });
+    await created;
+    return db.prepare(statement).bind(...params);
+  };
+
+  return {
+    async get<T = any>(key: string): Promise<T | undefined> {
+      const row = await (await bind(sql.get, key)).first();
+      if (!row) return undefined;
+      const now = Date.now();
+      if (row.expires_at > 0 && now >= row.expires_at) {
+        await (await bind(sql.prune, key, now)).run();
+        return undefined;
+      }
+      return parseSqlValue(row.v);
+    },
+    async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
+      const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0;
+      await (await bind(sql.set, key, JSON.stringify(value) ?? 'null', expiresAt)).run();
+    },
+    async del(key: string): Promise<void> {
+      await (await bind(sql.del, key)).run();
+    },
+    async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
+      const now = Date.now();
+      const row = await (await bind(sql.incr, key, '1', now + ttlMs, now, now)).first();
+      return { count: Number(row.v), resetAt: Number(row.expires_at) };
+    },
+    async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
+      const now = Date.now();
+      return Boolean(await (await bind(sql.lock, key, JSON.stringify(token), now + ttlMs, now)).first());
+    },
+    async unlock(key: string, token: string): Promise<void> {
+      await (await bind(sql.unlock, key, JSON.stringify(token))).run();
+    },
+    async keys(prefix = ''): Promise<string[]> {
+      const now = Date.now();
+      const { results } = await (await bind(sql.keys, escapeLike(prefix))).all();
+      return results
+        .filter((r) => (r.expires_at === 0 || r.expires_at > now) && r.k.startsWith(prefix))
+        .map((r) => r.k);
     }
   };
 };
@@ -396,6 +536,7 @@ export const toCacheStore = (store: BareStore, defaultTtlMs = 60_000): CacheLike
  * Bridges any `BareStore` directly into BareJS `idempotency({ store: toIdempotencyStore(store) })`.
  */
 export const toIdempotencyStore = (store: BareStore): IdempotencyStore => {
+  requireAtomicStore(store, 'idempotency()');
   const localTokens = new Map<string, string[]>();
   return {
     async get(key: string) {

@@ -3,6 +3,7 @@
  */
 import type { CachedIdempotentEntry, IdempotencyStore } from './store';
 import { sha256Hex } from '../core/web-crypto';
+import { type IdempotencyTags, hasComparableBody, idempotencyMismatch, pickScopeCookies } from './idempotency-guard';
 
 /** Configuration and type contract for `EdgeIdempotencyOptions`. */
 export interface EdgeIdempotencyOptions {
@@ -11,6 +12,11 @@ export interface EdgeIdempotencyOptions {
   maxKeys?: number;
   store?: IdempotencyStore;
   keyScope?: (ctx: any) => string | undefined | Promise<string | undefined>;
+  /**
+   * Names of the cookies that identify the caller (e.g. `['session']`). Only these are mixed into the default scope,
+   * so other cookies may change between retries. Ignored when `keyScope` is set.
+   */
+  scopeCookies?: string[];
 }
 
 const REPLAY_HEADERS = ['location', 'content-location', 'etag'];
@@ -25,14 +31,29 @@ const pickReplayHeaders = (res: Response): Record<string, string> | undefined =>
   return out;
 };
 
-const defaultKeyScope = async (ctx: any): Promise<string> => {
+const defaultKeyScope = (scopeCookies: string[] | undefined) => async (ctx: any): Promise<string> => {
   const a = ctx.req.headers.get('authorization') || '';
-  const c = ctx.req.headers.get('cookie') || '';
+  const c = scopeCookies ? pickScopeCookies(ctx.req.headers.get('cookie') || '', scopeCookies) : '';
   if (!a && !c) return '';
   return sha256Hex(`${a}\0${c}`);
 };
 
-const buildReplayResponse = (existing: CachedIdempotentEntry): Response => {
+const hashBody = async (ctx: any): Promise<string | undefined> => {
+  const req: Request = ctx.req;
+  if (!hasComparableBody(req)) return undefined;
+  if (req.bodyUsed || typeof req.clone !== 'function') {
+    return ctx.body === undefined ? undefined : sha256Hex(JSON.stringify(ctx.body) ?? '');
+  }
+  try {
+    return await sha256Hex(new Uint8Array(await req.clone().arrayBuffer()));
+  } catch {
+    return undefined; // unreadable body: the handler reports the real error
+  }
+};
+
+const buildReplayResponse = (existing: CachedIdempotentEntry, tags: IdempotencyTags): Response => {
+  const mismatch = idempotencyMismatch(existing, tags);
+  if (mismatch) return mismatch;
   if (isNullBodyStatus(existing.status)) {
     return new Response(null, {
       status: existing.status,
@@ -60,7 +81,8 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
   const headerName = (options.headerName || 'idempotency-key').toLowerCase();
   const ttlMs = options.ttlMs ?? 300_000;
   const maxKeys = options.maxKeys ?? 10_000;
-  const keyScope = options.keyScope ?? defaultKeyScope;
+  const keyScope = options.keyScope ?? defaultKeyScope(options.scopeCookies);
+  const checkCookies = !options.keyScope && !options.scopeCookies;
   const externalStore = options.store;
 
   const memCache = new Map<string, CachedIdempotentEntry>();
@@ -98,10 +120,13 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
     const scope = (await keyScope(ctx)) || '';
     const key = `${encodeURIComponent(ctx.req.method)}:${encodeURIComponent(path).replace(/%2F/g, '/')}:${encodeURIComponent(scope)}:${encodeURIComponent(rawKey)}`;
 
+    const cookies = checkCookies ? ctx.req.headers.get('cookie') : null;
+    const tags: IdempotencyTags = { cookieTag: cookies ? await sha256Hex(cookies) : '', bodyHash: await hashBody(ctx) };
+
     if (externalStore) {
       const existing = await externalStore.get(key);
       if (existing && Date.now() < existing.expiresAt) {
-        return buildReplayResponse(existing);
+        return buildReplayResponse(existing, tags);
       }
       const hasAcquireToken = typeof externalStore.acquireToken === 'function';
       let lockToken: string | undefined;
@@ -126,7 +151,7 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
       try {
         const raced = await externalStore.get(key);
         if (raced && Date.now() < raced.expiresAt) {
-          return buildReplayResponse(raced);
+          return buildReplayResponse(raced, tags);
         }
         const res = await next();
         if (res instanceof Response && res.status >= 200 && res.status < 300) {
@@ -134,12 +159,13 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
           if (!isStream) {
             try {
               if (isNullBodyStatus(res.status)) {
-                await externalStore.set(key, { status: res.status, body: null, headers: pickReplayHeaders(res), expiresAt: Date.now() + ttlMs }, ttlMs);
+                await externalStore.set(key, { ...tags, status: res.status, body: null, headers: pickReplayHeaders(res), expiresAt: Date.now() + ttlMs }, ttlMs);
               } else if (!res.bodyUsed) {
                 const buf = await res.clone().arrayBuffer();
                 await externalStore.set(
                   key,
                   {
+                    ...tags,
                     status: res.status,
                     rawBody: buf,
                     contentType: res.headers.get('content-type') || 'application/json',
@@ -169,7 +195,7 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
       if (Date.now() < existing.expiresAt) {
         memCache.delete(key);
         memCache.set(key, existing);
-        return buildReplayResponse(existing);
+        return buildReplayResponse(existing, tags);
       }
       memCache.delete(key);
     }
@@ -190,10 +216,11 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
           try {
             evictIfNeeded();
             if (isNullBodyStatus(res.status)) {
-              memCache.set(key, { status: res.status, body: null, headers: pickReplayHeaders(res), expiresAt: Date.now() + ttlMs });
+              memCache.set(key, { ...tags, status: res.status, body: null, headers: pickReplayHeaders(res), expiresAt: Date.now() + ttlMs });
             } else if (!res.bodyUsed) {
               const buf = await res.clone().arrayBuffer();
               memCache.set(key, {
+                ...tags,
                 status: res.status,
                 rawBody: buf,
                 contentType: res.headers.get('content-type') || 'application/json',

@@ -320,7 +320,7 @@ const store = upstashStore({
 const workerId = process.env.POD_NAME || process.env.BARE_WORKER_ID || 'primary';
 const jobs = createQueue({ concurrency: 4, store, storeKey: `app:queue:email:${workerId}` })
   .process('welcome', async (p: { to: string }) => { /* send email */ });
-await jobs.restore(); // Resume any pending jobs after a restart (claim-locked against concurrent boots)
+await jobs.restore(); // Re-run pending and interrupted jobs after a restart (at-least-once, claim-locked against concurrent boots)
 
 const app = new BareJS()
   .use(healthcheck({ path: '/healthz' }))

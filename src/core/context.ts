@@ -679,6 +679,16 @@ export class Context {
     return this.store.get(key);
   }
 
+  /** Reads a request header. Returns `undefined` when it is missing or empty. */
+  public getHeader(name: string): string | undefined {
+    return this.req.headers.get(name) || undefined;
+  }
+
+  /** Same as `getHeader()`. */
+  public header(name: string): string | undefined {
+    return this.getHeader(name);
+  }
+
   public setHeader(name: string, value: string): this {
     if (!this._headers) this._headers = {};
     else if (Object.isFrozen(this._headers)) this._headers = { ...this._headers };

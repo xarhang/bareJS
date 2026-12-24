@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798106534258,
+  "lastUpdate": 1798106798101,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11009,6 +11009,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5436.7457452808285,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "distinct": true,
+          "id": "bd0c9fc80b33fb00895b98f97b737cc693b77797",
+          "message": "chore(release): v0.3.11 with security fixes for WebSocket upgrades, mcp(), webhooks, static files and rate limiting\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01KxfHNcF2UkFS3HnfmduvsU",
+          "timestamp": "2026-12-24T17:04:34+07:00",
+          "tree_id": "a5868cfd169ac503a3b47cbcdaef21f7bb314750",
+          "url": "https://github.com/xarhang/bareJS/commit/bd0c9fc80b33fb00895b98f97b737cc693b77797"
+        },
+        "date": 1798106797667,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 851.7608151106899,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1035.7308860759495,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4286.773746444308,
             "unit": "undefined"
           }
         ]

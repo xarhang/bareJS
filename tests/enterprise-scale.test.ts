@@ -38,7 +38,7 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     let releaseFirst!: () => void;
     const firstGate = new Promise<void>((r) => { releaseFirst = r; });
 
-    // Instance 1: concurrency 1, job-1 is in-flight so job-2 and job-3 remain pending in store
+    // Instance 1: concurrency 1, job-1 is in-flight (interrupted by the restart), job-2 and job-3 are pending
     const q1 = createQueue({ concurrency: 1, store, storeKey: 'test:queue:emails' });
     q1.process('email', async (payload: string) => {
       if (payload === 'job-1') {
@@ -62,9 +62,9 @@ describe('Enterprise Scale: Distributed Cron, Persistent Queue, Shutdown Signal 
     });
 
     const restoredCount = await q2.restore();
-    expect(restoredCount).toBe(2);
+    expect(restoredCount).toBe(3);
     await q2.drain();
-    expect(processed.sort()).toEqual(['job-2', 'job-3']);
+    expect(processed.sort()).toEqual(['job-1', 'job-2', 'job-3']);
 
     // Once drained, persisted queue should be empty — another restore should return 0
     const q3 = createQueue({ store, storeKey: 'test:queue:emails' });

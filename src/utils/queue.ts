@@ -133,7 +133,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const drainWaiters: Array<() => void> = [];
 
-  let active = 0;
+  const activeJobs = new Set<QueueJob>();
   let completed = 0;
   let failed = 0;
   let seq = 0;
@@ -145,6 +145,8 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
     if (!persistStore) return Promise.resolve();
     const snapshot = {
       pending: [...pending],
+      // Jobs still running are kept so a crash re-runs them (at-least-once delivery).
+      active: Array.from(activeJobs, (job) => ({ ...job })),
       delayed: Array.from(delayedEntries.values()),
       deadLetters: [...deadLetters]
     };
@@ -156,7 +158,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
   };
 
   const checkDrained = () => {
-    if (stopped ? active === 0 : (active === 0 && pending.length === 0 && timers.size === 0)) {
+    if (stopped ? activeJobs.size === 0 : (activeJobs.size === 0 && pending.length === 0 && timers.size === 0)) {
       while (drainWaiters.length > 0) {
         drainWaiters.shift()!();
       }
@@ -180,7 +182,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
 
   const pump = () => {
     if (stopped) return;
-    while (active < concurrency && pending.length > 0) {
+    while (activeJobs.size < concurrency && pending.length > 0) {
       const job = pending.shift()!;
       const handler = handlers.get(job.name);
       if (!handler) {
@@ -197,7 +199,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
         continue;
       }
 
-      active++;
+      activeJobs.add(job);
       job.attempts++;
       Promise.resolve()
         .then(() => handler(job.payload, job))
@@ -210,8 +212,8 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
             const delay = Math.min(maxBackoffMs, backoffMs * Math.pow(2, job.attempts - 1));
             schedule(() => {
               pending.push(job);
-              persistSnapshot();
               pump();
+              persistSnapshot();
             }, delay, job);
           } else {
             const dl: DeadLetterJob = {
@@ -225,9 +227,9 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
           }
         })
         .finally(() => {
-          active--;
-          persistSnapshot();
+          activeJobs.delete(job);
           pump();
+          persistSnapshot();
           checkDrained();
         });
     }
@@ -259,13 +261,13 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       if (delayMs > 0) {
         schedule(() => {
           pending.push(job);
-          persistSnapshot();
           pump();
+          persistSnapshot();
         }, delayMs, job);
       } else {
         pending.push(job);
-        persistSnapshot();
         pump();
+        persistSnapshot();
       }
       return id;
     },
@@ -280,11 +282,27 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       }
       const snap = await persistStore.get<{
         pending?: QueueJob[];
+        active?: QueueJob[];
         delayed?: Array<{ job: QueueJob; runAt: number }>;
         deadLetters?: DeadLetterJob[];
       }>(storeKey);
       if (!snap) return 0;
       let restored = 0;
+      const known = new Set<string>([...pending, ...activeJobs].map((j) => j.id));
+      if (Array.isArray(snap.active)) {
+        for (const job of snap.active) {
+          if (known.has(job.id)) continue;
+          if (job.attempts > job.maxRetries) {
+            // Out of attempts: do not let a job that crashes the process run forever.
+            deadLetters.push({ ...job, error: 'Process stopped while the job was running', failedAt: Date.now() });
+            if (deadLetters.length > maxQueueSize) deadLetters.shift();
+            restored++;
+          } else if (pending.length < maxQueueSize) {
+            pending.push(job);
+            restored++;
+          }
+        }
+      }
       if (Array.isArray(snap.pending)) {
         for (const job of snap.pending) {
           if (pending.length < maxQueueSize) {
@@ -312,8 +330,8 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
             const job = entry.job;
             schedule(() => {
               pending.push(job);
-              persistSnapshot();
               pump();
+              persistSnapshot();
             }, remaining, job, true);
           }
           restored++;
@@ -328,7 +346,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       return {
         pending: pending.length,
         delayed: timers.size,
-        active,
+        active: activeJobs.size,
         completed,
         failed,
         deadLetter: deadLetters.length
@@ -358,14 +376,14 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
         count++;
       }
       if (count > 0) {
-        persistSnapshot();
         pump();
+        persistSnapshot();
       }
       return count;
     },
 
     drain(timeoutMs = 10_000) {
-      if (stopped ? active === 0 : (active === 0 && pending.length === 0 && timers.size === 0)) {
+      if (stopped ? activeJobs.size === 0 : (activeJobs.size === 0 && pending.length === 0 && timers.size === 0)) {
         return persistChain.then(() => true);
       }
       return new Promise<boolean>((resolve) => {

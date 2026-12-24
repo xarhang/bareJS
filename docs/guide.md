@@ -229,7 +229,9 @@ const usersRouter = new BareRouter().get('/users/:id', {
 const app = new BareJS().route('/api', usersRouter);
 
 // Native WebSocket with cross-runtime pub/sub (Bun, Node.js built-in RFC 6455 / uWS / ws, Deno)
+// Earlier middleware also runs on the upgrade, and pages on another host must be listed in allowedOrigins
 app.ws('/ws/chat', {
+  allowedOrigins: ['https://app.example.com'],
   open: (ws) => { ws.subscribe('lobby'); ws.send('connected'); },
   message: (ws, msg) => { ws.publish('lobby', msg); ws.send(`echo: ${msg}`); }
 });
@@ -525,6 +527,7 @@ const durable = agent.asWorkflow('support-agent', { store }); // every model/too
 ```
 - **Scope safety:** memory tools take the scope from your resolver / fixed scope — **never from model-supplied arguments** — so a prompt-injected model cannot read another tenant's data.
 - `createMemory().search()` is multilingual Unicode BM25 powered by `Intl.Segmenter` (proper dictionary word segmentation for English, Chinese, Japanese, Thai, Lao, Vietnamese, and all Unicode scripts) with optional vector + Reciprocal Rank Fusion when you pass `embed`.
+- `mcp()` accepts `application/json` only and refuses browser pages from other hosts; list web clients in `allowedOrigins`. Non-browser clients send no `Origin` and are not affected.
 - `toolsFromApp(app)` requires `mcp()` on the app; calls run through `app.fetch()` so validation, auth and middleware still apply. Use `toolsFromMcp(url, { headers })` for remote MCP servers.
 - Provider adapters are non-streaming; `agent.stream()` streams loop events (text per turn, tool calls/results, usage).
 
@@ -591,7 +594,7 @@ if (res.ok) {
 import { BareJS, rateLimit, idempotency } from 'barejs';
 import { otel } from 'barejs/otel';
 import { cache } from 'barejs/cache';
-import { upstashStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';
+import { upstashStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store'; // d1Store(env.DB) on Cloudflare
 import { defineWorkflow } from 'barejs/workflow';
 
 const store = upstashStore({

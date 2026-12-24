@@ -5,6 +5,7 @@
  */
 
 import { memoryStore, type BareStore } from './store';
+import { createStoreLock } from './store-lock';
 
 /** Configuration and type contract for `WorkflowStepContext`. */
 export interface WorkflowStepContext {
@@ -36,7 +37,7 @@ export interface WorkflowRunState<Out = any> {
   input: any;
   output?: Out;
   error?: string;
-  steps: Record<string, { status: 'completed'; value: any } | { status: 'sleeping'; wakeAt: number }>;
+  steps: Record<string, { status: 'completed'; value: any; eventId?: string } | { status: 'sleeping'; wakeAt: number }>;
   events: Record<string, any>;
   waitingFor?: { stepId: string; eventName: string };
   /** Epoch ms when a `suspendOnSleep` run is eligible to be resumed by `resume(runId)` or `resumeDue()`. */
@@ -53,7 +54,7 @@ export interface WorkflowOptions {
   ttlMs?: number;
   /** When `true`, `step.sleep()` suspends the run (`status: 'waiting'`) instead of holding an in-memory timer; call `resume(runId)` or `resumeDue()` after `wakeAt`. */
   suspendOnSleep?: boolean;
-  /** Distributed per-run lock TTL in ms using `store.incr()` (default: `30_000`; set `0` to disable distributed lock). */
+  /** Distributed per-run lock TTL in ms using `store.incr()` (default: `30_000`, renewed while a run is active; set `0` to disable distributed lock). */
   lockTtlMs?: number;
   /** Poll interval in ms while waiting for another worker's distributed run lock (default: `25`). */
   lockRetryMs?: number;
@@ -115,7 +116,12 @@ export const defineWorkflow = <In = any, Out = any>(
   const lockTtlMs = options.lockTtlMs === undefined ? 30_000 : Math.max(0, Math.floor(options.lockTtlMs));
   const lockRetryMs = Math.max(5, Math.floor(options.lockRetryMs ?? 25));
   const lockTimeoutMs = Math.max(lockRetryMs, Math.floor(options.lockTimeoutMs ?? 5_000));
-  const runLocks = new Map<string, Promise<any>>();
+  const lock = createStoreLock(store, {
+    ttlMs: lockTtlMs,
+    retryMs: lockRetryMs,
+    timeoutMs: lockTimeoutMs,
+    onTimeout: (runId) => `[BareJS Workflow] Run "${runId}" is locked by another worker`
+  });
 
   const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const assertSafeKey = (kind: string, key: string) => {
@@ -132,66 +138,41 @@ export const defineWorkflow = <In = any, Out = any>(
     `wf:evt:${encodedName}:${encodeURIComponent(runId)}:${encodeURIComponent(eventName)}`;
   const sleepIdxKey = `wf:sleep-idx:${encodedName}`;
 
-  const withDistributedLock = async <T>(runId: string, fn: () => Promise<T>): Promise<T> => {
-    if (lockTtlMs <= 0 || typeof store.incr !== 'function') return fn();
-    const lk = lockKey(runId);
-    const ok = lockOwnerKey(runId);
-    const deadline = Date.now() + lockTimeoutMs;
-    let acquired = false;
-    while (true) {
-      const { count } = await store.incr(lk, lockTtlMs);
-      if (count === 1) {
-        acquired = true;
-        break;
-      }
-      if (Date.now() >= deadline) break;
-      await new Promise<void>((r) => setTimeout(r, lockRetryMs));
-    }
-    if (!acquired) {
-      throw new Error(`[BareJS Workflow] Run "${runId}" is locked by another worker`);
-    }
-    const token = crypto.randomUUID();
-    await store.set(ok, token, lockTtlMs);
-    try {
-      return await fn();
-    } finally {
-      try {
-        const owner = await store.get<string>(ok);
-        if (owner === token) {
-          await Promise.all([store.del(lk).catch(() => {}), store.del(ok).catch(() => {})]);
-        }
-      } catch {}
-    }
-  };
+  const withRunLock = <T>(runId: string, fn: () => Promise<T>): Promise<T> =>
+    lock(runId, lockKey(runId), lockOwnerKey(runId), fn);
 
-  const withRunLock = <T>(runId: string, fn: () => Promise<T>): Promise<T> => {
-    const prev = runLocks.get(runId) ?? Promise.resolve();
-    const next = prev.catch(() => {}).then(() => withDistributedLock(runId, fn));
-    const tracked = next.then(() => {}, () => {}).finally(() => {
-      if (runLocks.get(runId) === tracked) runLocks.delete(runId);
+  // Every sleeping run shares this one entry, so its read-modify-write needs a lock of its own
+  const updateSleepIndex = (change: (idx: Record<string, number>) => boolean): Promise<void> =>
+    lock('sleep index', `${sleepIdxKey}:lock`, `${sleepIdxKey}:lock-owner`, async () => {
+      const idx: Record<string, number> = Object.assign(
+        Object.create(null),
+        await store.get<Record<string, number>>(sleepIdxKey)
+      );
+      if (!change(idx)) return;
+      const lastWake = Object.values(idx).reduce((a, b) => Math.max(a, b), 0);
+      await store.set(sleepIdxKey, idx, ttlMs + Math.max(0, lastWake - Date.now()));
     });
-    runLocks.set(runId, tracked);
-    return next;
-  };
 
-  const recordSleepIndex = async (runId: string, wakeAt: number) => {
-    const raw = (await store.get<Record<string, number>>(sleepIdxKey)) ?? {};
-    const idx: Record<string, number> = Object.assign(Object.create(null), raw);
-    idx[runId] = wakeAt;
-    await store.set(sleepIdxKey, idx, ttlMs);
-  };
+  const recordSleepIndex = (runId: string, wakeAt: number) =>
+    updateSleepIndex((idx) => {
+      idx[runId] = wakeAt;
+      return true;
+    });
 
   const removeSleepIndex = async (runId: string) => {
     const raw = await store.get<Record<string, number>>(sleepIdxKey);
     if (!raw || !Object.hasOwn(raw, runId)) return;
-    const idx: Record<string, number> = Object.assign(Object.create(null), raw);
-    delete idx[runId];
-    await store.set(sleepIdxKey, idx, ttlMs);
+    await updateSleepIndex((idx) => delete idx[runId]);
   };
 
   const saveState = async (state: WorkflowRunState<Out>) => {
     state.updatedAt = Date.now();
-    await store.set(stateKey(state.runId), state, ttlMs);
+    // A sleeping run must outlive its sleep, however long that is
+    let sleepMs = 0;
+    for (const step of Object.values(state.steps)) {
+      if (step.status === 'sleeping') sleepMs = Math.max(sleepMs, step.wakeAt - state.updatedAt);
+    }
+    await store.set(stateKey(state.runId), state, ttlMs + sleepMs);
   };
 
   const execute = async (state: WorkflowRunState<Out>): Promise<WorkflowRunState<Out>> => {
@@ -234,7 +215,10 @@ export const defineWorkflow = <In = any, Out = any>(
             await recordSleepIndex(state.runId, wakeAt);
             throw new WorkflowSuspendSignal('sleep', stepId);
           }
-          await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+          // Timers overflow past 2^31-1 ms (about 24.8 days) and would fire at once
+          for (let left = remaining; left > 0; left = wakeAt - Date.now()) {
+            await new Promise<void>((resolve) => setTimeout(resolve, Math.min(left, 0x7fffffff)));
+          }
         }
         state.steps[stepId] = { status: 'completed', value: null };
         state.wakeAt = undefined;
@@ -257,12 +241,18 @@ export const defineWorkflow = <In = any, Out = any>(
           return payload;
         }
         const ek = eventKey(state.runId, eventName);
-        const buffered = await store.get<{ payload: T }>(ek);
+        const buffered = await store.get<{ id?: string; payload: T }>(ek);
         if (buffered !== undefined) {
+          const { id: eventId, payload } = buffered;
+          // An earlier step took this event, but the process stopped before it was deleted
+          const isUsed = eventId !== undefined &&
+            Object.values(state.steps).some((s) => s.status === 'completed' && s.eventId === eventId);
+          if (!isUsed) {
+            state.steps[stepId] = { status: 'completed', value: payload, ...(eventId ? { eventId } : {}) };
+            await saveState(state);
+          }
           await store.del(ek);
-          state.steps[stepId] = { status: 'completed', value: buffered.payload };
-          await saveState(state);
-          return buffered.payload;
+          if (!isUsed) return payload;
         }
         state.status = 'waiting';
         state.waitingFor = { stepId, eventName };
@@ -362,7 +352,7 @@ export const defineWorkflow = <In = any, Out = any>(
       const ek = eventKey(runId, eventName);
       // Persist event under its dedicated key BEFORE waiting on the run lock so an active
       // worker running an earlier step on another node cannot overwrite or lose this event.
-      return store.set(ek, { payload }, ttlMs).then(() =>
+      return store.set(ek, { id: crypto.randomUUID(), payload }, ttlMs).then(() =>
         withRunLock(runId, async () => {
           const existing = await store.get<WorkflowRunState<Out>>(stateKey(runId));
           if (!existing) {

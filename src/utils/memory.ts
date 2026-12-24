@@ -9,6 +9,7 @@
 import type { Context } from '../core/context';
 import type { McpCustomTool } from './mcp';
 import type { BareStore } from './store';
+import { createStoreLock } from './store-lock';
 
 /** Isolation boundary. Every operation is confined to exactly one scope. */
 export interface MemoryScope {
@@ -159,6 +160,9 @@ export const memoryDriver = (options: { maxRecordsPerScope?: number } = {}): Mem
   };
 };
 
+/** Records read from the store at the same time by `list()`. */
+const LIST_BATCH = 50;
+
 /** Persists memories in any `BareStore` (`memoryStore`, `sqliteStore`, `upstashStore`, `kvStore`). */
 export const storeMemoryDriver = (store: BareStore, options: { prefix?: string } = {}): MemoryDriver => {
   const prefix = options.prefix ?? 'mem:';
@@ -166,14 +170,19 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
   const base = (s: Required<MemoryScope>) => `${prefix}${e(s.tenantId)}:${e(s.userId)}:${e(s.namespace)}`;
   const recKey = (s: Required<MemoryScope>, id: string) => `${base(s)}:r:${e(id)}`;
   const idxKey = (s: Required<MemoryScope>) => `${base(s)}:idx`;
-  const locks = new Map<string, Promise<unknown>>();
-  const withLock = <T>(k: string, fn: () => Promise<T>): Promise<T> => {
-    const next = (locks.get(k) ?? Promise.resolve()).catch(() => {}).then(fn);
-    const tracked = next.then(() => {}, () => {}).finally(() => {
-      if (locks.get(k) === tracked) locks.delete(k);
-    });
-    locks.set(k, tracked);
-    return next;
+  const lock = createStoreLock(store, {
+    ttlMs: 10_000,
+    retryMs: 10,
+    timeoutMs: 10_000,
+    onTimeout: () => '[barejs/memory] Memory index is locked by another process'
+  });
+  const withLock = <T>(k: string, fn: () => Promise<T>): Promise<T> => lock(k, `${k}:lock`, `${k}:lock-owner`, fn);
+  const getAll = async (s: Required<MemoryScope>, ids: string[]): Promise<Array<MemoryRecord | undefined>> => {
+    const out: Array<MemoryRecord | undefined> = [];
+    for (let i = 0; i < ids.length; i += LIST_BATCH) {
+      out.push(...(await Promise.all(ids.slice(i, i + LIST_BATCH).map((id) => store.get<MemoryRecord>(recKey(s, id))))));
+    }
+    return out;
   };
   const ttlOf = (r: MemoryRecord) => (r.expiresAt ? Math.max(1, r.expiresAt - Date.now()) : undefined);
   return {
@@ -199,15 +208,9 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string }
     },
     async list(s) {
       const ids = (await store.get<string[]>(idxKey(s))) ?? [];
-      const out: MemoryRecord[] = [];
-      const aliveIds: string[] = [];
-      for (const id of ids) {
-        const r = await store.get<MemoryRecord>(recKey(s, id));
-        if (r) {
-          out.push(r);
-          aliveIds.push(id);
-        }
-      }
+      const records = await getAll(s, ids);
+      const out = records.filter((r): r is MemoryRecord => r !== undefined);
+      const aliveIds = ids.filter((_, i) => records[i] !== undefined);
       if (aliveIds.length !== ids.length) {
         const aliveSet = new Set(aliveIds);
         const candidates = ids.filter((id) => !aliveSet.has(id));
@@ -269,6 +272,27 @@ const tokenize = (text: string): string[] => {
   return out;
 };
 
+/** Characters of source text kept in the token cache. */
+const TOKEN_CACHE_CHARS = 4_000_000;
+const tokenCache = new Map<string, string[]>();
+let tokenCacheChars = 0;
+
+/** `tokenize()` for stored records, which every search reads again. */
+const tokenizeCached = (text: string): string[] => {
+  const hit = tokenCache.get(text);
+  if (hit) return hit;
+  const tokens = tokenize(text);
+  if (text.length > TOKEN_CACHE_CHARS) return tokens;
+  tokenCache.set(text, tokens);
+  tokenCacheChars += text.length;
+  for (const oldest of tokenCache.keys()) {
+    if (tokenCacheChars <= TOKEN_CACHE_CHARS) break;
+    tokenCache.delete(oldest);
+    tokenCacheChars -= oldest.length;
+  }
+  return tokens;
+};
+
 const cosine = (a: number[], b: number[]): number => {
   if (a.length !== b.length || a.length === 0) return 0;
   let dot = 0, na = 0, nb = 0;
@@ -302,70 +326,92 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
   const listLive = async (s: Required<MemoryScope>) =>
     (await driver.list(s)).filter((r) => live(r) && sameScope(r, s));
 
+  // Writes read a record before they replace it, so two of them in one scope must not overlap
+  const queues = new Map<string, Promise<void>>();
+  const exclusive = <T>(s: Required<MemoryScope>, fn: () => Promise<T>): Promise<T> => {
+    const key = scopeKey(s);
+    const next = (queues.get(key) ?? Promise.resolve()).then(fn);
+    const settled: Promise<void> = next.then(() => {}, () => {}).finally(() => {
+      if (queues.get(key) === settled) queues.delete(key);
+    });
+    queues.set(key, settled);
+    return next;
+  };
+
   const self: BareMemory = {
     async save(scope, input) {
       const s = normScope(scope);
       const content = checkContent(input.content);
       const id = input.id !== undefined ? checkId(input.id) : crypto.randomUUID();
-      const prev = await getLive(s, id);
-      const ttl = input.ttlMs ?? options.defaultTtlMs;
-      const now = Date.now();
-      const rec: MemoryRecord = {
-        id,
-        ...s,
-        content,
-        tags: cleanTags(input.tags),
-        ...(input.metadata ? { metadata: sanitizeMeta(input.metadata) } : {}),
-        links: prev?.links ?? [],
-        createdAt: prev?.createdAt ?? now,
-        updatedAt: now,
-        ...(ttl && ttl > 0 ? { expiresAt: now + ttl } : {})
-      };
-      if (options.embed) rec.embedding = await options.embed(content);
-      await driver.put(rec);
-      return rec;
+      const embedding = options.embed ? await options.embed(content) : undefined;
+      return exclusive(s, async () => {
+        const prev = await getLive(s, id);
+        const ttl = input.ttlMs ?? options.defaultTtlMs;
+        const now = Date.now();
+        const rec: MemoryRecord = {
+          id,
+          ...s,
+          content,
+          tags: cleanTags(input.tags),
+          ...(input.metadata ? { metadata: sanitizeMeta(input.metadata) } : {}),
+          links: prev?.links ?? [],
+          createdAt: prev?.createdAt ?? now,
+          updatedAt: now,
+          ...(ttl && ttl > 0 ? { expiresAt: now + ttl } : {})
+        };
+        if (embedding) rec.embedding = embedding;
+        await driver.put(rec);
+        return rec;
+      });
     },
     async get(scope, id) {
       return getLive(normScope(scope), checkId(id));
     },
     async update(scope, id, patch) {
       const s = normScope(scope);
-      const prev = await getLive(s, checkId(id));
-      if (!prev) return undefined;
-      const now = Date.now();
-      const next: MemoryRecord = { ...prev, updatedAt: now };
-      if (patch.content !== undefined) {
-        next.content = checkContent(patch.content);
-        if (options.embed) next.embedding = await options.embed(next.content);
-      }
-      if (patch.tags !== undefined) next.tags = cleanTags(patch.tags);
-      if (patch.metadata !== undefined) next.metadata = sanitizeMeta(patch.metadata);
-      if (patch.ttlMs !== undefined) {
-        if (patch.ttlMs > 0) next.expiresAt = now + patch.ttlMs;
-        else delete next.expiresAt;
-      }
-      await driver.put(next);
-      return next;
+      checkId(id);
+      const content = patch.content !== undefined ? checkContent(patch.content) : undefined;
+      const embedding = content !== undefined && options.embed ? await options.embed(content) : undefined;
+      return exclusive(s, async () => {
+        const prev = await getLive(s, id);
+        if (!prev) return undefined;
+        const now = Date.now();
+        const next: MemoryRecord = { ...prev, updatedAt: now };
+        if (content !== undefined) next.content = content;
+        if (embedding) next.embedding = embedding;
+        if (patch.tags !== undefined) next.tags = cleanTags(patch.tags);
+        if (patch.metadata !== undefined) next.metadata = sanitizeMeta(patch.metadata);
+        if (patch.ttlMs !== undefined) {
+          if (patch.ttlMs > 0) next.expiresAt = now + patch.ttlMs;
+          else delete next.expiresAt;
+        }
+        await driver.put(next);
+        return next;
+      });
     },
     async delete(scope, id) {
       const s = normScope(scope);
-      const rec = await getLive(s, checkId(id));
-      if (!rec) return false;
-      await driver.delete(s, id);
-      for (const nid of rec.links) {
-        const n = await getLive(s, nid);
-        if (n) await driver.put({ ...n, links: n.links.filter((x) => x !== id) });
-      }
-      return true;
+      return exclusive(s, async () => {
+        const rec = await getLive(s, checkId(id));
+        if (!rec) return false;
+        await driver.delete(s, id);
+        for (const nid of rec.links) {
+          const n = await getLive(s, nid);
+          if (n) await driver.put({ ...n, links: n.links.filter((x) => x !== id) });
+        }
+        return true;
+      });
     },
     async link(scope, fromId, toId) {
       const s = normScope(scope);
-      const a = await getLive(s, checkId(fromId));
-      const b = await getLive(s, checkId(toId));
-      if (!a || !b || a.id === b.id) return false; // cross-scope ids simply do not exist here
-      if (!a.links.includes(b.id)) await driver.put({ ...a, links: [...a.links, b.id] });
-      if (!b.links.includes(a.id)) await driver.put({ ...b, links: [...b.links, a.id] });
-      return true;
+      return exclusive(s, async () => {
+        const a = await getLive(s, checkId(fromId));
+        const b = await getLive(s, checkId(toId));
+        if (!a || !b || a.id === b.id) return false; // cross-scope ids simply do not exist here
+        if (!a.links.includes(b.id)) await driver.put({ ...a, links: [...a.links, b.id] });
+        if (!b.links.includes(a.id)) await driver.put({ ...b, links: [...b.links, a.id] });
+        return true;
+      });
     },
     async list(scope, opts = {}) {
       const s = normScope(scope);
@@ -392,7 +438,7 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
 
       // BM25 over content + tags
       const qTerms = [...new Set(tokenize(safeQuery))];
-      const toks = docs.map((d) => tokenize(`${d.content} ${d.tags.join(' ')}`));
+      const toks = docs.map((d) => tokenizeCached(`${d.content} ${d.tags.join(' ')}`));
       const avg = toks.reduce((a, t) => a + t.length, 0) / docs.length || 1;
       const df = new Map<string, number>();
       for (const t of toks) for (const w of new Set(t)) df.set(w, (df.get(w) ?? 0) + 1);

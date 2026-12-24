@@ -138,6 +138,8 @@ const typedApp = app.route('/api/v1', api); // or app.use('/api/v1', api)
   - `ctx.send(message, extra?)` -> `{ status: 'success' | 'error', msg: message, ...extra }`
   - `ctx.html(html, status?)` -> `text/html; charset=utf-8`
   - `ctx.text(text, status?)` -> `text/plain; charset=utf-8`
+  - `ctx.bytes(data, contentType = 'application/octet-stream', status?)` -> binary response (zero-stream `res.end(buf)` on uWS Tier-1)
+  - `ctx.rawBytes(maxBytes = 10 MiB)` / `ctx.rawText(maxBytes = 10 MiB)` -> limited raw body readers (throws `413`; synchronous on uWS Tier-1, Promise on Web-Standard runtimes)
   - `ctx.redirect(url, status = 302)` -> `Location: url`
   - `ctx.problem(status, detailOrOpts?)` -> RFC 9457 `application/problem+json` (auto `title` & `instance`, supports extension fields)
   - `ctx.defer(fn)` -> Registers LIFO request-scoped cleanup callback (runs after handler finishes, even on error; 0 overhead when unused)
@@ -986,6 +988,9 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `ctx.send(msg, extra?)` | `Response` | Returns standardized `{ status, msg, ...extra }` JSON response. |
 | `ctx.html(html, status?)` | `Response` | Returns `text/html; charset=utf-8` response. |
 | `ctx.text(text, status?)` | `Response` | Returns `text/plain; charset=utf-8` response. |
+| `ctx.bytes(data, contentType?, status?)` | `Response` | Returns a binary response (`Uint8Array \| ArrayBuffer`, default `'application/octet-stream'`); writes directly via `res.end(buf)` on the uWS Tier-1 fast path. |
+| `ctx.rawBytes(maxBytes?)` | `Uint8Array \| Promise<Uint8Array>` | Reads raw request body bytes with a size limit (default `10 MiB`, throws `413`); synchronous on uWS Tier-1 with owned-buffer copy (0 UAF). |
+| `ctx.rawText(maxBytes?)` | `string \| Promise<string>` | Reads raw request body as UTF-8 with a size limit (default `10 MiB`, throws `413`); synchronous on uWS Tier-1. |
 | `ctx.redirect(url, status?)` | `Response` | Returns HTTP redirect response (default `302`). |
 | `ctx.sse<T>(source)` | `SseResponse<T>` | Streams Server-Sent Events (`text/event-stream`); typed as `AsyncIterable<T>` in `bareRpc`. |
 | `ctx.set(k, v)` / `ctx.get(k)` | `void` / `any` | Per-request key-value storage (cleared automatically on pool release). |
@@ -1012,7 +1017,7 @@ Every route handler and middleware receives a pooled `Context` (or `EdgeContext`
 | `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. `app.shutdownSignal` (`AbortSignal`) aborts before `onDrain` for clean SSE/WebSocket shutdown. |
 | `app.trustProxy(val)` | `boolean \| string[]` | Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`). |
 | `app.useLog(opts)` | `boolean \| { format?: 'pretty' \| 'json', onLog? }` | Built-in request logger. |
-| `app.listen(port?, host?, reusePort?, opts?)` | `{ engine?: 'auto' \| 'uws' \| 'http', tls?, maxRequestBodySize?, trustProxy? }` | Starts the HTTP/WebSocket server on Bun, Node.js (`uWebSockets.js` / `node:http`), or Deno. Automatically falls back to interpreted routing/projection if `new Function` is blocked (e.g. `--disallow-code-generation-from-strings`). |
+| `app.listen(port?, host?, reusePort?, opts?)` | `{ engine?: 'auto' \| 'uws' \| 'http', tls?, maxRequestBodySize?, trustProxy?, http2?, http3?, idleTimeout?, wsMaxPayloadLength? }` | Starts the HTTP/WebSocket server on Bun (supports `http2`/`http3`/`idleTimeout` on Bun 1.5+), Node.js (`uWebSockets.js` with `wsMaxPayloadLength` default `16 MiB` / `node:http`), or Deno. Automatically falls back to interpreted routing/projection if `new Function` is blocked (e.g. `--disallow-code-generation-from-strings`). |
 | `app.listenCluster(port?, workers?, host?, opts?)` | Same as `listen()` | Spawns multi-core workers (`reusePort` on Bun or `node:cluster` on Node.js) with TLS support. |
 | `app.fetch(req, peerIp?)` / `app.request(path, init?)` | `Promise<Response>` | Web Standard Fetch handler (for Next.js/Astro/Workers/Lambda) and in-memory test helper. |
 

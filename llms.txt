@@ -122,6 +122,8 @@ const typedApp = app.route('/api/v1', api); // or app.use('/api/v1', api)
   - `ctx.send(message, extra?)` -> `{ status: 'success' | 'error', msg: message, ...extra }`
   - `ctx.html(html, status?)` -> `text/html; charset=utf-8`
   - `ctx.text(text, status?)` -> `text/plain; charset=utf-8`
+  - `ctx.bytes(data, contentType = 'application/octet-stream', status?)` -> binary response (zero-stream `res.end(buf)` on uWS Tier-1)
+  - `ctx.rawBytes(maxBytes = 10 MiB)` / `ctx.rawText(maxBytes = 10 MiB)` -> limited raw body readers (throws `413`; synchronous on uWS Tier-1, Promise on Web-Standard runtimes)
   - `ctx.redirect(url, status = 302)` -> `Location: url`
   - `ctx.problem(status, detailOrOpts?)` -> RFC 9457 `application/problem+json` (auto `title` & `instance`, supports extension fields)
   - `ctx.defer(fn)` -> Registers LIFO request-scoped cleanup callback (runs after handler finishes, even on error; 0 overhead when unused)

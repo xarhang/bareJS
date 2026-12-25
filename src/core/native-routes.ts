@@ -499,7 +499,7 @@ const BODY_LENGTH_RE = /^[1-9][0-9]{0,14}$/;
 
 /** `Context` members that `UwsContext` implements with the same behaviour. */
 const UWS_CTX_MEMBERS = new Set([
-  'req', 'params', 'query', 'ip', 'status', 'setHeader', 'getHeader', 'header',
+  'req', 'params', 'query', 'queryAll', 'ip', 'status', 'setHeader', 'getHeader', 'header',
   'json', 'text', 'html', 'bytes', 'redirect', 'rawBytes', 'rawText'
 ]);
 /** For `readsRequest()`: `ctx.body` is what the validator made of the body. */
@@ -589,7 +589,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       return false;
     };
 
-    const UNSUPPORTED_UWS_CTX_RE = /\b(?:cookies|setCookie|getSignedCookie|deleteCookie|send|problem|sse|defer|signal|onAbort|detach|requestId|getQuery|queryAll|user|jsonBody|upload|uploadStream|store)\b|\.(?:get|set)\s*\(/;
+    const UNSUPPORTED_UWS_CTX_RE = /\b(?:cookies|setCookie|getSignedCookie|deleteCookie|send|problem|sse|defer|signal|onAbort|detach|requestId|getQuery|user|jsonBody|upload|uploadStream|store)\b|\.(?:get|set)\s*\(/;
     const isUwsMethodEligible = (method: string): boolean =>
       method === 'GET' ||
       method === 'HEAD' ||

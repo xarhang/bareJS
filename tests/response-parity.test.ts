@@ -166,9 +166,10 @@ describe('uWebSockets.js fast path', () => {
         onAborted: () => res,
         getRemoteAddressAsText: () => new Uint8Array()
       };
-      const [method, url] = route.split(' ');
-      routes[route]!(res, {
-        getMethod: () => method, getUrl: () => url, getQuery: () => '', getParameter: () => '',
+      const [method, target] = route.split(' ');
+      const [, url, query = ''] = target!.match(/^([^?]*)\??(.*)$/)!;
+      routes[`${method} ${url}`]!(res, {
+        getMethod: () => method, getUrl: () => url, getQuery: () => query, getParameter: () => '',
         getHeader: (k: string) => headers[k] ?? '',
         forEach: (cb: Function) => Object.entries(headers).forEach(([k, v]) => cb(k, v))
       });
@@ -189,5 +190,35 @@ describe('uWebSockets.js fast path', () => {
     expect(gunzipSync(later.body).toString()).toBe('z'.repeat(5000));
     expect((await call('get /sync')).headers['content-encoding']).toBeUndefined();
     expect((await call('get /xhtml')).headers['content-type']).toBe('application/xhtml+xml');
+  });
+
+  it('gives the same queryAll() as the other paths', async () => {
+    const app = new BareJS();
+    app.get('/q', (ctx: any) => ctx.json(['a', '', 'a b', '?a', '__proto__', 'constructor'].map((key) => ctx.queryAll(key))));
+    app.post('/q', (ctx: any) => ctx.json(ctx.queryAll('a')));
+    expect(buildUwsRoutes(app as any)!.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /q', 'POST /q']);
+    const call = serve(app);
+    const cases: [string, unknown[]][] = [
+      ['', [[], [], [], [], [], []]],
+      ['?', [[], [], [], [], [], []]],
+      ['?a=1&b=2&a=3', [['1', '3'], [], [], [], [], []]],
+      ['?a&a=&&a=x=y&=z', [['', '', 'x=y'], ['z'], [], [], [], []]],
+      ['?a+b=1+2&a%20b=%2B&%61=%C3%A9', [['é'], [], ['1 2', '+'], [], [], []]],
+      ['?a=%ZZ&a=%&a=ok%20%ZZ&a=%ff', [['%ZZ', '%', 'ok %ZZ', '\ufffd'], [], [], [], [], []]],
+      ['?__proto__=1&__proto__=2&constructor=3', [[], [], [], [], ['1', '2'], ['3']]],
+      ['??a=1&a=2', [['2'], [], [], ['1'], [], []]],
+      ['??a=%31&a=2', [['2'], [], [], ['1'], [], []]],
+      ['?a=1#&a=2', [['1'], [], [], [], [], []]]
+    ];
+    for (const [query, expected] of cases) {
+      expect([query, JSON.parse((await call(`get /q${query}`)).body)]).toEqual([query, expected]);
+      expect([query, await (await app.fetch(request(`/q${query}`))).json()]).toEqual([query, expected]);
+    }
+  });
+
+  it('drops a fragment from the query', async () => {
+    const app = new BareJS();
+    app.get('/q', (ctx: any) => ctx.json(ctx.query));
+    expect(JSON.parse((await serve(app)('get /q?a=1#b')).body)).toEqual({ a: '1' });
   });
 });

@@ -14,6 +14,7 @@ import { isValidHostHeader } from '../core/proxy-ip';
 import { readBodyStart, type BodyStart } from './body-start';
 import { readyOf } from './ready';
 import { MAX_WS_BUFFERED } from './node-ws';
+import { formParams } from '../utils/form-params';
 
 /** Configuration and type contract for `UwsRouteEntry`. */
 export interface UwsRouteEntry {
@@ -98,6 +99,14 @@ const acceptEncodingOf = (req: any): string | undefined => {
   const all: string[] = [];
   req.forEach((name: string, value: string) => { if (name === 'accept-encoding') all.push(value); });
   return all.length > 1 ? all.join(', ') : first;
+};
+
+/** The query without a fragment, which the slow path drops too. */
+const queryOf = (req: any): string => {
+  const qs: string = req.getQuery();
+  if (!qs) return '';
+  const hash = qs.indexOf('#');
+  return hash === -1 ? qs : qs.slice(0, hash);
 };
 
 const HEADER_LINE_RE = /^[a-z0-9_-]+:(?:[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])?)?$/;
@@ -415,10 +424,14 @@ class UwsContext {
     const out: string[] = [];
     const qs = this._queryStr;
     if (!qs) return out;
-    let start = 0;
-    const len = qs.length;
+    if (qs.indexOf('%') !== -1) {
+      // Broken encoding must come out as in `Context.queryAll()`
+      for (const [k, v] of formParams(`?${qs}`)) if (k === key) out.push(v);
+      return out;
+    }
     const hasPlus = qs.indexOf('+') !== -1;
-    const hasPct = qs.indexOf('%') !== -1;
+    const len = qs.length;
+    let start = 0;
     let eq = -1;
     while (start < len) {
       let amp = qs.indexOf('&', start);
@@ -428,25 +441,12 @@ class UwsContext {
           eq = qs.indexOf('=', start);
           if (eq === -1) eq = len;
         }
-        let k: string;
-        let v: string;
-        if (eq < amp) {
-          k = qs.slice(start, eq);
-          v = qs.slice(eq + 1, amp);
-        } else {
-          k = qs.slice(start, amp);
-          v = '';
-        }
-        if (hasPlus && k.indexOf('+') !== -1) k = k.replaceAll('+', ' ');
-        if (hasPct && k.indexOf('%') !== -1) {
-          try { k = decodeURIComponent(k); } catch { /* keep raw */ }
-        }
+        const keyEnd = eq < amp ? eq : amp;
+        let k = qs.slice(start, keyEnd);
+        if (hasPlus) k = k.replaceAll('+', ' ');
         if (k === key) {
-          if (hasPlus && v.indexOf('+') !== -1) v = v.replaceAll('+', ' ');
-          if (hasPct && v.indexOf('%') !== -1) {
-            try { v = decodeURIComponent(v); } catch { /* keep raw */ }
-          }
-          out.push(v);
+          const v = keyEnd < amp ? qs.slice(keyEnd + 1, amp) : '';
+          out.push(hasPlus ? v.replaceAll('+', ' ') : v);
         }
       }
       start = amp + 1;
@@ -1165,7 +1165,7 @@ export function serveUws(
             sendJson(res, '400 Bad Request', '{"status":"error","message":"Bad Request"}');
             return;
           }
-          const queryStr = req && typeof req.getQuery === 'function' ? req.getQuery() : '';
+          const queryStr = req && typeof req.getQuery === 'function' ? queryOf(req) : '';
           const urlPath = req && typeof req.getUrl === 'function' ? req.getUrl() : r.path;
           let params: Record<string, string> | undefined;
           if (req && pLen > 0) {
@@ -1270,7 +1270,7 @@ export function serveUws(
           ctx._acceptEnc = acceptEncodingOf(req);
         }
         if (req) {
-          if (typeof req.getQuery === 'function') ctx._queryStr = req.getQuery();
+          if (typeof req.getQuery === 'function') ctx._queryStr = queryOf(req);
           if (typeof req.getUrl === 'function') {
             const rawPath = req.getUrl();
             ctx._url = r.method === 'OPTIONS' && rawPath === '*' ? '/' : rawPath;

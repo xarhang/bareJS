@@ -12,6 +12,10 @@ All notable changes to **BareJS** are documented in this file.
 - **uWebSockets.js**: `compress()` reads every `Accept-Encoding` line of a request, not only the first.
 - **`sendWebhook()`** asks DNS for a host such as `0..`, which is a name and not an address, and checks the answer.
 - **JSON bodies** that hold only a byte order mark get the same `400` on every server.
+- **`ctx.queryAll()`** finds a name that starts with `?`, as in `/path??a=1`. On uWebSockets.js, a fragment sent in the request line is no longer part of `ctx.query`.
+
+### Changed
+- **uWebSockets.js**: a handler that uses `ctx.queryAll()` can run on the fast path.
 
 ## [0.3.14] - 2026-12-25
 

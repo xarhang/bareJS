@@ -357,7 +357,8 @@ export class Context {
     const qIdx = url ? url.indexOf('?') : -1;
     if (qIdx === -1) return [];
     const hashIdx = url!.indexOf('#', qIdx);
-    const search = hashIdx === -1 ? url!.slice(qIdx + 1) : url!.slice(qIdx + 1, hashIdx);
+    // With its `?`, because `URLSearchParams` drops the first one and a name can start with another
+    const search = hashIdx === -1 ? url!.slice(qIdx) : url!.slice(qIdx, hashIdx);
     const out: string[] = [];
     const sp = formParams(search);
     for (const [k, v] of sp) if (k === key) out.push(v);

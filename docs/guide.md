@@ -134,6 +134,19 @@ On `BareJS`, `await next()` returns **before** the handler runs, and its value i
 - clean-up for one request: `ctx.defer(fn)`
 - timing and spans: the built-in `tracing()` or `otel()`, which do wrap the handler
 
+Your own middleware can call built-in middleware, for example to apply it under a condition. Return what it returns:
+
+```typescript
+import { BareJS, timeout } from 'barejs';
+
+const app = new BareJS();
+const limit = timeout(5000);
+
+app.get('/report', (ctx, next) => (ctx.query.full ? next() : limit(ctx, next)), () => ({ rows: 10 }));
+```
+
+Create it once, outside the function: `idempotency()`, `circuitBreaker()` and `rateLimit()` keep state. `cache()` stores nothing for the first request to such a route. Inside a handler, `idempotency()` only sees the work that it gets as `next`: `return idem(ctx, () => pay(ctx))`.
+
 
 ```typescript
 import {
@@ -362,7 +375,7 @@ The state is kept in the main process, which serves no requests. It survives a w
 - **The main process also runs your module** up to `listenCluster()`. Start work that belongs to the server, such as a timer or a queue, in `app.onStart()`, which only runs in the workers.
 - **Cost:** a request through `rateLimit()` takes one message to the main process and back, and `idempotency()` takes two: about 0.05 to 0.3 ms each. Other routes and `app.listen()` do not change. For a limit on a very busy route, use `perWorker: true` and divide `max` by the number of workers.
 - **When the main process does not answer** within 5 seconds, `rateLimit()`, `idempotency()` and `memoryStore()` fail with an error (`status` 503) instead of letting the request through. Other routes go on.
-- **Created after the start:** a `rateLimit()`, `idempotency()`, `memoryStore()` or `memoryDriver()` that is created inside a handler needs a `name`, so that the workers know which ones belong together.
+- **Created after the start:** a `rateLimit()`, `idempotency()`, `memoryStore()` or `memoryDriver()` that is created inside a handler needs a `name`, so that the workers know which ones belong together. Create it once and keep it.
 - `cache()`, `createSingleflight()` and `circuitBreaker()` work per worker.
 - `await app.listenCluster()` returns in the main process when the first worker serves, and throws when none of them could start. `SIGTERM` lets running requests finish.
 

@@ -4,6 +4,7 @@ import { BareJS } from '../src/core/bare';
 import { Type } from '@sinclair/typebox';
 import { z } from 'zod';
 import { securityHeaders } from '../src/security/headers';
+import { ON_NODE as ONLY_NODE } from '../src/core/lazy-request';
 import { serveUws, tryLoadUws } from '../src/runtime/uws';
 
 function createMockUws() {
@@ -387,6 +388,10 @@ describe('uWebSockets.js driver (serveUws)', () => {
       await ctx.req.text();
       return ctx.json({ again: await ctx.jsonBody(1024, true).then(() => 'read twice', () => 'refused') });
     });
+    app.post('/form', async (ctx: any) => {
+      const isOwnReader = Object.hasOwn(ctx.req, 'formData');
+      return ctx.json([isOwnReader === ONLY_NODE, ...(await ctx.req.formData()).keys()]);
+    });
     app.post('/other-request', async (ctx: any) => {
       ctx.req = new Request('http://localhost/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"from":"middleware"}' });
       return ctx.json(await ctx.jsonBody());
@@ -419,6 +424,8 @@ describe('uWebSockets.js driver (serveUws)', () => {
       expect(await post(path, [good], { 'content-length': '13' })).toBe('200 {"again":"refused"}');
     }
     expect(await post('/text-before', [good])).toBe('200 {"again":"refused"}');
+    // Some versions of Node.js read this very slowly, see `formParams()`
+    expect(await post('/form', ['a&', 'b'], { 'content-type': 'application/x-www-form-urlencoded' })).toBe('200 [true,"a","b"]');
     expect(await post('/other-request', [good])).toBe('200 {"from":"middleware"}');
     await srv.stop(true);
   });

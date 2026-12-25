@@ -5,6 +5,7 @@ import type {
   UploadStreamOptions,
   UploadStreamPart
 } from "./context";
+import { readsForm } from "../utils/form-params";
 
 const _sharedTextDecoder = new TextDecoder();
 
@@ -52,7 +53,7 @@ export async function parseMultipartUpload(
     try {
       if (req.body) {
         const combined = await readBodyWithLimit(maxRawBytes);
-        form = await new Response(combined as any, { headers: req.headers }).formData();
+        form = await readsForm(new Response(combined as any, { headers: req.headers })).formData();
       } else {
         form = await req.formData();
       }

@@ -15,7 +15,7 @@ import { readyOf } from './ready';
 import { serveUws, tryLoadUws } from './uws';
 import { createWsRelay } from '../core/ws-relay';
 import { attachNodeWebSocket, shouldUpgradeCallback, WS_CLOSE } from './node-ws';
-import { formParams } from '../utils/form-params';
+import { readsForm } from '../utils/form-params';
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -247,21 +247,6 @@ function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortS
   }
 }
 
-const FORM_TYPE_RE = /^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i;
-
-/** Reads a form with `formParams()`, because the parser of some Node.js versions is slow. */
-const readsForm = (req: Request): void => {
-  Object.defineProperty(req, 'formData', {
-    configurable: true,
-    writable: true,
-    value: async () => {
-      const form = new FormData();
-      for (const [name, value] of formParams(await req.text())) form.append(name, value);
-      return form;
-    }
-  });
-};
-
 function makeRequest(url: string, method: string, headers: Headers, body: ReadableStream<Uint8Array> | null, signal?: AbortSignal): Request {
   const init: RequestInit & { duplex?: 'half' } = { method, headers };
   if (signal) init.signal = signal;
@@ -270,7 +255,7 @@ function makeRequest(url: string, method: string, headers: Headers, body: Readab
     init.duplex = 'half';
   }
   const webReq = new Request(url, init);
-  if (body && FORM_TYPE_RE.test(headers.get('content-type') ?? '')) readsForm(webReq);
+  if (body) readsForm(webReq);
   (webReq as any)[TRUSTED_FRAMING] = true;
   return webReq;
 }

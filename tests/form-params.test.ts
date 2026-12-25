@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { BareJS } from '../src/index';
 import { ON_NODE } from '../src/core/lazy-request';
 import { BareEdge } from '../src/edge';
-import { formParams } from '../src/utils/form-params';
+import { awsLambda } from '../src/adapters/aws-lambda';
+import { idempotency } from '../src/security/idempotency';
+import { formParams, readsForm } from '../src/utils/form-params';
 
 test('formParams() reads the same as URLSearchParams', () => {
   const parts = ['a', 'b', '&', '=', '?', '+', '%', '%3D', '%26', '\n', '\u00e9', '\ud800', '#', ' '];
@@ -40,13 +42,32 @@ test('a JSON body of only a byte order mark gets one answer on every path', asyn
   }
 });
 
+const FORM_TYPES = ['application/x-www-form-urlencoded; charset=utf-8', 'application/x-www-form-urlencoded; x=multipart/form-data', 'text/plain, Application/X-WWW-Form-Urlencoded'];
+
+test('a form is read as the runtime reads it', async () => {
+  const boundary = 'multipart/form-data; boundary=x; y=application/x-www-form-urlencoded';
+  const part = '--x\r\nContent-Disposition: form-data; name="f"\r\n\r\na&b\r\n--x--\r\n';
+  const read = (req: Request) => req.formData().then((form) => JSON.stringify([...form]), () => 'refused');
+  for (const type of [...FORM_TYPES, boundary, 'application/x-www-form-urlencoded, a/b', 'application/x-www-form-urlencodedx', 'text/plain']) {
+    for (const body of ['a&b=1&a=2&c=%26+x&=y', '?a', '\ufeffa=1', new Uint8Array([97, 61, 255]), '', part]) {
+      const make = () => new Request('http://localhost/', { method: 'POST', headers: { 'content-type': type }, body });
+      expect(await read(readsForm(make()))).toBe(await read(make()));
+    }
+  }
+  const used = readsForm(new Request('http://localhost/', { method: 'POST', headers: { 'content-type': FORM_TYPES[0]! }, body: 'a' }));
+  await used.text();
+  expect(await read(used)).toBe('refused');
+});
+
 test('no server path gives a name without a value to URLSearchParams, which is slow at many of them on some Node.js versions', async () => {
   const query = { type: 'object', properties: { a: { type: 'string' } } } as any;
   const app = new BareJS()
     .get('/all', (c) => c.json(c.queryAll('a')))
     .get('/query', (c) => c.json(c.query))
     .get('/schema', { query }, (c: any) => c.json(c.query))
-    .post('/form', async (c) => c.json([...(await c.req.formData()).keys()]));
+    .post('/form', async (c) => c.json([...(await c.req.formData()).keys()]))
+    .post('/once', idempotency(), async (c) => c.json([...(await c.req.formData()).keys()]))
+    .post('/upload', async (c) => c.json((await c.upload()).fields));
   app.ws('/ws', { query, message() {} } as any);
   const edge = new BareEdge()
     .get('/query', (c) => c.json(c.query));
@@ -67,9 +88,18 @@ test('no server path gives a name without a value to URLSearchParams, which is s
     }
     expect((await edge.fetch(new Request('http://localhost/query?a&b&a'))).status).toBe(200);
     await (app as any)._authorizeWs({ handler: (app as any).wsRoutes.get('/ws'), params: {} }, new Request('http://localhost/ws?a&b&a'), '127.0.0.1');
+    // Bun and Deno read forms themselves, without this class
     if (ON_NODE) {
-      const res = await fetch(`http://127.0.0.1:${port}/form`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a&b&a' });
-      expect(await res.json()).toEqual(['a', 'b', 'a']);
+      for (const type of FORM_TYPES) {
+        const init = { method: 'POST', headers: { 'content-type': type } };
+        const chunked = () => ({ ...init, headers: { ...init.headers, 'idempotency-key': `${Math.random()}` }, body: new Blob(['a&b&a']).stream(), duplex: 'half' }) as any;
+        expect(await (await fetch(`http://127.0.0.1:${port}/form`, { ...init, body: 'a&b&a' })).json()).toEqual(['a', 'b', 'a']);
+        expect(await (await fetch(`http://127.0.0.1:${port}/once`, chunked())).json()).toEqual(['a', 'b', 'a']);
+        const { body } = await awsLambda(app)({ version: '2.0', rawPath: '/form', headers: init.headers, body: 'a&b&a', requestContext: { http: { method: 'POST' } } } as any);
+        expect(JSON.parse(body!)).toEqual(['a', 'b', 'a']);
+      }
+      const upload = await fetch(`http://127.0.0.1:${port}/upload`, { method: 'POST', headers: { 'content-type': FORM_TYPES[1]! }, body: 'a&b&a' });
+      expect(await upload.json()).toEqual({ a: '', b: '' });
     }
   } finally {
     globalThis.URLSearchParams = Original;

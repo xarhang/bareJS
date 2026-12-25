@@ -6,6 +6,7 @@
 
 import { isValidHostHeader } from '../core/proxy-ip';
 import { isUtf8Text } from '../core/content-type';
+import { readsForm } from '../utils/form-params';
 
 /** Configuration and type contract for `LambdaEvent`. */
 export interface LambdaEvent {
@@ -209,7 +210,7 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
 
     let webReq: Request;
     try {
-      webReq = new Request(url, init);
+      webReq = readsForm(new Request(url, init));
     } catch {
       return badRequest();
     }

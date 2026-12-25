@@ -1,0 +1,35 @@
+# Bug-Hunter
+
+Looks for bugs with random input, changed code and wrong options. It runs in GitHub Actions (`.github/workflows/bug-hunter.yml`) and on your machine. Run `bun install` and `bun run build` first.
+
+| Command | What it does | In GitHub Actions |
+| --- | --- | --- |
+| `bun run test:hunt` | Layers 1 to 4: differential, property, chaos and concurrency tests | every night |
+| `bun run test:mutate` | Layer 5: changes the source and checks that the tests notice | every night |
+| `bun run test:fuzz` | Area fuzzer: 16 areas, each on Bun, `node:http`, uWebSockets.js and Deno | every hour, and when `src/` changes on `main` |
+| `bun run test:package` | Installs the npm package on the oldest and newest Bun and Node.js | every night |
+| `bun run test:coverage-table` | One basic check for each export and option. Fails when a new one has no check | as part of `test:package` |
+
+## Area fuzzer
+
+Each hourly run takes 4 areas for 45 minutes, so every area runs 6 times a day. The settings are in `schedule.ts`. To start it by hand, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes.
+
+```sh
+bun scripts/bug-hunter/fuzz/run.ts --areas=1,6 --seconds=60
+```
+
+uWebSockets.js and Deno are skipped unless they are there. Give their place with `--uws=<dir>` and `--deno=<path>`. The other options are at the top of `fuzz/run.ts`, and the areas are in `fuzz/areas/`.
+
+A problem is reported only if the same input breaks again in a new process, in at least 2 of 3 tries. The input is made as small as possible first.
+
+## Issues
+
+Each different problem gets one issue with the label `bug-hunter`. It has the input and the steps to reproduce it. When the problem is seen again, the issue gets a comment, at most one a day, and a closed issue is opened again. One run opens at most 10 new issues.
+
+To repeat a problem, save the JSON block of the issue as `finding.json`:
+
+```sh
+bun scripts/bug-hunter/fuzz/run.ts --replay=finding.json
+```
+
+When you fix a problem, add a normal test for it in `tests/`.

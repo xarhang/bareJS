@@ -1,28 +1,43 @@
 name: Autonomous Bug-Hunter (Nightly Fuzz + Mutation)
 
+# The settings of the area fuzzer (time, areas, parallel jobs) are in scripts/bug-hunter/schedule.ts.
 on:
   schedule:
     # Run every night at 03:23 UTC (10:23 AM Laos) — off-minute avoids GitHub Actions :00 peak-hour drops
     - cron: '23 3 * * *'
+    # Area fuzzer, every hour
+    - cron: '47 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
   workflow_dispatch:
     inputs:
-      seed:
-        description: 'Optional deterministic FUZZ_SEED (leave empty for random)'
-        required: false
-        type: string
-      max_mutants:
-        description: 'Number of AST mutants to execute in Layer 5 ("all" = 100% exhaustive)'
+      areas:
+        description: 'Fuzzer areas: "all" or a list such as 1,6,16'
         required: false
         default: 'all'
         type: string
+      minutes:
+        description: 'Minutes per area (empty for the usual time)'
+        required: false
+        type: string
+
+# A newer fuzz run replaces an older one of the same event. The nightly run has its own group and is never cancelled.
+concurrency:
+  group: bug-hunter-${{ github.event.schedule == '23 3 * * *' && format('nightly-{0}', github.run_id) || github.event_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   deep-bug-hunt:
     name: Layers 1–4 Deep Differential, Fuzz, Chaos & Concurrency
+    if: github.event.schedule == '23 3 * * *' && github.repository == 'xarhang/bareJS'
+    permissions:
+      contents: read
+      issues: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -33,7 +48,6 @@ jobs:
       - name: Run Layers 1–4 Deep Bug-Hunter
         env:
           HUNT_INTENSITY: deep
-          FUZZ_SEED: ${{ inputs.seed }}
           REPORT_FILE: /tmp/bug-hunter-report.md
         run: bun run test:hunt
       - name: Open or update GitHub Issue on failure
@@ -63,6 +77,10 @@ jobs:
 
   mutation-audit:
     name: Layer 5 AST Mutation Testing
+    if: github.event.schedule == '23 3 * * *' && github.repository == 'xarhang/bareJS'
+    permissions:
+      contents: read
+      issues: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -72,8 +90,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Run Layer 5 AST Mutation Engine
         env:
-          MUTATE_MAX: ${{ inputs.max_mutants || 'all' }}
-          FUZZ_SEED: ${{ inputs.seed }}
+          MUTATE_MAX: all
           REPORT_FILE: /tmp/mutation-report.md
         run: bun run test:mutate --min-score=75
       - name: Open or update GitHub Issue on low mutation score
@@ -100,3 +117,164 @@ jobs:
           else
             gh issue create --title "$TITLE" --label bug-hunter --body-file /tmp/issue-body.md
           fi
+
+  package:
+    name: npm package on old and new runtimes
+    if: github.event.schedule == '23 3 * * *' && github.repository == 'xarhang/bareJS'
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      # A found problem does not fail the job (its issue is the alert). A broken check does.
+      - name: Check the package
+        shell: bash
+        run: |
+          status=0
+          bun run test:package --target=. --out="$RUNNER_TEMP/findings/package" || status=$?
+          if [ "$status" -eq 0 ]; then exit 0; fi
+          if [ "$status" -eq 1 ] && jq -e '.findings | length > 0' "$RUNNER_TEMP/findings/package/findings.json" > /dev/null; then
+            echo "::warning::The package check found a problem, see the next step"
+            exit 0
+          fi
+          echo "::error::The package check itself failed (exit code $status)"
+          exit 1
+      - name: Open or update issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bun scripts/bug-hunter/report-issues.ts "$RUNNER_TEMP/findings"
+
+  plan:
+    name: Fuzzer plan
+    if: >-
+      github.event.schedule != '23 3 * * *' &&
+      (github.event_name != 'schedule' || github.repository == 'xarhang/bareJS')
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      seconds: ${{ steps.plan.outputs.seconds }}
+      timeout: ${{ steps.plan.outputs.timeout }}
+      max_parallel: ${{ steps.plan.outputs.max_parallel }}
+      uws: ${{ steps.plan.outputs.uws }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_AREAS: ${{ inputs.areas }}
+          INPUT_MINUTES: ${{ inputs.minutes }}
+        run: bun scripts/bug-hunter/schedule.ts
+
+  fuzz:
+    name: Fuzz area ${{ matrix.area }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock*') }}
+          restore-keys: bun-${{ runner.os }}-
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: Install uWebSockets.js
+        env:
+          UWS_PACKAGE: ${{ needs.plan.outputs.uws }}
+        run: npm install --prefix "$RUNNER_TEMP/uws" --no-audit --no-fund "$UWS_PACKAGE"
+      - name: Install Deno
+        run: npm install --prefix "$RUNNER_TEMP/deno" --no-audit --no-fund deno
+      # Inputs that reached new code in earlier runs
+      - uses: actions/cache/restore@v5
+        with:
+          path: fuzz-out/corpus-*.json
+          key: fuzz-corpus-${{ matrix.area }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.area }}-
+      # A found problem does not fail the job (its issue is the alert). A broken fuzzer does.
+      - name: Fuzz
+        shell: bash
+        env:
+          AREA: ${{ matrix.area }}
+          FUZZ_SECONDS: ${{ needs.plan.outputs.seconds }}
+        run: |
+          set +e
+          bun scripts/bug-hunter/fuzz/run.ts --areas="$AREA" --seconds="$FUZZ_SECONDS" --uws="$RUNNER_TEMP/uws" --deno="$RUNNER_TEMP/deno/node_modules/.bin/deno" --out=fuzz-out 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -eq 0 ]; then exit 0; fi
+          if [ "$status" -eq 1 ] && ! grep -q 'An area ran no case at all' "$RUNNER_TEMP/fuzz.log" \
+            && jq -e '.findings | length > 0' fuzz-out/findings.json > /dev/null; then
+            echo "::warning::The fuzzer found a problem, see the report job"
+            exit 0
+          fi
+          echo "::error::The fuzzer itself failed (exit code $status)"
+          exit 1
+      - uses: actions/cache/save@v5
+        if: always() && hashFiles('fuzz-out/corpus-*.json') != ''
+        with:
+          path: fuzz-out/corpus-*.json
+          key: fuzz-corpus-${{ matrix.area }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: findings-area-${{ matrix.area }}
+          path: |
+            fuzz-out/findings.json
+            fuzz-out/report.md
+          if-no-files-found: ignore
+          overwrite: true
+
+  report:
+    name: Report fuzzer findings
+    needs: [plan, fuzz]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: findings-area-*
+          path: ${{ runner.temp }}/findings
+      - name: Open or update issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bun scripts/bug-hunter/report-issues.ts "$RUNNER_TEMP/findings"

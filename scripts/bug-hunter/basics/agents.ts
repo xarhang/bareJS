@@ -82,7 +82,7 @@ agent({ covers: ['createAgent', 'createAgent.{model,tools,maxToolResultChars}', 
   try { await createAgent({ model: model(say('', ['x', {}]), say('')), tools: [{ ...add, name: 'x', execute: () => { ran++; } }], interceptors: [ic] }).run('go'); } catch {}
   is(ran, 0);
 });
-agent({ covers: ['createAgent.{maxSteps,maxToolCallsPerStep}'], kind: 'wrong-input', name: 'a limit that is not a number is refused or replaced', known: 'createAgent({ maxSteps: NaN }), as from Number(process.env.UNSET), answers "max_steps" and never asks the model' }, (t) => each([0, -1, NaN], async (v) => {
+agent({ covers: ['createAgent.{maxSteps,maxToolCallsPerStep}'], kind: 'wrong-input', name: 'a limit that is not a number is refused or replaced' }, (t) => each([0, -1, NaN], async (v) => {
   for (const o of ['maxSteps', 'maxToolCallsPerStep']) {
     const m = model(say('', ['add', {}]), say('end'));
     try { await t.lib.createAgent({ model: m, tools: [add], [o]: v }).run('go'); } catch { continue; }

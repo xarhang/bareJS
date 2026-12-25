@@ -483,7 +483,8 @@ const area: Area<Case> = {
     if (k.engines ? !k.engines.includes(t.engine) : t.engine === 'uws') return [`skip:${c.target}`];
     const size = Math.max(32, Math.min(k.max, Math.floor(c.size) || 0));
     const seen = [`${c.target}:${c.edge}`];
-    const allowed = (n: number) => 60 + (n * (k.rate ?? 1500)) / 1e6;
+    // Deno needs up to twice the time of Node.js for the same work
+    const allowed = (n: number) => (60 + (n * (k.rate ?? 1500)) / 1e6) * (t.engine === 'deno' ? 2 : 1);
     let small = { ms: 0, block: 0 };
     // Starts small, so that a very bad input is seen before it takes minutes
     for (const n of [size >> 4, size >> 2, size]) {

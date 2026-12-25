@@ -116,6 +116,11 @@ checksOf('agent')({ covers: ['toolApprovalInterceptor', 'toolApprovalInterceptor
   is((await createAgent({ model: model(), tools }).run('x', { context: undefined, history: [], onEvent: undefined })).text, 'end');
   is((await createAgent({ model: { generate: async () => { throw new Error('down'); } } }).asWorkflow('w').start({ input: 'x' })).status, 'failed');
 });
+checksOf('agent')({ covers: ['tokenBudgetInterceptor', 'tokenBudgetInterceptor.maxTotalTokens', 'tokenBudgetInterceptor().afterModel()'], kind: 'wrong-input', name: 'a budget that is not a number is refused or stops the run' }, (t) => each([NaN], (maxTotalTokens) => {
+  let ic: any;
+  try { ic = t.lib.tokenBudgetInterceptor({ maxTotalTokens }); } catch { return; }
+  ok(ic.afterModel({ usage: { totalTokens: 1e9 } }, {})?.abort, 'a thousand million tokens were allowed');
+}));
 checksOf('memory')({ covers: ['createMemory.{embed,maxContentLength,defaultTtlMs}', 'storeMemoryDriver', 'storeMemoryDriver.{prefix,lock}', 'memoryDriver', 'toAgentTools', 'toMcpTools', 'createMemory().search.includeLinked', '{memoryDriver,storeMemoryDriver}().{put,get,delete,list}()'], kind: 'wrong-input', name: 'odd vectors, limits and prefixes; a driver that gives records of others' }, async (t) => {
   const { createMemory, memoryDriver, storeMemoryDriver, toAgentTools, toMcpTools } = t.lib;
   const { memoryStore } = await t.load('store');

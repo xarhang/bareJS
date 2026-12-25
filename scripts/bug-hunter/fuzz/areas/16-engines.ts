@@ -369,7 +369,9 @@ const sseRun = async (c: SseCase, t: any): Promise<string[]> => {
   const { bareClient } = await t.lib('client');
   const nl = c.crlf ? '\r\n' : '\n';
   // A line break inside a value starts a new `data:` line
-  const frames = c.frames.map((f) => (f.json ? { v: f.text } : `t:${f.text}`.toWellFormed().replace(/\r\n?/g, '\n')));
+  // Excluded: the TextDecoder of Deno drops a BOM in the middle of a stream, also without BareJS
+  const textOf = (f: { text: string }) => ('Deno' in globalThis ? f.text.replaceAll('\ufeff', '') : f.text);
+  const frames = c.frames.map((f) => (f.json ? { v: textOf(f) } : `t:${textOf(f)}`.toWellFormed().replace(/\r\n?/g, '\n')));
   const all = Buffer.from(frames.map((f, i) => `${i % 3 === 1 ? `: note${nl}event: x${nl}id: ${i}${nl}` : ''}${(typeof f === 'string' ? f : JSON.stringify(f)).split('\n').map((l) => `data: ${l}`).join(nl)}${i === frames.length - 1 && !c.closed ? '' : nl + nl}`).join(''));
   const parts: Buffer[] = [];
   let at = 0;

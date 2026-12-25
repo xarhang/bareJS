@@ -310,7 +310,8 @@ const mayKeep = (s: S, v: any, c: Ref): boolean => {
       return (asIs.length > 0 ? asIs : taking(unplant(v))).some((x) => mayKeep(x, v, c));
     }
     case 'obj': return s.props!.some((p) => Object.hasOwn(v, p.name) && mayKeep(p.s, v[p.name], c));
-    case 'rec': case 'pats': return Object.values(v).some((x) => mayKeep(s.s!, x, c));
+    // A record allows any key, also the one of the mark
+    case 'rec': case 'pats': return Object.values(v).some((x) => x === MARK || mayKeep(s.s!, x, c));
     case 'arr': case 'tuple': return Array.isArray(v) && v.some((x, i) => itemsOf([s], i).some((y) => mayKeep(y, x, c)));
     default: return JSON.stringify(v).includes(MARK);
   }
@@ -833,6 +834,8 @@ const NOISE = ['', ': ping', 'event: message', 'id: 7', 'retry: 10', 'data: {bro
 const runSse = async (c: Case, t: Target): Promise<string[]> => {
   const { parseOpenAISSE, aiStream, aiDataStream } = await t.lib('ai');
   const eol = c.crlf ? '\r\n' : '\n';
+  // Excluded: the TextDecoder of Deno drops a BOM in the middle of a stream, also without BareJS
+  if ('Deno' in globalThis) c = { ...c, deltas: c.deltas.map((d: any) => ({ ...d, txt: String(d.txt).replaceAll('\ufeff', '') })) };
   const deltas = c.deltas.map((d: any) => String(d.txt).toWellFormed());
   let raw = '';
   deltas.forEach((txt: string, i: number) => {

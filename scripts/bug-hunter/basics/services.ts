@@ -72,7 +72,7 @@ queue({ covers: ['createQueue', 'createQueue.{retries,backoffMs,maxBackoffMs,onD
   await q.stop();
   for (const o of ['retries', 'backoffMs', 'maxBackoffMs', 'storeKey']) await each([null, 0, -1, 'x', NaN], async (v) => { let x: any; try { x = t.lib.createQueue({ [o]: v }); } catch (e: any) { ok(e.message.includes(o), e.message); return; } let ran = 0; x.process('a', () => { ran++; }); x.enqueue('a', 1); await x.drain(500); is(ran, 1); });
 });
-queue({ covers: ['createQueue.{concurrency,maxQueueSize}'], kind: 'wrong-input', name: 'a limit that is not a number is refused or replaced', known: 'createQueue({ concurrency: NaN }), as from Number(process.env.UNSET), accepts jobs and never runs one' }, (t) => each([NaN, 'x', null, 0, -1, Infinity], async (v: any) => {
+queue({ covers: ['createQueue.{concurrency,maxQueueSize}'], kind: 'wrong-input', name: 'a limit that is not a number is refused or replaced', known: 'createQueue({ concurrency: "x" }), which TypeScript refuses, accepts jobs and never runs one' }, (t) => each([NaN, 'x', null, 0, -1, Infinity], async (v: any) => {
   for (const o of ['maxQueueSize', 'concurrency']) {
     let q: any;
     try { q = t.lib.createQueue({ [o]: v }); } catch { continue; }

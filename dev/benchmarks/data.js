@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798205439458,
+  "lastUpdate": 1798206494617,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11319,6 +11319,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4911.432821736344,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c8c0074b4f6c279e08d4ab3695b640be29d061ed",
+          "message": "Fuzz 16 areas every hour in Bug-Hunter (#9)\n\nBug-Hunter now fuzzes BareJS in 16 areas on Bun, node:http, uWebSockets.js and Deno, checks the built package, and opens one issue per distinct problem. See scripts/bug-hunter/README.md.",
+          "timestamp": "2026-12-25T13:46:33Z",
+          "tree_id": "1fc38210f84f3a96bd3324faced9f2a2209ee87f",
+          "url": "https://github.com/xarhang/bareJS/commit/c8c0074b4f6c279e08d4ab3695b640be29d061ed"
+        },
+        "date": 1798206494230,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 725.5435410151551,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 852.8734687689508,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4488.934139050497,
             "unit": "undefined"
           }
         ]

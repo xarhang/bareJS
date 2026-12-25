@@ -498,7 +498,7 @@ main({ covers: ['App.listenCluster()', 'App.listenCluster.{maxRequestBodySize,tr
   await until(() => two.lines.includes('stopped'), 8000);
   ok(Date.now() - at < 4000, `stop() took ${Date.now() - at} ms`);
 });
-/** Most are made on the first request, so the workers can only find each other's state by its name. */
+/** Everything is made on the first request, so the workers can only find each other's state by its name. */
 main({ covers: ['App.listenCluster()', 'App.cron.perWorker', 'rateLimit.{perWorker,name}', 'idempotency.name', 'store/memoryStore.{perWorker,name}', 'memory/memoryDriver.{perWorker,name}'], kind: 'basic', name: 'workers share state by name, perWorker keeps it apart' }, async (t) => {
   const port = 12_000 + Math.floor(Math.random() * 20_000);
   const urls = Object.fromEntries(['store', 'memory'].map((m) => [m, pathToFileURL(moduleFiles(t.root)[m]!.js).href]));
@@ -513,7 +513,7 @@ main({ covers: ['App.listenCluster()', 'App.cron.perWorker', 'rateLimit.{perWork
     app.get('/pid', () => String(pid));
     app.get('/rate', lazy(() => lib.rateLimit({ max: 5, name: 'r', keyGenerator: key })), () => String(pid));
     app.get('/rate-own', lazy(() => lib.rateLimit({ max: 5, perWorker: true, keyGenerator: key })), () => String(pid));
-    app.post('/pay', lib.idempotency({ name: 'i' }), () => ({ pid }));
+    app.post('/pay', lazy(() => lib.idempotency({ name: 'i' })), () => ({ pid }));
     for (const [path, options] of [['', { name: 's' }], ['-own', { perWorker: true }]]) {
       const store = once(() => memoryStore(options));
       const driver = once(() => memoryDriver(options));

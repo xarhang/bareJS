@@ -2,6 +2,14 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [0.3.13] - 2026-12-25
+
+### Fixed
+- **Built-in middleware called from your own middleware** now works on `BareJS`, as in `(ctx, next) => idem(ctx, next)`. It did nothing there: `idempotency()` ran the handler again for a repeated key, `timeout()` and `circuitBreaker()` never stopped a request, a response schema did not remove undeclared fields, and `etag()`, `compress()`, `cache()` and `tracing()` had no effect or measured the wrong time. Middleware passed directly to a route or to `app.use()` was not affected.
+- **`idempotency()`** runs the function that it gets as `next`, as in `return idem(ctx, () => pay(ctx))`, and stores what it returns. It warns when it is called in a handler and cannot see the reply.
+- **`timeout()`** with `compress()` sends the JSON body of the `408` again. It was empty in 0.3.12.
+- **`app.ws()`** throws at startup when it gets middleware, as in `app.ws(path, guard, { ... })`. It ignored the arguments after the first two, so a guard there never ran. Use `app.use()` or `group()`.
+
 ## [0.3.12] - 2026-12-25
 
 This version fixes many security problems and changes some behaviour. See [Upgrading to 0.3.12](./docs/migration.md#upgrading-to-0312).

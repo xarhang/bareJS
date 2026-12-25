@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import type { Context, Middleware } from '../core/context';
+import type { Context, Middleware, Next } from '../core/context';
+import { isPipelineNext } from '../core/pipeline';
+import { isRawBody, rawBodyResponse } from '../core/raw-body';
 import type { CachedIdempotentEntry, IdempotencyStore } from './store';
 import { clusterLink, sharedId, type ClusterLink } from '../core/cluster-link';
 import { clusterIdempotencyStore, isOneStep } from './idempotency-store';
@@ -189,6 +191,42 @@ const extractIdemKey = (ctx: Context, headerName: string, keyScope: (ctx: Contex
   return { key, callers: callersOf(scope, ctx) };
 };
 
+/** Runs a `next` of the app, such as `() => pay(ctx)`, and stores what it returns. The `next` of the pipeline does nothing. */
+const withNext = (mw: Middleware): Middleware => {
+  let warned = false;
+  const finish = (ctx: Context, out: any): any => {
+    const key = (ctx as any)._idempotencyKey;
+    if (!key) return out;
+    if (ctx._inPipeline) {
+      // The pipeline goes on, and stores the reply of the handler
+      if (!(out instanceof Response)) return out;
+    } else if (out === undefined) {
+      if (!warned) {
+        warned = true;
+        console.warn(
+          '[BareJS] idempotency() was called inside a handler and cannot see its reply, so a retry runs the handler again. ' +
+          'Use it as middleware of the route, or pass the work as `next`: return idem(ctx, () => pay(ctx))'
+        );
+      }
+      return out;
+    }
+    if (isRawBody(out)) out = rawBodyResponse(out, ctx._status || 200, ctx._headers);
+    const saved = ctx._idemCommit!(ctx, out, out instanceof Response ? out.status : ctx._status || 200);
+    return typeof saved?.then === 'function' ? saved.then(() => out) : out;
+  };
+  const goOn = (ctx: Context, next: Next, early: any): any => {
+    if (early !== undefined) return early;
+    const out: any = next();
+    return typeof out?.then === 'function' ? out.then((v: any) => finish(ctx, v)) : finish(ctx, out);
+  };
+  const run = (ctx: Context, next: Next): any => {
+    const early: any = mw(ctx, next);
+    if (isPipelineNext(next)) return early;
+    return typeof early?.then === 'function' ? early.then((v: any) => goOn(ctx, next, v)) : goOn(ctx, next, early);
+  };
+  return Object.assign(run, mw);
+};
+
 /** Uses `local`, and in a worker of `listenCluster()` the same middleware with the state in the main process. */
 const sharedInCluster = (local: Middleware, create: (link: ClusterLink) => Middleware): Middleware => {
   let shared: any;
@@ -303,6 +341,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
       }
 
       (ctx as any)._idempotencyKey = key;
+      ctx._idemCommit = (mw as any).__idempotencyCommit;
       (ctx as any)._idemTags = tags;
       (ctx as any)._idemExtToken = lockToken;
       (ctx as any)._idemReleasePromise = undefined;
@@ -419,7 +458,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
       }
     };
 
-    return mw;
+    return withNext(mw);
   }
 
   const cache = new IdempotencyMemory(limits);
@@ -473,6 +512,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
     const token = crypto.randomUUID();
     inFlight.set(key, { token, expiresAt: now + ttlMs });
     (ctx as any)._idempotencyKey = key;
+    ctx._idemCommit = (mw as any).__idempotencyCommit;
     (ctx as any)._idemToken = token;
     (ctx as any)._idemTags = tags;
     (ctx as any)._idemCallers = callers;
@@ -565,7 +605,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
   };
 
   const id = sharedId('idempotency', options.name, idempotency, [headerName, ttlMs, ...Object.values(limits)]);
-  return sharedInCluster(mw, (link) => idempotency({ ...options, store: clusterIdempotencyStore(link, id, limits, maxSize) }));
+  return withNext(sharedInCluster(mw, (link) => idempotency({ ...options, store: clusterIdempotencyStore(link, id, limits, maxSize) })));
 };
 
 /**

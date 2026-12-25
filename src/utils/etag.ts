@@ -8,6 +8,7 @@ import type { Context, Middleware, Next } from '../core/context';
 import { keepTextType, withTextType } from '../core/content-type';
 import { keepFetched } from '../core/fetched';
 import { readBody, resumeBody } from '../core/read-body';
+import { joinPipeline } from '../core/pipeline';
 
 /** Configuration and type contract for `EtagOptions`. */
 export interface EtagOptions {
@@ -178,8 +179,11 @@ export const etag = (options: EtagOptions = {}): Middleware => {
     return (async () => {
       let bytes: Uint8Array;
       if (response.body) {
-        const read = await readBody(response.body, maxSize, { signal: ctx.req.signal, isDetached: () => ctx._detached, waitMs: MAX_WAIT_MS });
-        if ('gone' in read) return new Response(null, { status: response.status, headers: response.headers });
+        // `timeout()` has answered: this is its reply, or that of a handler that ended too late, which can be an endless stream
+        const isLate = ctx._detached;
+        const read = await readBody(response.body, maxSize, { signal: ctx.req.signal, isDetached: () => !isLate && ctx._detached, waitMs: MAX_WAIT_MS });
+        if (isLate && 'reader' in read) read.reader.cancel().catch(() => {});
+        if ('gone' in read || (isLate && 'reader' in read)) return new Response(null, { status: response.status, headers: response.headers });
         if ('reader' in read) {
           let rest: ReadableStream<Uint8Array> | null = null;
           if (method === 'HEAD') read.reader.cancel().catch(() => {});
@@ -213,13 +217,13 @@ export const etag = (options: EtagOptions = {}): Middleware => {
     })();
   };
 
-  const mw: Middleware = (ctx: Context, next?: Next) => {
+  const mw: Middleware = joinPipeline((ctx: Context, next?: Next) => {
     const res = next ? next() : undefined;
     if (res && typeof res.then === 'function') {
       return res.then((r: any) => applyEtag(ctx, r));
     }
     return applyEtag(ctx, res);
-  };
+  });
   (mw as any).__postResponse = applyEtag;
   return mw;
 };

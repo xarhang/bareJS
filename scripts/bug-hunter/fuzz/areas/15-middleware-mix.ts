@@ -16,7 +16,8 @@ const GUARDS = ['bearer', 'jwt', 'basic', 'apikey', 'cookie', 'authtoken', 'open
 type Guard = (typeof GUARDS)[number];
 const ENDS = ['object', 'json', 'text', 'string', 'response', 'typed', 'bytes', 'stream', 'generator', 'html', 'null', 'empty', 'nobody', 'created', 'throw400', 'throw413', 'return422', 'throw500', 'tag', 'cookie', 'shared', 'redirect', 'nocache'] as const;
 type End = (typeof ENDS)[number];
-interface Layer { mw: Name; level: Level; opt: number }
+/** `wrap`: 0 for the middleware itself, else middleware of the app that calls it, see wrapped(). */
+interface Layer { mw: Name; level: Level; opt: number; wrap?: number }
 interface Req { user: number; route: number; method: string; id: number; q: string; body: string; enc: string; inm: 'no' | 'own' | 'other' | 'any'; origin: 'no' | 'same' | 'evil'; key: number; wave: number; range: boolean }
 interface Case { net: boolean; plugins: Array<'metrics' | 'devtools'>; guard: Guard; guardLevel: Level; guardAt: number; layers: Layer[]; routes: Array<{ end: End; size: number; slow: boolean }>; reqs: Req[]; flood: number }
 
@@ -24,6 +25,12 @@ const SECRET = 'a-secret-that-is-long-enough-for-hs256';
 const isSafe = (m: string): boolean => m === 'GET' || m === 'HEAD';
 const clean = (s: string): string => encodeURIComponent((s as any).toWellFormed());
 const nameOf = (user: number): string => `user-${user}`;
+const wrapped = (mw: any, wrap: number): any => {
+  if (wrap === 1) return (ctx: any, next: any) => mw(ctx, next);
+  if (wrap === 2) return (ctx: any, next: any) => mw(ctx, () => next());
+  if (wrap === 3) return async (ctx: any, next: any) => { await sleep(0); const out = await mw(ctx, async () => next()); return out; };
+  return mw;
+};
 
 const guardOf = (type: Guard, M: any): any => {
   const deny = () => new Response('{"error":"login"}', { status: 401 });
@@ -381,11 +388,13 @@ const fetched = async (c: Fetched, t: Target): Promise<string[]> => {
       const hasEvent = (header: string | undefined, b: Buffer) => { try { return decode(header, b, true).includes('data: one'); } catch { return false; } };
       // What the runtime itself holds back is not a finding
       const own = await get();
+      // Bun gives a body with several codings as it came
+      const isCoded = raw || (t.engine === 'bun' && codes.length > 1);
       const reader = own.body!.getReader();
       let start = Buffer.alloc(0);
       let timer: any;
       const passes = await Promise.race([
-        (async () => { while (!hasEvent(raw ? own.headers.get('content-encoding') ?? undefined : undefined, start)) { const x = await reader.read(); if (x.done) return false; start = Buffer.concat([start, x.value]); } return true; })().catch(() => false),
+        (async () => { while (!hasEvent(isCoded ? own.headers.get('content-encoding') ?? undefined : undefined, start)) { const x = await reader.read(); if (x.done) return false; start = Buffer.concat([start, x.value]); } return true; })().catch(() => false),
         new Promise<boolean>((r) => { timer = setTimeout(() => r(false), 1500); })
       ]);
       clearTimeout(timer);
@@ -536,7 +545,12 @@ const area: Area<any> = {
     {
       net: false, plugins: [], guard: 'open', guardLevel: 'app', guardAt: 0, layers: [{ mw: 'idempotency', level: 'app', opt: 0 }, { mw: 'idempotency', level: 'route', opt: 0 }], flood: 0, routes: [{ end: 'throw400', size: 0, slow: false }],
       reqs: [0, 1].map((wave) => ({ user: 1, route: 0, method: 'POST', id: 1, q: '', body: 'x', enc: '', inm: 'no' as const, origin: 'same' as const, key: 1, wave, range: false }))
-    }
+    },
+    // One key several times, with idempotency() called by middleware of the app
+    ...[1, 2, 3].flatMap((wrap) => (['app', 'group', 'route'] as const).map((level) => ({
+      net: wrap === 1, plugins: [], guard: 'open' as const, guardLevel: 'app' as const, guardAt: 0, layers: [{ mw: 'idempotency' as const, level, opt: 0, wrap }], flood: 0, routes: [{ end: 'object' as const, size: 0, slow: false }],
+      reqs: [0, 1, 1].map((wave) => ({ user: 1, route: 0, method: 'POST', id: 1, q: '', body: 'x', enc: '', inm: 'no' as const, origin: 'same' as const, key: 1, wave, range: false }))
+    })))
   ],
   gen(r: Rng) {
     if (r.bool(0.35)) return genFetched(r);
@@ -544,7 +558,7 @@ const area: Area<any> = {
     const waves = r.int(1, 8);
     return {
       net: r.bool(0.45), plugins: (['metrics', 'devtools'] as const).filter(() => r.bool(0.2)), guard: r.pick(GUARDS), guardLevel: r.pick(['app', 'group', 'route'] as const), guardAt: r.int(0, 5),
-      layers: Array.from({ length: r.int(1, 6) }, () => ({ mw: r.pick(MIDDLEWARES), level: r.pick(['app', 'group', 'route'] as const), opt: r.int(0, 2) })), routes, flood: r.bool(0.08) ? 230 : 0,
+      layers: Array.from({ length: r.int(1, 6) }, () => ({ mw: r.pick(MIDDLEWARES), level: r.pick(['app', 'group', 'route'] as const), opt: r.int(0, 2), wrap: r.bool(0.4) ? r.int(1, 3) : 0 })), routes, flood: r.bool(0.08) ? 230 : 0,
       reqs: Array.from({ length: r.int(2, 16) }, () => ({
         user: r.pick([0, 1, 1, 2, 2, 3, 9]), route: r.int(0, routes.length - 1), method: r.pick(['GET', 'GET', 'GET', 'POST', 'POST', 'HEAD']), id: r.int(1, 2), q: r.pick(['', '', '', 'a=1', 'a=2']), body: r.pick(['', 'x', 'y']),
         enc: r.pick(['', 'gzip', 'gzip', 'br', 'zstd', 'gzip;q=0, br', '*', 'identity']), inm: r.pick(['no', 'no', 'own', 'other', 'any'] as const), origin: r.pick(['no', 'same', 'same', 'evil'] as const), key: r.bool(0.4) ? r.int(1, 2) : 0, wave: r.int(0, waves), range: r.bool(0.05)
@@ -570,7 +584,7 @@ const area: Area<any> = {
       const app = new M.BareJS();
       for (const p of plugins) app.use(p === 'metrics' ? X2.metrics.metrics() : X2.devtools.devtools({ enabled: true, maxEntries: 20, redactHeaders: ['x-mine'] }));
       const at = (level: Level): any[] => {
-        const list = layers.filter((l) => l.level === level).map((l) => middlewareOf(l, { M, X, dir, logs, guard: c.guard }));
+        const list = layers.filter((l) => l.level === level).map((l) => wrapped(middlewareOf(l, { M, X, dir, logs, guard: c.guard }), (l.wrap ?? 0) % 4));
         const g = c.guardLevel === level ? guardOf(c.guard, M) : undefined;
         if (g) list.splice(Math.min(c.guardAt, list.length), 0, g);
         return list;
@@ -613,7 +627,7 @@ const area: Area<any> = {
     let sent = 0;
     // Unknown paths come first: they must not use up what the real routes need
     for (let i = 0; i < Math.min(c.flood, 260); i++) { sent++; await send(app, 0, 'GET', `/zz${i}?token=TOPSECRET-in-url`, []); }
-    const layers = c.layers.map((l) => `${l.mw}/${l.level}/${l.opt % 3}`);
+    const layers = c.layers.map((l) => `${l.mw}/${l.level}/${l.opt % 3}${(l.wrap ?? 0) % 4 ? '/wrapped' : ''}`);
     const waves = [...new Set(c.reqs.map((q) => q.wave))].sort((a, b) => a - b);
     for (const w of waves) {
       await Promise.all(c.reqs.filter((q) => q.wave === w).map(async (q) => {

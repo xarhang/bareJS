@@ -449,8 +449,8 @@ const runCheck = async (c: Case, t: Target): Promise<string[]> => {
     if (why !== null && res.status === 200) fail(`validation: ${engine} does not enforce ${why}`, about);
     if (why === null && res.status === 400) { if (deep) continue; fail(refuses(s, defs, engine, `validation: ${engine} refuses a value that fits`), about); }
     if (why !== null) continue;
-    // Zod has no form for these, so they become "any" and keep the fields that the other side of an intersection drops
-    if (engine === 'zod' && /"t":"inter"/.test(JSON.stringify(s)) && [...PLAIN_ONLY].some((t) => JSON.stringify(s).includes(`"t":"${t}"`))) continue;
+    // An intersection of Zod keeps the fields that an "any" on one side lets through and the other side drops. PLAIN_ONLY become "any"
+    if (engine === 'zod' && /"t":"inter"/.test(JSON.stringify(s)) && ['any', ...PLAIN_ONLY].some((t) => JSON.stringify(s).includes(`"t":"${t}"`))) continue;
     const want = sure(() => (engine === 'zod' || c.how === 'strip' ? project([s], v, ref) : v));
     if (want !== UNSURE && canon(JSON.parse(res.body).v) !== canon(want)) {
       const lost = canon(JSON.parse(res.body).v).length < canon(want).length;

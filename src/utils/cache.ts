@@ -8,6 +8,7 @@ import { ADDRESS_HEADERS, isHarmlessHeader, isNeutralHeader } from '../core/know
 import { findRewrites, findValues, trackReads, trackValues, watchCopies, type ReadLog } from '../core/read-tracker';
 import type { Context, Middleware, Next } from '../core/context';
 import { finishFetched, keepFetched } from '../core/fetched';
+import { joinPipeline } from '../core/pipeline';
 import { readBody, resumeBody } from '../core/read-body';
 import { createCacheCheck, isCheckEnv, type Rerun } from './cache-check';
 import { encodeKey } from '../core/encode';
@@ -175,7 +176,10 @@ export const cache = (options: CacheOptions = {}): Middleware => {
     }
 
     return (async () => {
+      // The router starts the watching ahead of a `cache()` that it knows
+      const isLate = ctx._inPipeline && (ctx as any)._readLog === undefined;
       const log = trackReads(ctx);
+      if (isLate) log.late = true;
       // Inside another `cache()`, which does not know this key. It leaves the storing to this one.
       const inner = log.phase === 'after';
       if (inner) {
@@ -269,7 +273,7 @@ export const cache = (options: CacheOptions = {}): Middleware => {
         // Before the copy: a store of the app keeps the headers as they are
         const fixed = finishFetched(res);
         if (fixed !== res) res = await fixed;
-        nested = log.nested;
+        nested = log.nested || log.late === true;
         // A generator, or a stream made by the handler, may read from the request after the handler has returned
         if (cacheReq && method === 'GET' && !nested && res instanceof Response && allowedStatuses.has(res.status) && !isUnsafe() &&
           !(res.headers.get('content-type') || '').toLowerCase().includes('text/event-stream')) {
@@ -406,9 +410,9 @@ export const cache = (options: CacheOptions = {}): Middleware => {
     })();
   };
 
-  const mw = (ctx: Context, next?: Next, rerun?: Rerun) => {
+  const mw = joinPipeline((ctx: Context, next?: Next, rerun?: Rerun) => {
     return wrapCache(ctx, () => (next ? next() : undefined), rerun);
-  };
+  });
   (mw as any).__wrapHandler = wrapCache;
   // Lets the router watch the middleware that runs before this one
   (mw as any).__trackReads = trackReads;

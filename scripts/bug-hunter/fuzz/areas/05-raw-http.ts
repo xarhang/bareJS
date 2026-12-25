@@ -196,6 +196,8 @@ const frame = async (c: Case, f: Framing, t: Target): Promise<string[]> => {
   // It reads only the first of several Transfer-Encoding lines. With a Content-Length it refuses all of these.
   const looksChunked = t.engine === 'uws' && /transfer-encoding[^\n]*chunked[ \t]*\r?\n/i.test(head) && !/^content-length/im.test(head);
   if (x.kind === 'invalid' && x.coding && looksChunked) return ['framing:uws-coding'];
+  // Plain uWebSockets.js, also 20.72, reads a chunk size without a digit as 0
+  if (x.kind === 'invalid' && t.engine === 'uws' && f.chunked && !/^[0-9a-f]/i.test(f.chunked.size)) return ['framing:uws-size'];
   // uWebSockets.js trims bytes above 0x7f, so a length of only those is an empty one. No proxy forwards that.
   if (x.kind === 'invalid' && t.engine === 'uws' && /^content-length:[^\r\n]*[^\x00-\x7f]/im.test(head)) return ['framing:uws-length'];
   if (served.includes('SMUGGLED') && x.kind !== 'none' && !nextIsHidden(x)) fail('http: a second request hidden in a body runs a handler', sent);

@@ -1,6 +1,6 @@
 {
   "name": "barejs",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "description": "BareJS agent skill: build, test and debug BareJS apps across Bun, Node.js, Deno, Edge and serverless.",
   "author": { "name": "xarhang", "url": "https://github.com/xarhang" },
   "homepage": "https://xarhang.github.io/bareJS/",

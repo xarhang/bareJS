@@ -1,4 +1,5 @@
 import type { Context, Middleware, Next } from '../core/context';
+import { isLater, joinPipeline } from '../core/pipeline';
 
 /** Type definition for `CircuitState`. */
 export type CircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
@@ -109,7 +110,7 @@ export const circuitBreaker = (options: CircuitBreakerOptions = {}): Middleware 
       }
       return res;
     } catch (err) {
-      if (entryEpoch === epoch && isFailure(undefined, err)) {
+      if (entryEpoch === epoch && !isLater(err) && isFailure(undefined, err)) {
         failures++;
         if (isHalfOpenProbe || failures >= failureThreshold) {
           openedAt = Date.now();
@@ -123,7 +124,7 @@ export const circuitBreaker = (options: CircuitBreakerOptions = {}): Middleware 
     }
   };
 
-  const mw: Middleware = (_ctx: Context, next?: Next) => runWithBreaker(() => (next ? next() : undefined));
+  const mw: Middleware = joinPipeline((_ctx: Context, next?: Next) => runWithBreaker(() => (next ? next() : undefined)));
   (mw as any).__circuitBreaker = runWithBreaker;
   return mw;
 };

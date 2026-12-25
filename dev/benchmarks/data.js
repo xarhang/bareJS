@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798217390973,
+  "lastUpdate": 1798218312156,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11397,6 +11397,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4253.315957476338,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6bc28d5962388131efe0e6adf923f3b7840be5a6",
+          "message": "Run handlers with ctx.queryAll() on the uWebSockets.js fast path (#32)\n\nctx.queryAll() also finds a name that starts with '?', and ctx.query on the fast path no longer contains a fragment.",
+          "timestamp": "2026-12-25T17:03:14Z",
+          "tree_id": "1f2bbfa1fe84c95d537d4462d8963e60fa14e266",
+          "url": "https://github.com/xarhang/bareJS/commit/6bc28d5962388131efe0e6adf923f3b7840be5a6"
+        },
+        "date": 1798218311674,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 599.1401231805298,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 628.3995686738837,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 2695.296731370723,
             "unit": "undefined"
           }
         ]

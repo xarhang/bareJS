@@ -172,7 +172,8 @@ const badNew = (s: S, v: any, c: Ref): string | null => {
       if (s.t === 'int' && !Number.isSafeInteger(v) && c.engine === 'zod') return 'integer';
       const out = size(v, 'range');
       if (out || !s.mul) return out;
-      if (Number.isInteger(s.mul)) { if (c.engine === 'zod' && !Number.isSafeInteger(v)) throw UNSURE; return v % s.mul === 0 ? null : 'multipleOf'; }
+      // The rounding tolerance of Zod takes every whole number from 2 ** 50 as a multiple
+      if (Number.isInteger(s.mul)) { if (c.engine === 'zod' && !(Math.abs(v) < 2 ** 50)) throw UNSURE; return v % s.mul === 0 ? null : 'multipleOf'; }
       const digits = (n: number) => /^-?\d+(?:\.(\d+))?$/.exec(String(n));
       const [a, b] = [digits(v), digits(s.mul)];
       const scale = Math.max(a?.[1]?.length ?? 0, b?.[1]?.length ?? 0);

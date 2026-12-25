@@ -15,6 +15,7 @@ import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
 import { runWsHook, type WebSocketRouteHandler, type WsMatchResult, type WsUpgradeResult } from "./ws-match";
 import { requireAtomicStore } from "../utils/store-lock";
+import { isAppMiddleware, pipelineNext } from "./pipeline";
 import { generatorToResponse, isRawBody, rawBodyResponse, unshareResponse, type RawBody } from "./raw-body";
 import { keepFetched } from "./fetched";
 import { LazyReply, ON_NODE } from "./lazy-request";
@@ -656,6 +657,10 @@ export class BareJS<
     }>,
     Macros
   > {
+    if (arguments.length > 2 || typeof handler !== 'object' || handler === null) {
+      // Middleware here would be skipped, which leaves the socket open to everyone
+      throw new TypeError(`ws("${path}") takes one object with the handlers. Put middleware in app.use() or group() ahead of it.`);
+    }
     const normalized = (this.prefix + '/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
     this.wsRoutes.set(normalized, {
       ...wrapWsHandlerWithValidation(handler as WebSocketRouteHandler),
@@ -1074,14 +1079,28 @@ export class BareJS<
     return typeof out === 'string' ? ctx.text(out) : out;
   }
 
-  private compileHandler(pipeline: any[], isLog: boolean): Function {
+  /**
+   * `app`: middleware of the app is in the pipeline, and it may call built-in middleware that works around the handler.
+   * `track` starts the watching for a `cache()` that was called that way.
+   */
+  private compileHandler(pipeline: any[], isLog: boolean, app?: { track?: (ctx: Context) => any }): Function {
     if (pipeline.length === 0) {
       return () => undefined;
     }
 
+    if (app === undefined && pipeline.slice(0, -1).some(isAppMiddleware)) {
+      const state: { track?: (ctx: Context) => any } = { track: pipeline.find((fn) => fn?.__trackReads)?.__trackReads };
+      const compiled = this.compileHandler(pipeline, isLog, state);
+      return (ctx: Context, doLog?: any) => {
+        if (state.track) state.track(ctx);
+        ctx._inPipeline = true;
+        return compiled(ctx, doLog);
+      };
+    }
+
     if (pipeline[pipeline.length - 1].__isStatic) {
       // `staticFile()` as the route's handler has no later handler to fall through to when the file is missing
-      return this.compileHandler([...pipeline, (ctx: Context) => this.staticMiss(ctx)], isLog);
+      return this.compileHandler([...pipeline, (ctx: Context) => this.staticMiss(ctx)], isLog, app);
     }
 
     const applyCtxHeadersToRes = (res: Response, ctx: Context): Response => {
@@ -1136,97 +1155,27 @@ export class BareJS<
       }
     };
 
-    const compMw = pipeline.find((fn) => fn?.__compress);
-    if (compMw) {
-      const applyCompress = compMw.__compress;
-      const innerPipeline = pipeline.filter((fn) => !fn?.__compress);
-      const innerCompiled = this.compileHandler(innerPipeline, isLog);
-      return (ctx: Context, doLog?: any) => {
+    type Run = (ctx: Context, doLog?: any) => any;
+
+    const aroundPost = (applyPost: (ctx: Context, res: any) => any, inner: Run): Run => (ctx, doLog) => {
+      const res = inner(ctx, doLog);
+      if (res && typeof res.then === 'function') {
+        return res.then((r: any) => applyPost(ctx, r));
+      }
+      return applyPost(ctx, res);
+    };
+
+    const aroundCompress = (applyCompress: (ctx: Context, res: any) => any, inner: Run): Run => {
+      const run = aroundPost(applyCompress, inner);
+      return (ctx, doLog) => {
         ctx._keepRawJson = true;
-        const res = innerCompiled(ctx, doLog);
-        if (res && typeof res.then === 'function') {
-          return res.then((r: any) => applyCompress(ctx, r));
-        }
-        return applyCompress(ctx, res);
+        return run(ctx, doLog);
       };
-    }
+    };
 
-    const postIdx = pipeline.findIndex((fn) => fn?.__postResponse);
-    if (postIdx !== -1) {
-      const applyPost = pipeline[postIdx]!.__postResponse;
-      const innerPipeline = pipeline.filter((_, i) => i !== postIdx);
-      const innerCompiled = this.compileHandler(innerPipeline, isLog);
-      return (ctx: Context, doLog?: any) => {
-        const res = innerCompiled(ctx, doLog);
-        if (res && typeof res.then === 'function') {
-          return res.then((r: any) => applyPost(ctx, r));
-        }
-        return applyPost(ctx, res);
-      };
-    }
-
-    const wrapIdx = pipeline.findIndex((fn) => fn?.__wrapHandler);
-    if (wrapIdx !== -1) {
-      const wrapMw = pipeline[wrapIdx]!;
-      const applyWrap = wrapMw.__wrapHandler;
-      // For the hooks of a mounted app, which also see the reply to an error
-      const onFail = wrapMw.__needsErrors
-        ? (err: any, ctx: Context, own?: (err: any, ctx: Context) => any) => replyToError(err, ctx, own ?? this.errorHandler, applyCtxHeadersToRes)
-        : undefined;
-      const trackReads = pipeline.find((fn) => fn?.__trackReads)?.__trackReads;
-      const rawPre = pipeline.slice(0, wrapIdx);
-      const prePipeline: any[] = [];
-      const hoistedToPost: any[] = [];
-      for (let i = 0; i < rawPre.length; i++) {
-        const fn = rawPre[i];
-        if (fn?.__timeout || fn?.__idempotencyCommit || fn?.__responseFilter || fn?.__circuitBreaker) {
-          hoistedToPost.push(fn);
-        } else {
-          prePipeline.push(fn);
-        }
-      }
-      const postPipeline = [...hoistedToPost, ...pipeline.slice(wrapIdx + 1)];
-      const postCompiled = this.compileHandler(postPipeline, isLog);
-      let shadowCompiled: Function | undefined;
-      // Runs the handler again for the development check of `cache()`
-      const extra = wrapMw.__trackReads
-        ? (shadow: Context) => (shadowCompiled ??= this.compileHandler(postPipeline.filter((fn) => !isPolicy(fn)), false))(shadow)
-        : onFail;
-      if (prePipeline.length === 0) {
-        return (ctx: Context, doLog?: any) => {
-          let innerRan = false;
-          const finish = (out: any) => {
-            if ((!innerRan || (ctx as any)._subError) && out instanceof Response) {
-              (ctx as any)._subError = undefined;
-              out = applyCtxHeadersToRes(out, ctx);
-              if (isLog && doLog && !ctx._detached) doLog(out.status);
-            }
-            return out;
-          };
-          const out = applyWrap(ctx, () => {
-            innerRan = true;
-            return postCompiled(ctx, doLog);
-          }, extra);
-          return out && typeof out.then === 'function' ? out.then(finish) : finish(out);
-        };
-      }
-      if (trackReads) prePipeline.unshift((ctx: Context) => { trackReads(ctx); });
-      const noopPre = () => {};
-      return async (ctx: Context, doLog?: any) => {
-        for (let i = 0; i < prePipeline.length; i++) {
-          let preRes = prePipeline[i](ctx, noopPre);
-          if (preRes && typeof preRes.then === 'function') preRes = await preRes;
-          if (preRes instanceof Response) {
-            preRes = applyCtxHeadersToRes(preRes, ctx);
-            if (isLog && doLog && !ctx._detached) doLog(preRes.status);
-            return preRes;
-          }
-        }
-        let innerRan = false;
-        let out = await applyWrap(ctx, () => {
-          innerRan = true;
-          return postCompiled(ctx, doLog);
-        }, extra);
+    const aroundWrap = (applyWrap: Function, inner: Run, extra?: any): Run => (ctx, doLog) => {
+      let innerRan = false;
+      const finish = (out: any) => {
         if ((!innerRan || (ctx as any)._subError) && out instanceof Response) {
           (ctx as any)._subError = undefined;
           out = applyCtxHeadersToRes(out, ctx);
@@ -1234,62 +1183,34 @@ export class BareJS<
         }
         return out;
       };
-    }
+      const out = applyWrap(ctx, () => {
+        innerRan = true;
+        return inner(ctx, doLog);
+      }, extra);
+      return out && typeof out.then === 'function' ? out.then(finish) : finish(out);
+    };
 
-    const cbIdx = pipeline.findIndex((fn) => fn?.__circuitBreaker);
-    if (cbIdx !== -1) {
-      const cbMw = pipeline[cbIdx]!;
-      const runWithBreaker = cbMw.__circuitBreaker;
-      const rawPre = pipeline.slice(0, cbIdx);
-      const prePipeline: any[] = [];
-      const hoistedToPost: any[] = [];
-      for (let i = 0; i < rawPre.length; i++) {
-        const fn = rawPre[i];
-        if (fn?.__timeout || fn?.__idempotencyCommit || fn?.__responseFilter) {
-          hoistedToPost.push(fn);
-        } else {
-          prePipeline.push(fn);
-        }
+    const aroundBreaker = (runWithBreaker: (exec: () => any) => Promise<any>, inner: Run): Run => async (ctx, doLog) => {
+      let innerRan = false;
+      let out = await runWithBreaker(() => {
+        innerRan = true;
+        return inner(ctx, doLog);
+      });
+      if (!innerRan && out instanceof Response) {
+        out = applyCtxHeadersToRes(out, ctx);
+        if (isLog && doLog && !ctx._detached) doLog(out.status);
       }
-      const postPipeline = [...hoistedToPost, ...pipeline.slice(cbIdx + 1)];
-      const postCompiled = this.compileHandler(postPipeline, isLog);
-      const noopPre = () => {};
-      return async (ctx: Context, doLog?: any) => {
-        for (let i = 0; i < prePipeline.length; i++) {
-          let preRes = prePipeline[i](ctx, noopPre);
-          if (preRes && typeof preRes.then === 'function') preRes = await preRes;
-          if (preRes instanceof Response) {
-            preRes = applyCtxHeadersToRes(preRes, ctx);
-            if (isLog && doLog && !ctx._detached) doLog(preRes.status);
-            return preRes;
-          }
-        }
-        let innerRan = false;
-        let out = await runWithBreaker(() => {
-          innerRan = true;
-          return postCompiled(ctx, doLog);
-        });
-        if (!innerRan && out instanceof Response) {
-          out = applyCtxHeadersToRes(out, ctx);
-          if (isLog && doLog && !ctx._detached) doLog(out.status);
-        }
-        return out;
-      };
-    }
+      return out;
+    };
 
-    const timeoutMws = pipeline.filter((fn) => fn?.__timeout);
-    if (timeoutMws.length > 0) {
-      let chosen = timeoutMws[0]!.__timeout;
-      for (let i = 1; i < timeoutMws.length; i++) {
-        if (timeoutMws[i]!.__timeout.ms < chosen.ms) {
-          chosen = timeoutMws[i]!.__timeout;
-        }
+    const aroundTimeout = (mws: any[], inner: Run): Run => {
+      let chosen = mws[0]!.__timeout;
+      for (let i = 1; i < mws.length; i++) {
+        if (mws[i]!.__timeout.ms < chosen.ms) chosen = mws[i]!.__timeout;
       }
       const { ms, status, message } = chosen;
-      const innerPipeline = pipeline.filter((fn) => !fn?.__timeout);
-      const innerCompiled = this.compileHandler(innerPipeline, isLog);
-      return async (ctx: Context, doLog?: any) => {
-        const res = innerCompiled(ctx, doLog);
+      return async (ctx, doLog) => {
+        const res = inner(ctx, doLog);
         if (!res || !res.then) return res;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -1315,13 +1236,109 @@ export class BareJS<
           if (timer !== undefined) clearTimeout(timer);
         }
       };
+    };
+
+    /** Puts the built-in middleware that middleware of the app has called around the rest, in the order used below. */
+    const runAround = (ctx: Context, doLog: any, rest: Run): any => {
+      let mws = ctx._around!;
+      ctx._around = undefined;
+      // The second run that `cache()` makes in development
+      if ((ctx as any)._shadow) mws = mws.filter((fn) => !isPolicy(fn));
+      let run = rest;
+      const timeouts = mws.filter((fn) => fn.__timeout);
+      if (timeouts.length > 0) run = aroundTimeout(timeouts, run);
+      for (const fn of mws.filter((fn) => fn.__circuitBreaker).reverse()) run = aroundBreaker(fn.__circuitBreaker, run);
+      for (const fn of mws.filter((fn) => fn.__wrapHandler).reverse()) {
+        // From the next request on, also what runs before it is watched
+        if (fn.__trackReads) app!.track = fn.__trackReads;
+        run = aroundWrap(fn.__wrapHandler, run);
+      }
+      for (const fn of mws.filter((fn) => fn.__postResponse).reverse()) run = aroundPost(fn.__postResponse, run);
+      const compress = mws.find((fn) => fn.__compress);
+      if (compress) run = aroundCompress(compress.__compress, run);
+      return run(ctx, doLog);
+    };
+
+    /** The middleware ahead of a `cache()` or `circuitBreaker()`, and then that one. */
+    const runBefore = (pre: any[], inner: Run): Run => {
+      const run = async (ctx: Context, doLog: any, from: number): Promise<any> => {
+        for (let i = from; i < pre.length; i++) {
+          let preRes = pre[i](ctx, pipelineNext);
+          if (preRes && typeof preRes.then === 'function') preRes = await preRes;
+          if (preRes instanceof Response) {
+            preRes = applyCtxHeadersToRes(preRes, ctx);
+            if (isLog && doLog && !ctx._detached) doLog(preRes.status);
+            return preRes;
+          }
+          if (ctx._around !== undefined) return runAround(ctx, doLog, (c, log) => run(c, log, i + 1));
+        }
+        return inner(ctx, doLog);
+      };
+      return (ctx, doLog) => run(ctx, doLog, 0);
+    };
+
+    /** Of the middleware ahead of `at`, `[what runs there, what has to run right around the handler]`. */
+    const splitBefore = (at: number, isInner: (fn: any) => any): [any[], any[]] => {
+      const ahead = pipeline.slice(0, at);
+      return [ahead.filter((fn) => !isInner(fn)), ahead.filter(isInner)];
+    };
+
+    const compMw = pipeline.find((fn) => fn?.__compress);
+    if (compMw) {
+      const innerPipeline = pipeline.filter((fn) => !fn?.__compress);
+      return aroundCompress(compMw.__compress, this.compileHandler(innerPipeline, isLog, app) as Run);
+    }
+
+    const postIdx = pipeline.findIndex((fn) => fn?.__postResponse);
+    if (postIdx !== -1) {
+      const innerPipeline = pipeline.filter((_, i) => i !== postIdx);
+      return aroundPost(pipeline[postIdx]!.__postResponse, this.compileHandler(innerPipeline, isLog, app) as Run);
+    }
+
+    const wrapIdx = pipeline.findIndex((fn) => fn?.__wrapHandler);
+    if (wrapIdx !== -1) {
+      const wrapMw = pipeline[wrapIdx]!;
+      // For the hooks of a mounted app, which also see the reply to an error
+      const onFail = wrapMw.__needsErrors
+        ? (err: any, ctx: Context, own?: (err: any, ctx: Context) => any) => replyToError(err, ctx, own ?? this.errorHandler, applyCtxHeadersToRes)
+        : undefined;
+      const trackReads = pipeline.find((fn) => fn?.__trackReads)?.__trackReads;
+      const [prePipeline, inner] = splitBefore(wrapIdx, (fn) =>
+        fn?.__timeout || fn?.__idempotencyCommit || fn?.__responseFilter || fn?.__circuitBreaker);
+      const postPipeline = [...inner, ...pipeline.slice(wrapIdx + 1)];
+      const postCompiled = this.compileHandler(postPipeline, isLog, app) as Run;
+      let shadowCompiled: Function | undefined;
+      // Runs the handler again for the development check of `cache()`
+      const extra = wrapMw.__trackReads
+        ? (shadow: Context) => (shadowCompiled ??= this.compileHandler(postPipeline.filter((fn) => !isPolicy(fn)), false))(shadow)
+        : onFail;
+      const wrapped = aroundWrap(wrapMw.__wrapHandler, postCompiled, extra);
+      if (prePipeline.length === 0) return wrapped;
+      if (trackReads) prePipeline.unshift((ctx: Context) => { trackReads(ctx); });
+      return runBefore(prePipeline, wrapped);
+    }
+
+    const cbIdx = pipeline.findIndex((fn) => fn?.__circuitBreaker);
+    if (cbIdx !== -1) {
+      const [prePipeline, inner] = splitBefore(cbIdx, (fn) => fn?.__timeout || fn?.__idempotencyCommit || fn?.__responseFilter);
+      const postPipeline = [...inner, ...pipeline.slice(cbIdx + 1)];
+      const guarded = aroundBreaker(pipeline[cbIdx]!.__circuitBreaker, this.compileHandler(postPipeline, isLog, app) as Run);
+      return prePipeline.length === 0 ? guarded : runBefore(prePipeline, guarded);
+    }
+
+    const timeoutMws = pipeline.filter((fn) => fn?.__timeout);
+    if (timeoutMws.length > 0) {
+      return aroundTimeout(timeoutMws, this.compileHandler(pipeline.filter((fn) => !fn?.__timeout), isLog, app) as Run);
     }
 
     const len = pipeline.length;
     const rFilterMw = pipeline.find((fn) => fn?.__responseFilter);
-    const rFilter = rFilterMw?.__responseFilter;
+    // With middleware of the app, the filters of all schemas that ran are on `ctx`
+    const rFilter = app ? undefined : rFilterMw?.__responseFilter;
     const idemMw = pipeline.find((fn) => fn?.__idempotencyCommit);
-    const idemCommit = idemMw?.__idempotencyCommit;
+    const idemCommit = app
+      ? (ctx: Context, res: any, status: number) => (ctx._idemCommit === undefined ? undefined : ctx._idemCommit(ctx, res, status))
+      : idemMw?.__idempotencyCommit;
     const idemRelease = idemMw?.__idempotencyRelease;
 
     // Static ResponseInit for 200 OK (Zero Allocation)
@@ -1399,9 +1416,9 @@ export class BareJS<
       ${idemCommit ? 'const ic = idemCommit(ctx, res, finalStatus); if (ic && ic.then) return ic.then(() => { ' + buildNonResFinalize + ' });' : ''}
       ${buildNonResFinalize}
     `;
-    const finalizeCode = rFilter
+    const finalizeCode = rFilter || app
       ? `
-      if (!isRaw(res)) res = rFilter(res, ctx._status || 200);
+      if (${app ? 'ctx._rFilter !== undefined && ' : ''}!isRaw(res)) res = ${app ? 'ctx._rFilter' : 'rFilter'}(res, ctx._status || 200);
       if (res && typeof res.then === 'function') {
         return res.then((v) => { res = v; ${finalizeBody} });
       }
@@ -1410,7 +1427,7 @@ export class BareJS<
       : finalizeBody;
 
     const argSig = isLog ? 'ctx, doLog' : 'ctx';
-    const noop = () => { };
+    const noop = pipelineNext;
 
     const extraNames = [
       'applyShortCircuit',
@@ -1418,6 +1435,7 @@ export class BareJS<
       'genToRes',
       'isRaw',
       'rawToRes',
+      ...(app ? ['runAround'] : []),
       ...(rFilter ? ['rFilter'] : []),
       ...(idemCommit ? ['idemCommit'] : []),
       ...(idemRelease ? ['idemRelease'] : [])
@@ -1428,6 +1446,7 @@ export class BareJS<
       generatorToResponse,
       isRawBody,
       rawToResponse,
+      ...(app ? [runAround] : []),
       ...(rFilter ? [rFilter] : []),
       ...(idemCommit ? [idemCommit] : []),
       ...(idemRelease ? [idemRelease] : [])
@@ -1456,19 +1475,21 @@ export class BareJS<
     };
 
     if (!canUseJit()) {
-      return wrapIdem(async (ctx: Context, doLog?: any) => {
-        for (let i = 0; i < len - 1; i++) {
+      const run = async (ctx: Context, doLog: any, from: number): Promise<any> => {
+        for (let i = from; i < len - 1; i++) {
           let r = await pipeline[i]!(ctx, noop);
           if (r instanceof Response) {
             r = applyCtxHeadersToRes(r, ctx);
             if (isLog && doLog && !ctx._detached) doLog(r.status);
             return r;
           }
+          if (ctx._around !== undefined) return runAround(ctx, doLog, (c, log) => run(c, log, i + 1));
         }
-        if (rFilter) ctx._rFilter = rFilter;
+        ctx._inPipeline = false;
+        if (rFilter || ctx._schemaFilter) ctx._rFilter = rFilter ?? ctx._schemaFilter;
         let res = await pipeline[len - 1]!(ctx, noop);
         if (isRawBody(res)) res = rawToResponse(res, ctx);
-        if (rFilter && !(res instanceof Response)) res = await rFilter(res, ctx._status || 200);
+        if (ctx._rFilter && !(res instanceof Response)) res = await ctx._rFilter(res, ctx._status || 200);
         if (res instanceof Response) {
           res = applyCtxHeadersToRes(res, ctx);
           if (idemCommit) await idemCommit(ctx, res, res.status);
@@ -1515,10 +1536,13 @@ export class BareJS<
         }
         if (isLog && doLog && !ctx._detached) doLog(finalStatus);
         return outRes;
-      });
+      };
+      return wrapIdem((ctx: Context, doLog?: any) => run(ctx, doLog, 0));
     }
 
-    const setRFilter = rFilter ? 'ctx._rFilter = rFilter;\n' : '';
+    const setRFilter = app
+      ? 'ctx._inPipeline = false;\nif (ctx._schemaFilter !== undefined) ctx._rFilter = ctx._schemaFilter;\n'
+      : rFilter ? 'ctx._rFilter = rFilter;\n' : '';
     if (len === 1) {
       const fn0 = pipeline[0]!;
       const bunPeek = (globalThis as any).Bun?.peek;
@@ -1529,7 +1553,7 @@ export class BareJS<
             new Function('fn0', 'json200', 'text200', '_peek', '_peekStatus', ...extraNames, `let lastHdrs = null, lastInit200 = null; return function(${argSig}) {
               ${setRFilter}const p = fn0(ctx, noop);
               if (p && _peekStatus(p) === 'fulfilled') {
-                const res = _peek(p);
+                let res = _peek(p);
                 ${finalizeCode}
               }
               return p.then((res) => { ${finalizeCode} });
@@ -1544,8 +1568,8 @@ export class BareJS<
       }
       return wrapIdem(
         new Function('fn0', 'json200', 'text200', ...extraNames, `let lastHdrs = null, lastInit200 = null; return function(${argSig}) {
-          ${setRFilter}const res = fn0(ctx, noop);
-          if (res && res.then) return res.then(v => { const res = v; ${finalizeCode} });
+          ${setRFilter}let res = fn0(ctx, noop);
+          if (res && res.then) return res.then(v => { let res = v; ${finalizeCode} });
           ${finalizeCode}
         }`)(fn0, json200, text200, ...extraVals)
       );
@@ -1558,6 +1582,31 @@ export class BareJS<
     // Middleware Hoisting: Pass functions as arguments to avoid array lookup
     const fnNames = pipeline.map((_, i) => `fn${i}`);
     let continueAsyncDef = '';
+    // Built-in middleware that this one has called goes around the rest
+    const checkAround = (i: number | string) => (app && (typeof i === 'string' || isAppMiddleware(pipeline[i]))
+      ? `if (ctx._around !== undefined) return runAround(ctx, ${isLog ? 'doLog' : 'undefined'}, (c${isLog ? ', log' : ''}) => continueAsync(${i}, undefined, c${isLog ? ', log' : ''}));\n`
+      : '');
+
+    if (!isAsync || app) {
+      continueAsyncDef = `
+        const fns = [${fnNames.join(', ')}];
+        const continueAsync = async (${isLog ? 'idx, pending, ctx, doLog' : 'idx, pending, ctx'}) => {
+          let r = await pending;
+          if (r instanceof Response) { r = applyShortCircuit(r, ctx); ${isLog ? 'if (!ctx._detached) doLog(r.status);' : ''} return r; }
+          ${checkAround('idx')}for (let i = idx + 1; i < fns.length - 1; i++) {
+            r = fns[i](ctx, noop);
+            if (r) {
+              if (typeof r.then === 'function') r = await r;
+              if (r instanceof Response) { r = applyShortCircuit(r, ctx); ${isLog ? 'if (!ctx._detached) doLog(r.status);' : ''} return r; }
+            }
+            ${checkAround('i')}
+          }
+          ${setRFilter}let res = fns[fns.length - 1](ctx, noop);
+          if (res && typeof res.then === 'function') res = await res;
+          ${finalizeCode}
+        };
+      `;
+    }
 
     if (isAsync) {
       for (let i = 0; i < len - 1; i++) {
@@ -1565,7 +1614,7 @@ export class BareJS<
         code += `if (r${i}) {\n`;
         code += `  if (r${i}.then) r${i} = await r${i};\n`;
         code += `  if (r${i} instanceof Response) { r${i} = applyShortCircuit(r${i}, ctx); ${isLog ? 'if (!ctx._detached) doLog(r' + i + '.status);' : ''} return r${i}; }\n`;
-        code += `}\n`;
+        code += `}\n${checkAround(i)}`;
       }
       code += `
         ${setRFilter}let res = fn${len - 1}(ctx, noop);
@@ -1573,29 +1622,12 @@ export class BareJS<
         ${finalizeCode}
       `;
     } else {
-      continueAsyncDef = `
-        const fns = [${fnNames.join(', ')}];
-        const continueAsync = async (${isLog ? 'idx, pending, ctx, doLog' : 'idx, pending, ctx'}) => {
-          let r = await pending;
-          if (r instanceof Response) { r = applyShortCircuit(r, ctx); ${isLog ? 'if (!ctx._detached) doLog(r.status);' : ''} return r; }
-          for (let i = idx + 1; i < fns.length - 1; i++) {
-            r = fns[i](ctx, noop);
-            if (r) {
-              if (typeof r.then === 'function') r = await r;
-              if (r instanceof Response) { r = applyShortCircuit(r, ctx); ${isLog ? 'if (!ctx._detached) doLog(r.status);' : ''} return r; }
-            }
-          }
-          ${setRFilter}let res = fns[fns.length - 1](ctx, noop);
-          if (res && typeof res.then === 'function') res = await res;
-          ${finalizeCode}
-        };
-      `;
       for (let i = 0; i < len - 1; i++) {
         code += `let r${i} = fn${i}(ctx, noop);\n`;
         code += `if (r${i}) {\n`;
         code += `  if (r${i} instanceof Response) { r${i} = applyShortCircuit(r${i}, ctx); ${isLog ? 'if (!ctx._detached) doLog(r' + i + '.status);' : ''} return r${i}; }\n`;
         code += `  if (typeof r${i}.then === 'function') return continueAsync(${i}, r${i}, ${argSig});\n`;
-        code += `}\n`;
+        code += `}\n${checkAround(i)}`;
       }
       code += `
         ${setRFilter}let res = fn${len - 1}(ctx, noop);
@@ -1605,7 +1637,7 @@ export class BareJS<
     }
 
     const fnHeader = isAsync
-      ? `let lastHdrs = null, lastInit200 = null; return async function(${argSig})`
+      ? `let lastHdrs = null, lastInit200 = null; ${continueAsyncDef} return async function(${argSig})`
       : `let lastHdrs = null, lastInit200 = null; ${continueAsyncDef} return function(${argSig})`;
 
     return wrapIdem(

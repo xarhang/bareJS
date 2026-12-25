@@ -9,6 +9,7 @@ import * as Compiler from '@sinclair/typebox/compiler';
 import { z } from 'zod';
 import type { Context, Middleware, Next } from '../core/context';
 import { isProdEnv } from '../core/env';
+import { addResponseFilter } from '../core/pipeline';
 import { requestOf } from '../core/head-request';
 import { DEFAULT_FORMATS, compileNativeCheck, isNativeRefSchema } from './native-schema';
 import { createProjectorEngine, isStatusResponseMap } from './response-projector';
@@ -656,6 +657,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
 
   if (!bodyCheck) {
     const syncMw: Middleware = (ctx: Context, next?: Next) => {
+      if (responseFilter && ctx._inPipeline) addResponseFilter(ctx, responseFilter);
       if (hasSyncParts) {
         const errRes = validateSyncParts(ctx);
         if (errRes && typeof (errRes as any).then === 'function') {
@@ -723,6 +725,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
         });
       };
       const fastMw: Middleware = (ctx: Context, next?: Next) => {
+        if (responseFilter && ctx._inPipeline) addResponseFilter(ctx, responseFilter);
         let bodyOrPromise: any;
         try {
           bodyOrPromise = (ctx as any).jsonBodySyncOrAsync(maxBodySize, true);
@@ -800,6 +803,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   };
 
   const mw: Middleware = (ctx: Context, next?: Next) => {
+    if (responseFilter && ctx._inPipeline) addResponseFilter(ctx, responseFilter);
     if (hasSyncParts) {
       const errRes = validateSyncParts(ctx);
       if (errRes && typeof (errRes as any).then === 'function') {

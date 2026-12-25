@@ -226,6 +226,14 @@ export class Context {
   declare public _abortCleanup: (() => void) | undefined;
   declare public _aborted: boolean;
   declare public _rFilter: ((data: any, status?: number) => any) | undefined;
+  /** @internal Middleware is running, and the handler has not started. */
+  declare public _inPipeline: boolean;
+  /** @internal Built-in middleware that middleware of the app has called, to put around the rest of the pipeline. */
+  declare public _around: any[] | undefined;
+  /** @internal Stores the reply for the key that `idempotency()` holds. */
+  declare public _idemCommit: ((ctx: any, res: any, status: number) => any) | undefined;
+  /** @internal The response filter of a schema that middleware of the app has called. */
+  declare public _schemaFilter: ((data: any, status?: number) => any) | undefined;
   /** @internal Set by `compress()` routes so `json()` keeps the serialized body for `_rawJson`. */
   declare public _keepRawJson: boolean;
   /** @internal The last kept `json()` response and its body, so `compress()` need not read it back. */
@@ -595,6 +603,10 @@ export class Context {
     this._abortController = undefined;
     this._aborted = false;
     this._rFilter = undefined;
+    this._inPipeline = false;
+    this._around = undefined;
+    this._idemCommit = undefined;
+    this._schemaFilter = undefined;
     this._keepRawJson = false;
     this._rawJson = undefined;
     this._rawBody = undefined;
@@ -991,6 +1003,10 @@ Object.assign(Context.prototype, {
   _abortCleanup: undefined,
   _aborted: false,
   _rFilter: undefined,
+  _inPipeline: false,
+  _around: undefined,
+  _idemCommit: undefined,
+  _schemaFilter: undefined,
   _keepRawJson: false,
   _rawJson: undefined,
   _rawBody: undefined

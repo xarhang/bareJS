@@ -3,6 +3,7 @@ import * as zlib from 'node:zlib';
 import { runtime } from '../runtime';
 import { keepTextType, withTextType } from '../core/content-type';
 import { readBody, resumeBody } from '../core/read-body';
+import { joinPipeline } from '../core/pipeline';
 
 /** Type definition for `CompressionEncoding`. */
 export type CompressionEncoding = 'zstd' | 'br' | 'gzip';
@@ -176,8 +177,11 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     return (async () => {
       let raw: Uint8Array;
       if (res.body) {
-        const read = await readBody(res.body, maxSize, { signal: ctx.req.signal, isDetached: () => ctx._detached, waitMs: MAX_WAIT_MS });
-        if ('gone' in read) return new Response(null, { status: res.status, headers: res.headers });
+        // `timeout()` has answered: this is its reply, or that of a handler that ended too late, which can be an endless stream
+        const isLate = ctx._detached;
+        const read = await readBody(res.body, maxSize, { signal: ctx.req.signal, isDetached: () => !isLate && ctx._detached, waitMs: MAX_WAIT_MS });
+        if (isLate && 'reader' in read) read.reader.cancel().catch(() => {});
+        if ('gone' in read || (isLate && 'reader' in read)) return new Response(null, { status: res.status, headers: res.headers });
         if ('reader' in read) {
           return new Response(resumeBody(read), {
             status: res.status,
@@ -212,13 +216,13 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     return { encoding: chosen, data: encode(raw, chosen, raw.byteLength < LARGE_BODY_BYTES ? level : Math.min(level, 1)) };
   };
 
-  const mw: Middleware = (ctx: Context, next?: Next) => {
+  const mw: Middleware = joinPipeline((ctx: Context, next?: Next) => {
     const res = next ? next() : undefined;
     if (res && typeof res.then === 'function') {
       return res.then((r: any) => applyCompress(ctx, r));
     }
     return applyCompress(ctx, res);
-  };
+  });
   (mw as any).__compress = applyCompress;
   (mw as any).__compressRaw = compressRaw;
   return mw;

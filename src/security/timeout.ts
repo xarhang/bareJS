@@ -1,4 +1,5 @@
 import type { Context, Middleware, Next } from '../core/context';
+import { joinPipeline } from '../core/pipeline';
 
 /** Configuration and type contract for `TimeoutOptions`. */
 export interface TimeoutOptions {
@@ -12,7 +13,7 @@ export const timeout = (ms = 10000, options: TimeoutOptions = {}): Middleware =>
   const message = options.message ?? 'Request Timeout';
   const delayMs = Number.isFinite(ms) ? Math.min(Math.max(ms, 0), 2 ** 31 - 1) : 2 ** 31 - 1;
 
-  const mw: Middleware = async (ctx: Context, next: Next) => {
+  const mw: Middleware = joinPipeline(async (ctx: Context, next: Next) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // An `idempotency()` ahead of this one must know that the handler still runs
     const late: { work?: Promise<any> } | undefined = (ctx as any)._late;
@@ -35,7 +36,7 @@ export const timeout = (ms = 10000, options: TimeoutOptions = {}): Middleware =>
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
-  };
+  });
   (mw as any).__timeout = { ms: delayMs, status, message };
   return mw;
 };

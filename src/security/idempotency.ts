@@ -191,10 +191,9 @@ const extractIdemKey = (ctx: Context, headerName: string, keyScope: (ctx: Contex
   return { key, callers: callersOf(scope, ctx) };
 };
 
-let warnedNoReply = false;
-
 /** Runs a `next` of the app, such as `() => pay(ctx)`, and stores what it returns. The `next` of the pipeline does nothing. */
 const withNext = (mw: Middleware): Middleware => {
+  let warned = false;
   const finish = (ctx: Context, out: any): any => {
     const key = (ctx as any)._idempotencyKey;
     if (!key) return out;
@@ -202,8 +201,8 @@ const withNext = (mw: Middleware): Middleware => {
       // The pipeline goes on, and stores the reply of the handler
       if (!(out instanceof Response)) return out;
     } else if (out === undefined) {
-      if (!warnedNoReply) {
-        warnedNoReply = true;
+      if (!warned) {
+        warned = true;
         console.warn(
           '[BareJS] idempotency() was called inside a handler and cannot see its reply, so a retry runs the handler again. ' +
           'Use it as middleware of the route, or pass the work as `next`: return idem(ctx, () => pay(ctx))'

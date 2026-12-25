@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798187998244,
+  "lastUpdate": 1798197914856,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11202,6 +11202,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5398.236555220517,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ee058e9b8e21492c08f98428072fd0f6ff6aef62",
+          "message": "Release 0.3.13 (#10)\n\nUpdate if your own middleware calls `idempotency()`, `timeout()`, `circuitBreaker()` or a response schema, as in `(ctx, next) => idem(ctx, next)`.\n\n- Built-in middleware called from your own middleware now works on `BareJS`. Before, it did nothing there: `idempotency()` ran the handler again for a repeated key, `timeout()` and `circuitBreaker()` never stopped a request, and a response schema did not remove undeclared fields. `etag()`, `compress()`, `cache()` and `tracing()` are fixed too. Middleware passed directly to a route or to `app.use()` was not affected.\n- `idempotency()` can be used inside a handler: `return idem(ctx, () => pay(ctx))`.\n- `timeout()` with `compress()` sends the JSON body of the `408` again. It was empty in 0.3.12.\n- `app.ws()` throws at startup when it gets middleware as an argument. It used to ignore it. Use `app.use()` or `group()`.",
+          "timestamp": "2026-12-25T11:23:31Z",
+          "tree_id": "7a04d0a97384c6bae258c8699cc71a9ff79d4d81",
+          "url": "https://github.com/xarhang/bareJS/commit/ee058e9b8e21492c08f98428072fd0f6ff6aef62"
+        },
+        "date": 1798197914438,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 792.6702608657107,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 951.1537309337053,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4646.742991053865,
             "unit": "undefined"
           }
         ]

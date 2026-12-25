@@ -191,12 +191,21 @@ const compressed = (length: number) => {
 
 test('compress() keeps the event loop free for large bodies', async () => {
   const { body, app } = compressed(3_000_000);
-  let ticks = 0;
-  const timer = setInterval(() => { ticks++; }, 1);
-  const res = await get(app, '/x', { 'accept-encoding': 'br' });
-  clearInterval(timer);
+  // Turns of the event loop: thousands when it is free, almost none when it is blocked, also on a slow machine.
+  // Bun 1.5.0 itself sometimes pauses the loop for 50 ms, so one free run out of five is enough; blocking code blocks every run.
+  let most = 0;
+  let res!: Response;
+  for (let i = 0; i < 5 && most <= 200; i++) {
+    let turns = 0;
+    let running = true;
+    const turn = () => { turns++; if (running) setImmediate(turn); };
+    setImmediate(turn);
+    res = await get(app, '/x', { 'accept-encoding': 'br' });
+    running = false;
+    most = Math.max(most, turns);
+  }
   // The callback functions of `node:zlib` in Deno run on the main thread
-  if (!('Deno' in globalThis)) expect(ticks).toBeGreaterThan(5);
+  if (!('Deno' in globalThis)) expect(most).toBeGreaterThan(200);
   expect(res.headers.get('content-encoding')).toBe('br');
   expect(brotliDecompressSync(new Uint8Array(await res.arrayBuffer())).toString()).toBe(body);
 });

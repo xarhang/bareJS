@@ -339,7 +339,7 @@ const area: Area<Case> = {
       if (q.method === 'TRACE' || (q.host ?? 'local') !== 'local' || q.extra?.length || body.length > SERVER_MAX || (chunk && body.length === 0)) continue;
       const headers = new Headers();
       for (const [k, v] of hs) headers.append(k, v);
-      // `Headers` of Deno joins several cookie lines with a comma
+      // `Headers` of Deno joins several cookie lines with a comma, as the Fetch standard says
       if (t.engine === 'deno' && hs.filter(([k]) => k === 'cookie').length > 1) continue;
       if (hs.filter(([k]) => k === 'cookie').length > 1) headers.set('cookie', hs.filter(([k]) => k === 'cookie').map(([, v]) => v).join('; '));
       // Bun and Node.js word unexpected statuses in their own way

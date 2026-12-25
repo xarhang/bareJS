@@ -55,6 +55,7 @@ const ENDS: Record<string, (v: string) => string> = {
   text: (v) => `return ctx.text(${J(v)});`,
   query: () => `return ctx.text(ctx.query.v);`,
   missing: () => `return ctx.text(ctx.query.nothing);`,
+  queryall: () => `return ctx.json([ctx.queryAll('v'), ctx.queryAll('?v'), ctx.queryAll('a b'), ctx.queryAll('')]);`,
   number: () => `return ctx.text(5);`,
   nulltext: () => `return ctx.text(null);`,
   html: (v) => `return ctx.html(${J(v)});`,
@@ -227,7 +228,7 @@ const area: Area<Case> = {
     return { routes, reqs: Array.from({ length: r.int(1, 8) }, () => {
       const route = r.int(0, routes.length - 1);
       const x = routes[route]!;
-      const q: Req = { route, method: r.bool(0.88) ? x.method : r.pick(['HEAD', 'OPTIONS', 'GET', 'POST', 'PUT', 'TRACE']), query: r.bool(x.schema ? 0.6 : 0.1) ? '' : r.pick(['', 'v=', 'v=%0d%0aX-Evil:1', 'v=a:%20b', 'v=200%20OK%0d%0aX-Evil:1', 'v=99', 'v=1000', 's=204', 's=304', 's=999', 's=100', 'v&v=2', '__proto__=1&v=%zz', 'v=+%2B', `v=${encodeURIComponent(text(r).toWellFormed())}`, text(r)]), body: r.bool(x.schema ? 0.85 : 0.5) ? r.pick(BODIES) : text(r), headers: Object.keys(HEADERS).filter((h) => r.bool(x.schema && h === 'json' ? 0.03 : 0.15)), abort: r.bool(0.05) };
+      const q: Req = { route, method: r.bool(0.88) ? x.method : r.pick(['HEAD', 'OPTIONS', 'GET', 'POST', 'PUT', 'TRACE']), query: r.bool(x.schema ? 0.6 : 0.1) ? '' : r.pick(['', 'v=', 'v=%0d%0aX-Evil:1', 'v=a:%20b', 'v=200%20OK%0d%0aX-Evil:1', 'v=99', 'v=1000', 's=204', 's=304', 's=999', 's=100', 'v&v=2', '__proto__=1&v=%zz', 'v=+%2B', 'v=1&v&v=a+b&v=%41', '?v=1&v=%ff&&=2', 'a+b=1&a%20b=2&v=%zz&%76=3', `v=${encodeURIComponent(text(r).toWellFormed())}`, text(r)]), body: r.bool(x.schema ? 0.85 : 0.5) ? r.pick(BODIES) : text(r), headers: Object.keys(HEADERS).filter((h) => r.bool(x.schema && h === 'json' ? 0.03 : 0.15)), abort: r.bool(0.05) };
       if (x.schema ? r.bool(0.95) : r.bool(0.15)) q.ct = r.bool(0.8) ? 'json' : r.pick(Object.keys(TYPES));
       if (r.bool(0.25)) q.shape = r.pick(['bom', 'badutf8', 'limit', 'over']);
       if (r.bool(0.15)) q.chunk = r.pick([1, 2, 7, 1000]);

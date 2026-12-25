@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.3.14] - 2026-12-25
 
 ### Fixed
 - **uWebSockets.js**: a `POST`, `PUT`, `PATCH` or `DELETE` with `Content-Length: 0` always gets an answer. It got none when its headers arrived in more than one packet, for example with large cookies.

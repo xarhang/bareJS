@@ -240,6 +240,23 @@
       border-top: 1px solid var(--border); color: var(--muted); font-size: 0.88rem;
       display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
     }
+
+    @media (max-width: 720px) {
+      html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+      .container { padding: 0 16px; }
+      header { -webkit-backdrop-filter: blur(12px); }
+      .nav { flex-direction: column; align-items: stretch; justify-content: center; height: auto; gap: 4px; padding-top: 10px; }
+      .nav-links { justify-content: space-between; gap: 6px; font-size: 0.8rem; overflow-x: auto; }
+      .nav-links a { padding: 8px 0; white-space: nowrap; }
+      section[id] { scroll-margin-top: 56px; }
+      .hero { padding-top: 32px; }
+      .hero > .badge { display: inline-block; border-radius: 14px; padding: 6px 12px; }
+      .install-box { max-width: 100%; font-size: 0.85rem; }
+      .install-box code { white-space: nowrap; overflow-x: auto; }
+      .copy-btn { flex-shrink: 0; }
+      pre { padding: 16px; font-size: 0.8rem; }
+      footer.container { margin-top: 24px; padding-top: 24px; padding-bottom: 36px; }
+    }
   </style>
 </head>
 <body>

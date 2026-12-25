@@ -17,7 +17,7 @@ export const MAX_MINUTES = 300;
 export const AREAS_PER_HOUR = 4;
 export const TOTAL_AREAS = 16;
 /** Fuzz jobs that run at the same time. */
-export const MAX_PARALLEL = 8;
+export const MAX_PARALLEL = 16;
 /** Time of a fuzz job for setup and upload, on top of the fuzzing time. */
 export const EXTRA_JOB_MINUTES = 15;
 /** The optional uWebSockets.js engine, installed into its own folder. */

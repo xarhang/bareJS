@@ -229,7 +229,14 @@ for (const [name, command, entry, isReady] of [
         await wait(200);
         const groups = [[main.pid!], [...workers]];
         for (const group of first === 'main' ? groups : groups.reverse()) {
-          for (const pid of group) process.kill(pid, 'SIGTERM');
+          for (const pid of group) {
+            try {
+              process.kill(pid, 'SIGTERM');
+            } catch (err: any) {
+              // The main process has already told the workers to stop, and one that got none of the requests ends at once
+              if (first !== 'main' || err.code !== 'ESRCH') throw err;
+            }
+          }
           await wait(30);
         }
         expect(await Promise.all(running)).toEqual(Array(12).fill('done'));

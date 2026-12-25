@@ -98,8 +98,17 @@ let knownHost = 'localhost';
  * `Content-Length: 0`. uWebSockets.js does not call `onData()` for it when the headers came in more than one packet, so
  * waiting for the body would never end.
  */
-const hasEmptyBody = (req: any): boolean =>
-  typeof req?.getHeader === 'function' && /^0+$/.test(req.getHeader('content-length')) && !req.getHeader('transfer-encoding');
+const hasEmptyBody = (req: any): boolean => {
+  const length = typeof req?.getHeader === 'function' ? req.getHeader('content-length') : '';
+  if (!/^0{1,18}$/.test(length)) return false;
+  // uWebSockets.js refuses other lengths, and two that differ, only after it has called the route. Then `onData()` is not
+  // called, and the handler must not run.
+  let isPlain = true;
+  req.forEach((name: string, value: string) => {
+    if (name === 'transfer-encoding' || (name === 'content-length' && value !== length)) isPlain = false;
+  });
+  return isPlain;
+};
 
 /**
  * The headers of a request for a route with a body schema, or `undefined` when something about them is unusual: two

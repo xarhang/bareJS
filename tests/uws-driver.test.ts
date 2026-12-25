@@ -806,7 +806,7 @@ describe('a request with Content-Length: 0', () => {
       expect(runs).toBe(1);
       expect(res._result().body).toBe(body);
       // A body that is still to come is waited for
-      for (const headers of [{ 'content-length': '2' }, { 'transfer-encoding': 'chunked' }, { 'content-length': '0', 'transfer-encoding': 'chunked' }] as Array<Record<string, string>>) {
+      for (const headers of [{ 'content-length': '2' }, { 'content-length': '0'.repeat(19) }, { 'transfer-encoding': 'chunked' }, { 'content-length': '0', 'transfer-encoding': 'chunked' }] as Array<Record<string, string>>) {
         expect((await send(handler, path, headers))._result().ended).toBe(false);
       }
     }
@@ -842,4 +842,31 @@ describe('a request with Content-Length: 0', () => {
       }
     });
   }
+
+  it.skipIf(!hasUws)('does not run the handler of a request that uWebSockets.js refuses', async () => {
+    const app = new BareJS();
+    let runs = 0;
+    app.post('/fast', () => { runs++; return 'fast'; });
+    app.post('/slow', (_ctx: any, next: any) => next(), () => { runs++; return 'slow'; });
+    const server: any = await asNode(() => app.listen(0, '127.0.0.1', false, { engine: 'uws' }));
+    try {
+      for (const path of ['/fast', '/slow']) {
+        for (const lengths of [['0', ''], ['', '0'], ['0', '5'], ['5', '0'], ['0'.repeat(19)], ['0'.repeat(25)]]) {
+          const reply = await new Promise<string>((resolve) => {
+            const socket = net.connect(server.port, '127.0.0.1');
+            let out = '';
+            socket.on('error', () => {});
+            socket.on('data', (data) => { out += data; });
+            socket.on('close', () => resolve(out));
+            socket.setTimeout(2000, () => socket.destroy());
+            socket.write(`POST ${path} HTTP/1.1\r\nHost: x\r\n${lengths.map((v) => `Content-Length: ${v}\r\n`).join('')}\r\n`);
+          });
+          expect(reply).toContain('400 Bad Request');
+        }
+      }
+      expect(runs).toBe(0);
+    } finally {
+      await app.stop();
+    }
+  });
 });

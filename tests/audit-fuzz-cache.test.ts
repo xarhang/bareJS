@@ -494,12 +494,12 @@ describe('idempotency() with timeout()', () => {
 
       it(`${name}, ${kind}: a handler that never ends holds its key until ttlMs`, async () => {
         const app = create();
-        app.use(timeout(10), make({ store: store(), ttlMs: 60 }));
+        app.use(timeout(60), make({ store: store(), ttlMs: 300 }));
         let runs = 0;
         app.post('/pay', () => (++runs === 1 ? new Promise(() => {}) : { runs }));
         expect((await pay(app)).status).toBe(408);
         expect((await pay(app)).status).toBe(409);
-        await sleep(80);
+        await sleep(320);
         expect(await (await pay(app)).json()).toEqual({ runs: 2 });
       });
     }

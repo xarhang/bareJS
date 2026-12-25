@@ -1,12 +1,11 @@
 /**
- * Layer 4 — Concurrency, Context-Pool Isolation & Mid-Flight Abort Chaos Hunter
+ * Layer 4 — Concurrency, Context Isolation & Mid-Flight Abort Chaos Hunter
  *
- * BareJS uses a bounded LIFO `Context` object pool (`poolSize`) for zero-GC throughput.
- * If pool reset/recycling ever has a race condition, User A could read User B's `ctx.user`,
+ * Every request has its own `Context`. If two requests ever share one, User A could read User B's `ctx.user`,
  * `ctx.params`, `ctx.body`, `ctx.query`, `ctx.requestId`, or `Set-Cookie`!
  *
- * This layer hammers BOTH `BareJS` (with tiny `poolSize: 4` to force maximum pool recycling!)
- * and `BareEdge` with hundreds of parallel interleaved requests featuring:
+ * This layer hammers BOTH `BareJS` and
+ * `BareEdge` with hundreds of parallel interleaved requests featuring:
  *   - Unique per-request identity, params, query, JSON body, signed cookies, and derived state
  *   - Random async yield delays (`0..15ms`) + LIFO `ctx.defer()` hooks
  *   - Random mid-flight client `AbortController.abort()` cancellations
@@ -30,8 +29,7 @@ export async function runLayer4Concurrency(options: { seed?: number; concurrency
   const COOKIE_SECRET = 'concurrency-chaos-cookie-secret-2026!';
   let deferCount = 0;
 
-  // Deliberately tiny poolSize: 4 to maximize Context reuse pressure!
-  const app = new BareJS({ poolSize: 4 })
+  const app = new BareJS()
     .derive((ctx) => ({ derivedRid: ctx.requestId }))
     .post('/tx/:uid', {
       body: Type.Object({ nonce: Type.String(), delayMs: Type.Integer({ minimum: 0, maximum: 20 }) })
@@ -47,7 +45,7 @@ export async function runLayer4Concurrency(options: { seed?: number; concurrency
       if (ctx.body.delayMs > 0) {
         await new Promise((r) => setTimeout(r, ctx.body.delayMs));
       }
-      // Re-verify ALL Context properties AFTER async yield (catches premature pool recycling!)
+      // Re-verify ALL Context properties AFTER async yield (catches a shared Context)
       return {
         uid,
         paramUid: ctx.params.uid,
@@ -139,7 +137,7 @@ export async function runLayer4Concurrency(options: { seed?: number; concurrency
       data.requestId !== rid ||
       data.derivedRid !== rid
     ) {
-      failures.push(`[seed=${rng.seed}] BareJS Context Pool cross-request contamination on req #${idx}: ${JSON.stringify(data)}`);
+      failures.push(`[seed=${rng.seed}] BareJS Context cross-request contamination on req #${idx}: ${JSON.stringify(data)}`);
     }
   });
 
@@ -187,7 +185,7 @@ export async function runLayer4Concurrency(options: { seed?: number; concurrency
   }
 
   return {
-    layer: 'Layer 4 — Concurrency & Context-Pool Isolation Hunter',
+    layer: 'Layer 4 — Concurrency & Context Isolation Hunter',
     passed: failures.length === 0,
     checks,
     durationMs: Math.round(performance.now() - t0),

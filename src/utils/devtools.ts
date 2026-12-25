@@ -4,19 +4,26 @@
  * @module
  */
 
+import { clusterLink, sharedId } from '../core/cluster-link';
+import { isHarmlessHeader } from '../core/known-headers';
 import type { Context } from '../core/context';
-import { isProdEnv } from '../core/env';
+import { getNodeEnv, isProdEnv } from '../core/env';
 
 /** Configuration and type contract for `DevtoolsOptions`. */
 export interface DevtoolsOptions {
   /** Mount path for the DevTools dashboard & API (default: `'/__bare'`). */
   path?: string;
-  /** Explicitly enable/disable DevTools. Defaults to `false` when `NODE_ENV === 'production'`. */
+  /**
+   * Explicitly enable/disable DevTools. Defaults to `false` when `NODE_ENV === 'production'`, and on Cloudflare Workers
+   * and other edge runtimes that do not set `NODE_ENV`, because a deployed Worker looks the same as a local one.
+   */
   enabled?: boolean;
   /** Maximum number of recent requests retained in the ring buffer (default: `200`). */
   maxEntries?: number;
-  /** Header names redacted before storage/display (default: auth/cookie/api-key headers). */
+  /** Header names to redact before storage/display, besides every header that DevTools does not know. */
   redactHeaders?: string[];
+  /** Header names to show although DevTools does not know them. An unknown header may be a login that a proxy added. */
+  showHeaders?: string[];
   /** Allow 1-click in-memory request replay from the UI (default: `true`). */
   allowReplay?: boolean;
 }
@@ -34,6 +41,18 @@ export interface DevtoolsEntry {
 }
 
 const DEFAULT_REDACT = ['authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization'];
+
+const KNOWN_RESPONSE_HEADER =
+  /^(?:access-control-.+|age|allow|cross-origin-.+|etag|expires|last-modified|link|location|permissions-policy|referrer-policy|retry-after|server|server-timing|strict-transport-security|vary|x-cache|x-content-type-options|x-dns-prefetch-control|x-download-options|x-frame-options|x-idempotent-replayed|x-permitted-cross-domain-policies|x-powered-by|x-ratelimit-.+|x-response-time|x-xss-protection)$/;
+
+/** How many live events may wait for a slow `/stream` reader before new ones are dropped. */
+const MAX_STREAM_BACKLOG = 100;
+
+const isUnmarkedEdgeEnv = (): boolean => {
+  const g = globalThis as any;
+  return getNodeEnv() === undefined &&
+    (!g.process || typeof g.EdgeRuntime === 'string' || g.navigator?.userAgent === 'Cloudflare-Workers');
+};
 
 const percentile = (sorted: number[], p: number): number => {
   if (sorted.length === 0) return 0;
@@ -149,14 +168,16 @@ es.onmessage = () => refresh();
 export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: string; install(app: any): void } => {
   const basePath = ('/' + (options.path ?? '/__bare')).replace(/\/+/g, '/').replace(/\/$/, '') || '/__bare';
   const maxEntries = Math.max(10, options.maxEntries ?? 200);
+  const shareId = sharedId('devtools', undefined, devtools, [basePath, maxEntries]);
   const allowReplay = options.allowReplay ?? true;
-  const redact = new Set((options.redactHeaders ?? DEFAULT_REDACT).map((h) => h.toLowerCase()));
+  const show = new Set(options.showHeaders?.map((h) => h.toLowerCase()));
+  const redact = new Set([...DEFAULT_REDACT, ...(options.redactHeaders ?? [])].map((h) => h.toLowerCase()));
 
   return {
     name: 'barejs-devtools',
     seed: basePath,
     install(app: any) {
-      const isEnabled = options.enabled ?? !isProdEnv();
+      const isEnabled = options.enabled ?? !(isProdEnv() || isUnmarkedEdgeEnv());
       if (!isEnabled) return;
 
       const ALLOWED_REPLAY_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
@@ -170,7 +191,7 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
         const out: Record<string, string> = {};
         headers.forEach((v, k) => {
           const lower = k.toLowerCase();
-          out[lower] = redact.has(lower) ? '[REDACTED]' : v;
+          out[lower] = !redact.has(lower) && (isHarmlessHeader(lower) || KNOWN_RESPONSE_HEADER.test(lower) || show.has(lower)) ? v : '[REDACTED]';
         });
         return out;
       };
@@ -189,6 +210,37 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
         }
         return out;
       };
+
+      /** Under `listenCluster()` every worker records the requests of all, because any of them may serve the page. */
+      const record = (entry: DevtoolsEntry): void => {
+        entry.id = ++seq;
+        entries.push(entry);
+        if (entries.length > maxEntries) entries.shift();
+
+        const routeKey = `${entry.method} ${entry.path}`;
+        let arr = latencies.get(routeKey);
+        if (arr) {
+          latencies.delete(routeKey);
+        } else {
+          if (latencies.size >= maxEntries) {
+            const oldestKey = latencies.keys().next().value;
+            if (oldestKey !== undefined) latencies.delete(oldestKey);
+          }
+          arr = [];
+        }
+        latencies.set(routeKey, arr);
+        arr.push(entry.durationMs);
+        if (arr.length > maxEntries) arr.shift();
+
+        for (const sub of subscribers) {
+          try { sub(entry); } catch {}
+        }
+      };
+      const clear = () => {
+        entries.length = 0;
+        latencies.clear();
+      };
+      clusterLink()?.on(`devtools:${shareId}`, (entry?: DevtoolsEntry) => (entry ? record(entry) : clear()));
 
       const reqStarts = new WeakMap<Request, number>();
       if (typeof app.onRequest === 'function') {
@@ -213,7 +265,7 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
 
           const effectiveDuration = durationMs ?? (started !== undefined ? performance.now() - started : 0);
           const entry: DevtoolsEntry = {
-            id: ++seq,
+            id: 0,
             timestamp: new Date().toISOString(),
             method: req.method,
             path: pathname,
@@ -223,27 +275,8 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
             resHeaders: redactHeadersObj(res.headers)
           };
 
-          entries.push(entry);
-          if (entries.length > maxEntries) entries.shift();
-
-          const routeKey = `${req.method} ${pathname}`;
-          let arr = latencies.get(routeKey);
-          if (arr) {
-            latencies.delete(routeKey);
-          } else {
-            if (latencies.size >= maxEntries) {
-              const oldestKey = latencies.keys().next().value;
-              if (oldestKey !== undefined) latencies.delete(oldestKey);
-            }
-            arr = [];
-          }
-          latencies.set(routeKey, arr);
-          arr.push(entry.durationMs);
-          if (arr.length > maxEntries) arr.shift();
-
-          for (const sub of subscribers) {
-            try { sub(entry); } catch {}
-          }
+          record(entry);
+          clusterLink()?.cast('broadcast', [`devtools:${shareId}`, [entry]]);
         });
       }
 
@@ -298,8 +331,8 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
       app.post(`${basePath}/api/clear`, (ctx: Context) => {
         const denied = checkSameOrigin(ctx);
         if (denied) return denied;
-        entries.length = 0;
-        latencies.clear();
+        clear();
+        clusterLink()?.cast('broadcast', [`devtools:${shareId}`, []]);
         return Response.json({ cleared: true });
       });
 
@@ -352,7 +385,12 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
           if (cleanPath === baseLower || cleanPath.startsWith(baseLower + '/')) {
             return ctx.problem(400, 'Replay cannot target DevTools endpoints');
           }
-          const res: Response = await app.fetch(new Request(resolvedUrl.href, { method }));
+          const res: Response = await app.fetch(
+            new Request(resolvedUrl.href, { method }),
+            // Without the peer address a replay would look like it came from 127.0.0.1
+            (ctx as any).env ?? (ctx as any)._peerIp,
+            (ctx as any).executionCtx
+          );
           return Response.json({ replayed: true, status: res.status });
         });
       }
@@ -380,6 +418,7 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
             }
             controller.enqueue(encoder.encode(': connected\n\n'));
             onEntry = (entry) => {
+              if ((controller.desiredSize ?? 0) <= -MAX_STREAM_BACKLOG) return;
               try {
                 controller.enqueue(encoder.encode(`data: ${JSON.stringify(entry)}\n\n`));
               } catch {

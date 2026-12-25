@@ -2,6 +2,7 @@
  * Recursive JIT & Interpreted Response Projector (secret-field stripping)
  * and Per-Status Response Schema Map detection.
  */
+import { createNativeMemo, resolveRef, tupleParts, type NativeCheckMemo } from './native-schema';
 
 export type ProjectorCheckResult = { ok: boolean; data?: any; error?: any };
 /** Type definition for `ProjectorSchemaChecker`. */
@@ -9,7 +10,7 @@ export type ProjectorSchemaChecker = (val: any) => ProjectorCheckResult | Promis
 
 /** Configuration and type contract for `ProjectorDeps`. */
 export interface ProjectorDeps {
-  compileSingleSchema: (rawSchema: any) => ProjectorSchemaChecker;
+  compileSingleSchema: (rawSchema: any, root?: any) => ProjectorSchemaChecker;
   unwrapSchema: (schema: any) => any;
 }
 
@@ -160,7 +161,7 @@ const schemaNeedsFallbackProjector = (schema: any, depth = 0): boolean => {
   if (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf) || Array.isArray(schema.allOf)) return true;
   if (schema.additionalProperties && typeof schema.additionalProperties === 'object') return true;
   if (schema.patternProperties && typeof schema.patternProperties === 'object') return true;
-  if (Array.isArray(schema.items)) return true;
+  if (Array.isArray(schema.items) || Array.isArray(schema.prefixItems)) return true;
   if (schema.items && schema.properties) return true;
   if (isArraySchema(schema)) return schemaNeedsFallbackProjector(schema.items, depth + 1);
   if (schema.properties && typeof schema.properties === 'object') {
@@ -171,87 +172,53 @@ const schemaNeedsFallbackProjector = (schema: any, depth = 0): boolean => {
   return false;
 };
 
-const findSchemaById = (node: any, targetId: string, seen: Set<object>): any => {
-  if (!node || typeof node !== 'object' || seen.has(node)) return undefined;
-  seen.add(node);
-  if (node.$id === targetId) return node;
-  if (node.$defs && typeof node.$defs === 'object') {
-    for (const v of Object.values(node.$defs)) {
-      const found = findSchemaById(v, targetId, seen);
-      if (found) return found;
-    }
-  }
-  if (node.definitions && typeof node.definitions === 'object') {
-    for (const v of Object.values(node.definitions)) {
-      const found = findSchemaById(v, targetId, seen);
-      if (found) return found;
-    }
-  }
-  if (node.properties && typeof node.properties === 'object') {
-    for (const v of Object.values(node.properties)) {
-      const found = findSchemaById(v, targetId, seen);
-      if (found) return found;
-    }
-  }
-  for (const key of ['anyOf', 'oneOf', 'allOf'] as const) {
-    if (Array.isArray(node[key])) {
-      for (const v of node[key]) {
-        const found = findSchemaById(v, targetId, seen);
-        if (found) return found;
-      }
-    }
-  }
-  if (node.items && typeof node.items === 'object') {
-    const found = findSchemaById(node.items, targetId, seen);
-    if (found) return found;
-  }
-  return undefined;
+/** Past this depth the projector throws, so that nothing is returned without being stripped. */
+const MAX_PROJECT_DEPTH = 256;
+const assertDepth = (depth: number): void => {
+  if (depth > MAX_PROJECT_DEPTH) throw new RangeError('Value is nested too deeply');
 };
 
-const resolveRef = (ref: string, root: any): any => {
-  if (!root || typeof root !== 'object' || typeof ref !== 'string') return undefined;
-  if (ref === '#') return root;
-  if (ref.startsWith('#/')) {
-    const parts = ref.slice(2).split('/').map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'));
-    let cur: any = root;
-    for (const part of parts) {
-      if (part === '__proto__' || part === 'constructor' || part === 'prototype') return undefined;
-      if (!cur || typeof cur !== 'object' || !Object.hasOwn(cur, part)) return undefined;
-      cur = cur[part];
-    }
-    return cur;
+interface MergeNode { next: WeakMap<object, MergeNode>; merged?: any }
+const _merges: MergeNode = { next: new WeakMap() };
+const _mergedMembers = new WeakMap<object, any[]>();
+const mergeMembers = (s: any, root: any): any[] =>
+  _mergedMembers.get(s) ?? [typeof s.$ref === 'string' ? (resolveRef(s.$ref, root) ?? s) : s];
+/**
+ * `{ allOf: [...] }` of the distinct schemas in `a` and `b`. The same schemas give the same object, so that a recursive
+ * schema does not grow with every level and the result cache and the validator cache can find it again.
+ */
+const bothSchemas = (a: any, b: any, root: any): any => {
+  if (a === b || !b || typeof b !== 'object') return a;
+  if (!a || typeof a !== 'object') return b;
+  const members = [...new Set([...mergeMembers(a, root), ...mergeMembers(b, root)])];
+  if (members.length === 1) return members[0];
+  let node = _merges;
+  for (const m of members) {
+    let next = node.next.get(m);
+    if (!next) node.next.set(m, (next = { next: new WeakMap() }));
+    node = next;
   }
-  if (root.$defs && typeof root.$defs === 'object' && Object.hasOwn(root.$defs, ref)) {
-    return root.$defs[ref];
-  }
-  if (root.definitions && typeof root.definitions === 'object' && Object.hasOwn(root.definitions, ref)) {
-    return root.definitions[ref];
-  }
-  return findSchemaById(root, ref, new Set());
+  if (!node.merged) _mergedMembers.set((node.merged = { allOf: members }), members);
+  return node.merged;
 };
 
-const _branchValidatorCache = new WeakMap<object, (val: any) => CheckResult>();
-const getCachedBranchValidator = (branch: object, rootSchema?: any): ((val: any) => CheckResult) => {
-  const needsRoot = Boolean(
-    rootSchema &&
-    rootSchema !== branch &&
-    typeof rootSchema === 'object' &&
-    (rootSchema.$defs || rootSchema.definitions || rootSchema.$id) &&
-    hasRefOrDefs(branch)
-  );
-  if (needsRoot) {
-    const wrapped = {
-      ...(rootSchema.$defs ? { $defs: rootSchema.$defs } : {}),
-      ...(rootSchema.definitions ? { definitions: rootSchema.definitions } : {}),
-      ...(rootSchema.$id ? { $id: rootSchema.$id } : {}),
-      ...branch
-    };
-    return compileSingleSchema(wrapped) as (val: any) => CheckResult;
-  }
-  let fn = _branchValidatorCache.get(branch);
+/**
+ * Projections made by the current top-level call. Filled only after `pickBranches()` had to project a value to test it:
+ * without it, each level of nested unions would project its children twice.
+ */
+let _projected: WeakMap<object, Map<any, any>> | null = null;
+/** Branch checks of the current top-level call share it, so that nested unions do not check their children once per level. */
+let _checked: NativeCheckMemo | null = null;
+
+type BranchValidator = (val: any, memo: NativeCheckMemo) => CheckResult;
+const _branchValidatorCache = new WeakMap<object, WeakMap<object, BranchValidator>>();
+const getCachedBranchValidator = (branch: object, rootSchema: any): BranchValidator => {
+  let byBranch = _branchValidatorCache.get(rootSchema);
+  if (!byBranch) _branchValidatorCache.set(rootSchema, (byBranch = new WeakMap()));
+  let fn = byBranch.get(branch);
   if (!fn) {
-    fn = compileSingleSchema(branch) as (val: any) => CheckResult;
-    _branchValidatorCache.set(branch, fn);
+    fn = compileSingleSchema(branch, rootSchema) as BranchValidator;
+    byBranch.set(branch, fn);
   }
   return fn;
 };
@@ -266,32 +233,182 @@ const hasStrictObjectSchema = (s: any, rootSchema?: any, depth = 0): boolean => 
   return false;
 };
 
-const branchMatches = (branch: any, val: any, rootSchema?: any, depth = 0): boolean => {
-  if (!branch || typeof branch !== 'object' || depth > 64) return false;
+const resolveBranch = (branch: any, rootSchema: any): any => {
   const resolved = typeof branch.$ref === 'string' ? resolveRef(branch.$ref, rootSchema) : branch;
-  const target = resolved && typeof resolved === 'object' ? resolved : branch;
-  const validator = getCachedBranchValidator(target, rootSchema);
-  const r = validator(val);
-  if (r && typeof r === 'object' && (r as CheckResult).ok === true) return true;
-  // When a branch sets additionalProperties: false, retry against its projected shape so extra secret fields are stripped instead of causing 500s
-  if (val && typeof val === 'object' && !Array.isArray(val) && hasStrictObjectSchema(target, rootSchema)) {
-    const projected = projectWithSchema(val, target, rootSchema, depth + 1);
-    if (projected !== val) {
-      const r2 = validator(projected);
-      return Boolean(r2 && typeof r2 === 'object' && (r2 as CheckResult).ok === true);
-    }
-  }
-  return false;
+  return resolved && typeof resolved === 'object' ? resolved : branch;
 };
 
-const mergePropSchemas = (outProps: Record<string, any>, srcProps: Record<string, any>): void => {
+const isValidFor = (branch: any, val: any, rootSchema: any): boolean => {
+  if (branch === true) return true;
+  if (!branch || typeof branch !== 'object') return false;
+  return getCachedBranchValidator(resolveBranch(branch, rootSchema), rootSchema)(val, (_checked ??= createNativeMemo()))?.ok === true;
+};
+
+/** `val` without what `branch` does not declare, when that is valid for `branch`. */
+const stripFor = (branch: any, val: any, rootSchema: any, depth: number): any => {
+  if (!branch || typeof branch !== 'object') return undefined;
+  _projected ??= new WeakMap();
+  const stripped = projectWithSchema(val, resolveBranch(branch, rootSchema), rootSchema, depth + 1);
+  return stripped !== val && isValidFor(branch, stripped, rootSchema) ? stripped : undefined;
+};
+
+/** A name that nobody declares: a pattern that matches it stands for every name, as in `Type.Record(Type.String(), ...)`. */
+const isAnyName = (re: RegExp): boolean => re.test('\u0001undeclared\u0001');
+
+const _open = new WeakMap<object, boolean>();
+/** Whether some part of `s` accepts fields without naming them, such as `Type.Any()` or a record. */
+const acceptsUnnamed = (s: any, root: any, seen = new Set<object>()): boolean => {
+  if (s === false) return false;
+  if (!s || typeof s !== 'object') return true;
+  const known = _open.get(s);
+  if (known !== undefined) return known;
+  if (seen.has(s)) return false;
+  seen.add(s);
+  const some = (list: any[]): boolean => list.some((sub) => acceptsUnnamed(sub, root, seen));
+  const inner = (): boolean => {
+    if (typeof s.$ref === 'string') return acceptsUnnamed(resolveRef(s.$ref, root), root, seen);
+    if ('const' in s || Array.isArray(s.enum)) return [s.const, ...(s.enum ?? [])].some((v) => v !== null && typeof v === 'object');
+    const parts = [...(s.allOf ?? []), ...(s.anyOf ?? []), ...(s.oneOf ?? [])];
+    if (some(parts)) return true;
+    const types: unknown[] = s.type === undefined ? (parts.length > 0 ? [] : ['object', 'array']) : [s.type].flat();
+    const hasFields = s.properties || s.patternProperties || (s.additionalProperties && typeof s.additionalProperties === 'object');
+    const { prefix, rest } = tupleParts(s);
+    if (s.additionalProperties && s.additionalProperties !== false) return true;
+    if (Object.keys(s.patternProperties ?? {}).some((p) => isAnyName(new RegExp(p)))) return true;
+    if (some([...Object.values(s.properties ?? {}), ...Object.values(s.patternProperties ?? {}), ...prefix, ...(rest === undefined ? [] : [rest])])) return true;
+    if (hasFields || s.items || s.prefixItems) return false;
+    return types.includes('object') || types.includes('array');
+  };
+  const result = inner();
+  // In a cycle, only the outermost result is complete
+  if (result || seen.values().next().value === s) _open.set(s, result);
+  return result;
+};
+
+const isPlainObject = (v: any): boolean => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * A schema for the fields of `own`, which is what `schema` gives of `val`. A field that `schema` accepts without naming it
+ * is left out when it is missing in one of `others`: these are the same value as other branches of the union give it.
+ */
+const withoutUnnamed = (schema: any, val: any, own: any, others: any[], root: any, depth: number, note: { isNarrowed: boolean }): any => {
+  if (own === null || typeof own !== 'object') return {};
+  assertDepth(depth);
+  const isArray = Array.isArray(own);
+  others = others.filter((o) => o !== val && o !== null && typeof o === 'object' && Array.isArray(o) === isArray);
+  if (others.length === 0 && own === val) return {};
+  const within = (key: any) => others.filter((o) => Object.hasOwn(o, key)).map((o) => o[key]);
+  const outerRaw = _isRaw;
+  _isRaw = true;
+  try {
+    if (isArray) {
+      const members: Array<{ prefix: any[]; rest: any }> = [];
+      collectItemSchemas(schema, val, members, root, depth);
+      return {
+        prefixItems: own.map((item: any, i: number) => {
+          let sub: any;
+          for (const m of members) sub = bothSchemas(sub, i < m.prefix.length ? m.prefix[i] : m.rest, root);
+          return withoutUnnamed(sub, val[i], item, within(i), root, depth + 1, note);
+        })
+      };
+    }
+    const props: Record<string, any> = {};
+    const state = newObjectMeta();
+    collectAllOfObjectProps(schema, val, props, state, root, depth);
+    const properties: Record<string, any> = {};
+    for (const k of Object.keys(own)) {
+      const pattern = Object.hasOwn(props, k) ? undefined : state.patProps.find((p) => p.re.test(k));
+      const isNamed = Object.hasOwn(props, k) || (pattern !== undefined && !isAnyName(pattern.re));
+      if (!isNamed && !others.every((o) => Object.hasOwn(o, k))) {
+        note.isNarrowed = true;
+        continue;
+      }
+      const sub = Object.hasOwn(props, k) ? props[k] : pattern ? pattern.sub : state.addProps;
+      properties[k] = withoutUnnamed(sub, val[k], own[k], within(k), root, depth + 1, note);
+    }
+    return { properties };
+  } finally {
+    _isRaw = outerRaw;
+  }
+};
+
+/** Results of `pickBranches()` for the current top-level call. */
+let _picked: WeakMap<object, Map<any[], { picked: any[]; result: any[] }>> | null = null;
+/** Makes `pickBranches()` give the branches as the app wrote them, because one that was narrowed names every field it has left. */
+let _isRaw = false;
+
+/**
+ * The branches of a union that say which fields of `val` are sent: those that `val` matches as it is, and those with
+ * `additionalProperties: false` that it matches once its extra fields are stripped, instead of answering 500.
+ *
+ * A stripped match is a guess: the value may have been meant for another branch. So it may add the fields that it
+ * names, but not one that it accepts without naming it (`Type.Any()`, a record) and that another branch leaves out.
+ */
+const pickBranches = (branches: any[], val: any, rootSchema: any, depth: number, isOneOf: boolean): any[] => {
+  if (!_isRaw) return pickNarrowed(branches, val, rootSchema, depth, isOneOf).result;
+  _isRaw = false;
+  try {
+    return pickNarrowed(branches, val, rootSchema, depth, isOneOf).picked;
+  } finally {
+    _isRaw = true;
+  }
+};
+
+const pickNarrowed = (branches: any[], val: any, rootSchema: any, depth: number, isOneOf: boolean): { picked: any[]; result: any[] } => {
+  assertDepth(depth);
+  const exact = branches.filter((b) => isValidFor(b, val, rootSchema));
+  if (!isPlainObject(val) || (isOneOf && exact.length > 0)) return { picked: exact, result: exact };
+  const known = _picked?.get(val)?.get(branches);
+  if (known) return known;
+  const picked = branches.filter((b) =>
+    exact.includes(b) || (isPlainObject(b) && hasStrictObjectSchema(b, rootSchema) && stripFor(b, val, rootSchema, depth) !== undefined));
+  if (picked.length === exact.length || (isOneOf && picked.length > 1)) return { picked, result: picked };
+  const isGuess = (b: any): boolean => !exact.includes(b) && acceptsUnnamed(b, rootSchema);
+  if ((exact.length > 0 || picked.length === 1) && !picked.some(isGuess)) return { picked, result: picked };
+
+  const isReply = (v: any): boolean => !isOneOf || branches.filter((b) => isValidFor(b, v, rootSchema)).length === 1;
+  // What each branch would give on its own, as far as that is a valid reply
+  let alone: Array<{ branch: any; given: any }> | undefined;
+  const narrow = (b: any): any => {
+    alone ??= branches.filter(isPlainObject).map((branch) => ({
+      branch,
+      given: exact.includes(branch)
+        ? projectWithSchema(val, resolveBranch(branch, rootSchema), rootSchema, depth + 1)
+        : stripFor(branch, val, rootSchema, depth)
+    })).filter(({ given }) => given !== undefined && isReply(given));
+    const others = alone.filter(({ branch }) => branch !== b).map(({ given }) => given);
+    const note = { isNarrowed: false };
+    const narrowed = withoutUnnamed(b, val, stripFor(b, val, rootSchema, depth), others, rootSchema, depth + 1, note);
+    if (!note.isNarrowed) return b;
+    const given = projectWithSchema(val, narrowed, rootSchema, depth + 1);
+    return isValidFor(b, given, rootSchema) && isReply(given) ? narrowed : undefined;
+  };
+  let result = picked.map((b) => (isGuess(b) ? narrow(b) : b)).filter((b) => b !== undefined);
+  // Then the value was meant for another branch. Without one, the reply is refused.
+  for (const { branch } of result.length === 0 ? alone! : []) {
+    const other = narrow(branch);
+    if (other !== undefined) {
+      result = [other];
+      break;
+    }
+  }
+  // Fields of two strict branches together can be invalid for both
+  if (exact.length === 0 && result.length > 1) {
+    const given = projectWithSchema(val, { allOf: result }, rootSchema, depth + 1);
+    if (!branches.some((b) => isValidFor(b, given, rootSchema))) result = [result[0]];
+  }
+  _picked ??= new WeakMap();
+  let results = _picked.get(val);
+  if (!results) _picked.set(val, (results = new Map()));
+  const both = { picked, result };
+  results.set(branches, both);
+  return both;
+};
+
+const mergePropSchemas = (outProps: Record<string, any>, srcProps: Record<string, any>, root: any): void => {
   for (const [k, v] of Object.entries<any>(srcProps)) {
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    if (Object.hasOwn(outProps, k) && outProps[k] && typeof outProps[k] === 'object' && v && typeof v === 'object') {
-      outProps[k] = { allOf: [outProps[k], v] };
-    } else {
-      outProps[k] = v;
-    }
+    outProps[k] = Object.hasOwn(outProps, k) ? bothSchemas(outProps[k], v, root) : v;
   }
 };
 
@@ -303,6 +420,8 @@ interface CollectedObjectMeta {
   allowAllAddProps: boolean;
 }
 
+const newObjectMeta = (): CollectedObjectMeta => ({ hasProps: false, invalidOneOf: false, patProps: [], addProps: null, allowAllAddProps: false });
+
 const collectAllOfObjectProps = (
   schema: any,
   val: any,
@@ -311,7 +430,8 @@ const collectAllOfObjectProps = (
   rootSchema?: any,
   depth = 0
 ): boolean => {
-  if (!schema || typeof schema !== 'object' || depth > 64) return false;
+  if (!schema || typeof schema !== 'object') return false;
+  assertDepth(depth);
   if (typeof schema.$ref === 'string') {
     const target = resolveRef(schema.$ref, rootSchema);
     if (target) return collectAllOfObjectProps(target, val, outProps, state, rootSchema, depth + 1);
@@ -319,7 +439,7 @@ const collectAllOfObjectProps = (
   }
   let hasProps = false;
   if (schema.properties && typeof schema.properties === 'object') {
-    mergePropSchemas(outProps, schema.properties);
+    mergePropSchemas(outProps, schema.properties, rootSchema);
     hasProps = true;
     state.hasProps = true;
   }
@@ -339,7 +459,7 @@ const collectAllOfObjectProps = (
     hasProps = true;
     state.hasProps = true;
   } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
-    state.addProps = state.addProps ? { allOf: [state.addProps, schema.additionalProperties] } : schema.additionalProperties;
+    state.addProps = bothSchemas(state.addProps, schema.additionalProperties, rootSchema);
     hasProps = true;
     state.hasProps = true;
   }
@@ -350,18 +470,13 @@ const collectAllOfObjectProps = (
     }
   }
   if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
-    for (const b of schema.anyOf) {
-      if (branchMatches(b, val, rootSchema, depth + 1)) {
-        if (collectAllOfObjectProps(b, val, outProps, state, rootSchema, depth + 1)) hasProps = true;
-        if (state.invalidOneOf) return false;
-      }
+    for (const b of pickBranches(schema.anyOf, val, rootSchema, depth + 1, false)) {
+      if (collectAllOfObjectProps(b, val, outProps, state, rootSchema, depth + 1)) hasProps = true;
+      if (state.invalidOneOf) return false;
     }
   }
   if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
-    const matched: any[] = [];
-    for (const b of schema.oneOf) {
-      if (branchMatches(b, val, rootSchema, depth + 1)) matched.push(b);
-    }
+    const matched = pickBranches(schema.oneOf, val, rootSchema, depth + 1, true);
     if (matched.length !== 1) {
       state.invalidOneOf = true;
       return false;
@@ -403,9 +518,37 @@ const emitCollectedObject = (val: Record<string, any>, mergedProps: Record<strin
   return out;
 };
 
-const projectWithSchema = (val: any, schema: any, rootSchema?: any, depth = 0): any => {
-  if (!schema || typeof schema !== 'object' || val === null || typeof val !== 'object' || depth > 64) return val;
-  const root = rootSchema ?? schema;
+const projectWithSchema = (val: any, schema: any, root: any, depth: number): any => {
+  if (!schema || typeof schema !== 'object' || val === null || typeof val !== 'object') return val;
+  assertDepth(depth);
+  const known = _projected?.get(val)?.get(schema);
+  if (known !== undefined) return known;
+  const out = projectUncached(val, schema, root, depth);
+  if (_projected) {
+    let results = _projected.get(val);
+    if (!results) _projected.set(val, (results = new Map()));
+    results.set(schema, out);
+  }
+  return out;
+};
+
+/** Adds the item schemas (`prefix` / `rest`) that apply to the array `val`, through `$ref`, `allOf` and matching union branches. */
+const collectItemSchemas = (s: any, val: any[], out: Array<{ prefix: any[]; rest: any }>, root: any, depth: number): void => {
+  if (!s || typeof s !== 'object') return;
+  assertDepth(depth);
+  if (typeof s.$ref === 'string') return collectItemSchemas(resolveRef(s.$ref, root), val, out, root, depth + 1);
+  if (s.items || s.prefixItems) out.push(tupleParts(s));
+  if (Array.isArray(s.allOf)) for (const sub of s.allOf) collectItemSchemas(sub, val, out, root, depth + 1);
+  if (Array.isArray(s.anyOf)) {
+    for (const b of pickBranches(s.anyOf, val, root, depth + 1, false)) collectItemSchemas(b, val, out, root, depth + 1);
+  }
+  if (Array.isArray(s.oneOf)) {
+    const matched = pickBranches(s.oneOf, val, root, depth + 1, true);
+    if (matched.length === 1) collectItemSchemas(matched[0], val, out, root, depth + 1);
+  }
+};
+
+const projectUncached = (val: any, schema: any, root: any, depth: number): any => {
 
   if (typeof schema.$ref === 'string') {
     const target = resolveRef(schema.$ref, root);
@@ -422,7 +565,7 @@ const projectWithSchema = (val: any, schema: any, rootSchema?: any, depth = 0): 
 
   if (hasCombinators && !Array.isArray(val)) {
     const mergedProps: Record<string, any> = {};
-    const state: CollectedObjectMeta = { hasProps: false, invalidOneOf: false, patProps: [], addProps: null, allowAllAddProps: false };
+    const state = newObjectMeta();
     const collected = collectAllOfObjectProps(schema, val, mergedProps, state, root, depth);
     if (state.invalidOneOf) return val;
     if (collected || state.hasProps) {
@@ -430,61 +573,27 @@ const projectWithSchema = (val: any, schema: any, rootSchema?: any, depth = 0): 
     }
   }
 
+  if (Array.isArray(val)) {
+    const members: Array<{ prefix: any[]; rest: any }> = [];
+    collectItemSchemas(schema, val, members, root, depth);
+    if (members.length === 0) return val;
+    return val.map((item, i) => {
+      let sub: any;
+      for (const m of members) sub = bothSchemas(sub, i < m.prefix.length ? m.prefix[i] : m.rest, root);
+      return projectWithSchema(item, sub, root, depth + 1);
+    });
+  }
+
   if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
-    const matchingBranches: any[] = [];
-    for (const b of schema.oneOf) {
-      if (branchMatches(b, val, root, depth + 1)) matchingBranches.push(b);
-    }
+    const matchingBranches = pickBranches(schema.oneOf, val, root, depth + 1, true);
     if (matchingBranches.length !== 1) return val;
     return projectWithSchema(val, matchingBranches[0], root, depth + 1);
   }
 
   if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
-    for (const b of schema.anyOf) {
-      if (branchMatches(b, val, root, depth + 1)) {
-        return projectWithSchema(val, b, root, depth + 1);
-      }
-    }
-    if (!schema.properties && !Array.isArray(val)) return val;
-  }
-
-  if (Array.isArray(schema.allOf) && Array.isArray(val)) {
-    const itemSchemas: any[] = [];
-    if (schema.items) itemSchemas.push(schema.items);
-    const collectAllOfItems = (s: any, d = 0): void => {
-      if (!s || typeof s !== 'object' || d > 64) return;
-      if (typeof s.$ref === 'string') {
-        const target = resolveRef(s.$ref, root);
-        if (target) collectAllOfItems(target, d + 1);
-        return;
-      }
-      if (s.items) itemSchemas.push(s.items);
-      if (Array.isArray(s.allOf)) {
-        for (const sub of s.allOf) collectAllOfItems(sub, d + 1);
-      }
-    };
-    for (const sub of schema.allOf) collectAllOfItems(sub);
-    if (itemSchemas.length === 1) {
-      return projectWithSchema(val, { type: 'array', items: itemSchemas[0] }, root, depth + 1);
-    }
-    if (itemSchemas.length > 1) {
-      const allNonTuple = itemSchemas.every((it) => it && typeof it === 'object' && !Array.isArray(it));
-      if (allNonTuple) {
-        return val.map((item) => projectWithSchema(item, { allOf: itemSchemas }, root, depth + 1));
-      }
-      return projectWithSchema(val, { type: 'array', items: itemSchemas[0] }, root, depth + 1);
-    }
-    return val;
-  }
-
-  if (Array.isArray(val)) {
-    if (Array.isArray(schema.items)) {
-      return val.map((item, i) => (schema.items[i] ? projectWithSchema(item, schema.items[i], root, depth + 1) : item));
-    }
-    if (schema.items && typeof schema.items === 'object') {
-      return val.map((item) => projectWithSchema(item, schema.items, root, depth + 1));
-    }
-    return val;
+    const [first] = pickBranches(schema.anyOf, val, root, depth + 1, false);
+    if (first !== undefined) return projectWithSchema(val, first, root, depth + 1);
+    if (!schema.properties) return val;
   }
 
   const hasProps = Boolean(schema.properties && typeof schema.properties === 'object');
@@ -548,15 +657,31 @@ const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
       return null;
     }
   }
+  const interpreted = (val: any): any => {
+    const outerProjected = _projected;
+    const outerChecked = _checked;
+    const outerPicked = _picked;
+    _projected = null;
+    _checked = null;
+    _picked = null;
+    try {
+      return projectWithSchema(val, schema, schema, 0);
+    } finally {
+      _projected = outerProjected;
+      _checked = outerChecked;
+      _picked = outerPicked;
+    }
+  };
   if (schemaNeedsFallbackProjector(schema)) {
-    return (val: any) => projectWithSchema(val, schema, schema, 0);
+    compileSingleSchema(schema); // Fails at startup, not on a request, when a rule or reference cannot be enforced
+    return interpreted;
   }
   if (isArraySchema(schema)) {
     if (isArraySchema(schema.items)) {
-      return (val: any) => projectWithSchema(val, schema, schema, 0);
+      return interpreted;
     }
     const itemStmts = buildProjectorStatements(schema.items, 'item', 'outItem');
-    if (itemStmts === null) return (val: any) => projectWithSchema(val, schema, schema, 0);
+    if (itemStmts === null) return interpreted;
     try {
       return new Function(
         `return function(arr) {
@@ -577,11 +702,11 @@ const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
         }`
       )();
     } catch {
-      return (val: any) => projectWithSchema(val, schema, schema, 0);
+      return interpreted;
     }
   }
   const objStmts = buildProjectorStatements(schema, 'o', 'out');
-  if (objStmts === null) return (val: any) => projectWithSchema(val, schema, schema, 0);
+  if (objStmts === null) return interpreted;
   try {
     return new Function(
       `return function(o) {
@@ -592,7 +717,7 @@ const compileProjector = (rawSchema: any): ((val: any) => any) | null => {
       }`
     )();
   } catch {
-    return (val: any) => projectWithSchema(val, schema, schema, 0);
+    return interpreted;
   }
 };
 

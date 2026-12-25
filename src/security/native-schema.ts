@@ -174,36 +174,198 @@ const jsonDeepEqual = (a: any, b: any): boolean => {
   return true;
 };
 
+/** Per-value caches of one check. Each value is visited once per schema, however deep recursive schemas nest it. */
+export interface NativeCheckMemo {
+  /** Results of `$ref` targets. */
+  refs: WeakMap<object, Map<any, { ok: boolean; error?: any }>> | null;
+  /** `uniqueItems`: one token for all JSON values that are equal. */
+  tokens: { known: WeakMap<object, string>; interned: Map<string, string> } | null;
+}
+
+export const createNativeMemo = (): NativeCheckMemo => ({ refs: null, tokens: null });
+
+/** Two values get the same token only if they are equal as JSON. Keys are built from child tokens, so the cost stays linear. */
+const jsonToken = (v: any, memo: NativeCheckMemo): string => {
+  if (v === null || typeof v !== 'object') {
+    return typeof v === 'string' ? JSON.stringify(v) : `${typeof v}:${v === 0 ? 0 : String(v)}`;
+  }
+  const { known, interned } = (memo.tokens ??= { known: new WeakMap(), interned: new Map() });
+  let token = known.get(v);
+  if (token !== undefined) return token;
+  const key = Array.isArray(v)
+    ? `[${v.map((x) => jsonToken(x, memo)).join(',')}]`
+    : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${jsonToken(v[k], memo)}`).join(',')}}`;
+  token = interned.get(key);
+  if (token === undefined) interned.set(key, (token = `#${interned.size}`));
+  known.set(v, token);
+  return token;
+};
+
+const isObj = (v: any): boolean => v !== null && typeof v === 'object';
+
+/** Splits an array schema into its per-index schemas and the schema of the remaining items (2020-12 and draft-07 forms). */
+export const tupleParts = (schema: any): { prefix: any[]; rest: any } => {
+  if (Array.isArray(schema.prefixItems)) {
+    return { prefix: schema.prefixItems, rest: Array.isArray(schema.items) ? undefined : schema.items };
+  }
+  if (Array.isArray(schema.items)) return { prefix: schema.items, rest: schema.additionalItems };
+  return { prefix: [], rest: schema.items };
+};
+
+const findSchemaByName = (node: any, name: string, seen: Set<object>): any => {
+  if (!isObj(node) || seen.has(node)) return undefined;
+  seen.add(node);
+  if (node.$id === name || (typeof node.$anchor === 'string' && `#${node.$anchor}` === name)) return node;
+  for (const k of Object.keys(node)) {
+    if (k === 'const' || k === 'enum' || k === 'default' || k === 'examples') continue;
+    const found = findSchemaByName(node[k], name, seen);
+    if (found) return found;
+  }
+  return undefined;
+};
+
+/** Finds the schema a `$ref` points to inside `root`. Never fetches remote schemas. */
+export const resolveRef = (ref: string, root: any): any => {
+  if (!isObj(root) || typeof ref !== 'string') return undefined;
+  if (typeof root.$id === 'string' && ref.startsWith(`${root.$id}#`)) ref = ref.slice(root.$id.length);
+  if (ref === '#') return root;
+  if (ref.startsWith('#/')) {
+    let cur: any = root;
+    for (const raw of ref.slice(2).split('/')) {
+      let part = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (part.includes('%') && isObj(cur) && !Object.hasOwn(cur, part)) {
+        try { part = decodeURIComponent(part); } catch { return undefined; }
+      }
+      if (part === '__proto__' || part === 'constructor' || part === 'prototype') return undefined;
+      if (!isObj(cur) || !Object.hasOwn(cur, part)) return undefined;
+      cur = cur[part];
+    }
+    return cur;
+  }
+  for (const defs of [root.$defs, root.definitions]) {
+    if (isObj(defs) && Object.hasOwn(defs, ref)) return defs[ref];
+  }
+  return findSchemaByName(root, ref, new Set());
+};
+
+const JSON_KINDS = new Set([
+  'Any', 'Array', 'Boolean', 'Import', 'Integer', 'Intersect', 'Literal', 'Never', 'Not', 'Null', 'Number', 'Object', 'Record',
+  'Ref', 'String', 'TemplateLiteral', 'This', 'Tuple', 'Union', 'Unknown'
+]);
+const TYPEBOX_KIND = Symbol.for('TypeBox.Kind');
+const TYPEBOX_OPTIONAL = Symbol.for('TypeBox.Optional');
+const TYPEBOX_TRANSFORM = Symbol.for('TypeBox.Transform');
+
+/** Whether `schema` has references and only types that the native engine checks exactly like TypeBox. */
+export const isNativeRefSchema = (schema: any): boolean => {
+  let hasRef = false;
+  const seen = new Set<object>();
+  const visit = (node: any): boolean => {
+    if (!isObj(node) || seen.has(node)) return true;
+    seen.add(node);
+    const kind = node[TYPEBOX_KIND];
+    if ((kind !== undefined && !JSON_KINDS.has(kind)) || node[TYPEBOX_TRANSFORM]) return false;
+    if (typeof node.$ref === 'string') hasRef = true;
+    for (const k of UNSUPPORTED_KEYWORDS) if (node[k] !== undefined && node[k] !== true) return false;
+    for (const k of Object.keys(node)) {
+      if (k !== 'const' && k !== 'enum' && k !== 'default' && k !== 'examples' && !visit(node[k])) return false;
+    }
+    return true;
+  };
+  return visit(schema) && hasRef;
+};
+
+interface NativeCheckState {
+  regexps: Map<string, RegExp>;
+  refs: Map<string, any>;
+  memo: NativeCheckMemo | null;
+  /** The schema uses one of `RARE_KEYWORDS`. Without them, no time goes into looking for them. */
+  rare: boolean;
+}
+
+const MAX_NATIVE_DEPTH = 1000;
+const UNSUPPORTED_KEYWORDS = ['unevaluatedProperties', 'unevaluatedItems', '$dynamicRef', '$recursiveRef'];
+const DEPENDENCY_KEYWORDS = ['dependentRequired', 'dependentSchemas', 'dependencies'];
+const RARE_KEYWORDS = ['$ref', 'if', 'contains', 'propertyNames', ...DEPENDENCY_KEYWORDS];
+const SCHEMA_KEYWORDS = ['not', 'if', 'then', 'else', 'contains', 'propertyNames', 'items', 'additionalItems', 'additionalProperties'];
+const SCHEMA_LIST_KEYWORDS = ['allOf', 'anyOf', 'oneOf', 'items', 'prefixItems'];
+const SCHEMA_MAP_KEYWORDS = ['properties', 'patternProperties', 'dependentSchemas', 'dependencies'];
+
+/** Compiles patterns and resolves references once; throws on a rule that could not be enforced. */
+const prepareSchema = (node: any, root: any, state: NativeCheckState, seen: Set<object>): void => {
+  if (!isObj(node) || Array.isArray(node) || seen.has(node)) return;
+  seen.add(node);
+  for (const k of UNSUPPORTED_KEYWORDS) {
+    if (node[k] !== undefined && node[k] !== true) throw new Error(`JSON Schema keyword '${k}' is not supported`);
+  }
+  if (RARE_KEYWORDS.some((k) => node[k] !== undefined)) state.rare = true;
+  if (typeof node.pattern === 'string') state.regexps.set(node.pattern, new RegExp(node.pattern));
+  if (isObj(node.patternProperties)) {
+    for (const p of Object.keys(node.patternProperties)) state.regexps.set(p, new RegExp(p));
+  }
+  if (typeof node.$ref === 'string' && !state.refs.has(node.$ref)) {
+    const target = resolveRef(node.$ref, root);
+    if (target === undefined) throw new Error(`JSON Schema $ref '${node.$ref}' cannot be resolved`);
+    state.refs.set(node.$ref, target);
+    prepareSchema(target, root, state, seen);
+  }
+  for (const k of SCHEMA_KEYWORDS) prepareSchema(node[k], root, state, seen);
+  for (const k of SCHEMA_LIST_KEYWORDS) {
+    if (Array.isArray(node[k])) for (const sub of node[k]) prepareSchema(sub, root, state, seen);
+  }
+  for (const k of SCHEMA_MAP_KEYWORDS) {
+    if (isObj(node[k])) for (const sub of Object.values(node[k])) prepareSchema(sub, root, state, seen);
+  }
+};
+
 const validateJsonSchemaNode = (
   val: any,
   schema: any,
   path: string,
-  requireAllPropsIfOmitted: boolean
+  requireAllPropsIfOmitted: boolean,
+  state: NativeCheckState,
+  depth: number
 ): { ok: boolean; error?: any } => {
   if (schema === false) {
     return { ok: false, error: { message: `Value at '${path || 'root'}' is disallowed by schema`, path } };
   }
   if (!schema || typeof schema !== 'object') return { ok: true };
+  // Thrown, not returned: a refusal inside `not` or `oneOf` could turn into an accept
+  if (depth > MAX_NATIVE_DEPTH) throw new RangeError('Value is nested too deeply');
 
+  if (state.rare && typeof schema.$ref === 'string') {
+    const target = state.refs.get(schema.$ref);
+    let r: { ok: boolean; error?: any } | undefined;
+    if (isObj(val)) {
+      const refs = ((state.memo ??= createNativeMemo()).refs ??= new WeakMap());
+      let results = refs.get(val);
+      if (!results) refs.set(val, (results = new Map()));
+      r = results.get(target);
+      if (!r) results.set(target, (r = validateJsonSchemaNode(val, target, path, false, state, depth + 1)));
+    } else {
+      r = validateJsonSchemaNode(val, target, path, false, state, depth + 1);
+    }
+    if (!r.ok) return r;
+  }
   if (Object.hasOwn(schema, 'const') && !jsonDeepEqual(val, schema.const)) {
     return { ok: false, error: { message: `Value at '${path || 'root'}' must equal ${JSON.stringify(schema.const)}`, path } };
   }
   if (Array.isArray(schema.enum) && !schema.enum.some((e: any) => jsonDeepEqual(e, val))) {
     return { ok: false, error: { message: `Value at '${path || 'root'}' must be one of enum values`, path } };
   }
-  if (schema.not !== undefined && validateJsonSchemaNode(val, schema.not, path, false).ok) {
+  if (schema.not !== undefined && validateJsonSchemaNode(val, schema.not, path, false, state, depth + 1).ok) {
     return { ok: false, error: { message: `Value at '${path || 'root'}' must not match the 'not' schema`, path } };
   }
   if (Array.isArray(schema.allOf)) {
     for (let i = 0; i < schema.allOf.length; i++) {
-      const r = validateJsonSchemaNode(val, schema.allOf[i], path, false);
+      const r = validateJsonSchemaNode(val, schema.allOf[i], path, false, state, depth + 1);
       if (!r.ok) return r;
     }
   }
   if (Array.isArray(schema.anyOf)) {
     let matched = false;
     for (let i = 0; i < schema.anyOf.length; i++) {
-      if (validateJsonSchemaNode(val, schema.anyOf[i], path, false).ok) {
+      if (validateJsonSchemaNode(val, schema.anyOf[i], path, false, state, depth + 1).ok) {
         matched = true;
         break;
       }
@@ -215,10 +377,18 @@ const validateJsonSchemaNode = (
   if (Array.isArray(schema.oneOf)) {
     let count = 0;
     for (let i = 0; i < schema.oneOf.length; i++) {
-      if (validateJsonSchemaNode(val, schema.oneOf[i], path, false).ok) count++;
+      if (validateJsonSchemaNode(val, schema.oneOf[i], path, false, state, depth + 1).ok) count++;
     }
     if (count !== 1) {
       return { ok: false, error: { message: `Value at '${path || 'root'}' must match exactly one schema in oneOf`, path } };
+    }
+  }
+
+  if (state.rare && schema.if !== undefined) {
+    const branch = validateJsonSchemaNode(val, schema.if, path, false, state, depth + 1).ok ? schema.then : schema.else;
+    if (branch !== undefined) {
+      const r = validateJsonSchemaNode(val, branch, path, false, state, depth + 1);
+      if (!r.ok) return r;
     }
   }
 
@@ -236,10 +406,10 @@ const validateJsonSchemaNode = (
     if (hasNumericConstraint && !Number.isFinite(val)) {
       return { ok: false, error: { message: `Field '${path}' must be a finite number`, path } };
     }
-    if (typeof schema.minimum === 'number' && val < schema.minimum) {
+    if (typeof schema.minimum === 'number' && (val < schema.minimum || (schema.exclusiveMinimum === true && val === schema.minimum))) {
       return { ok: false, error: { message: `Field '${path}' must be >= ${schema.minimum}`, path } };
     }
-    if (typeof schema.maximum === 'number' && val > schema.maximum) {
+    if (typeof schema.maximum === 'number' && (val > schema.maximum || (schema.exclusiveMaximum === true && val === schema.maximum))) {
       return { ok: false, error: { message: `Field '${path}' must be <= ${schema.maximum}`, path } };
     }
     if (typeof schema.multipleOf === 'number' && schema.multipleOf > 0) {
@@ -262,12 +432,8 @@ const validateJsonSchemaNode = (
     if (typeof schema.maxLength === 'number' && val.length > schema.maxLength) {
       return { ok: false, error: { message: `Field '${path}' length must be <= ${schema.maxLength}`, path } };
     }
-    if (typeof schema.pattern === 'string') {
-      try {
-        if (!new RegExp(schema.pattern).test(val)) {
-          return { ok: false, error: { message: `Field '${path}' does not match pattern`, path } };
-        }
-      } catch { /* ignore invalid regex */ }
+    if (typeof schema.pattern === 'string' && !state.regexps.get(schema.pattern)!.test(val)) {
+      return { ok: false, error: { message: `Field '${path}' does not match pattern`, path } };
     }
     if (typeof schema.format === 'string') {
       const fmtFn =
@@ -287,37 +453,32 @@ const validateJsonSchemaNode = (
       return { ok: false, error: { message: `Field '${path}' must have at most ${schema.maxItems} items`, path } };
     }
     if (schema.uniqueItems === true) {
-      const seenPrimitives = new Set<string>();
-      const seenObjects: any[] = [];
+      const seenItems = new Set<string>();
       for (let i = 0; i < val.length; i++) {
-        const item = val[i];
-        if (item === null || typeof item !== 'object') {
-          if (typeof item === 'number' && Number.isNaN(item)) continue;
-          const key = item === null ? 'null' : `${typeof item}:${item === 0 ? 0 : item}`;
-          if (seenPrimitives.has(key)) {
-            return { ok: false, error: { message: `Field '${path}' must have unique items`, path } };
-          }
-          seenPrimitives.add(key);
-        } else {
-          for (let j = 0; j < seenObjects.length; j++) {
-            if (jsonDeepEqual(item, seenObjects[j])) {
-              return { ok: false, error: { message: `Field '${path}' must have unique items`, path } };
-            }
-          }
-          seenObjects.push(item);
+        const key = jsonToken(val[i], (state.memo ??= createNativeMemo()));
+        if (seenItems.has(key)) {
+          return { ok: false, error: { message: `Field '${path}' must have unique items`, path } };
         }
+        seenItems.add(key);
       }
     }
-    if (Array.isArray(schema.items)) {
-      const n = Math.min(val.length, schema.items.length);
-      for (let i = 0; i < n; i++) {
-        const r = validateJsonSchemaNode(val[i], schema.items[i], path ? `${path}[${i}]` : `[${i}]`, false);
+    const { prefix, rest } = tupleParts(schema);
+    if (prefix.length > 0 || rest === false || isObj(rest)) {
+      for (let i = 0; i < val.length; i++) {
+        const sub = i < prefix.length ? prefix[i] : rest;
+        const r = validateJsonSchemaNode(val[i], sub, path ? `${path}[${i}]` : `[${i}]`, false, state, depth + 1);
         if (!r.ok) return r;
       }
-    } else if (schema.items === false || (schema.items && typeof schema.items === 'object')) {
+    }
+    if (state.rare && schema.contains !== undefined) {
+      const min = typeof schema.minContains === 'number' ? schema.minContains : 1;
+      const max = typeof schema.maxContains === 'number' ? schema.maxContains : Infinity;
+      let n = 0;
       for (let i = 0; i < val.length; i++) {
-        const r = validateJsonSchemaNode(val[i], schema.items, path ? `${path}[${i}]` : `[${i}]`, false);
-        if (!r.ok) return r;
+        if (validateJsonSchemaNode(val[i], schema.contains, path, false, state, depth + 1).ok) n++;
+      }
+      if (n < min || n > max) {
+        return { ok: false, error: { message: `Field '${path}' failed contains constraint`, path } };
       }
     }
   }
@@ -359,7 +520,8 @@ const validateJsonSchemaNode = (
         const k = pKeys[i]!;
         const hasKey = Object.hasOwn(val, k) && val[k] !== undefined;
         if (!hasKey) {
-          if (requireAllPropsIfOmitted && !reqSet) {
+          // TypeBox leaves `required` out when every property is `Type.Optional()`
+          if (requireAllPropsIfOmitted && !reqSet && props[k]?.[TYPEBOX_OPTIONAL] === undefined) {
             return {
               ok: false,
               error: {
@@ -371,7 +533,7 @@ const validateJsonSchemaNode = (
           continue;
         }
         const subPath = path ? `${path}.${k}` : k;
-        const r = validateJsonSchemaNode(val[k], props[k], subPath, false);
+        const r = validateJsonSchemaNode(val[k], props[k], subPath, false, state, depth + 1);
         if (!r.ok) return r;
       }
     }
@@ -380,20 +542,32 @@ const validateJsonSchemaNode = (
     if (schema.patternProperties && typeof schema.patternProperties === 'object') {
       const valKeys = Object.keys(val);
       for (const [pat, sub] of Object.entries<any>(schema.patternProperties)) {
-        let re: RegExp;
-        try { re = new RegExp(pat); } catch { continue; }
+        const re = state.regexps.get(pat)!;
         for (let i = 0; i < valKeys.length; i++) {
           const vk = valKeys[i]!;
           if (!re.test(vk)) continue;
           matchedPatternKeys.add(vk);
-          const r = validateJsonSchemaNode(val[vk], sub, path ? `${path}.${vk}` : vk, false);
+          const r = validateJsonSchemaNode(val[vk], sub, path ? `${path}.${vk}` : vk, false, state, depth + 1);
           if (!r.ok) return r;
         }
       }
     }
-    if (schema.dependentRequired && typeof schema.dependentRequired === 'object') {
-      for (const [dk, deps] of Object.entries<any>(schema.dependentRequired)) {
-        if (!Object.hasOwn(val, dk) || !Array.isArray(deps)) continue;
+    if (state.rare && schema.propertyNames !== undefined) {
+      for (const vk of Object.keys(val)) {
+        const r = validateJsonSchemaNode(vk, schema.propertyNames, path ? `${path}.${vk}` : vk, false, state, depth + 1);
+        if (!r.ok) return r;
+      }
+    }
+    if (state.rare) for (const keyword of DEPENDENCY_KEYWORDS) {
+      const group = schema[keyword];
+      if (!isObj(group)) continue;
+      for (const [dk, deps] of Object.entries<any>(group)) {
+        if (!Object.hasOwn(val, dk)) continue;
+        if (!Array.isArray(deps)) {
+          const r = validateJsonSchemaNode(val, deps, path, false, state, depth + 1);
+          if (!r.ok) return r;
+          continue;
+        }
         for (const d of deps) {
           if (!Object.hasOwn(val, d)) {
             return { ok: false, error: { message: `Field '${d}' is required when '${dk}' is present`, path: path ? `${path}.${d}` : d } };
@@ -422,7 +596,7 @@ const validateJsonSchemaNode = (
       for (let i = 0; i < valKeys.length; i++) {
         const vk = valKeys[i]!;
         if ((!props || !Object.hasOwn(props, vk)) && !matchedPatternKeys.has(vk)) {
-          const r = validateJsonSchemaNode(val[vk], schema.additionalProperties, path ? `${path}.${vk}` : vk, false);
+          const r = validateJsonSchemaNode(val[vk], schema.additionalProperties, path ? `${path}.${vk}` : vk, false, state, depth + 1);
           if (!r.ok) return r;
         }
       }
@@ -432,25 +606,39 @@ const validateJsonSchemaNode = (
   return { ok: true };
 };
 
-/** BareJS exported `compileNativeCheck`. */
-export const compileNativeCheck = (schema: any): ((val: any) => { ok: boolean; data?: any; error?: any }) => {
+/**
+ * BareJS exported `compileNativeCheck`.
+ * With `root`, `schema` is a part of that schema: references resolve in `root` and the top-level body rules do not apply.
+ * Checks that get the same `memo` share their results; they throw a `RangeError` for a value that is nested too deeply.
+ */
+export const compileNativeCheck = (schema: any, root?: any): ((val: any, memo?: NativeCheckMemo) => { ok: boolean; data?: any; error?: any }) => {
   if (schema === false) {
     return () => ({ ok: false, error: { message: 'Value is disallowed by schema' } });
   }
-  const hasCombinators = Boolean(schema?.anyOf || schema?.oneOf || schema?.allOf);
+  const hasCombinators = Boolean(root || schema?.anyOf || schema?.oneOf || schema?.allOf || schema?.$ref);
   const hasValueConstraint = Boolean(
     schema && typeof schema === 'object' && (Array.isArray(schema.enum) || Object.hasOwn(schema, 'const'))
   );
   const topRequireAll = !hasCombinators && !hasValueConstraint && !Array.isArray(schema?.required) && Boolean(schema?.properties);
-  const topExpectsObj = schema?.type === 'object' || (!schema?.type && !hasCombinators && !hasValueConstraint);
-  return (val: any) => {
+  const topExpectsObj = (schema?.type === 'object' && !root) || (!schema?.type && !hasCombinators && !hasValueConstraint);
+  const state: NativeCheckState = { regexps: new Map(), refs: new Map(), memo: null, rare: false };
+  prepareSchema(schema, root ?? schema, state, new Set());
+  return (val: any, memo?: NativeCheckMemo) => {
     if (!schema || typeof schema !== 'object') {
       return { ok: false, error: { message: 'Invalid schema definition' } };
     }
     if (topExpectsObj && (!val || typeof val !== 'object' || Array.isArray(val))) {
       return { ok: false, error: { message: 'Invalid JSON object payload' } };
     }
-    const r = validateJsonSchemaNode(val, schema, '', topRequireAll);
-    return r.ok ? { ok: true, data: val } : r;
+    state.memo = memo ?? null;
+    try {
+      const r = validateJsonSchemaNode(val, schema, '', topRequireAll, state, 0);
+      return r.ok ? { ok: true, data: val } : r;
+    } catch (e) {
+      if (e instanceof RangeError && !memo) return { ok: false, error: { message: 'Value is nested too deeply' } };
+      throw e;
+    } finally {
+      state.memo = null;
+    }
   };
 };

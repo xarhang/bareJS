@@ -1,17 +1,20 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
+import { lazyFileStream } from './file-stream';
 import { createReadStream, readFileSync } from 'node:fs';
 import { extname } from 'node:path';
-import { Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
 import type { RuntimeDriver, RuntimeFileHandle, RuntimePasswordConfig, ServeOptions, ServerHandle } from './types';
 import { TRUSTED_FRAMING } from '../core/context';
 import { isDevEnv } from '../core/env';
+import { LazyReply, LazyRequest } from '../core/lazy-request';
 import { isValidHostHeader } from '../core/proxy-ip';
 import { readBodyStart } from './body-start';
+import { readyOf } from './ready';
 import { serveUws, tryLoadUws } from './uws';
-import { attachNodeWebSocket } from './node-ws';
+import { createWsRelay } from '../core/ws-relay';
+import { attachNodeWebSocket, shouldUpgradeCallback, WS_CLOSE } from './node-ws';
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -63,6 +66,15 @@ async function verifyScrypt(data: string, hash: string): Promise<boolean> {
   return derived.length === expected.length && timingSafeEqual(derived, expected);
 }
 
+/** Request body bytes held for a handler that has not read them yet, before the client is slowed down. */
+const BODY_BUFFER_BYTES = 256 * 1024;
+/** Rough memory cost of one queued chunk besides its bytes, so tiny chunks count too. */
+const BODY_CHUNK_OVERHEAD = 256;
+/** Longest wait of a graceful `stop()` for open connections, the same as on Bun. */
+const STOP_TIMEOUT_MS = 5000;
+
+const PEER_IP = Symbol('barejs.peerIp');
+
 const SMALL_FILE_BYTES = 64 * 1024;
 
 const MIME_MAP: Record<string, string> = {
@@ -90,7 +102,65 @@ const MIME_MAP: Record<string, string> = {
   '.csv': 'text/csv; charset=utf-8',
 };
 
-function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortSignal, isTls = false): { request?: Request; errorStatus?: number } {
+/** The body of a request, as it arrives. It starts to read at once. */
+function openBody(nodeStream: IncomingMessage, maxBodySize: number, res?: ServerResponse): ReadableStream<Uint8Array> {
+  let total = 0;
+  let closed = false;
+  let responded = false;
+  // The rest of the body must not keep the connection from its next request
+  res?.once('finish', () => {
+    responded = true;
+    nodeStream.resume();
+  });
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      nodeStream.on('data', (chunk: Buffer) => {
+        if (closed) return;
+        total += chunk.byteLength;
+        if (total > maxBodySize) {
+          closed = true;
+          const err: any = new Error('Payload Too Large');
+          err.status = 413;
+          try { controller.error(err); } catch {}
+          nodeStream.pause();
+          return;
+        }
+        try {
+          controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+          if (!responded) {
+            if (controller.desiredSize! <= 0) nodeStream.pause();
+          } else if (controller.desiredSize! < -maxBodySize) {
+            // Already answered, and only tiny chunks can cost this much. Nobody reads them, so drop the rest.
+            closed = true;
+            controller.error(new Error('The request was answered before its body was read'));
+          }
+        } catch {
+          closed = true;
+          nodeStream.pause();
+        }
+      });
+      nodeStream.on('end', () => {
+        if (closed) return;
+        closed = true;
+        try { controller.close(); } catch {}
+      });
+      nodeStream.on('error', (err) => {
+        if (closed) return;
+        closed = true;
+        try { controller.error(err); } catch {}
+      });
+    },
+    pull() {
+      if (!closed) nodeStream.resume();
+    },
+    cancel() {
+      closed = true;
+      nodeStream.pause();
+    }
+  }, { highWaterMark: BODY_BUFFER_BYTES, size: (chunk) => chunk!.byteLength + BODY_CHUNK_OVERHEAD });
+}
+
+function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortSignal, isTls = false, res?: ServerResponse): { request?: Request; errorStatus?: number } {
   const rawUrl = req.url || '/';
   const rawHost = req.headers.host;
   const hasHostHeader = rawHost !== undefined;
@@ -168,93 +238,134 @@ function toWebRequest(req: IncomingMessage, maxBodySize: number, signal?: AbortS
     }
   }
 
-  const hasBody = method !== 'GET' && method !== 'HEAD';
-  let body: ReadableStream<Uint8Array> | undefined;
-  if (hasBody) {
-    let total = 0;
-    let closed = false;
-    const nodeStream = req;
-    body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        nodeStream.on('data', (chunk: Buffer) => {
-          if (closed) return;
-          total += chunk.byteLength;
-          if (total > maxBodySize) {
-            closed = true;
-            const err: any = new Error('Payload Too Large');
-            err.status = 413;
-            try { controller.error(err); } catch {}
-            nodeStream.pause();
-            return;
-          }
-          try {
-            controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-          } catch {
-            closed = true;
-            nodeStream.pause();
-          }
-        });
-        nodeStream.on('end', () => {
-          if (closed) return;
-          closed = true;
-          try { controller.close(); } catch {}
-        });
-        nodeStream.on('error', (err) => {
-          if (closed) return;
-          closed = true;
-          try { controller.error(err); } catch {}
-        });
-      },
-      cancel() {
-        closed = true;
-        nodeStream.pause();
-      }
-    });
+  const body = method !== 'GET' && method !== 'HEAD' ? openBody(req, maxBodySize, res) : null;
+  try {
+    return { request: makeRequest(url, method, headers, body, signal) };
+  } catch {
+    return { errorStatus: 400 };
   }
+}
 
+function makeRequest(url: string, method: string, headers: Headers, body: ReadableStream<Uint8Array> | null, signal?: AbortSignal): Request {
   const init: RequestInit & { duplex?: 'half' } = { method, headers };
   if (signal) init.signal = signal;
   if (body) {
     init.body = body;
     init.duplex = 'half';
   }
+  const webReq = new Request(url, init);
+  (webReq as any)[TRUSTED_FRAMING] = true;
+  return webReq;
+}
+
+/** Paths that a `Request` keeps as they are. Others, such as `/a/../b`, `//a` or `/%2e`, need its URL parser. */
+const PLAIN_TARGET_RE = /^(?:\/(?!\/|\.|%2)[\w\-.~!$&()*+,;=:@%]*)+(?:\?[\w\-.~!$&()*+,;=:@%/?]*)?$/;
+/** Whether a method can have a body. `HEAD` and the rest go through `toWebRequest()`. */
+const LAZY_METHODS: Record<string, boolean | undefined> = Object.assign(Object.create(null), { GET: false, POST: true, PUT: true, PATCH: true, DELETE: true });
+
+/** The last valid `Host`, and the origin that it gives. */
+let knownHost = '';
+let knownOrigin = '';
+
+/** The part of a url before the path, as a `Request` would write it. `undefined` when the host is not valid. */
+function originOf(host: string): string | undefined {
+  if (host === knownHost) return knownOrigin;
+  if (!isValidHostHeader(host)) return undefined;
+  let href: string;
   try {
-    const webReq = new Request(url, init);
-    (webReq as any)[TRUSTED_FRAMING] = true;
-    return { request: webReq };
+    href = new URL(`http://${host}/`).href;
   } catch {
-    return { errorStatus: 400 };
+    return undefined;
   }
+  // `Host: a:443` is a plain `https://a` with TLS and not without, so only hosts that stay the same are kept
+  if (href !== `http://${host}/` || host.includes(':443')) return undefined;
+  knownHost = host;
+  knownOrigin = `://${host}`;
+  return knownOrigin;
+}
+
+const realRequest = (lazy: LazyRequest, body: ReadableStream<Uint8Array> | null): Request => {
+  const headers = new Headers();
+  const raw = lazy.incoming.rawHeaders;
+  for (let i = 0; i < raw.length; i += 2) headers.append(raw[i]!, raw[i + 1]!);
+  return makeRequest(lazy.url, lazy.method, headers, body, lazy.signal);
+};
+
+/** A light request for the common case. `undefined`: anything unusual, which `toWebRequest()` checks and answers. */
+function toLazyRequest(req: IncomingMessage, res: ServerResponse, maxBodySize: number, isTls: boolean): LazyRequest | undefined {
+  const target = req.url!;
+  const allowsBody = LAZY_METHODS[req.method!];
+  if (allowsBody === undefined || !PLAIN_TARGET_RE.test(target)) return undefined;
+  const { headers, rawHeaders } = req;
+  const { host } = headers;
+  if (host === undefined || headers.expect !== undefined) return undefined;
+  let hosts = 0;
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    if (rawHeaders[i]!.length === 4 && rawHeaders[i]!.toLowerCase() === 'host') hosts++;
+  }
+  if (hosts !== 1) return undefined;
+  const origin = originOf(host);
+  if (origin === undefined) return undefined;
+  const length = headers['content-length'];
+  if (length !== undefined && !(Number(length) <= maxBodySize)) return undefined;
+  const expectsBody = allowsBody && (headers['transfer-encoding'] !== undefined || (length !== undefined && Number(length) > 0));
+  return new LazyRequest(
+    `${isTls ? 'https' : 'http'}${origin}${target}`, req.method!, req, allowsBody, expectsBody, maxBodySize, realRequest,
+    (lazy) => openBody(lazy.incoming, maxBodySize, res)
+  );
+}
+
+/** Sends a reply that nobody turned into a real `Response`, in one write. */
+function writeLazyReply(out: unknown, res: ServerResponse): boolean {
+  if (res.writableEnded || res.destroyed) return false;
+  const reply = LazyReply.send(out);
+  if (!reply) return false;
+  const head: string[] = [];
+  for (const name in reply.headers) head.push(name, reply.headers[name]!);
+  head.push('content-length', String(Buffer.byteLength(reply.text)));
+  res.writeHead(reply.status, head);
+  res.end(reply.text);
+  return true;
 }
 
 async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<void> {
-  if (res.writableEnded || res.destroyed) return;
+  if (res.writableEnded || res.destroyed) {
+    // The client left before the handler replied: stop the source, or it would run forever
+    await webRes.body?.cancel().catch(() => {});
+    return;
+  }
 
   const headersObj: Record<string, string | string[]> = {};
+  let hasCookies = false;
   webRes.headers.forEach((value, key) => {
-    if (key.toLowerCase() === 'set-cookie') return;
-    headersObj[key] = value;
+    if (key === 'set-cookie') hasCookies = true;
+    else headersObj[key] = value;
   });
-  const cookies = typeof (webRes.headers as any).getSetCookie === 'function'
-    ? (webRes.headers as any).getSetCookie()
-    : [];
-  if (cookies.length > 0) {
-    headersObj['set-cookie'] = cookies;
-  }
+  if (hasCookies) headersObj['set-cookie'] = webRes.headers.getSetCookie();
   if (webRes.status === 413 && !headersObj['connection']) {
     headersObj['connection'] = 'close';
   }
 
   const status = webRes.status;
+  const isHead = res.req?.method === 'HEAD';
+  // The real length replaces a declared one: more or fewer bytes on a kept connection would be read as part of
+  // the next response. `fetch()` responses declare the compressed length of a body that is already decompressed.
   const setLength = (length: number) => {
-    if (status !== 204 && status !== 304 && headersObj['content-length'] === undefined && headersObj['transfer-encoding'] === undefined) {
-      headersObj['content-length'] = String(length);
-    }
+    if (status === 204 || status === 304 || isHead) return;
+    if (headersObj['transfer-encoding'] !== undefined) delete headersObj['transfer-encoding'];
+    headersObj['content-length'] = String(length);
+  };
+
+  const writeHead = (flush = false) => {
+    res.writeHead(status, headersObj);
+    // Behind another request on the connection, Node keeps its `100 Continue` for later, and headers that are sent
+    // together with the body would go out before it
+    if (flush || res.req?.headers.expect !== undefined) res.flushHeaders();
   };
 
   if (!webRes.body) {
-    if (res.req?.method !== 'HEAD') setLength(0);
-    res.writeHead(status, headersObj);
+    setLength(0);
+    writeHead();
     res.end();
     return;
   }
@@ -280,21 +391,33 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
     }
     if (start.complete) {
       setLength(start.chunk?.byteLength ?? 0);
-      res.writeHead(status, headersObj);
+      writeHead();
       res.end(start.chunk);
       return;
     }
-    res.writeHead(status, headersObj);
-    res.flushHeaders();
+    let remaining = Infinity;
+    if (!isHead) {
+      if (headersObj['transfer-encoding'] !== undefined) delete headersObj['transfer-encoding'];
+      const declared = headersObj['content-length'];
+      // `fetch()` decompresses the body but keeps the compressed length and `content-encoding`
+      if (typeof declared === 'string' && /^\d+$/.test(declared) && !headersObj['content-encoding'] && !webRes.url) remaining = Number(declared);
+      else if (declared !== undefined) delete headersObj['content-length'];
+    }
+    // A first chunk goes out together with the headers
+    writeHead(!(start.chunk && start.chunk.byteLength > 0));
     let buffered = start.chunk;
     while (true) {
       let value = buffered;
       if (value) {
-        buffered = undefined;
+        buffered = start.second;
+        start.second = undefined;
       } else {
         const read = await (start.next ?? reader.read());
         start.next = undefined;
-        if (read.done) break;
+        if (read.done) {
+          if (remaining !== Infinity && remaining > 0) throw new Error('Response body is shorter than its Content-Length');
+          break;
+        }
         value = read.value;
       }
       if (res.destroyed || res.writableEnded) {
@@ -302,6 +425,8 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
         break;
       }
       if (value && value.byteLength > 0) {
+        remaining -= value.byteLength;
+        if (remaining < 0) throw new Error('Response body is longer than its Content-Length');
         const ok = res.write(value);
         if (!ok) {
           await new Promise<void>((resolve) => {
@@ -327,13 +452,19 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
   }
 }
 
+/**
+ * Replaces half surrogate pairs by U+FFFD, like Bun does. On such a password bcryptjs 2 never ends
+ * and takes all memory.
+ */
+const wellFormed = (text: string): string => Buffer.from(text).toString();
+
 /** BareJS exported `nodeDriver`. */
 export const nodeDriver: RuntimeDriver = {
   name: 'node',
 
   serve(opts: ServeOptions): ServerHandle {
     if (opts.engine !== 'http') {
-      const uwsMod = tryLoadUws();
+      const uwsMod = tryLoadUws(opts.engine === 'uws');
       if (uwsMod) {
         return serveUws(opts, uwsMod);
       }
@@ -344,7 +475,95 @@ export const nodeDriver: RuntimeDriver = {
     let inFlight = 0;
     let draining = false;
     const activeWsSockets = new Set<any>();
-    const reqHandler = async (req: IncomingMessage, res: ServerResponse) => {
+    const isTls = Boolean(opts.tls);
+    const onDone = () => {
+      inFlight--;
+      if (draining && inFlight === 0 && typeof (server as any).closeIdleConnections === 'function') {
+        // Later, because a reply can be sent before Node.js has seen the end of its request, and until then it is not idle
+        setImmediate(() => (server as any).closeIdleConnections());
+      }
+    };
+    const writeError = (err: any, res: ServerResponse) => {
+      if (!res.headersSent) {
+        const status = err?.status === 413 ? 413 : 500;
+        res.writeHead(status, { 'content-type': 'application/json', ...(status === 413 ? { connection: 'close' } : {}) });
+        const msg = status === 413
+          ? 'Payload Too Large'
+          : (isDevEnv() ? (err?.message || 'Internal Server Error') : 'Internal Server Error');
+        res.end(JSON.stringify({ status: 'error', message: msg }));
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    };
+    const peerOf = (req: IncomingMessage): string => req.socket?.remoteAddress ?? (req.socket as any)?.[PEER_IP] ?? '0.0.0.0';
+
+    type LazyFetch = (req: LazyRequest, peerIp?: string) => any;
+    /** The caller has already counted the request in `inFlight`. */
+    const lazyHandler = (lazy: LazyRequest, fetch: LazyFetch, res: ServerResponse): void => {
+      let out: any;
+      try {
+        out = fetch(lazy, peerOf(lazy.incoming));
+        lazy.keepBody();
+        if (writeLazyReply(out, res)) {
+          onDone();
+          return;
+        }
+      } catch (err) {
+        writeError(err, res);
+        onDone();
+        return;
+      }
+      const onAbortClose = () => {
+        if (!res.writableEnded && !res.writableFinished) lazy.abort();
+      };
+      res.once('close', onAbortClose);
+      const finish = () => {
+        res.off('close', onAbortClose);
+        onDone();
+      };
+      const fail = (err: any) => {
+        try { writeError(err, res); } finally { finish(); }
+      };
+      const send = (webRes: Response): void => {
+        try {
+          if (!writeLazyReply(webRes, res)) {
+            writeWebResponse(LazyReply.real(webRes), res).then(finish, fail);
+            return;
+          }
+        } catch (err) {
+          fail(err);
+          return;
+        }
+        finish();
+      };
+      if (typeof out?.then === 'function') out.then(send, fail);
+      else send(out);
+    };
+
+    /**
+     * Runs after Node.js has gone through all the bytes that came with the headers. A small body is mostly among them, and
+     * then the handler can have it without waiting. If it is not complete, the handler starts now all the same.
+     */
+    const bodyHandler = (lazy: LazyRequest, fetch: LazyFetch, res: ServerResponse): void => {
+      const { incoming } = lazy;
+      // Not `incoming.complete`, which Node.js sets only after this. Chunked bodies have no length and are never taken here.
+      if (!incoming.destroyed && incoming.readableLength === Number(incoming.headers['content-length'])) {
+        const bytes: Buffer | null = incoming.read();
+        if (bytes) lazy.hold(bytes);
+      }
+      lazyHandler(lazy, fetch, res);
+    };
+
+    const reqHandler = (req: IncomingMessage, res: ServerResponse): void => {
+      const fetch = opts.lazyFetch?.();
+      const lazy = fetch ? toLazyRequest(req, res, opts.maxRequestBodySize, isTls) : undefined;
+      if (lazy) {
+        inFlight++;
+        if (lazy.expectsBody) process.nextTick(bodyHandler, lazy, fetch!, res);
+        else lazyHandler(lazy, fetch!, res);
+      } else void webHandler(req, res);
+    };
+    const webHandler = async (req: IncomingMessage, res: ServerResponse) => {
       inFlight++;
       const ac = new AbortController();
       const onAbortClose = () => {
@@ -355,7 +574,7 @@ export const nodeDriver: RuntimeDriver = {
       res.once('close', onAbortClose);
 
       try {
-        const parsed = toWebRequest(req, opts.maxRequestBodySize, ac.signal, Boolean(opts.tls));
+        const parsed = toWebRequest(req, opts.maxRequestBodySize, ac.signal, isTls, res);
         if (parsed.errorStatus || !parsed.request) {
           const status = parsed.errorStatus === 400 ? 400 : 413;
           const msg = status === 400 ? 'Bad Request' : 'Payload Too Large';
@@ -365,28 +584,16 @@ export const nodeDriver: RuntimeDriver = {
           return;
         }
 
-        const peerIp = req.socket?.remoteAddress;
+        const peerIp = peerOf(req);
         try {
           const webRes = await opts.fetch(parsed.request, peerIp);
           await writeWebResponse(webRes, res);
         } catch (err: any) {
-          if (!res.headersSent) {
-            const status = err?.status === 413 ? 413 : 500;
-            res.writeHead(status, { 'content-type': 'application/json', ...(status === 413 ? { connection: 'close' } : {}) });
-            const msg = status === 413
-              ? 'Payload Too Large'
-              : (isDevEnv() ? (err?.message || 'Internal Server Error') : 'Internal Server Error');
-            res.end(JSON.stringify({ status: 'error', message: msg }));
-          } else if (!res.writableEnded) {
-            res.end();
-          }
+          writeError(err, res);
         }
       } finally {
         res.off('close', onAbortClose);
-        inFlight--;
-        if (draining && inFlight === 0 && typeof (server as any).closeIdleConnections === 'function') {
-          queueMicrotask(() => (server as any).closeIdleConnections());
-        }
+        onDone();
       }
     };
     const toNodePem = (v?: string | Uint8Array): string | Buffer | undefined =>
@@ -395,20 +602,44 @@ export const nodeDriver: RuntimeDriver = {
         : typeof v === 'string'
           ? (v.includes('-----BEGIN') ? v : readFileSync(v))
           : Buffer.from(v);
+    const upgradeOpts: object = opts.ws ? { shouldUpgradeCallback } : {};
     const server = opts.tls
       ? createHttpsServer(
           {
             key: toNodePem(opts.tls.keyFileName ?? opts.tls.key),
             cert: toNodePem(opts.tls.certFileName ?? opts.tls.cert),
             ...(opts.tls.passphrase ? { passphrase: opts.tls.passphrase } : {}),
+            ...upgradeOpts,
             ...(opts.tls.ca ? { ca: toNodePem(opts.tls.ca) } : {})
           },
           reqHandler
         )
-      : createServer(reqHandler);
+      : createServer(upgradeOpts, reqHandler);
+
+    // A socket forgets its address when the client closes it, which can be before the request is handled
+    const sockets = new Set<any>();
+    server.on(opts.tls ? 'secureConnection' : 'connection', (socket: any) => {
+      socket[PEER_IP] = socket.remoteAddress;
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+    });
+    const closeIdle: (() => void) | undefined = (server as any).closeIdleConnections?.bind(server);
+    if (closeIdle) {
+      // `server.close()` calls this too. For Node.js a connection is idle once its reply was handed to the socket, so
+      // it would cut a reply that a slow client is still receiving.
+      (server as any).closeIdleConnections = () => {
+        for (const socket of sockets) {
+          if (socket.writableLength > 0) {
+            setTimeout(() => (server as any).closeIdleConnections(), 10).unref();
+            return;
+          }
+        }
+        closeIdle();
+      };
+    }
 
     if (opts.ws) {
-      attachNodeWebSocket(server, opts.ws, activeWsSockets);
+      attachNodeWebSocket(server, opts.ws, activeWsSockets, false, (deliver) => createWsRelay(opts, deliver));
     }
 
     const listenOpts: any = { port: opts.port, host: opts.hostname };
@@ -421,7 +652,7 @@ export const nodeDriver: RuntimeDriver = {
     }
     server.listen(listenOpts);
 
-    const ready = new Promise<void>((resolve, reject) => {
+    const ready = readyOf(server, (resolve, reject) => {
       if (server.listening) {
         resolve();
         return;
@@ -438,6 +669,7 @@ export const nodeDriver: RuntimeDriver = {
         server.removeListener('error', onErr);
         resolve();
       });
+      server.once('close', resolve); // Closed before it started
     });
 
     const stopFn = (closeActiveConnections = false) =>
@@ -451,10 +683,21 @@ export const nodeDriver: RuntimeDriver = {
           if (typeof (server as any).closeAllConnections === 'function') {
             (server as any).closeAllConnections();
           }
-        } else if (typeof (server as any).closeIdleConnections === 'function') {
-          (server as any).closeIdleConnections();
+        } else {
+          for (const sock of activeWsSockets) {
+            try { sock[WS_CLOSE]?.(1001, 'Server is shutting down'); } catch {}
+          }
+          if (typeof (server as any).closeIdleConnections === 'function') (server as any).closeIdleConnections();
         }
-        server.close(() => resolve());
+        const timer = setTimeout(() => {
+          for (const sock of activeWsSockets) sock.destroy();
+          resolve();
+        }, STOP_TIMEOUT_MS);
+        timer.unref();
+        server.close(() => {
+          clearTimeout(timer);
+          resolve();
+        });
       });
 
     Object.defineProperty(server, 'port', {
@@ -496,7 +739,7 @@ export const nodeDriver: RuntimeDriver = {
           const data = readFileSync(path);
           if (data.byteLength === size) return data;
         }
-        return Readable.toWeb(createReadStream(path));
+        return lazyFileStream(() => createReadStream(path));
       },
       slice(start: number, endExclusive: number) {
         if (endExclusive <= start) {
@@ -507,7 +750,7 @@ export const nodeDriver: RuntimeDriver = {
           });
         }
         const endInclusive = endExclusive - 1;
-        return Readable.toWeb(createReadStream(path, { start, end: endInclusive }));
+        return lazyFileStream(() => createReadStream(path, { start, end: endInclusive }));
       }
     };
   },
@@ -515,6 +758,10 @@ export const nodeDriver: RuntimeDriver = {
   password: {
     async hash(data: string, cfg: RuntimePasswordConfig): Promise<string> {
       if (cfg.algorithm === 'bcrypt') {
+        // bcryptjs ignores everything after byte 72, so any password with the same start would match.
+        if (Buffer.byteLength(data) > 72) {
+          throw Object.assign(new Error('[BareJS] Password is longer than 72 bytes, the bcrypt limit'), { status: 400 });
+        }
         let bcrypt: any;
         try {
           const pkg = 'bcryptjs';
@@ -525,7 +772,7 @@ export const nodeDriver: RuntimeDriver = {
           );
         }
         const cost = Math.max(4, Math.min(31, cfg.timeCost));
-        return bcrypt.default ? bcrypt.default.hash(data, cost) : bcrypt.hash(data, cost);
+        return (bcrypt.default ?? bcrypt).hash(wellFormed(data), cost);
       }
       let argon2: any;
       try {
@@ -554,11 +801,11 @@ export const nodeDriver: RuntimeDriver = {
           bcrypt = await import(pkg);
         } catch {
           throw new Error(
-            '[BareJS] bcrypt verification on Node.js requires optional peer dependency "bcryptjs".'
+            '[BareJS] bcrypt verification on Node.js requires optional peer dependency "bcryptjs". Install it with: npm install bcryptjs'
           );
         }
         try {
-          return Boolean(await (bcrypt.default ? bcrypt.default.compare(data, hash) : bcrypt.compare(data, hash)));
+          return Boolean(await (bcrypt.default ?? bcrypt).compare(wellFormed(data), hash));
         } catch {
           return false;
         }
@@ -572,7 +819,7 @@ export const nodeDriver: RuntimeDriver = {
         argon2 = await import(pkg);
       } catch {
         throw new Error(
-          '[BareJS] Argon2id verification on Node.js requires optional peer dependency "@node-rs/argon2".'
+          '[BareJS] Argon2id verification on Node.js requires optional peer dependency "@node-rs/argon2". Install it with: npm install @node-rs/argon2'
         );
       }
       const fn = argon2.verify ?? argon2.default?.verify;

@@ -1,5 +1,6 @@
 import { expect, test, describe } from "bun:test";
 import { BareJS, Context, Type, Z, typebox, zod, native, bareClient } from "../src/index";
+import { freePort } from './shims/free-port';
 
 describe("Advanced Features (SSE, OpenAPI, RPC Client, onError)", () => {
   test("ctx.sse() supports AsyncIterable sources", async () => {
@@ -109,7 +110,7 @@ describe("Advanced Features (SSE, OpenAPI, RPC Client, onError)", () => {
 
     const prevEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
-    const port = 18000 + Math.floor(Math.random() * 10000);
+    const port = await freePort();
     const server = app.listen(port, "127.0.0.1", false);
     await (server as any).ready;
     process.env.NODE_ENV = prevEnv;
@@ -180,7 +181,7 @@ describe("Advanced Features (SSE, OpenAPI, RPC Client, onError)", () => {
     }));
     expect(await rBatch.json()).toEqual([
       { jsonrpc: "2.0", result: 3, id: 10 },
-      { jsonrpc: "2.0", error: { code: -32603, message: "boom" }, id: 11 }
+      { jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: 11 }
     ]);
   });
 });

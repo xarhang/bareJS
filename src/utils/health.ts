@@ -1,4 +1,4 @@
-import type { BarePlugin } from '../index';
+import type { BarePlugin } from '../core/plugin';
 
 /** Type definition for `HealthCheckFn`. */
 export type HealthCheckFn = () => boolean | Promise<boolean>;

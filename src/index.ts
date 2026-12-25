@@ -6,19 +6,13 @@
  */
 
 // --- 1. Core Engine ---
-export { BareJS, normalizePoolSize, type BareJSOptions, type MacroDefinition, type WebSocketRouteHandler, type CronOptions, type NotFoundResponse } from './core/bare';
+export { BareJS, type BareJSOptions, type MacroDefinition, type WebSocketRouteHandler, type CronOptions, type NotFoundResponse } from './core/bare';
 export { BareRouter, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes } from './core/router';
 
 /**
  * Plugin Interface for BareJS
  */
-export interface BarePlugin {
-  /** Optional plugin name for automatic deduplication when `.use()` is called multiple times. */
-  name?: string;
-  /** Optional deduplication seed (plugins with the same `name` and `seed` install only once). */
-  seed?: unknown;
-  install: (app: any) => void;
-}
+export type { BarePlugin } from './core/plugin';
 
 // --- 2. Context & Types ---
 export { Context } from './core/context';

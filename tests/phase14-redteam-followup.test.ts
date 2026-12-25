@@ -150,6 +150,18 @@ describe('Phase 14 Post-Fix Adversarial Red-Team Follow-up', () => {
       expect(r2.destroyed).toBe(false);
     });
 
+    it('keeps a byte order mark at the start of a text message', async () => {
+      const text = '\uFEFFa';
+      const bytes = Buffer.from([0xef, 0xbb, 0xbf, 0x61]);
+      const r = await runWsFrames([
+        buildMaskedFrame(true, 0x1, bytes),
+        buildMaskedFrame(false, 0x1, bytes.subarray(0, 2)),
+        buildMaskedFrame(true, 0x0, bytes.subarray(2))
+      ]);
+      expect(r.messages).toEqual([text, text]);
+      expect(r.closeCodes).toEqual([]);
+    });
+
     it('rejects truncated, overlong, and surrogate UTF-8 sequences with 1007', async () => {
       const rTrunc = await runWsFrames([
         buildMaskedFrame(false, 0x1, Buffer.from([0xc3])),

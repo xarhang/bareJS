@@ -1,17 +1,20 @@
 import {
-  describe,
+  describe as bddDescribe,
   it as bddIt,
   beforeAll,
   afterAll,
   beforeEach,
   afterEach,
 } from "jsr:@std/testing@^1.0.0/bdd";
-export { describe, beforeAll, afterAll, beforeEach, afterEach };
+export { beforeAll, afterAll, beforeEach, afterEach };
 import { expect as stdExpect } from "jsr:@std/expect@^1.0.0";
 import { spy } from "jsr:@std/testing@^1.0.0/mock";
 import * as zlib from "node:zlib";
 import * as path from "node:path";
 import { BareJS } from "../../src/core/bare.ts";
+
+// As Bun and vitest do
+(globalThis as any).process.env.NODE_ENV ??= "test";
 
 export function expect(received: any): any {
   if (received && received.__isBareSpy) {
@@ -50,11 +53,18 @@ export function expect(received: any): any {
   }
   return stdExpect(received);
 }
+expect.stringContaining = stdExpect.stringContaining;
+
+export const describe: any = (...args: any[]) => (bddDescribe as any)(...args);
+describe.skip = (...args: any[]) => (bddDescribe as any).skip(...args);
+describe.only = (...args: any[]) => (bddDescribe as any).only(...args);
+describe.skipIf = (condition: unknown) => (condition ? describe.skip : describe);
 
 function makeTestFn(base: any) {
   const fn: any = (...args: any[]) => base(...args);
   fn.skip = (...args: any[]) => base.skip?.(...args);
   fn.only = (...args: any[]) => base.only?.(...args);
+  fn.skipIf = (condition: unknown) => (condition ? fn.skip : fn);
   fn.each = (cases: any[]) => (name: string, body: (...args: any[]) => any) => {
     for (let i = 0; i < cases.length; i++) {
       const c = cases[i];

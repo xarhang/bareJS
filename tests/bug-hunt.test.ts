@@ -340,7 +340,7 @@ describe("Bug-Hunting & Adversarial Edge-Case Suite", () => {
 
   test("14. idempotency() does not leak _idempotencyKey across pooled Context objects", async () => {
     const app = new BareJS(1)
-      .use(idempotency())
+      .use(idempotency({ ignoreHeaders: ['X-Seq'] }))
       .post("/op", (ctx) => ({ ts: ctx.req.headers.get("x-seq") }));
     app.compile();
 
@@ -373,7 +373,7 @@ describe("Bug-Hunting & Adversarial Edge-Case Suite", () => {
     expect(await r3.json()).toEqual({ ts: "1" });
   });
 
-  test("15. idempotency() evicts oldest key when maxKeys is reached", async () => {
+  test("15. idempotency() drops the oldest reply when maxKeys is reached, but does not run its request again", async () => {
     let count = 0;
     const app = new BareJS()
       .use(idempotency({ maxKeys: 2 }))
@@ -385,11 +385,12 @@ describe("Bug-Hunting & Adversarial Edge-Case Suite", () => {
 
     expect(await (await hit("a")).json()).toEqual({ n: 1 });
     expect(await (await hit("b")).json()).toEqual({ n: 2 });
-    expect(await (await hit("c")).json()).toEqual({ n: 3 }); // evicts "a"
+    expect(await (await hit("c")).json()).toEqual({ n: 3 }); // drops the reply of "a"
 
-    // "b" still cached, "a" was evicted so it re-executes
+    // The reply of "b" is still there, and "a" is still known
     expect(await (await hit("b")).json()).toEqual({ n: 2 });
-    expect(await (await hit("a")).json()).toEqual({ n: 4 });
+    expect((await hit("a")).status).toBe(409);
+    expect(count).toBe(3);
   });
 
   test("16. createSingleflight() propagates errors to all waiters and cleans up key for subsequent retry", async () => {

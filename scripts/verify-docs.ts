@@ -6,6 +6,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { syncDocs } from './sync-docs';
+import { verifyDocTypes } from './verify-docs-types';
 
 const DOC_FILES = [
   'README.md',
@@ -250,9 +251,14 @@ if (!existsSync(docsJsonPath)) {
   }
 }
 
+// 7. Type-check code blocks, examples and documented option names against src/
+const typed = await verifyDocTypes(DOC_FILES);
+for (const e of typed.errors) console.error(`❌ ${e}`);
+errors += typed.errors.length;
+
 if (errors > 0) {
   console.error(`\n❌ Doc verification failed with ${errors} error(s).`);
   process.exit(1);
 }
 
-console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + docs/docs.json + context7.json + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ + auto-sync (${syncMetrics.edgeSize} edge, ${syncMetrics.clientSize} client, ${syncMetrics.testFiles} test suites) — 0 drift!`);
+console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + docs/docs.json + context7.json + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ + ${typed.blocks} typed code blocks (${typed.skipped} skipped) + ${typed.options} documented options + auto-sync (${syncMetrics.edgeSize} edge, ${syncMetrics.clientSize} client, ${syncMetrics.testFiles} test suites) — 0 drift!`);

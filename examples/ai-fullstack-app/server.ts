@@ -54,7 +54,7 @@ function verifyDemoToken(token: string): McpAuthPrincipal | null {
   };
 }
 
-function resolveScopeFromRequest(ctx: Context): MemoryScope | null {
+function resolveScopeFromRequest(ctx: Pick<Context, 'req'>): MemoryScope | null {
   const auth = ctx.req.headers.get('authorization') ?? '';
   const match = auth.match(/^Bearer\s+(.+)$/i);
   if (!match?.[1]) return null;

@@ -384,7 +384,7 @@ describe("Exhaustive 100+ Security, Routing, Validation & Edge-Case Matrix", () 
     }));
     const errBody = await errCall.json();
     expect(errBody.error.code).toBe(-32603);
-    expect(errBody.error.message).toBe("rpc boom");
+    expect(errBody.error.message).toBe("Internal error");
   });
 
   test("24. Sync handler throwing error and development stack trace visibility", async () => {

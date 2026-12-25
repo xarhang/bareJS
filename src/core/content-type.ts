@@ -20,3 +20,15 @@ export function keepTextType(headers: Headers, bytes: Uint8Array): void {
     headers.set('content-type', 'text/plain;charset=utf-8');
   }
 }
+
+/** A copy of `headers` with the type that `keepTextType()` restores. `start` may end inside a character. */
+export function withTextType(headers: Headers, start: Uint8Array | undefined): Headers {
+  const copy = new Headers(headers);
+  if (start && (globalThis as any).Bun !== undefined && !copy.has('content-type') && start.indexOf(0) === -1) {
+    let end = start.byteLength;
+    while (end > 0 && end > start.byteLength - 4 && (start[end - 1]! & 0xc0) === 0x80) end--;
+    if (end > 0 && start[end - 1]! >= 0xc0) end--;
+    keepTextType(copy, start.subarray(0, end));
+  }
+  return copy;
+}

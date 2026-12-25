@@ -1,4 +1,6 @@
 import type { Middleware } from '../core/context';
+import { keepFetched } from '../core/fetched';
+import { requestOf } from '../core/head-request';
 
 /** Configuration and type contract for `CorsOptions`. */
 export interface CorsOptions {
@@ -29,11 +31,11 @@ const mutateResponseHeaders = (r: Response, apply: (h: Headers) => void): Respon
       const headers = new Headers(r.headers);
       apply(headers);
       const isNullBody = r.status === 204 || r.status === 205 || r.status === 304;
-      return new Response(isNullBody ? null : r.body, {
+      return keepFetched(r, new Response(isNullBody ? null : r.body, {
         status: r.status,
         statusText: r.statusText,
         headers
-      });
+      }));
     }
     throw err;
   }
@@ -70,7 +72,7 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
   if (typeof originOpt === 'string') {
     if (originOpt === '') {
       const mw: Middleware = (ctx, next) => {
-        if (ctx.req.method === 'OPTIONS') {
+        if (requestOf(ctx).method === 'OPTIONS') {
           return new Response(null, { status: 204, headers: { 'Vary': 'Origin' } });
         }
         ctx.setHeader('Vary', 'Origin');
@@ -109,7 +111,7 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
     };
 
     const mw: Middleware = (ctx, next) => {
-      if (ctx.req.method === 'OPTIONS') {
+      if (requestOf(ctx).method === 'OPTIONS') {
         return new Response(null, preflightInit);
       }
       ctx.setHeader('Access-Control-Allow-Origin', originOpt);
@@ -150,12 +152,18 @@ export const cors = (options: CorsOptions = {}): ((ctx: any, next: any) => Promi
       originRegex.lastIndex = 0;
       return originRegex.test(reqOrigin) ? reqOrigin : null;
     }
-    return (originOpt as (o: string) => boolean)(reqOrigin) ? reqOrigin : null;
+    const ok: unknown = (originOpt as (o: string) => boolean)(reqOrigin);
+    if (ok && typeof (ok as any).then === 'function') {
+      // A pending promise is truthy: treating it as a match would allow every origin.
+      (ok as Promise<unknown>).then(undefined, () => {});
+      throw new TypeError('[BareJS] cors({ origin }) must return a boolean, not a Promise');
+    }
+    return ok ? reqOrigin : null;
   };
 
   const mw: Middleware = (ctx, next) => {
-    const matched = resolveOrigin(ctx.req.headers.get('origin'));
-    if (ctx.req.method === 'OPTIONS') {
+    const matched = resolveOrigin(requestOf(ctx).headers.get('origin'));
+    if (requestOf(ctx).method === 'OPTIONS') {
       const h: Record<string, string> = {
         'Access-Control-Allow-Methods': methods,
         'Access-Control-Allow-Headers': allowHeaders,

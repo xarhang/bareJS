@@ -4,9 +4,12 @@
  * @module
  */
 
+import { readLimited } from '../core/read-body';
 import { isAllowedOrigin } from '../core/origin';
 import type { Context } from '../core/context';
+import { isRpcId } from '../core/safe-json';
 import { generateOpenAPISpec } from './openapi';
+import { encodeText } from '../core/encode';
 
 /** Configuration and type contract for `McpCustomTool`. */
 export interface McpCustomTool {
@@ -151,6 +154,8 @@ interface DiscoveredTool {
   queryKeys?: string[];
   hasBody?: boolean;
   wrappedBody?: boolean;
+  /** Patterns of routes that the router prefers over this tool's route (filled on the first call). */
+  shadowers?: string[];
   customHandler?: (args: Record<string, any>, ctx: Context) => Promise<any> | any;
 }
 
@@ -179,17 +184,60 @@ const jsonRpcOk = (id: any, result: any): Response =>
 const jsonRpcErr = (id: any, code: number, message: string, status = 200): Response =>
   Response.json({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }, { status });
 
+/** Longest route response that `tools/call` keeps in memory. */
+const MAX_TOOL_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+/** Reads a tool response as text, or `null` when it is too large. Stops when `signal` aborts. */
+const readToolResponse = async (res: Response, signal: AbortSignal): Promise<string | null> => {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const stop = () => { reader.cancel().catch(() => {}); };
+  if (signal.aborted) stop();
+  else signal.addEventListener('abort', stop, { once: true });
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_TOOL_RESPONSE_BYTES) {
+        stop();
+        return null;
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    return parts.join('') + decoder.decode();
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+};
+
 const isProdEnv = (): boolean => {
   const proc = (globalThis as any).process;
   return Boolean(proc && proc.env && proc.env['NODE_ENV'] === 'production');
 };
 
-const sanitizePromptArgs = (raw: unknown): Record<string, string> => {
+/** `String(v)`, or `undefined` for a value that has no text form, e.g. `{ "toString": 1 }`. */
+const argToText = (v: unknown): string | undefined => {
+  try {
+    return String(v);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Prompt arguments as text, or `undefined` when one of them has no text form. */
+const sanitizePromptArgs = (raw: unknown): Record<string, string> | undefined => {
   const safe: Record<string, string> = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return safe;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    if (v !== undefined && v !== null) safe[k] = String(v);
+    if (v === undefined || v === null) continue;
+    const text = argToText(v);
+    if (text === undefined) return undefined;
+    safe[k] = text;
   }
   return safe;
 };
@@ -607,33 +655,11 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         }
         let raw = '';
         if (ctx.req.body) {
-          const reader = ctx.req.body.getReader();
-          const chunks: Uint8Array[] = [];
-          let total = 0;
           try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value && value.byteLength > 0) {
-                total += value.byteLength;
-                if (total > maxBodyBytes) {
-                  await reader.cancel().catch(() => {});
-                  return jsonRpcErr(null, -32600, 'Payload Too Large', 413);
-                }
-                chunks.push(value);
-              }
-            }
-          } finally {
-            try { reader.releaseLock(); } catch {}
-          }
-          if (total > 0) {
-            const merged = new Uint8Array(total);
-            let off = 0;
-            for (let i = 0; i < chunks.length; i++) {
-              merged.set(chunks[i]!, off);
-              off += chunks[i]!.byteLength;
-            }
-            raw = new TextDecoder().decode(merged);
+            raw = new TextDecoder().decode(await readLimited(ctx.req.body, maxBodyBytes));
+          } catch (err: any) {
+            if (err?.status !== 413) throw err;
+            return jsonRpcErr(null, -32600, 'Payload Too Large', 413);
           }
         } else {
           raw = await ctx.req.text();
@@ -647,8 +673,9 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
         } catch (err: any) {
           return jsonRpcErr(null, -32700, isProdEnv() ? 'Parse error' : (err?.message || 'Parse error'), 400);
         }
-        if (!rpc || typeof rpc !== 'object' || Array.isArray(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
-          return jsonRpcErr(rpc?.id ?? null, -32600, 'Invalid Request', 400);
+        const validId = isRpcId(rpc?.id);
+        if (!rpc || typeof rpc !== 'object' || Array.isArray(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string' || !validId) {
+          return jsonRpcErr(validId ? rpc?.id : null, -32600, 'Invalid Request', 400);
         }
 
         const id = rpc.id;
@@ -699,13 +726,16 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             return jsonRpcErr(id, -32000, `Max MCP recursion depth (${maxDepth}) exceeded`);
           }
           const toolName = rpc.params?.name;
+          if (typeof toolName !== 'string' || toolName.length === 0) {
+            return jsonRpcErr(id, -32602, 'Invalid tool name');
+          }
           const args: Record<string, any> = (rpc.params?.arguments && typeof rpc.params.arguments === 'object' && !Array.isArray(rpc.params.arguments))
             ? sanitizeToolArgs(rpc.params.arguments)
             : {};
           const tools = buildTools();
           const tool = tools.find((t) => t.name === toolName);
           if (!tool) {
-            return jsonRpcErr(id, -32602, `Unknown MCP tool: ${String(toolName)}`);
+            return jsonRpcErr(id, -32602, `Unknown MCP tool: ${toolName}`);
           }
           if (auth && auth.toolScopes && Object.hasOwn(auth.toolScopes, tool.name)) {
             const needed = auth.toolScopes[tool.name];
@@ -737,8 +767,8 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           for (const pName of paramSet) {
             const rawVal = args[pName];
             if (isWildcardRoute && pName === 'wildcard') {
-              const rawStr = rawVal !== undefined && rawVal !== null ? String(rawVal) : '';
-              if (/[\0\\]/.test(rawStr) || /%(?:25)*(?:2e|2f|5c)/i.test(rawStr)) {
+              const rawStr = rawVal !== undefined && rawVal !== null ? argToText(rawVal) : '';
+              if (rawStr === undefined || /[\0\\]/.test(rawStr) || /%(?:25)*(?:2e|2f|5c)/i.test(rawStr)) {
                 return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
               }
               const trimmed = rawStr.replace(/^\/+/, '');
@@ -752,15 +782,16 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
                   if (seg === '' || seg === '.' || seg === '..') {
                     return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
                   }
-                  encodedSegs.push(encodeURIComponent(seg));
+                  encodedSegs.push(encodeText(seg));
                 }
                 resolvedPath = resolvedPath.replace(/\/\*$/, `/${encodedSegs.join('/')}`);
               }
               continue;
             }
             if (rawVal !== undefined && rawVal !== null) {
-              const rawStr = String(rawVal);
+              const rawStr = argToText(rawVal);
               if (
+                rawStr === undefined ||
                 rawStr === '.' ||
                 rawStr === '..' ||
                 /[\0/\\]/.test(rawStr) ||
@@ -768,7 +799,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
               ) {
                 return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
               }
-              const encoded = encodeURIComponent(rawStr);
+              const encoded = encodeText(rawStr);
               resolvedPath = resolvedPath.replace(new RegExp(`:${pName}(?:\\{[^}]+\\})?\\??`), encoded);
             } else {
               resolvedPath = resolvedPath.replace(new RegExp(`/:${pName}(?:\\{[^}]+\\})?\\?`), '').replace(new RegExp(`:${pName}(?:\\{[^}]+\\})?\\??`), '');
@@ -791,14 +822,12 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           if (!matchesRoutePattern(tool.routePath!, canonicalPath)) {
             return jsonRpcErr(id, -32602, 'Resolved path does not match tool route pattern');
           }
-          const allRoutes = getAppRoutes();
-          for (let ri = 0; ri < allRoutes.length; ri++) {
-            const other = allRoutes[ri]!;
-            const oMethod = String(other.method).toUpperCase();
-            if (oMethod !== tool.method && oMethod !== 'ALL') continue;
-            const oNorm = normPrefix(other.path);
-            if (oNorm === tool.routePath) continue;
-            if (matchesRoutePattern(oNorm, canonicalPath) && routeHasHigherPriority(oNorm, tool.routePath!)) {
+          tool.shadowers ??= getAppRoutes()
+            .filter((r) => [tool.method, 'ALL'].includes(String(r.method).toUpperCase()))
+            .map((r) => normPrefix(r.path))
+            .filter((p) => routeHasHigherPriority(p, tool.routePath!));
+          for (let si = 0; si < tool.shadowers.length; si++) {
+            if (matchesRoutePattern(tool.shadowers[si]!, canonicalPath)) {
               return jsonRpcErr(id, -32602, 'Resolved path shadows a higher-priority route');
             }
           }
@@ -808,7 +837,9 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           for (const [k, v] of Object.entries(args)) {
             if (paramSet.has(k) || v === undefined) continue;
             if (querySet.has(k) || !tool.hasBody) {
-              qs.set(k, String(v));
+              const text = argToText(v);
+              if (text === undefined) return jsonRpcErr(id, -32602, `Invalid query parameter: ${k}`);
+              qs.set(k, text);
             } else {
               bodyObj[k] = v;
             }
@@ -824,7 +855,12 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           }
           headers.set('x-bare-mcp-depth', String(incomingDepth + 1));
 
-          const init: RequestInit = { method: tool.method, headers };
+          // Proxy headers are not forwarded, so without this the route would see the proxy as the client
+          if ((ctx as any)._trustProxy) headers.set('x-forwarded-for', ctx.ip);
+
+          // The signal lets a route that streams stop when the MCP client disconnects
+          const signal = ctx.signal;
+          const init: RequestInit = { method: tool.method, headers, signal };
           if (tool.hasBody && tool.method !== 'GET' && tool.method !== 'HEAD') {
             headers.set('content-type', 'application/json');
             const payload = tool.wrappedBody && 'body' in bodyObj ? bodyObj.body : bodyObj;
@@ -835,10 +871,10 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           const res: Response = ((ctx as any).env !== undefined || (ctx as any).executionCtx !== undefined)
             ? await app.fetch(invokeReq, (ctx as any).env, (ctx as any).executionCtx)
             : await app.fetch(invokeReq, ctx._peerIp);
-          const text = await res.text();
+          const text = await readToolResponse(res, signal);
           return jsonRpcOk(id, {
-            content: [{ type: 'text', text }],
-            isError: !res.ok
+            content: [{ type: 'text', text: text ?? 'Tool response is too large' }],
+            isError: text === null || !res.ok
           });
         }
 
@@ -912,6 +948,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             return jsonRpcErr(id, -32602, `Unknown MCP prompt: ${name}`);
           }
           const safeArgs = sanitizePromptArgs(rpc.params?.arguments);
+          if (!safeArgs) return jsonRpcErr(id, -32602, 'Invalid prompt arguments');
           if (Array.isArray(prompt.arguments)) {
             for (let i = 0; i < prompt.arguments.length; i++) {
               const argDef = prompt.arguments[i]!;

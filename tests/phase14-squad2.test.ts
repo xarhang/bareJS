@@ -360,39 +360,37 @@ describe('Phase 14 Squad 2: Exhaustive Audit Fixes (28 Findings)', () => {
   });
 
   describe('6. src/core/cluster.ts (1 fix)', () => {
-    it('[MEDIUM] kills spawned Bun workers if app.listen() throws and clears drain timers on clean exit', async () => {
+    it('[MEDIUM] kills spawned Bun workers if another one cannot be started, and clears drain timers on clean exit', async () => {
       const origSpawn = (Bun as any).spawn;
       const killed: string[] = [];
-      let resolveExit!: () => void;
-      const makeFakeChild = () => ({
-        kill: (sig: string) => { killed.push(sig); },
-        exited: new Promise<void>((r) => { resolveExit = r; })
-      });
-
-      // Case 1: app.listen() throws -> all spawned children receive SIGTERM
-      (Bun as any).spawn = () => makeFakeChild();
+      const exits: Array<() => void> = [];
+      const fakeSpawn = (_cmd: string[], opts: any) => {
+        setImmediate(() => opts.ipc({ type: 'BARE_WORKER_READY' }));
+        exits.push(() => opts.onExit(null, 0, null));
+        return { send: () => {}, kill: (sig: string) => { killed.push(sig); } };
+      };
+      const app = { listen() {}, async stop() {} };
       try {
-        const failApp = {
-          listen() { throw new Error('EADDRINUSE'); },
-          async stop() {}
+        // Case 1: the third worker cannot be started -> the others are ended
+        (Bun as any).spawn = (cmd: string[], opts: any) => {
+          if (exits.length === 2) throw new Error('EAGAIN');
+          return fakeSpawn(cmd, opts);
         };
-        await expect(startCluster(failApp, 'bun', 3000, 3, '127.0.0.1')).rejects.toThrow('EADDRINUSE');
-        expect(killed).toEqual(['SIGTERM', 'SIGTERM']);
+        await expect(startCluster(app, 'bun', 3000, 3, '127.0.0.1', { drainTimeoutMs: 100 })).rejects.toThrow('EAGAIN');
+        expect(killed.filter((s) => s === 'SIGTERM').length).toBe(2);
+        expect(killed.filter((s) => s === 'SIGKILL').length).toBe(2);
 
         // Case 2: clean worker exit clears drain timer so SIGKILL is never sent
         killed.length = 0;
-        const okApp = {
-          listen() {},
-          async stop() {}
-        };
-        const handle = await startCluster(okApp, 'bun', 3000, 2, '127.0.0.1', { drainTimeoutMs: 120 });
+        exits.length = 0;
+        (Bun as any).spawn = fakeSpawn;
+        const handle = await startCluster(app, 'bun', 3000, 2, '127.0.0.1', { drainTimeoutMs: 120 });
         const stopPromise = handle.stop();
-        // Worker exits cleanly right away
-        resolveExit();
+        for (const exit of exits) exit();
         await stopPromise;
         // Wait past drainTimeoutMs to prove SIGKILL timer was cleared
         await new Promise((r) => setTimeout(r, 160));
-        expect(killed).toEqual(['SIGTERM']);
+        expect(killed).toEqual(['SIGTERM', 'SIGTERM']);
       } finally {
         (Bun as any).spawn = origSpawn;
       }

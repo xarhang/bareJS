@@ -1,3 +1,5 @@
+import type { WsRelay } from './ws-relay';
+
 /** Configuration and type contract for `WebSocketRouteHandler`. */
 export interface WebSocketRouteHandler<Body = string | Buffer, Query = any, Headers = any, Res = any> {
   /** Optional schema (Standard Schema v1 / TypeBox / Zod / Native) for incoming JSON messages */
@@ -129,14 +131,49 @@ export function matchWsRoute(
   return undefined;
 }
 
+const failWsHook = (ws: any, err: unknown): void => {
+  console.error('[BareJS] WebSocket handler error:', err);
+  try { ws.close(1011, 'Internal error'); } catch {}
+};
+
+/**
+ * Runs a WebSocket route callback. An error, thrown or async, closes that socket with `1011`
+ * instead of reaching the runtime as an uncaught error, which stops the whole process.
+ */
+export function runWsHook(ws: any, hook: ((...args: any[]) => any) | undefined, ...args: any[]): void {
+  if (!hook) return;
+  try {
+    const out = hook.call(ws.data, ws, ...args);
+    if (out && typeof out.then === 'function') out.then(undefined, (err: unknown) => failWsHook(ws, err));
+  } catch (err) {
+    failWsHook(ws, err);
+  }
+}
+
+/** Sends to every subscriber of `topic` but `sender`. Returns how many got it. */
+export const sendToTopic = (topics: Map<string, Set<any>>, topic: string, msg: any, sender?: any): number => {
+  const set = topics.get(topic);
+  if (!set) return 0;
+  let count = 0;
+  for (const peer of set) {
+    if (peer === sender) continue;
+    try {
+      if (peer.send(msg) !== 0) count++;
+    } catch {}
+  }
+  return count;
+};
+
 /**
  * Attaches Bun-compatible `subscribe(topic)`, `unsubscribe(topic)`, and `publish(topic, msg)`
  * pub/sub methods to a WebSocket wrapper (Node.js native/ws, Deno, and in-memory `bareTreaty`).
+ * `relay` passes published messages on to the other workers of a cluster.
  * Returns a cleanup callback that removes the socket from all subscribed topics on close.
  */
 export function attachWsPubSub(
   topics: Map<string, Set<any>>,
-  ws: any
+  ws: any,
+  relay?: WsRelay
 ): () => void {
   const joined = new Set<string>();
   let closed = false;
@@ -159,16 +196,8 @@ export function attachWsPubSub(
     joined.delete(topic);
   };
   ws.publish = (topic: string, msg: any) => {
-    const set = topics.get(topic);
-    if (!set || set.size === 0) return 0;
-    let count = 0;
-    for (const peer of set) {
-      if (peer === ws) continue;
-      try {
-        peer.send(msg);
-        count++;
-      } catch {}
-    }
+    const count = sendToTopic(topics, topic, msg, ws);
+    relay?.(topic, msg);
     return count;
   };
   return () => {

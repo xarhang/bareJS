@@ -30,9 +30,9 @@ describe('Phase 6: Utils, Stores, Queue, Cache, File & Webhooks Coverage', () =>
         writeFileSync(join(outsideDir, 'secret.txt'), 'top-secret');
         symlinkSync(join(outsideDir, 'secret.txt'), join(rootDir, 'escape-link.txt'));
 
-        // Malformed percent encoding & encoded null byte -> 400
-        expect(file('%E0%A4%A', { root: rootDir }).status).toBe(400);
-        expect(file('a%00b.txt', { root: rootDir }).status).toBe(400);
+        // The name is not decoded, so these are plain names that do not exist -> 404
+        expect(file('%E0%A4%A', { root: rootDir }).status).toBe(404);
+        expect(file('a%00b.txt', { root: rootDir }).status).toBe(404);
 
         // Non-existent root -> 404
         expect(file('hello.txt', { root: join(rootDir, 'does-not-exist') }).status).toBe(404);

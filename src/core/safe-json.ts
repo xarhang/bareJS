@@ -1,3 +1,7 @@
+/** Whether a parsed `id` is one that JSON-RPC 2.0 allows: a string, a number, `null`, or left out (a notification). */
+export const isRpcId = (id: unknown): boolean =>
+  id === undefined || id === null || typeof id === 'string' || typeof id === 'number';
+
 const isUnsafeKey = (k: string): boolean => k === '__proto__' || k === 'constructor' || k === 'prototype';
 
 /**
@@ -11,9 +15,16 @@ export const parseSafeJson = (text: string): any => {
   while (stack.length > 0) {
     const cur = stack.pop();
     if (!cur || typeof cur !== 'object') continue;
+    // Only nested objects go on the stack: a body can hold a million numbers
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) {
+        if (typeof cur[i] === 'object') stack.push(cur[i]);
+      }
+      continue;
+    }
     for (const k of Object.keys(cur)) {
-      if (!Array.isArray(cur) && isUnsafeKey(k)) delete cur[k];
-      else stack.push(cur[k]);
+      if (isUnsafeKey(k)) delete cur[k];
+      else if (typeof cur[k] === 'object') stack.push(cur[k]);
     }
   }
   return parsed;

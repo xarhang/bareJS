@@ -14,12 +14,15 @@ export const timeout = (ms = 10000, options: TimeoutOptions = {}): Middleware =>
 
   const mw: Middleware = async (ctx: Context, next: Next) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // An `idempotency()` ahead of this one must know that the handler still runs
+    const late: { work?: Promise<any> } | undefined = (ctx as any)._late;
     try {
       const nextPromise = Promise.resolve(next());
       const timeoutPromise = new Promise<Response>((resolve) => {
         timer = setTimeout(() => {
           ctx._detached = true;
           nextPromise.catch(() => {});
+          if (late) late.work = nextPromise;
           resolve(
             Response.json(
               { status: 'error', code: 'REQUEST_TIMEOUT', message },

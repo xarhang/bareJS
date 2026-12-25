@@ -16,6 +16,7 @@ const VALID_REGEXP_FLAGS_RE = /^[dgimsuvy]*$/;
 const MAX_REGEXP_REPEATS = 6;
 const MAX_REGEXP_UNBOUNDED = 2;
 const MAX_REGEXP_REPEAT_BOUND = 100;
+const MAX_REGEXP_BOUNDED_WAYS = 1000;
 
 interface ParsedQuant {
   quant: boolean;
@@ -23,6 +24,8 @@ interface ParsedQuant {
   variable: boolean;
   unbounded: boolean;
   invalid: boolean;
+  /** Number of repeat counts to try for a bounded quantifier, e.g. 4 for `{0,3}`. */
+  ways?: number;
   len: number;
 }
 
@@ -34,7 +37,7 @@ function parseQuantifierAt(src: string, i: number): ParsedQuant {
   }
   if (c === '?') {
     const lazy = src[i + 1] === '?' ? 1 : 0;
-    return { quant: true, repeat: false, variable: true, unbounded: false, invalid: false, len: 1 + lazy };
+    return { quant: true, repeat: false, variable: true, unbounded: false, invalid: false, ways: 2, len: 1 + lazy };
   }
   if (c === '{') {
     const m = /^\{(\d+)(?:(,)(\d*))?\}/.exec(src.slice(i, i + 24));
@@ -53,6 +56,7 @@ function parseQuantifierAt(src: string, i: number): ParsedQuant {
       variable: hasComma && lo !== hi,
       unbounded,
       invalid: false,
+      ways: unbounded ? 1 : hi - lo + 1,
       len: m[0].length + lazy
     };
   }
@@ -63,8 +67,9 @@ function parseQuantifierAt(src: string, i: number): ParsedQuant {
  * Conservative static ReDoS guard for untrusted RegExp sources.
  * Rejects backreferences, excessive repeat bounds, repeated groups containing any
  * quantifier/alternation/lookaround (e.g. `(a+)+`, `(a|aa)*`, `(a?){25}a{25}`, `(?=a+)+`),
- * adjacent repeating variable quantifiers (`a*a*`, `(?:a*)(?:a*)`), and more than two
- * unbounded quantifiers (`a*a*a*a*b`, `.*a.*b.*c`).
+ * adjacent repeating variable quantifiers (`a*a*`, `(?:a*)(?:a*)`), more than two
+ * unbounded quantifiers (`a*a*a*a*b`, `.*a.*b.*c`), and bounded quantifiers that together
+ * allow too many combinations (`a{0,99}ba{0,99}ba{0,99}`).
  */
 function isSafeRegexpSource(src: string): boolean {
   type Frame = {
@@ -88,6 +93,7 @@ function isSafeRegexpSource(src: string): boolean {
   let repeatCount = 0;
   let unboundedCount = 0;
   let variableCount = 0;
+  let boundedWays = 1;
 
   const applyQuant = (frame: Frame, q: ParsedQuant, childStartsRepeatVar = false, childEndsRepeatVar = false): boolean => {
     if (q.invalid) return false;
@@ -97,6 +103,7 @@ function isSafeRegexpSource(src: string): boolean {
       frame.quant = true;
       if (q.repeat && ++repeatCount > MAX_REGEXP_REPEATS) return false;
       if (q.variable && ++variableCount > MAX_REGEXP_REPEATS) return false;
+      if ((boundedWays *= q.ways ?? 1) > MAX_REGEXP_BOUNDED_WAYS) return false;
       if (q.unbounded && ++unboundedCount > MAX_REGEXP_UNBOUNDED) return false;
     }
     if (!frame.hasAtom) {

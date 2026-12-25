@@ -94,6 +94,10 @@ const styleToString = (style: Record<string, any>): string => {
 
 const SAFE_ATTR_NAME_RE = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/;
 
+const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'data']);
+// Browsers skip leading control characters and spaces, and tabs and newlines anywhere in the scheme
+const SCRIPT_URL_RE = /^[\u0000-\u0020]*j[\t\n\r]*a[\t\n\r]*v[\t\n\r]*a[\t\n\r]*s[\t\n\r]*c[\t\n\r]*r[\t\n\r]*i[\t\n\r]*p[\t\n\r]*t[\t\n\r]*:/i;
+
 const renderAttrs = (props: Record<string, any>): string => {
   let out = '';
   let mergedClass = '';
@@ -121,7 +125,9 @@ const renderAttrs = (props: Record<string, any>): string => {
       out += BOOLEAN_ATTRS.has(key.toLowerCase()) ? ` ${key}` : ` ${key}="true"`;
       continue;
     }
-    out += ` ${key}="${escapeHtml(String(val))}"`;
+    const text = String(val);
+    if (URL_ATTRS.has(key.toLowerCase()) && SCRIPT_URL_RE.test(text)) continue;
+    out += ` ${key}="${escapeHtml(text)}"`;
   }
   if (mergedClass) out = ` class="${escapeHtml(mergedClass)}"` + out;
   return out;
@@ -138,12 +144,29 @@ interface SuspenseState {
   nextId: number;
 }
 
-const renderNodeInternal = async (
-  node: JSXChild | Promise<JSXChild>,
+const renderListAsync = async (
+  list: JSXChild[],
+  index: number,
+  out: string,
+  current: Promise<string>,
   state?: SuspenseState,
   parentId?: number
 ): Promise<string> => {
-  const resolved = node instanceof Promise ? await node : node;
+  out += await current;
+  for (let i = index + 1; i < list.length; i++) {
+    const part = renderNodeInternal(list[i], state, parentId);
+    out += typeof part === 'string' ? part : await part;
+  }
+  return out;
+};
+
+/** Returns a string when nothing in the tree is async, so plain markup costs no promises. */
+const renderNodeInternal = (
+  resolved: JSXChild | Promise<JSXChild>,
+  state?: SuspenseState,
+  parentId?: number
+): string | Promise<string> => {
+  if (resolved instanceof Promise) return resolved.then((node) => renderNodeInternal(node, state, parentId));
   if (resolved === null || resolved === undefined || typeof resolved === 'boolean') return '';
   if (typeof resolved === 'string') return escapeHtml(resolved);
   if (typeof resolved === 'number') return String(resolved);
@@ -151,7 +174,9 @@ const renderNodeInternal = async (
   if (Array.isArray(resolved)) {
     let out = '';
     for (let i = 0; i < resolved.length; i++) {
-      out += await renderNodeInternal(resolved[i], state, parentId);
+      const part = renderNodeInternal(resolved[i], state, parentId);
+      if (typeof part !== 'string') return renderListAsync(resolved, i, out, part, state, parentId);
+      out += part;
     }
     return out;
   }
@@ -166,11 +191,14 @@ const renderNodeInternal = async (
   if (type === Suspense) {
     if (state) {
       const id = state.nextId++;
-      const fallbackHtml = await renderNodeInternal(props.fallback ?? '', undefined);
-      const childPromise = renderNodeInternal(props.children, state, id);
-      childPromise.catch(() => {});
-      state.pending.push({ id, parentId, promise: childPromise });
-      return `<template id="B:${id}"></template>${fallbackHtml}<!--/B:${id}-->`;
+      const finish = (fallbackHtml: string): string => {
+        const childPromise = (async () => renderNodeInternal(props.children, state, id))();
+        childPromise.catch(() => {});
+        state.pending.push({ id, parentId, promise: childPromise });
+        return `<template id="B:${id}"></template>${fallbackHtml}<!--/B:${id}-->`;
+      };
+      const fallback = renderNodeInternal(props.fallback ?? '', undefined);
+      return typeof fallback === 'string' ? finish(fallback) : fallback.then(finish);
     }
     return renderNodeInternal(props.children, undefined);
   }
@@ -191,8 +219,10 @@ const renderNodeInternal = async (
   if (props.dangerouslySetInnerHTML && typeof props.dangerouslySetInnerHTML.__html === 'string') {
     return `<${tag}${attrs}>${props.dangerouslySetInnerHTML.__html}</${tag}>`;
   }
-  const inner = await renderNodeInternal(props.children, state, parentId);
-  return `<${tag}${attrs}>${inner}</${tag}>`;
+  const inner = renderNodeInternal(props.children, state, parentId);
+  return typeof inner === 'string'
+    ? `<${tag}${attrs}>${inner}</${tag}>`
+    : inner.then((html) => `<${tag}${attrs}>${html}</${tag}>`);
 };
 
 /** Renders a JSX tree (including async components) to an HTML string. */
@@ -218,7 +248,6 @@ export const renderToReadableStream = (node: JSXChild): ReadableStream<Uint8Arra
 
         if (state.pending.length > 0) {
           controller.enqueue(encoder.encode(SWAP_SCRIPT_FN));
-          const started = new Set<number>();
           const flushed = new Set<number>();
           const ready = new Map<number, { parentId?: number; html: string }>();
           const flushReady = () => {
@@ -236,18 +265,16 @@ export const renderToReadableStream = (node: JSXChild): ReadableStream<Uint8Arra
               }
             }
           };
-          while (flushed.size < state.pending.length) {
-            const batch = state.pending.filter((p) => !started.has(p.id));
-            if (batch.length === 0) break;
-            await Promise.all(
-              batch.map(async (item) => {
-                started.add(item.id);
-                const html = await item.promise;
-                ready.set(item.id, { parentId: item.parentId, html });
-                flushReady();
-              })
-            );
-          }
+          let started = 0;
+          // Boundaries found inside a finished one start at once, without waiting for its slower siblings
+          const runPending = (): Promise<unknown> =>
+            Promise.all(state.pending.slice(started, (started = state.pending.length)).map(async (item) => {
+              const html = await item.promise;
+              ready.set(item.id, { parentId: item.parentId, html });
+              flushReady();
+              await runPending();
+            }));
+          await runPending();
           flushReady();
         }
         controller.close();

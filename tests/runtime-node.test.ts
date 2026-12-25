@@ -124,6 +124,28 @@ describe('Node Runtime Driver (nodeDriver)', () => {
     }
   });
 
+  it('verifies bcrypt hashes of bcryptjs 2, bcryptjs 3 and Bun', async () => {
+    for (const hash of [
+      '$2a$04$2Xm525ug.qx5v6V.Yoi0YOI/l/tT2PuHFo8B1p1e96t0UsGn/20yC',
+      '$2b$04$AV76VsEo8/wLo8uhATRPquZkvUBnNO5AWVpIxt7y6wXvrXbZ/3bru',
+      '$2b$04$Cy5ZE25AXc4Oq7VP2hD53eMxlo0XaL7IHeig4yrIDETgSNlxnaU0u'
+    ]) {
+      expect(await nodeDriver.password.verify('ລະຫັດ secret', hash)).toBe(true);
+      expect(await nodeDriver.password.verify('ລະຫັດ secreT', hash)).toBe(false);
+    }
+  });
+
+  it('gives bcrypt no half surrogate pairs, which bcryptjs 2 loops on until memory runs out', async () => {
+    const cfg = { algorithm: 'bcrypt', memoryCost: 65536, timeCost: 4 } as const;
+    for (const [half, whole] of [['\ud800x', '\ufffdx'], ['x\udc00', 'x\ufffd']] as const) {
+      expect(await nodeDriver.password.verify(whole, await nodeDriver.password.hash(half, cfg))).toBe(true);
+      expect(await nodeDriver.password.verify(half, await nodeDriver.password.hash(whole, cfg))).toBe(true);
+    }
+    const pair = await nodeDriver.password.hash('😀', cfg);
+    expect(await nodeDriver.password.verify('😀', pair)).toBe(true);
+    expect(await nodeDriver.password.verify('\ud83d', pair)).toBe(false);
+  });
+
   it('upgrades WebSocket natively via Deno.upgradeWebSocket when running on Deno', async () => {
     const events: string[] = [];
     const mockSocket: any = { send: (m: any) => events.push(`send:${m}`) };

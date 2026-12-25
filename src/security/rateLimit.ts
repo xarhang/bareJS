@@ -1,6 +1,9 @@
+import { checkLimits } from '../core/check-limit';
 import type { Context, Middleware } from '../core/context';
 import type { RateLimitStore } from './store';
-import { parseIpv6Groups } from '../core/proxy-ip';
+import { clusterLink, sharedId, type ClusterLink } from '../core/cluster-link';
+import { RateTable } from './rate-table';
+import { ipKey } from '../core/proxy-ip';
 
 /** Configuration and type contract for `RateLimitOptions`. */
 export interface RateLimitOptions {
@@ -9,37 +12,26 @@ export interface RateLimitOptions {
   message?: string;
   keyGenerator?: (ctx: Context) => string;
   maxEntries?: number;
-  /** Optional external store (e.g. redisStore(client)). Uses in-memory Map fast path when omitted. */
+  /** Optional external store (e.g. redisStore(client)). Without it, counts are kept in memory and shared by all workers of `listenCluster()`. */
   store?: RateLimitStore;
+  /** Count in each worker of `listenCluster()` on its own (default: `false`). Faster, but `max` then holds per worker. */
+  perWorker?: boolean;
+  /** Limits with the same name share their counts between the workers of `listenCluster()`. Only needed for one that is created after the start. */
+  name?: string;
 }
 
-/** One IPv6 client usually controls a whole /64, so every address in it shares a key. */
-const ipKey = (ip: string): string => {
-  if (ip.indexOf(':') === -1) return ip;
-  const g = parseIpv6Groups(ip.split('%', 1)[0]!);
-  if (!g) return ip;
-  if (g[5] === 0xffff && !g[0] && !g[1] && !g[2] && !g[3] && !g[4]) {
-    return `${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}`;
-  }
-  return `${g.slice(0, 4).map((n) => n.toString(16)).join(':')}::/64`;
-};
-
-/** How many of the oldest buckets to look at for one that may be evicted when the table is full. */
-const EVICTION_SCAN = 32;
-
-interface RateBucket {
-  count: number;
-  resetAt: number;
-}
+/** Clients whose limit a worker remembers by itself, so that a flood of refused requests does not reach the main process. */
+const MAX_REFUSED = 10_000;
 
 /** BareJS exported `rateLimit`. */
 export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
   const windowMs = options.windowMs ?? 60_000;
   const max = options.max ?? 100;
   const message = options.message ?? 'Too many requests, please try again later.';
-  const maxEntries = Math.max(1, options.maxEntries ?? 10_000);
+  const maxEntries = Math.max(1, options.maxEntries ?? 100_000);
   const keyGenerator = options.keyGenerator ?? ((ctx: Context) => ipKey(ctx.ip));
   const store = options.store;
+  checkLimits('rateLimit()', { windowMs, max, maxEntries: options.maxEntries });
   const maxStr = String(max);
 
   const finalizeBucket = (ctx: Context, count: number, resetAt: number, now: number, next: any) => {
@@ -69,59 +61,43 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
   };
 
   if (store) {
-    return async (ctx, next) => {
+    const limitByStore: Middleware = async (ctx, next) => {
       const now = Date.now();
       const key = keyGenerator(ctx);
       const { count, resetAt } = await store.increment(key, windowMs);
       return finalizeBucket(ctx, count, resetAt, now, next);
     };
+    (limitByStore as any).__rateLimit = true;
+    return limitByStore;
   }
 
-  const buckets = new Map<string, RateBucket>();
-  let lastSweepAt = 0;
-  const sweepCooldownMs = Math.min(1000, Math.max(50, windowMs >> 2));
-
-  return (ctx, next) => {
+  const table = new RateTable(windowMs, max, maxEntries);
+  const limit = ((ctx, next) => {
     const now = Date.now();
     const key = keyGenerator(ctx);
-    let bucket = buckets.get(key);
+    const link = shareId === undefined ? undefined : clusterLink();
+    if (link) return limitInCluster(link, ctx, next, now, key);
+    const { count, resetAt } = table.hit(key, now);
+    return finalizeBucket(ctx, count, resetAt, now, next);
+  }) as Middleware;
+  (limit as any).__rateLimit = true;
 
-    if (!bucket || now >= bucket.resetAt) {
-      // Prevent unbounded memory growth under key-flooding DoS (throttled sweep)
-      if (buckets.size >= maxEntries && now - lastSweepAt >= sweepCooldownMs) {
-        lastSweepAt = now;
-        for (const [k, v] of buckets) {
-          if (now >= v.resetAt) buckets.delete(k);
-          if (buckets.size < maxEntries) break;
-        }
-      }
-      let storeKey = key;
-      if (buckets.size >= maxEntries && !buckets.has(key)) {
-        // Table is full of live buckets. Drop the oldest one that is not being limited, so new clients
-        // keep working and a limited client stays limited. Share one bucket only if there is none.
-        let scanned = 0;
-        for (const [k, v] of buckets) {
-          if (v.count < max) {
-            buckets.delete(k);
-            break;
-          }
-          if (++scanned === EVICTION_SCAN) break;
-        }
-        if (buckets.size >= maxEntries) {
-          storeKey = '\0__overflow__';
-          const ob = buckets.get(storeKey);
-          if (ob && now < ob.resetAt) {
-            ob.count++;
-            return finalizeBucket(ctx, ob.count, ob.resetAt, now, next);
-          }
-        }
-      }
-      bucket = { count: 1, resetAt: now + windowMs };
-      buckets.set(storeKey, bucket);
-    } else {
-      bucket.count++;
+  const shareId = options.perWorker ? undefined : sharedId('rate', options.name, rateLimit, [windowMs, max, maxEntries]);
+  /** Key -> when its limit ends. */
+  const refused = new Map<string, number>();
+  const limitInCluster = (link: ClusterLink, ctx: Context, next: any, now: number, key: string) => {
+    const until = refused.get(key);
+    if (until !== undefined) {
+      if (now < until) return finalizeBucket(ctx, max + 1, until, now, next);
+      refused.delete(key);
     }
-
-    return finalizeBucket(ctx, bucket.count, bucket.resetAt, now, next);
+    return link.call('rate', [shareId, key, windowMs, max, maxEntries]).then(([count, resetAt, isOwn]) => {
+      if (count > max && isOwn) {
+        if (refused.size >= MAX_REFUSED) refused.delete(refused.keys().next().value!);
+        refused.set(key, resetAt);
+      }
+      return finalizeBucket(ctx, count, resetAt, now, next);
+    });
   };
+  return limit;
 };

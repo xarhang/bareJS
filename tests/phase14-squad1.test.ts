@@ -214,16 +214,16 @@ describe('Phase 14 Squad 1 — Exhaustive Audit Fixes (F1-F19)', () => {
     expect(r2.status).toBe(500);
   });
 
-  it('F5: buildBunRoutes defers ctx reset/pool recycle until async ctx.defer() finishes', async () => {
+  it('F5: buildBunRoutes waits for async ctx.defer()', async () => {
     const app = new BareJS({ poolSize: 1 });
-    let poolTopInsideDefer = -1;
+    let deferDone = false;
     const seen: string[] = [];
     app.get('/native/:id', (ctx) => {
       const id = ctx.params.id;
       ctx.set('owner', id);
       ctx.defer(async () => {
         await sleep(20);
-        poolTopInsideDefer = (app as any)._poolState.top;
+        deferDone = true;
         seen.push(`${id}:${ctx.get('owner')}`);
       });
       return ctx.json({ id });
@@ -233,11 +233,10 @@ describe('Phase 14 Squad 1 — Exhaustive Audit Fixes (F1-F19)', () => {
     expect(bunRoutes['/native/:id']?.GET).toBeDefined();
     const mkReq = (id: string) => Object.assign(new Request(`http://localhost/native/${id}`), { params: { id } });
 
-    // 1. Single request: pool must remain empty while async defer is in-flight, and recycle after
+    // 1. Single request: the reply waits for the async defer
     const rSingle = await bunRoutes['/native/:id'].GET(mkReq('0'));
     expect(await rSingle.json()).toEqual({ id: '0' });
-    expect(poolTopInsideDefer).toBe(0);
-    expect((app as any)._poolState.top).toBe(1);
+    expect(deferDone).toBe(true);
 
     // 2. Concurrent requests: ctx state stays isolated during async defers (no UAF)
     seen.length = 0;
@@ -248,7 +247,6 @@ describe('Phase 14 Squad 1 — Exhaustive Audit Fixes (F1-F19)', () => {
     expect(await r1.json()).toEqual({ id: '1' });
     expect(await r2.json()).toEqual({ id: '2' });
     expect(seen.sort()).toEqual(['1:1', '2:2']);
-    expect((app as any)._poolState.top).toBe(1);
   });
 
   it('F6: route override with middleware deletes stale native entry in buildBunRoutes and buildUwsRoutes', async () => {
@@ -296,7 +294,12 @@ describe('Phase 14 Squad 1 — Exhaustive Audit Fixes (F1-F19)', () => {
     }
   });
 
-  it('F7: buildBunRoutes never synthesizes auto-HEAD from static GET when explicit HEAD route exists', () => {
+  it('F7: buildBunRoutes never answers HEAD from a static GET when an explicit HEAD route exists', async () => {
+    // Without a HEAD entry Bun would use the GET one, so it must be there and run the guard
+    const expectGuarded = async (entry: any) => {
+      const res = await entry(new Request('http://localhost/data', { method: 'HEAD' }));
+      expect(res.status).toBe(403);
+    };
     const prevEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';
     try {
@@ -311,7 +314,7 @@ describe('Phase 14 Squad 1 — Exhaustive Audit Fixes (F1-F19)', () => {
       app1.head('/data', guardMw, (ctx) => ctx.status(200).text(''));
       const r1 = buildBunRoutes(app1 as any)!;
       expect(r1['/data']?.GET).toBeInstanceOf(Response);
-      expect(r1['/data']?.HEAD).toBeUndefined();
+      await expectGuarded(r1['/data']?.HEAD);
 
       // Order 2: guarded HEAD first, then static GET
       const app2 = new BareJS();
@@ -319,7 +322,7 @@ describe('Phase 14 Squad 1 — Exhaustive Audit Fixes (F1-F19)', () => {
       app2.get('/data', () => 'static-get');
       const r2 = buildBunRoutes(app2 as any)!;
       expect(r2['/data']?.GET).toBeInstanceOf(Response);
-      expect(r2['/data']?.HEAD).toBeUndefined();
+      await expectGuarded(r2['/data']?.HEAD);
     } finally {
       if (prevEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = prevEnv;

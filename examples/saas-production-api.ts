@@ -92,13 +92,13 @@ export const app = new BareJS()
   .docs('/docs', { title: 'BareJS SaaS API', version: '1.0.0' })
 
   // 1. Login: verify Argon2id password, issue EdDSA JWT in HttpOnly cookie only + CSRF token cookie/value
-  .post('/auth/login', {
+  .post('/auth/login', originGuard, {
     body: Type.Object({
       email: Type.String({ format: 'email' }),
       password: Type.String({ minLength: 8 })
     }),
     response: Type.Object({ user: UserPublicSchema, csrfToken: Type.String() })
-  }, originGuard, async (ctx) => {
+  }, async (ctx) => {
     const user = users.find((u) => u.email === ctx.body.email);
     if (!user || !(await Hash.verify(ctx.body.password, user.passwordHash))) {
       return ctx.problem(401, 'Invalid email or password');
@@ -241,7 +241,7 @@ async function verifyEndToEnd() {
     headers: { ...csrfHeaders, 'Idempotency-Key': 'order-42' },
     body: { amount: 4900 }
   });
-  if (!c1.ok || !c2.ok || c1.data.id !== c2.data.id || charges.length !== 2) {
+  if (!c1.ok || !c2.ok || c1.data.id !== c2.data.id || (charges.length as number) !== 2) {
     throw new Error('Idempotency check failed');
   }
 

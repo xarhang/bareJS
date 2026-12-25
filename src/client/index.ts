@@ -4,6 +4,7 @@
  * @module
  */
 
+import { parseSafeJson } from '../core/safe-json';
 import { bareTransformer, type BareTransformer } from './transformer';
 import type {
   BareClient,
@@ -20,6 +21,7 @@ import type {
   TreatyTree
 } from './types';
 import { createInMemoryWsClient, createNetworkWsClient } from './ws';
+import { encodeText } from '../core/encode';
 
 export { bareTransformer, type BareTransformer };
 export type {
@@ -37,15 +39,23 @@ export type {
   TreatyTree
 };
 
-const safeJsonReviver = (k: string, v: any) =>
-  k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v;
-
 const encodePathSegment = (val: unknown): string => {
   const str = String(val);
   if (str === '.' || str === '..') {
     throw new Error('Invalid path segment: "." and ".." are not allowed');
   }
-  return encodeURIComponent(str);
+  if (str === '') {
+    // `DELETE /users/:id` with an empty id would reach `DELETE /users`
+    throw new Error('Invalid path segment: a path param must not be empty');
+  }
+  return encodeText(str);
+};
+
+/** `api.users[id]`: characters that would leave the segment are encoded, `:param` and `@name` stay as written. */
+const encodeProxySegment = (prop: string): string => {
+  if (prop === '.' || prop === '..') return encodePathSegment(prop);
+  // URL parsers drop tabs, newlines and control characters at the end, so `.<tab>.` would become `..`
+  return /[/\\?#%\s\x00-\x1f\x7f]/.test(prop) ? prop.replace(/[/\\?#%\s\x00-\x1f\x7f]/g, encodeURIComponent) : prop;
 };
 
 const REQUEST_OPTION_KEYS = new Set(['params', 'query', 'body', 'headers', 'signal']);
@@ -106,7 +116,7 @@ const buildUrl = (baseUrl: string, path: string, options?: ClientRequestOptions)
         const key = braceIdx > 0 && inner.endsWith('}') ? inner.slice(0, braceIdx) : inner;
         if (/^[a-zA-Z0-9_]+$/.test(key)) {
           if (params && Object.hasOwn(params, key) && params[key] !== undefined) {
-            outParts.push(encodePathSegment(params[key]));
+            outParts.push(isOpt && params[key] === '' ? '' : encodePathSegment(params[key]));
           } else if (!isOpt) {
             outParts.push(seg);
           }
@@ -170,7 +180,9 @@ export const bareClient = <AppOrRoutes = any>(
     async *[Symbol.asyncIterator]() {
       const reader = body.getReader();
       const decoder = new TextDecoder();
-      let buf = '';
+      // The frame being received, in pieces: joining or searching it again on every chunk would take quadratic time
+      let pending: string[] = [];
+      let tail = '';
       const onAbort = () => { reader.cancel().catch(() => {}); };
       if (signal) {
         if (signal.aborted) {
@@ -192,7 +204,7 @@ export const bareClient = <AppOrRoutes = any>(
           const joined = dataLines.join('\n');
           let parsed: any = joined;
           try {
-            parsed = JSON.parse(joined, safeJsonReviver);
+            parsed = parseSafeJson(joined);
             if (transformer) parsed = transformer.deserialize(parsed);
           } catch {
             /* plain text SSE frame */
@@ -202,7 +214,7 @@ export const bareClient = <AppOrRoutes = any>(
         while (true) {
           const { done, value } = await reader.read();
           if (done) {
-            buf += decoder.decode();
+            const buf = pending.join('') + decoder.decode();
             if (buf) {
               for (const frame of buf.split(/\r?\n\r?\n/)) {
                 const em = emitFrame(frame);
@@ -211,9 +223,18 @@ export const bareClient = <AppOrRoutes = any>(
             }
             break;
           }
-          buf += decoder.decode(value, { stream: true });
-          const frames = buf.split(/\r?\n\r?\n/);
-          buf = frames.pop() ?? '';
+          const text = decoder.decode(value, { stream: true });
+          pending.push(text);
+          // A frame separator has at most 4 characters, so it can start in the last 3 of the previous chunks
+          const seen = tail + text;
+          if (!/\r?\n\r?\n/.test(seen)) {
+            tail = seen.slice(-3);
+            continue;
+          }
+          const frames = pending.join('').split(/\r?\n\r?\n/);
+          const rest = frames.pop() ?? '';
+          pending = [rest];
+          tail = rest.slice(-3);
           for (const frame of frames) {
             const em = emitFrame(frame);
             if (em.hasData) yield em.value;
@@ -274,7 +295,7 @@ export const bareClient = <AppOrRoutes = any>(
         const text = await res.text();
         if (text) {
           try {
-            data = JSON.parse(text, safeJsonReviver);
+            data = parseSafeJson(text);
             if (transformer) data = transformer.deserialize(data);
           } catch {
             data = text;
@@ -373,7 +394,7 @@ export const bareClient = <AppOrRoutes = any>(
             }
           });
         }
-        return makeTreatyProxy([...segments, prop]);
+        return makeTreatyProxy([...segments, encodeProxySegment(prop)]);
       }
     });
   };

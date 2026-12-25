@@ -140,6 +140,7 @@ export async function createTaskApp(
     })
     .post(
       '/auth/register',
+      authLimiter,
       {
         detail: { summary: 'Register a new user', tags: ['Auth'] },
         body: Type.Object({
@@ -154,7 +155,6 @@ export async function createTaskApp(
           })
         }
       },
-      authLimiter,
       async (ctx) => {
         const email = ctx.body.email.trim().toLowerCase();
         const name = ctx.body.name.trim();
@@ -196,6 +196,7 @@ export async function createTaskApp(
     )
     .post(
       '/auth/login',
+      authLimiter,
       {
         detail: { summary: 'Authenticate and receive a JWT', tags: ['Auth'] },
         body: Type.Object({
@@ -209,7 +210,6 @@ export async function createTaskApp(
           })
         }
       },
-      authLimiter,
       async (ctx) => {
         const email = ctx.body.email.trim().toLowerCase();
         const row = findUserByEmail.get(email);
@@ -230,11 +230,11 @@ export async function createTaskApp(
     )
     .get(
       '/api/tasks',
+      requireAuth,
       {
         detail: { summary: 'List tasks owned by the authenticated user', tags: ['Tasks'] },
         response: { 200: Type.Object({ tasks: Type.Array(TaskSchema) }) }
       },
-      requireAuth,
       (ctx) => {
         const userId = Number((ctx.user as any).sub);
         const parsedLimit = Number(ctx.query.limit ?? 100);
@@ -249,6 +249,7 @@ export async function createTaskApp(
     )
     .post(
       '/api/tasks',
+      requireAuth,
       {
         detail: { summary: 'Create a task for the authenticated user', tags: ['Tasks'] },
         body: Type.Object({
@@ -257,7 +258,6 @@ export async function createTaskApp(
         }),
         response: { 201: TaskSchema }
       },
-      requireAuth,
       (ctx) => {
         const userId = Number((ctx.user as any).sub);
         const title = ctx.body.title.trim();
@@ -273,6 +273,7 @@ export async function createTaskApp(
     )
     .patch(
       '/api/tasks/:id{[0-9]+}',
+      requireAuth,
       {
         detail: { summary: 'Update a task owned by the authenticated user', tags: ['Tasks'] },
         params: Type.Object({ id: Type.Integer() }),
@@ -283,7 +284,6 @@ export async function createTaskApp(
         }),
         response: { 200: TaskSchema }
       },
-      requireAuth,
       (ctx) => {
         const userId = Number((ctx.user as any).sub);
         const id = Number(ctx.params.id);
@@ -303,12 +303,12 @@ export async function createTaskApp(
     )
     .delete(
       '/api/tasks/:id{[0-9]+}',
+      requireAuth,
       {
         detail: { summary: 'Delete a task owned by the authenticated user', tags: ['Tasks'] },
         params: Type.Object({ id: Type.Integer() }),
         response: { 200: Type.Object({ deleted: Type.Boolean(), id: Type.Integer() }) }
       },
-      requireAuth,
       (ctx) => {
         const userId = Number((ctx.user as any).sub);
         const id = Number(ctx.params.id);

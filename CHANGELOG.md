@@ -2,20 +2,112 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.3.12] - 2026-12-25
+
+This version fixes many security problems and changes some behaviour. See [Upgrading to 0.3.12](./docs/migration.md#upgrading-to-0312).
+
+### Security
+- **One request's data in another's reply**: `Context` objects are never reused. Code that wrote to `ctx` after the reply, or that set its own property such as `ctx.account`, could reach the next user, including a `Set-Cookie`. On uWebSockets.js an async handler could also read another request.
+- **Shared empty responses**: one `new Response(null, ...)` kept in a constant no longer carries headers and cookies from one user to the next.
+- **WebSocket**: an error in a handler closes that socket with `1011` instead of ending the process. On Node.js, a client that does not read is disconnected at 16 MB, and small frames no longer cost quadratic CPU time. A text message keeps a byte order mark at its start.
+- **uWebSockets.js**: several ordinary requests, and `ws.send()` after a client left, ended the process. A reply that a handler built and then discarded is no longer sent, and `ctx.status('...')` cannot inject headers.
+- **uWebSockets.js older than 20.70 is not used**: it accepts two different `Content-Length` headers, so behind some proxies a client could hide a second request in the body. `node:http` serves instead, with a warning, and `engine: 'uws'` throws.
+- **Bun older than 1.4.4** is no longer supported, and `listen()` warns about it. The server in some versions before 1.4 accepts two different `Content-Length` headers, and a body in tiny chunks takes seconds of CPU time. Before 1.4.4, `tls.ca` makes it refuse every client without a certificate.
+- **Node.js**: a body that does not match its `Content-Length` can no longer be read as part of the next response. Uploads slow down to the speed of the handler, and a stream stops when the client has left.
+- **`staticFile()`**: a guard on `/admin/*` can no longer be avoided with `/%61dmin/...`, `/admin%2f...` or `..%2f`. **`file()`** does not decode its path a second time, and treats dotfiles as missing.
+- **`staticFile()`** and **`file()`** with `root` also check the file that was opened, not only its path (on Bun, only when the file that was found is up to 64 KB). It is not a full protection against someone who can write there, so do not let untrusted users write to a folder that you serve.
+- **`cache()`**: a request with cookies, `Authorization`, `ctx.user` or a header that BareJS does not know is not cached, unless that header is in `vary` or in the new `ignoreHeaders`. A response is not stored when its handler or middleware read something that is not in the cache key: a header, `ctx.ip`, all headers at once, `ctx.user`, or a value that earlier middleware put on `ctx`, `ctx.store` or `ctx.req` (`ignoreValues` lists shared ones such as a database handle). This also holds with `keyGenerator`. One console warning says why. `X-Forwarded-Host`, `X-Forwarded-Proto` and similar headers are part of the key, and `cacheControl` becomes `private` on responses that depend on the caller. In development, `cache()` also runs the handler again on a hit and warns when the response differs.
+- **Middleware**: an array, `undefined` or another value that is not a function throws at startup. It was skipped, which left the route open. Hooks of mounted apps now run on `BareJS` and `BareEdge`, and hooks added after `listen()` apply to every route.
+- **Paths with repeated slashes**: `ctx.req.url` of `//admin` is now `/admin`, the route that it matches. A hook or middleware that compared the path with `/admin` let such a request through.
+- **Signed cookies** are bound to their name, and an empty secret is refused. The signed value of one cookie was valid for any other.
+- **`bareAuth()`**: tokens with an unknown key no longer cause one JWKS request each, an error body does not remove the known keys, `revokeToken()` lasts until the token expires, and an ECDSA token with an altered signature does not avoid `isRevoked`. `hasRole()` without a role and edge `basicAuth()` without credentials throw.
+- **`cors()`**: an async `origin` function throws. Its promise counted as a match and allowed every origin.
+- **Schemas**: undeclared fields are removed at every depth and inside unions, tuples and `oneOf`. A union no longer sends a field that one branch accepts without naming it (`Type.Any()`, a record) and the branch that the value was meant for leaves out, such as a password. `$ref`, `prefixItems`, `contains`, `if`/`then`, `propertyNames` and `dependentSchemas` are enforced, and a rule that is not supported throws at startup.
+- **`ctx.ip`**: is the client's address on Cloudflare Workers and behind an AWS load balancer, and for `HEAD` on Bun. A port in `X-Forwarded-For` no longer gives a client a new rate limit each time.
+- **`rateLimit()`**: a full table no longer refuses new clients, and no longer forgets one that has used its limit or most of it. After 10,000 other clients, someone who had made exactly `max` requests could start again. `maxEntries` is now 100,000 by default.
+- **`listenCluster()`**: `rateLimit()` counts, and `revokeToken()` applies, in all workers together. A limit let its `max` through once per worker, and a revoked token still worked in the other workers. `revokeToken()` returns a promise in a worker, which resolves when all of them refuse the token. When the main process does not answer, protected routes fail and do not open.
+- **`idempotency()`**: only applies to methods that change data, includes `X-API-Key` in its scope and the query string in its check, and does not run a handler twice when the store fails to save the result. A replay has all headers of the first reply. A key reused with other cookies or other headers that may identify the caller answers `409 IDEMPOTENCY_SCOPE_MISMATCH`. Stored responses are limited by the new `maxBytes` (64 MB in total) and `maxSize` (10 MB each); a retry whose response was not kept answers `409 IDEMPOTENT_RESULT_NOT_KEPT`. New `ignoreHeaders` lists headers that change between retries. With `timeout()`, the key stays locked until the handler has ended.
+- **`idempotency()`** never forgets an unexpired key to make room for new ones. After 10,000 other keys, a payment that was sent again ran a second time. Now a retry gets `409` when its reply was dropped, and new keys get `503` when the memory is full (new option `maxKnownKeys`, default 1,000,000). One caller, and one address, can use at most half of it, also with a new `Authorization` header for each request.
+- **`revokeToken()`**: a revoked token no longer becomes valid again after 10,000 others. The list holds 1,000,000 unexpired tokens, and then `revokeToken()` throws.
+- **`memoryStore()`** never drops an unexpired lock, cron lock, queue or unfinished workflow for other entries, and `idempotency()` with it has the same limits as without a store. Filling the store could let two callers hold one lock, or run a payment or a workflow step twice. When it is full of them, new ones throw.
+- **`mcp()`**: tool calls see the client's address behind a proxy, and streams stop when the client leaves. **`verifyWebhook()`** checks the received bytes.
+- **`barejs/agent`**: two tools with one name throw, and tool errors are not sent to the client in production. **`rpc()`** hides error text unless `NODE_ENV` is `development`.
+- **`barejs/jsx`** drops `javascript:` URLs. **`barejs/client`** keeps a path segment that contains `../` in one piece. **`barejs/devtools`** shows only the values of headers that it knows (`showHeaders` adds more), and is off on Workers by default. **`metrics()`** gives unknown paths one label.
+- **Limits that are `NaN`**, such as `Number(process.env.UNSET)`, throw in `rateLimit()`, `createQueue()`, `sendWebhook()`, `createAgent()` and `tokenBudgetInterceptor()`. They switched the limit off without a word.
+- **A schema as a route argument**, such as `app.post('/x', Z.object({...}), handler)`, throws. It was ignored, so nothing was checked. Pass `z(schema)` or `{ body: schema }`.
+- **Missing values throw**: a route without a handler, `BareEdge.use(undefined)`, `tls` without a key on Bun, and a secret that is not a non-empty string.
+- **Secrets on `BareEdge`**: a secret that was not awaited, or was a `CryptoKey` or an object, became a text that anyone can guess, and signed tokens and cookies with it. `bareAuth()`, `createToken()`, signed cookies and webhooks now refuse it. `basicAuth()` refuses an empty password, and `Hash.make()` a value that is not a string.
+- **JWT**: a `kid` that is not a string answers `401` on every engine. Damaged entries in a JWKS are skipped.
+- **Mounted apps**: `onResponse()` and `onError()` of a sub-app now apply to its routes on `BareJS`, and `onError()` on `BareEdge`.
+- **`HEAD`**: a route with `app.head()` and middleware next to `app.get()` runs that middleware on Bun. A refused `HEAD` request on uWebSockets.js has no body, which a proxy could read as the next reply.
+- **Bodies in tiny chunks** no longer take hundreds of megabytes of memory.
+- **Unknown client address**: `ctx.ip` is `0.0.0.0` when the peer address is not known, not `127.0.0.1`.
+- **Slow input**: crafted JSON, multipart, query strings, SSE streams, `uniqueItems`, nested unions and regular expressions took quadratic time or worse.
+- **`circuitBreaker()`**: a thrown client error (`status` 4xx except 408, such as the 413 from `ctx.rawText(limit)`) no longer counts as a failure. Bad requests from one client could open the circuit for everyone. `isFailure` still overrides this.
 
 ### Fixed
+- **`return fetch(url)`** of a compressed upstream works on every engine and with `BareEdge` on Bun and Deno: `Content-Encoding` and `Content-Length` are removed, a strong `ETag` becomes weak, and a damaged upstream answers `502`. A body that the runtime did not decompress, such as `deflate` on Deno, keeps them. This also holds for replies that `cache()` or `idempotency()` sends again. A store of `cache()` gets a reply that is still being sent only after its end, up to 10 MB.
+- **uWebSockets.js**: `ctx.setHeader('vary', 'A, B')` no longer repeats names that `Vary` already has.
+- **`compress()` / `etag()`** cancel the source when the client leaves. A body that is not complete after 1 second is passed on without compression or `ETag`.
+- **`await app.listen()`** rejects on Node.js when the port is in use, as on Bun. Only `await server.ready` did, so a `try`/`catch` around `listen()` missed the error.
+- **`derive()`** that returns `ctx` or `{ ...ctx }` no longer stops the server on Bun.
+- **`listen()`** called twice on one app: `stop()` closes both servers, and hooks added later apply to both.
+- **`toCacheStore()`** does not store responses over its new third argument `maxSize` (10 MB). `CacheLike.put()` receives an optional `{ signal }`.
+- **`listenCluster()`**: the built-in parts work across the workers of one machine without a store. Before, each worker had its own state. See [What the workers share](./docs/guide.md#what-the-workers-share).
+  - `idempotency()` runs a repeated request once, and `app.cron()` runs a job once per interval, not once per worker.
+  - `ws.publish()` reaches subscribers in every worker, and `memoryStore()` and `memoryDriver()` hold the same data in all of them. Values in `memoryStore()` must be JSON there.
+  - `metrics()` shows the sum of all workers, and gauges get a `worker` label. `devtools()` shows the requests of all workers.
+  - `barejs/queue` no longer loses jobs or runs them twice when workers use the same `storeKey`.
+  - New options: `perWorker` for `rateLimit()`, `app.cron()`, `memoryStore()` and `memoryDriver()`, and `name` for instances that are created after the start. An explicit `store` works as before.
+- **`listenCluster()`**: on Bun, the main process no longer serves requests, as on Node.js. The promise resolves when the first worker serves and rejects when none could start. `SIGTERM` and Ctrl-C let the workers finish their requests, also when the signal reaches every process of the cluster.
+- **`listenCluster()`** replaces a worker that died, after 200 ms to 5 s, but not after `stop()` or when the app never started. On Bun, workers end with the main process.
+- **Bun**: an async handler without parameters answers a JSON 500 when its result is not JSON, such as a `BigInt`, like other handlers.
+- **Errors**: when `onError` returns a plain object, the status is `err.status`. Headers set before a throw are kept on native routes. An `onLog` that throws does not fail the request.
+- **`barejs/aws-lambda`**: ALB query strings are decoded once, cookies work for ALB target groups without multi-value headers, and bytes that are not UTF-8 text are sent as base64 instead of being damaged.
+- **Server stop and streams**: a second `drain()` call waits for the first like a second `stop()`, two apps in one process both finish on `SIGTERM`, uWebSockets.js finishes streams and large replies, every server closes WebSockets with `1001` on `stop()`, `HEAD` does not start an `sse()` source or leave a stream running, and an `onStart` that throws is logged.
+- **`rpc()`**: a handler that returns `undefined` answers `result: null`, and a failed notification gets no answer. **`mcp()`** answers odd names, arguments and ids with a JSON-RPC error, not a 500.
+- **`ctx.signal`** fires when the client leaves a returned `new Response(stream)`.
+- **`HEAD`** no longer says `Content-Length: 0` for a page with a body, and an invalid `Host` no longer causes a 500 on Bun and uWebSockets.js. With an empty or invalid `Host`, `ctx.req.url` on Bun is still a complete URL. On Bun, `HEAD` goes to the same route as in `app.fetch()`.
+- **uWebSockets.js**: `ws.send()` returns the same as on Bun (positive: sent, `-1`: queued, `0`: dropped). A slow client may have 16 MB of unsent messages, not 64 KB, and is then disconnected.
+- **`barejs/client`**: WebSocket messages sent before the socket is open are kept.
+- **Schemas**: `Type.Optional()` works in schemas that TypeBox cannot compile, and an invalid `patternProperties` expression throws at startup.
+- **Routes with `{regex}` params**: which route answers no longer depends on routes of other methods.
+- **`BareEdge`**: `ctx.send()` returns `status: 'success' | 'error'`, as `BareJS` does.
+- **`docs({ excludePaths })`** adds to the paths that are left out.
+- **Half a surrogate pair** (`"\ud83d"` in JSON) in a cookie value, a `cache()` or `idempotency()` key, a workflow id, an `mcp()` path argument or a `barejs/client` path no longer throws. A client could cause a 500 with it. On uWebSockets.js, such a text sent or published over a WebSocket no longer disconnects the clients that receive it.
+- **Apps with many routes** start. `listen()` threw `Cannot declare a const variable twice` when nine or more routes began with different segments and two of them ended in `/*` for different methods.
+- **Routes with non-ASCII text**, such as `/ລາວ/:id`, match. They answered 404, and `listen()` threw on Bun.
+- **`app.cron()`**, queue delays and sleeps longer than 24.8 days no longer run at once. A failing async `onError` or `onDeadLetter` does not end the process.
+- **`barejs/queue`**: no stored job is lost or run twice. Jobs stay in the store until `restore()` has read them, also when the store failed or another instance holds the claim (they are taken over when the claim expires). `restore()` takes every stored job, even over `maxQueueSize`. A payload that cannot be saved throws in `enqueue()`, a handler that damages its payload does not stop saves, and a job stopped by `stop()` is kept. A save that fails is logged.
+- **`sqliteStore()` / `d1Store()`** delete expired rows. **`memoryStore().incr()`** gives a value without a TTL one.
+- **`sendWebhook()`** fails when DNS has no address for the host, and no longer waits forever for a receiver that answers `101`. **`barejs/otel`** limits exports while the collector hangs.
+- **`app.stop()`**: overlapping calls wait for running requests, and an open WebSocket on Node.js does not hold it up.
+- **`timeout()`**: `ctx.defer()` clean-up waits until the handler has really ended.
 - **`ctx.getHeader()` / `ctx.header()`** now work on every engine and route. Before, only the uWebSockets.js fast path had them, so in 0.3.11 a uWS handler that used one and also passed `ctx` to a helper failed with a 500.
 - **`ctx.text()` / `ctx.html()`** keep a `Content-Type` set with `ctx.setHeader()` on every engine. Before, `ctx.setHeader('Content-Type', 'text/csv').text(...)` was sent as `text/plain` on Bun and Node.js, and since 0.3.11 on some uWebSockets.js routes.
 - **`ctx.rawText()` / `ctx.rawBytes()`** can be called more than once in a request. The second call used to fail with a 500 outside the uWebSockets.js fast path.
 - **`compress()`** on uWebSockets.js also compresses a `Response` returned by the handler, not only `ctx.*` helpers and plain values.
 - **`compress()` / `etag()` / `cache()`** on Bun keep the text type of `new Response('text')`. Browsers received `application/octet-stream`, or no type, and could download the page instead of showing it.
-- **`barejs/aws-lambda`**: bytes returned without a `Content-Type` are sent as base64. They were decoded as text and damaged.
 - **`bareTransformer`** has no limit on the number of values. Past about 10,000 it dropped the rest of the data without an error.
+- **Node.js**: a `file()` or `staticFile()` response that is made but never sent, for example because the handler throws after it, no longer keeps its file open forever.
 - **Node.js**: when a response stream fails halfway, the connection is closed, so the client can tell that the body is incomplete. It used to end like a complete response.
+- **TypeScript**: BareJS works with TypeScript 7, 6 and 5, also with `skipLibCheck: false`. The type check of an app failed with TS2589 or took seconds.
+- **Types with `moduleResolution: "NodeNext"`** work. Handler arguments were `any`. `barejs/edge` and `barejs/client` need no other package for their types.
+- **`Hash.verify()` on Node.js** says once which package is missing when it cannot check a bcrypt or Argon2 hash. It only returned `false`, so every login looked like a wrong password.
+- **`Hash` with bcrypt on Node.js**: a password with half a surrogate pair no longer hangs the process with bcryptjs 2.
 
 ### Performance
+- **uWebSockets.js**: routes with a TypeBox body or response schema and one handler that only uses basic `ctx` members get about 3 times the requests per second. Other POST routes gain about 20%. A plain string from such a handler is now sent as `text/plain; charset=utf-8`.
+- **Bun**: handlers without parameters, such as `() => 'pong'`, take the fast path for every `NODE_ENV`, not only in `production`. Their `Content-Type` is now the same everywhere: `text/plain;charset=utf-8`, and none for an empty string.
+- **Bun**: JSON POST routes with a TypeBox body schema take about 10% less CPU per request. Reading, checking and answering is one step when the request states its length; the body limit, content-type check and prototype-key removal are the same.
+- **`node:http`**: 2.3 to 3 times the requests per second for simple GET and JSON POST routes. A web `Request` and `Response` are only made when code looks at them, and a small body that comes with its headers is given to the handler at once. Apps with `onRequest()` or `onResponse()` hooks work as before.
+- **`barejs/queue`**: a burst of `enqueue()` calls with a store saves once; 2,500 calls blocked the process for more than 5 seconds.
+- **`compress()`**: large bodies are compressed outside the event loop on Bun and Node.js.
+- **`rateLimit()`** with a full table takes about 1 µs per new client, not 8 µs (80 µs with 100,000 entries).
+- **`staticFile()`** with `cacheMetadata: false` (the default outside production) answers about 40% more requests per second for a small file on Bun than 0.3.11. The path and symlink checks are the same.
+- **`staticFile()`** misses, `memoryStore()` at its limit, `barejs/memory` search, MCP tool calls, JSX rendering and the client's JSON parsing take less time.
 - **Node.js**: a response that is already in memory goes out in one write with a `Content-Length` instead of as a chunked stream, about 15% less CPU per request in a local measurement. Streams and SSE still send their headers at once.
+- **Bun**: `ctx.text()`, `ctx.html()`, `ctx.bytes()` and handlers that return a string answer about 6% more requests per second in our test, because their headers are prepared once.
 
 ## [0.3.11] - 2026-12-24
 

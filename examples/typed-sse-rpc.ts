@@ -9,7 +9,7 @@ const app = new BareJS()
     ctx.onAbort(() => console.log('Client disconnected from /ticker'));
     return ctx.sse<{ tick: number; at: Date }>((async function* () {
       for (let tick = 1; tick <= 3; tick++) {
-        yield { data: bareTransformer.serialize({ tick, at: new Date() }) };
+        yield bareTransformer.serialize({ tick, at: new Date() });
         await new Promise((r) => setTimeout(r, 50));
       }
     })());

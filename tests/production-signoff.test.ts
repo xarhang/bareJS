@@ -235,17 +235,9 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     expect(sseText).toContain("event: ping");
   });
 
-  test("9. bareAuth rejects empty secret & clears jwkKeyCache on TTL refresh", async () => {
-    const b64u = (s: string) => Buffer.from(s).toString("base64url");
-    const data = b64u(JSON.stringify({ alg: "HS256", typ: "JWT" })) + "." + b64u(JSON.stringify({ sub: "admin" }));
-    const sig = createHmac("sha256", "").update(data).digest("base64url");
-    const forged = `${data}.${sig}`;
-
-    const app = new BareJS();
-    app.use(bareAuth({}));
-    app.get("/me", (ctx) => ctx.user);
-    const res = await app.request("/me", { headers: { Authorization: `Bearer ${forged}` } });
-    expect(res.status).toBe(401);
+  test("9. bareAuth rejects a missing or empty secret at startup", () => {
+    expect(() => bareAuth({})).toThrow(/secret must/);
+    expect(() => bareAuth("")).toThrow(/secret must not be empty/);
   });
 
   test("10. Hash.make honors bcrypt timeCost and needsRehash returns false immediately after Hash.make", async () => {
@@ -590,24 +582,19 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     expect(logs.map((l) => l.status)).toEqual([200, 200]);
   });
 
-  test("22. Throwing onError handler does not leak Context from pool", async () => {
+  test("22. A throwing onError handler does not break later requests", async () => {
     const app = new BareJS(1);
-    const seen = new Set<Context>();
     app.onError(() => {
       throw new Error("onError crashed");
     });
     app.get("/boom", () => {
       throw new Error("route boom");
     });
-    app.get("/ok", (ctx) => {
-      seen.add(ctx);
-      return { ok: true };
-    });
+    app.get("/ok", () => ({ ok: true }));
 
     expect((await app.request("/ok")).status).toBe(200);
     expect((await app.request("/boom")).status).toBe(500);
     expect((await app.request("/ok")).status).toBe(200);
-    expect(seen.size).toBe(1);
   });
 
   test("23. redisStore releases active live lock via CAS token without stealing locks after earlier expired acquisition", async () => {
@@ -768,7 +755,7 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     expect(r2.ip).toBe("5.6.7.8");
   });
 
-  test("31. idempotency before cors/staticFile does not stall dispatch & timeout prevents late commit caching", async () => {
+  test("31. idempotency before cors/staticFile does not stall dispatch & a result that comes after the timeout is kept for the retry", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bare-idem-static-"));
     try {
       writeFileSync(join(dir, "asset.txt"), "ok");
@@ -805,7 +792,7 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     await Bun.sleep(70);
     const t2 = await app2.request("/stream-slow", { method: "POST", headers: { "Idempotency-Key": "slow-k" } });
     expect(t2.status).toBe(200);
-    expect(await t2.json()).toEqual({ calls: 2 });
+    expect(await t2.json()).toEqual({ calls: 1 });
   });
 
   test("32. ZodEffects query coercion, 2D+ array projection, and native(null) safety", async () => {
@@ -1450,9 +1437,10 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     expect(await (await appProto.request("/x/world", { method: "POST" })).json()).toEqual({ m: "POST", v: "world" });
   });
 
-  test("52. idempotency does not double-release externalStore without acquireToken when timeout fires during body buffering", async () => {
+  test("52. idempotency keeps the lock of an externalStore without acquireToken when timeout fires during body buffering, and releases it once", async () => {
     const { idempotency, timeout } = await import("../src/index");
     const locks = new Set<string>();
+    let releases = 0;
     const store: any = {
       async get() { return undefined; },
       async set() {},
@@ -1462,6 +1450,7 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
         return true;
       },
       async release(k: string) {
+        releases++;
         locks.delete(k);
       }
     };
@@ -1488,15 +1477,13 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
 
     const r1 = await app.request("/slow-res", { method: "POST", headers: { "Idempotency-Key": "k-dbl" } });
     expect(r1.status).toBe(408);
-    expect(locks.size).toBe(0);
+    // The handler still runs: a retry must not run it a second time
+    const retry = () => app.request("/slow-res", { method: "POST", headers: { "Idempotency-Key": "k-dbl" } });
+    expect((await retry()).status).toBe(409);
+    expect([calls, releases]).toEqual([1, 0]);
 
-    // Wait 10ms (t=50ms), start r2 (runs t=50..80ms); r1's arrayBuffer() finishes at t=70ms
-    await Bun.sleep(10);
-    const p2 = app.request("/slow-res", { method: "POST", headers: { "Idempotency-Key": "k-dbl" } });
-    await Bun.sleep(25); // t=75ms: r1's commit finally has run at t=70ms, r2 is still in-flight until t=80ms!
-    const r3 = await app.request("/slow-res", { method: "POST", headers: { "Idempotency-Key": "k-dbl" } });
-    expect(r3.status).toBe(409);
-    expect((await p2).status).toBe(200);
+    await Bun.sleep(60);
+    expect([locks.size, releases]).toEqual([0, 1]);
   });
 
   test("53. Global cors() does not shadow sub-app cors() on OPTIONS and applies CORS headers to 404 responses", async () => {
@@ -1661,77 +1648,8 @@ describe("Round 10 regressions", () => {
   });
 });
 
-describe("Pool size normalization & lazy bounded LIFO retention", () => {
-  test.each([
-    [0, 0],
-    [-1, 0],
-    [1.9, 1],
-    [1000, 1000],
-    [1025, 1025],
-    [65_536, 65_536],
-    [65_537, 65_536],
-    [Number.NaN, 1024],
-    [Number.POSITIVE_INFINITY, 1024],
-  ])("65. normalizePoolSize(%p) -> %p", async (input, expected) => {
-    const { normalizePoolSize } = await import("../src/index");
-    expect(normalizePoolSize(input)).toBe(expected);
-  });
-
-  test("66. does not round poolSize=1025 to 2048 and lazily allocates Context instances", () => {
-    const app = new BareJS(1025);
-    expect((app as any).maxPool).toBe(1025);
-    expect((app as any).pool.length).toBe(0);
-  });
-
-  const getPoolStats = (app: BareJS<any, any>) => ({
-    free: (app as any)._poolState.top as number,
-    capacity: (app as any).maxPool as number,
-    backingLength: ((app as any).pool as Array<Context | undefined>).length,
-  });
-
-  test("67. clears acquired LIFO slot to undefined, respects maxPool & BareJS(0), retires detached contexts, and isolates concurrent state", async () => {
-    // 1) Acquired slot is cleared to undefined while in-flight
-    const slotApp = new BareJS(2);
-    let markHoldEntered!: () => void;
-    const holdEntered = new Promise<void>((r) => { markHoldEntered = r; });
-    let releaseInFlight!: () => void;
-    const inFlightGate = new Promise<void>((r) => { releaseInFlight = r; });
-    let inFlightPoolFree = -1;
-    let inFlightSlot0: any = "unset";
-    slotApp.get("/warm", () => ({ ok: true }));
-    slotApp.get("/hold", async () => {
-      inFlightPoolFree = getPoolStats(slotApp).free;
-      inFlightSlot0 = (slotApp as any).pool[0];
-      markHoldEntered();
-      await inFlightGate;
-      return { ok: true };
-    });
-    await slotApp.request("/warm");
-    expect(getPoolStats(slotApp)).toEqual({ free: 1, capacity: 2, backingLength: 1 });
-    expect((slotApp as any).pool[0]).toBeDefined();
-
-    const holdPromise = slotApp.request("/hold");
-    await holdEntered;
-    expect(inFlightPoolFree).toBe(0);
-    expect(inFlightSlot0).toBeUndefined();
-    releaseInFlight();
-    await holdPromise;
-    expect(getPoolStats(slotApp).free).toBe(1);
-    expect((slotApp as any).pool[0]).toBeDefined();
-
-    // 2) Detached Context (timeout) is NOT pushed back to pool
-    const detApp = new BareJS(2);
-    detApp.get("/slow", timeout(10), async () => {
-      await Bun.sleep(30);
-      return { ok: true };
-    });
-    const detRes = await detApp.request("/slow");
-    expect(detRes.status).toBe(408);
-    await Bun.sleep(35);
-    expect(getPoolStats(detApp).free).toBe(0);
-    expect((detApp as any).pool[0]).toBeUndefined();
-
-    // 3) free count never exceeds maxPool under concurrency and concurrent requests do not leak state
+describe("Request state isolation", () => {
+  test("67. concurrent requests do not share state", async () => {
     const concApp = new BareJS(3);
     concApp.get("/c/:id", async (ctx: Context) => {
       ctx.set("reqId", ctx.params.id);
@@ -1751,38 +1669,9 @@ describe("Pool size normalization & lazy bounded LIFO retention", () => {
       expect(results[i]!.hdr).toBe(String(i));
       expect(results[i]!.body).toEqual({ id: String(i), stored: String(i), q: String(i) });
     }
-    expect(getPoolStats(concApp).free).toBeLessThanOrEqual(3);
-    expect(getPoolStats(concApp).free).toBeGreaterThan(0);
-
-    // 4) new BareJS(0) never retains Context instances
-    const zeroPoolApp = new BareJS(0);
-    zeroPoolApp.get("/z", () => ({ ok: true }));
-    await Promise.all(Array.from({ length: 5 }, () => zeroPoolApp.request("/z")));
-    expect(getPoolStats(zeroPoolApp)).toEqual({ free: 0, capacity: 0, backingLength: 0 });
   });
 
-  test("68. recompile preserves pool ownership safely across route additions and concurrent in-flight requests", async () => {
-    const app = new BareJS(2);
-
-    app.get("/a", () => "A");
-    await app.request("/a");
-    expect(getPoolStats(app).free).toBe(1);
-    const firstPooledCtx = (app as any).pool[0];
-    expect(firstPooledCtx).toBeDefined();
-
-    // Register a new route after initial requests have already populated the pool
-    app.get("/b", () => "B");
-
-    const responses = await Promise.all([
-      app.request("/a"),
-      app.request("/b"),
-    ]);
-
-    expect(await responses[0].text()).toBe("A");
-    expect(await responses[1].text()).toBe("B");
-    expect(getPoolStats(app).free).toBeGreaterThan(0);
-    expect(getPoolStats(app).free).toBeLessThanOrEqual(2);
-
+  test("68. a route added while a request is in flight does not disturb it", async () => {
     // Also verify recompile while an earlier handler generation has an in-flight request
     const overlapApp = new BareJS(2);
     let markEntered!: () => void;
@@ -1800,13 +1689,10 @@ describe("Pool size normalization & lazy bounded LIFO retention", () => {
     });
 
     await overlapApp.request("/warm");
-    expect(getPoolStats(overlapApp).free).toBe(1);
 
-    // Acquire the pooled context on generation 1 and keep it in-flight
+    // Keep a request of generation 1 in flight
     const inFlightOldGen = overlapApp.request("/slow");
     await entered;
-    expect(getPoolStats(overlapApp).free).toBe(0);
-    expect((overlapApp as any).pool[0]).toBeUndefined();
 
     // Trigger recompile while generation 1 request is still in-flight
     overlapApp.get("/new", (ctx: Context) => {
@@ -1817,12 +1703,10 @@ describe("Pool size normalization & lazy bounded LIFO retention", () => {
 
     const newGenRes = await overlapApp.request("/new");
     expect(await newGenRes.text()).toBe("new-gen");
-    expect(getPoolStats(overlapApp).free).toBe(1);
 
     releaseSlow();
     const oldGenRes = await inFlightOldGen;
     expect(await oldGenRes.text()).toBe("old-gen");
-    expect(getPoolStats(overlapApp).free).toBe(2);
 
     // 3) Live HTTP server via app.listen(0) delegates dynamically to this.fetch on hot recompilation
     const liveApp = new BareJS(2);
@@ -1833,8 +1717,7 @@ describe("Pool size normalization & lazy bounded LIFO retention", () => {
       const baseUrl = `http://127.0.0.1:${srv.port}`;
       const r1 = await fetch(`${baseUrl}/live-a`);
       expect(await r1.text()).toBe("LIVE_A");
-      expect(getPoolStats(liveApp).free).toBe(1);
-
+  
       // Register a new route while the server is already listening
       liveApp.get("/live-b", () => "LIVE_B");
       const [ra, rb] = await Promise.all([
@@ -1843,9 +1726,7 @@ describe("Pool size normalization & lazy bounded LIFO retention", () => {
       ]);
       expect(await ra.text()).toBe("LIVE_A");
       expect(await rb.text()).toBe("LIVE_B");
-      expect(getPoolStats(liveApp).free).toBeGreaterThan(0);
-      expect(getPoolStats(liveApp).free).toBeLessThanOrEqual(2);
-    } finally {
+      } finally {
       await liveApp.stop(true);
     }
   });

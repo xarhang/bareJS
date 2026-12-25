@@ -12,7 +12,11 @@ import { rateLimit } from './security/rateLimit';
 import { timeout } from './security/timeout';
 import { findRouteIssues, suggestRoute } from './core/route-diagnostics';
 import { isDevEnv } from './core/env';
-import { isRawBody, rawBodyResponse } from './core/raw-body';
+import { openHeadRequest } from './core/head-request';
+import { fixRequestUrl, encodeRoutePath } from './core/route-path';
+import { finishFetchedOnEdge, keepFetched } from './core/fetched';
+import { isRawBody, rawBodyResponse, unshareResponse } from './core/raw-body';
+import { isPolicy } from './utils/cache-check';
 import { circuitBreaker } from './security/resilience';
 import { redisStore, type SecurityStore } from './security/store';
 import {
@@ -44,6 +48,19 @@ import { EdgeRadixNode, type EdgeRouteEntry } from './edge/radix';
 export { EdgeContext, type EdgeCompatMiddleware, type EdgeHandler, type EdgeMiddleware, type EdgeNext };
 export type { BareJwk };
 
+/** Not a `Proxy`, because `fetch()` and `new Request()` do not accept one. */
+const collapseEdgeRequest = (req: Request): void => {
+  fixRequestUrl(req);
+  Object.defineProperty(req, 'clone', {
+    configurable: true,
+    value: () => {
+      const copy = Object.getPrototypeOf(req).clone.call(req);
+      collapseEdgeRequest(copy);
+      return copy;
+    }
+  });
+};
+
 /** Configuration and type contract for `BareEdgeOptions`. */
 export interface BareEdgeOptions {
   /** Base path prefix applied to all registered routes (e.g. '/api'). */
@@ -62,7 +79,7 @@ export class BareEdge<Env = Record<string, any>> {
   private staticRoutes: Map<string, EdgeRouteEntry<Env>> = new Map();
   private dynamicTrees: Map<string, EdgeRadixNode<Env>> = new Map();
   private middlewares: EdgeMiddleware<Env>[] = [];
-  private requestHooks: Array<(ctx: EdgeContext<Env>) => Promise<void> | void> = [];
+  private requestHooks: Array<(ctx: EdgeContext<Env>) => Promise<void | Response> | void | Response> = [];
   private responseHooks: Array<(ctx: EdgeContext<Env>, res: Response) => Promise<void> | void> = [];
   private errorHandler: ((err: any, ctx: EdgeContext<Env>) => any) | null = null;
   private notFoundHandler: ((ctx: EdgeContext<Env>) => any) | null = null;
@@ -120,12 +137,15 @@ export class BareEdge<Env = Record<string, any>> {
       }
       if (typeof mw === 'function') {
         this.middlewares.push(mw as EdgeMiddleware<Env>);
+      } else if (mw !== false) {
+        throw new TypeError(`use(): expected a middleware function, got ${Array.isArray(mw) ? 'an array' : String(mw)}`);
       }
     }
     return this;
   }
 
-  public onRequest(fn: (ctx: EdgeContext<Env>) => Promise<void> | void): this {
+  /** Runs before middleware and the handler. A returned `Response` ends the request, as on `BareJS`. */
+  public onRequest(fn: (ctx: EdgeContext<Env>) => Promise<void | Response> | void | Response): this {
     this.requestHooks.push(fn);
     return this;
   }
@@ -148,10 +168,26 @@ export class BareEdge<Env = Record<string, any>> {
 
   private registeredRoutes: Array<{ method: string; path: string; middlewares: EdgeMiddleware<Env>[]; handler: EdgeHandler<Env> }> = [];
 
-  /** Mounts a sub-BareEdge router under `prefix`, inheriting its routes and middlewares. */
+  /** Mounts a sub-BareEdge router under `prefix`, inheriting its routes, middlewares, request/response hooks and `onError()`. */
   public route(prefix: string, subApp: BareEdge<Env>): this {
     const cleanPrefix = ('/' + prefix).replace(/\/+/g, '/').replace(/\/$/, '');
-    const subMws = subApp.middlewares;
+    const { requestHooks, responseHooks, errorHandler } = subApp;
+    const subMws = subApp.middlewares.slice();
+    if (requestHooks.length > 0 || responseHooks.length > 0 || errorHandler) {
+      subMws.unshift(async (ctx, next) => {
+        (ctx._mountedHooks ??= []).push(responseHooks);
+        try {
+          for (let i = 0; i < requestHooks.length; i++) {
+            const early = await requestHooks[i]!(ctx);
+            if (early instanceof Response) return early;
+          }
+          return await next();
+        } catch (err) {
+          if (!errorHandler) throw err;
+          return this.runErrorHandler(errorHandler, err, ctx);
+        }
+      });
+    }
     for (let i = 0; i < subApp.registeredRoutes.length; i++) {
       const r = subApp.registeredRoutes[i]!;
       const joined = (cleanPrefix + '/' + r.path).replace(/\/+/g, '/');
@@ -198,7 +234,7 @@ export class BareEdge<Env = Record<string, any>> {
     if (fns.length === 0) return this;
     const handler = fns[fns.length - 1] as EdgeHandler<Env>;
     const middlewares = fns.slice(0, -1) as EdgeMiddleware<Env>[];
-    const joined = (this.prefix + '/' + path).replace(/\/+/g, '/');
+    const joined = encodeRoutePath((this.prefix + '/' + path).replace(/\/+/g, '/'));
     const cleanPath = joined.length > 1 && joined.endsWith('/') ? joined.slice(0, -1) : (joined || '/');
     this.registeredRoutes.push({ method, path: cleanPath, middlewares, handler });
     const entry: EdgeRouteEntry<Env> = { middlewares, handler };
@@ -266,9 +302,22 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
+  private async runErrorHandler(handler: (err: any, ctx: EdgeContext<Env>) => any, err: any, ctx: EdgeContext<Env>): Promise<Response> {
+    const errRes = await handler(err, ctx);
+    if (errRes instanceof Response) return this.applyCtxHeaders(errRes, ctx);
+    if (ctx._status === 200) ctx.status(err?.status >= 400 && err?.status < 600 ? err.status : 500);
+    return this.normalizeResponse(ctx, errRes);
+  }
+
+  /** Hooks of the mounted sub-apps that this request went through (innermost first), then the app's own. */
+  private responseHooksFor(ctx: EdgeContext<Env>): typeof this.responseHooks {
+    return ctx._mountedHooks ? [...ctx._mountedHooks.reverse().flat(), ...this.responseHooks] : this.responseHooks;
+  }
+
   private applyCtxHeaders(res: Response, ctx: EdgeContext<Env>): Response {
     if (res.status === 304 && (res as any)[Symbol.for('barejs.etag304')] === true) return res;
     if (!ctx._headers && !ctx._setCookies) return res;
+    res = unshareResponse(res, ctx.req);
     const mergeVary = (h: Headers, val: string): void => {
       const existing = h.get('vary') || '';
       const parts = existing.toLowerCase().split(',').map((v) => v.trim()).filter(Boolean);
@@ -325,7 +374,7 @@ export class BareEdge<Env = Record<string, any>> {
         }
         ctx._setCookies = undefined;
       }
-      return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+      return keepFetched(res, new Response(res.body, { status: res.status, statusText: res.statusText, headers: h }));
     }
   }
 
@@ -375,6 +424,7 @@ export class BareEdge<Env = Record<string, any>> {
         headers: { 'content-type': 'text/plain; charset=utf-8' }
       });
       (streamRes as any)[Symbol.for('barejs.streaming')] = true;
+      (streamRes as any)[Symbol.for('barejs.generator')] = true;
       return this.applyCtxHeaders(streamRes, ctx);
     }
     return ctx.json(out);
@@ -395,20 +445,10 @@ export class BareEdge<Env = Record<string, any>> {
     const collapsed = hasDoubleSlash ? rawPathname.replace(/\/+/g, '/') : rawPathname;
     const pathname = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
     const method = req.method.toUpperCase();
+    // Tells the source of a stream, which nobody reads after HEAD, to stop once the reply is made
+    const head = method === 'HEAD' ? openHeadRequest(req, false) : undefined;
 
-    const normalizedUrl = hasDoubleSlash && pathStart !== -1
-      ? url.slice(0, pathStart) + collapsed + url.slice(pathEnd)
-      : null;
-    const wrapNormalizedReq = (r: Request): Request =>
-      new Proxy(r, {
-        get(target, prop) {
-          if (prop === 'url') return normalizedUrl!;
-          if (prop === 'clone') return () => wrapNormalizedReq(target.clone() as unknown as Request);
-          const val = Reflect.get(target, prop, target);
-          return typeof val === 'function' ? val.bind(target) : val;
-        }
-      });
-    const ctxReq: Request = normalizedUrl !== null ? wrapNormalizedReq(req) : req;
+    if (hasDoubleSlash) collapseEdgeRequest(req);
 
     let entry: EdgeRouteEntry<Env> | undefined = this.staticRoutes.get(`${method}:${pathname}`);
     let params: Record<string, string> = EMPTY_PARAMS;
@@ -438,15 +478,22 @@ export class BareEdge<Env = Record<string, any>> {
       }
     }
 
-    const ctx = new EdgeContext<Env>(ctxReq, params, env ?? ({} as Env), executionCtx, this._trustProxy);
+    const ctx = new EdgeContext<Env>(req, params, env ?? ({} as Env), executionCtx, this._trustProxy);
 
     try {
-      for (let i = 0; i < this.requestHooks.length; i++) {
-        await this.requestHooks[i]!(ctx);
+      // `cache()` watches what the code before it reads
+      const isCache = (mw: any) => mw.__trackReads !== undefined;
+      const cacheMw: any = entry && (this.middlewares.find(isCache) ?? entry.middlewares.find(isCache));
+      if (cacheMw) cacheMw.__trackReads(ctx);
+      let raw: any;
+      for (let i = 0; i < this.requestHooks.length && raw === undefined; i++) {
+        const early = await this.requestHooks[i]!(ctx);
+        if (early instanceof Response) raw = early;
       }
 
-      let raw: any;
-      if (entry && this.middlewares.length === 0 && entry.middlewares.length === 0) {
+      if (raw !== undefined) {
+        // A request hook already answered
+      } else if (entry && this.middlewares.length === 0 && entry.middlewares.length === 0) {
         raw = await entry.handler(ctx);
       } else {
         const chain: EdgeMiddleware<Env>[] = entry
@@ -496,34 +543,35 @@ export class BareEdge<Env = Record<string, any>> {
           idx = i;
           const fn = chain[i];
           if (!fn) return undefined;
-          return fn(ctx, () => dispatch(i + 1));
+          return (fn as any)(ctx, () => dispatch(i + 1), (fn as any).__trackReads ? rerunFrom(i + 1) : undefined);
         };
+        // Runs the rest of the chain again for the development check of `cache()`
+        const rerunFrom = (from: number) => Object.assign((shadow: EdgeContext<Env>) => {
+          const rest = chain.slice(from).filter((fn) => !isPolicy(fn));
+          const step = async (i: number): Promise<any> => rest[i]?.(shadow, () => step(i + 1));
+          return step(0);
+        }, { route: entry ?? this });
 
         raw = await dispatch(0);
       }
       let res = this.normalizeResponse(ctx, raw);
+      const fixed = finishFetchedOnEdge(res);
+      if (fixed !== res) res = await fixed;
       if (method === 'HEAD') {
         try { res.body?.cancel?.().catch?.(() => {}); } catch {}
         res = new Response(null, { status: res.status, statusText: res.statusText, headers: res.headers });
       }
 
-      for (let i = 0; i < this.responseHooks.length; i++) {
-        await this.responseHooks[i]!(ctx, res);
+      const hooks = this.responseHooksFor(ctx);
+      for (let i = 0; i < hooks.length; i++) {
+        await hooks[i]!(ctx, res);
       }
       return res;
     } catch (err: any) {
       let errFinal: Response | undefined;
       if (this.errorHandler) {
         try {
-          const errRes = await this.errorHandler(err, ctx);
-          if (errRes instanceof Response) {
-            errFinal = this.applyCtxHeaders(errRes, ctx);
-          } else {
-            if (ctx._status === 200) {
-              ctx.status(err?.status >= 400 && err?.status < 600 ? err.status : 500);
-            }
-            errFinal = this.normalizeResponse(ctx, errRes);
-          }
+          errFinal = await this.runErrorHandler(this.errorHandler, err, ctx);
         } catch {}
       }
       if (!errFinal) {
@@ -534,17 +582,20 @@ export class BareEdge<Env = Record<string, any>> {
         );
         errFinal = this.applyCtxHeaders(fallback, ctx);
       }
+      errFinal = (await finishFetchedOnEdge(errFinal)) as Response;
       if (method === 'HEAD') {
         try { errFinal.body?.cancel?.().catch?.(() => {}); } catch {}
         errFinal = new Response(null, { status: errFinal.status, statusText: errFinal.statusText, headers: errFinal.headers });
       }
-      for (let i = 0; i < this.responseHooks.length; i++) {
+      const hooks = this.responseHooksFor(ctx);
+      for (let i = 0; i < hooks.length; i++) {
         try {
-          await this.responseHooks[i]!(ctx, errFinal);
+          await hooks[i]!(ctx, errFinal);
         } catch {}
       }
       return errFinal;
     } finally {
+      head?.end();
       if (ctx._defers) {
         const dp = ctx._runDefers();
         if (dp && typeof (dp as any).then === 'function') await dp;

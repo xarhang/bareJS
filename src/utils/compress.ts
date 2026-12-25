@@ -1,12 +1,48 @@
 import type { Context, Middleware, Next } from '../core/context';
-import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
+import * as zlib from 'node:zlib';
 import { runtime } from '../runtime';
-import { keepTextType } from '../core/content-type';
+import { keepTextType, withTextType } from '../core/content-type';
+import { readBody, resumeBody } from '../core/read-body';
 
 /** Type definition for `CompressionEncoding`. */
 export type CompressionEncoding = 'zstd' | 'br' | 'gzip';
 
 const COMPRESSIBLE_RE = /^(?:text\/|application\/(?:json|javascript|ecmascript|xml|xhtml\+xml|x-javascript|wasm)|image\/svg\+xml)|\+(?:json|xml)(?:;|$)/i;
+
+/** A body that takes longer than this is a stream that somebody is waiting for: it is sent as it comes, uncompressed. */
+const MAX_WAIT_MS = 1000;
+
+/** Larger bodies are compressed on the zlib thread pool, so they do not block the event loop. */
+const LARGE_BODY_BYTES = 256 * 1024;
+// The thread pool (4 by default) also serves the file system, DNS and password hashing
+const MAX_LARGE_RUNNING = 2;
+const MAX_LARGE_WAITING = 16;
+let largeRunning = 0;
+const largeWaiting: Array<() => void> = [];
+
+/** Resolves to `null` when too many large bodies wait already; the caller then sends the body as it is. */
+const encodeLarge = async (raw: Uint8Array, encoding: CompressionEncoding, level: number): Promise<Uint8Array | null> => {
+  if (largeRunning >= MAX_LARGE_RUNNING) {
+    if (largeWaiting.length >= MAX_LARGE_WAITING) return null;
+    await new Promise<void>((resolve) => largeWaiting.push(resolve));
+  } else {
+    largeRunning++;
+  }
+  try {
+    return await new Promise<Uint8Array>((resolve, reject) => {
+      const done = (err: Error | null, out: Uint8Array) => (err ? reject(err) : resolve(out));
+      if (encoding === 'br') zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: Math.max(1, level) } }, done);
+      else if (encoding === 'gzip') zlib.gzip(raw, { level }, done);
+      else if (typeof (zlib as any).zstdCompress === 'function') (zlib as any).zstdCompress(raw, done);
+      else resolve(runtime.zstd!(raw));
+    });
+  } finally {
+    // Hand the slot to the next one in line
+    const next = largeWaiting.shift();
+    if (next) next();
+    else largeRunning--;
+  }
+};
 
 /** Configuration and type contract for `CompressOptions`. */
 export interface CompressOptions {
@@ -71,17 +107,17 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     return bestEnc;
   };
 
-  const encode = (raw: Uint8Array, encoding: CompressionEncoding): Uint8Array => {
+  const encode = (raw: Uint8Array, encoding: CompressionEncoding, level: number): Uint8Array => {
     if (encoding === 'zstd') return runtime.zstd!(raw);
     if (encoding === 'br') {
-      return brotliCompressSync(raw, {
-        params: { [zlibConstants.BROTLI_PARAM_QUALITY]: Math.min(11, Math.max(1, level)) }
+      return zlib.brotliCompressSync(raw, {
+        params: { [zlib.constants.BROTLI_PARAM_QUALITY]: Math.min(11, Math.max(1, level)) }
       });
     }
     return runtime.gzip(raw, level);
   };
 
-  const compressedResponse = (res: Response, raw: Uint8Array, encoding: CompressionEncoding): Response => {
+  const compressedResponse = (res: Response, raw: Uint8Array, encoding: CompressionEncoding): Response | Promise<Response> => {
     const headers = new Headers(res.headers);
     keepTextType(headers, raw);
     const etag = headers.get('etag');
@@ -94,7 +130,13 @@ export const compress = (options: CompressOptions = {}): Middleware => {
       headers.set('Vary', `${existingVary}, Accept-Encoding`);
     }
     headers.delete('Content-Length');
-    return new Response(encode(raw, encoding) as any, { status: res.status, headers });
+    const build = (data: Uint8Array) => new Response(data as any, { status: res.status, headers });
+    if (raw.byteLength < LARGE_BODY_BYTES) return build(encode(raw, encoding, level));
+    return encodeLarge(raw, encoding, level).then((data) => {
+      if (data) return build(data);
+      headers.delete('Content-Encoding');
+      return build(raw);
+    });
   };
 
   const STREAMING_BRAND = Symbol.for('barejs.streaming');
@@ -134,66 +176,22 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     return (async () => {
       let raw: Uint8Array;
       if (res.body) {
-        const reader = res.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let received = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value && value.byteLength > 0) {
-            chunks.push(value);
-            received += value.byteLength;
-            if (received > maxSize) {
-              const passthrough = new ReadableStream<Uint8Array>({
-                start(controller) {
-                  for (let i = 0; i < chunks.length; i++) {
-                    controller.enqueue(chunks[i]!);
-                  }
-                  chunks.length = 0;
-                },
-                async pull(controller) {
-                  try {
-                    const nextChunk = await reader.read();
-                    if (nextChunk.done) {
-                      controller.close();
-                    } else if (nextChunk.value) {
-                      controller.enqueue(nextChunk.value);
-                    }
-                  } catch (err) {
-                    controller.error(err);
-                  }
-                },
-                cancel(reason) {
-                  return reader.cancel(reason);
-                }
-              });
-              return new Response(passthrough, {
-                status: res.status,
-                statusText: res.statusText,
-                headers: res.headers
-              });
-            }
-          }
+        const read = await readBody(res.body, maxSize, { signal: ctx.req.signal, isDetached: () => ctx._detached, waitMs: MAX_WAIT_MS });
+        if ('gone' in read) return new Response(null, { status: res.status, headers: res.headers });
+        if ('reader' in read) {
+          return new Response(resumeBody(read), {
+            status: res.status,
+            statusText: res.statusText,
+            headers: withTextType(res.headers, read.chunks[0])
+          });
         }
-        if (chunks.length === 0) {
-          raw = new Uint8Array(0);
-        } else if (chunks.length === 1) {
-          raw = chunks[0]!;
-        } else {
-          raw = new Uint8Array(received);
-          let offset = 0;
-          for (let i = 0; i < chunks.length; i++) {
-            const c = chunks[i]!;
-            raw.set(c, offset);
-            offset += c.byteLength;
-          }
-        }
+        raw = read.bytes;
       } else {
         raw = new Uint8Array(await res.arrayBuffer());
       }
 
       if (raw.byteLength < minSize || raw.byteLength > maxSize) {
-        return new Response(raw as any, { status: res.status, statusText: res.statusText, headers: res.headers });
+        return new Response(raw as any, { status: res.status, statusText: res.statusText, headers: withTextType(res.headers, raw) });
       }
 
       return compressedResponse(res, raw, chosen);
@@ -210,7 +208,8 @@ export const compress = (options: CompressOptions = {}): Middleware => {
     if (contentType && !COMPRESSIBLE_RE.test(contentType)) return null;
     const chosen = negotiate(accept);
     if (!chosen) return null;
-    return { encoding: chosen, data: encode(raw, chosen) };
+    // This path has to answer at once, so a large body gets the fastest level
+    return { encoding: chosen, data: encode(raw, chosen, raw.byteLength < LARGE_BODY_BYTES ? level : Math.min(level, 1)) };
   };
 
   const mw: Middleware = (ctx: Context, next?: Next) => {

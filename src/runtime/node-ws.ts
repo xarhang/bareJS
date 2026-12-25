@@ -4,17 +4,37 @@
  */
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
+import type { Socket } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { STATUS_CODES } from 'node:http';
 import { isValidHostHeader } from '../core/proxy-ip';
 import { authorizeWsUpgrade } from '../core/ws-adapter';
-import { matchWsRoute, attachWsPubSub } from '../core/ws-match';
+import { matchWsRoute, attachWsPubSub, sendToTopic } from '../core/ws-match';
+import type { WsRelay } from '../core/ws-relay';
 import type { ServeOptions } from './types';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_WS_FRAME = 16 * 1024 * 1024;
 const MAX_WS_FRAGMENTS = 1024;
-const _utf8Fatal = new TextDecoder('utf-8', { fatal: true });
+/** Unsent data kept for one client that does not read. Past it, the socket is dropped. */
+export const MAX_WS_BUFFERED = 16 * 1024 * 1024;
+/** Rough memory cost of one queued frame besides its bytes, so tiny frames count too. */
+const WS_FRAME_OVERHEAD = 256;
+/** How long a client may take to end the connection after the close frame. */
+const WS_CLOSE_TIMEOUT_MS = 30_000;
+/** Probes idle connections, so a client that vanished without a FIN is freed. */
+const WS_KEEPALIVE_MS = 60_000;
+
+/** Set on an upgraded socket: starts the WebSocket closing handshake. */
+export const WS_CLOSE = Symbol('barejs.wsClose');
+
+const isWebSocketUpgrade = (upgrade: string): boolean =>
+  upgrade.split(',').some((t) => t.trim().toLowerCase() === 'websocket');
+
+/** `http.createServer` option: other protocols (such as `h2c`) are ignored and the request is served over HTTP/1.1. */
+export const shouldUpgradeCallback = (req: IncomingMessage): boolean => isWebSocketUpgrade(req.headers.upgrade ?? '');
+const _utf8Fatal = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const isValidCloseCode = (code: number): boolean =>
   (code >= 1000 && code <= 1003) ||
@@ -72,7 +92,8 @@ export function attachNodeWebSocket(
   server: HttpServer | HttpsServer,
   wsCfg: NonNullable<ServeOptions['ws']>,
   activeWsSockets: Set<any>,
-  forceNative = false
+  forceNative = false,
+  createRelay?: (deliver: (topic: string, data: any) => void) => WsRelay | undefined
 ): void {
   let wssPromise: Promise<any> | null = null;
   const getWss = () => {
@@ -80,7 +101,7 @@ export function attachNodeWebSocket(
     if (!wssPromise) {
       const wsPkg = 'ws';
       wssPromise = import(wsPkg).then(
-        (m: any) => new m.WebSocketServer({ noServer: true }),
+        (m: any) => new m.WebSocketServer({ noServer: true, maxPayload: MAX_WS_FRAME }),
         () => null
       );
     }
@@ -88,6 +109,7 @@ export function attachNodeWebSocket(
   };
 
   const wsTopics = new Map<string, Set<any>>();
+  const relay = createRelay?.((topic, data) => { sendToTopic(wsTopics, topic, data); });
 
   const handleNativeWsUpgrade = (req: IncomingMessage, socket: any, head: Buffer, data: any) => {
     // RFC 6455 §4.2.1 opening handshake validation (tolerant of synthetic unit-test mocks omitting method/upgrade/version)
@@ -99,8 +121,7 @@ export function attachNodeWebSocket(
     const upgradeHdr = req.headers?.upgrade;
     if (upgradeHdr !== undefined) {
       const upVal = Array.isArray(upgradeHdr) ? upgradeHdr.join(',') : upgradeHdr;
-      const hasWsToken = upVal.split(',').some((t) => t.trim().toLowerCase() === 'websocket');
-      if (!hasWsToken) {
+      if (!isWebSocketUpgrade(upVal)) {
         try { socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); } catch {}
         socket.destroy();
         return;
@@ -134,42 +155,81 @@ export function attachNodeWebSocket(
 
     let closed = false;
     let buf: Buffer = head && head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
+    let store: Buffer | null = null; // owned memory behind `buf`, with room to append
     let fragOpcode = 0;
     let fragChunks: Buffer[] = [];
     let fragTotal = 0;
 
     activeWsSockets.add(socket);
     let cleanupTopics: () => void = () => {};
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
     const cleanupSocket = () => {
       activeWsSockets.delete(socket);
+      clearTimeout(closeTimer);
       cleanupTopics();
     };
     const clearBuffers = () => {
       buf = Buffer.alloc(0);
+      store = null;
       fragOpcode = 0;
       fragChunks = [];
       fragTotal = 0;
     };
+    /** Adds a chunk to `buf`. Capacity doubles, so a large message is not copied again for every chunk. */
+    const append = (chunk: Buffer) => {
+      const used = buf.length;
+      if (used === 0) {
+        buf = chunk;
+        store = null;
+        return;
+      }
+      const total = used + chunk.length;
+      let start = store ? buf.byteOffset - store.byteOffset : 0;
+      if (!store || start + total > store.length) {
+        store = Buffer.allocUnsafe(Math.max(total, Math.min(total * 2, MAX_WS_FRAME + 14)));
+        start = 0;
+        buf.copy(store, 0);
+      }
+      chunk.copy(store, start + used);
+      buf = store.subarray(start, start + total);
+    };
+    let queuedFrames = 0;
+    const onFrameFlushed = () => { queuedFrames--; };
+    const writeFrame = (frame: Buffer): number => {
+      if (socket.writableLength + queuedFrames * WS_FRAME_OVERHEAD > MAX_WS_BUFFERED) {
+        socket.destroy();
+        return 0;
+      }
+      if (!socket.writableNeedDrain) {
+        socket.write(frame);
+      } else {
+        queuedFrames++;
+        socket.write(frame, onFrameFlushed);
+      }
+      return socket.writableNeedDrain ? -1 : frame.length;
+    };
+    let pendingPong: Buffer | undefined;
     const wsWrapper: any = {
       data,
+      /** Positive when sent, `-1` when queued (wait for `drain`), `0` when dropped, as on Bun. */
       send(msg: string | ArrayBuffer | Uint8Array | Buffer) {
-        if (closed || socket.destroyed) return;
+        if (closed || socket.destroyed) return 0;
         if (typeof msg === 'string') {
-          socket.write(buildWsFrame(0x1, Buffer.from(msg, 'utf8')));
+          return writeFrame(buildWsFrame(0x1, Buffer.from(msg, 'utf8')));
         } else {
           const outBuf = Buffer.isBuffer(msg)
             ? msg
             : msg instanceof ArrayBuffer
               ? Buffer.from(msg)
               : Buffer.from(msg.buffer, msg.byteOffset, msg.byteLength);
-          socket.write(buildWsFrame(0x2, outBuf));
+          return writeFrame(buildWsFrame(0x2, outBuf));
         }
       },
       close(code = 1000, reason = '') {
         if (closed || socket.destroyed) return;
         closed = true;
         clearBuffers();
-        cleanupSocket();
+        cleanupTopics();
         let reasonBuf = Buffer.from(reason, 'utf8');
         if (reasonBuf.length > 123) {
           // Truncate cleanly without splitting a multi-byte UTF-8 character
@@ -181,10 +241,17 @@ export function attachNodeWebSocket(
         payload.writeUInt16BE(code, 0);
         reasonBuf.copy(payload, 2);
         socket.end(buildWsFrame(0x8, payload));
+        if (socket.destroyed) {
+          cleanupSocket();
+        } else {
+          closeTimer = setTimeout(() => socket.destroy(), WS_CLOSE_TIMEOUT_MS);
+          closeTimer.unref?.();
+        }
         wsCfg.adapter.close(wsWrapper, code, reasonBuf.toString('utf8'));
       }
     };
-    cleanupTopics = attachWsPubSub(wsTopics, wsWrapper);
+    cleanupTopics = attachWsPubSub(wsTopics, wsWrapper, relay);
+    socket[WS_CLOSE] = wsWrapper.close;
 
     wsCfg.adapter.open(wsWrapper);
 
@@ -277,7 +344,9 @@ export function attachNodeWebSocket(
           return;
         }
         if (opcode === 0x9) {
-          if (!closed && !socket.destroyed) socket.write(buildWsFrame(0xA, payload));
+          // RFC 6455 §5.5.3: while pongs wait for the client to read, only the newest ping needs one
+          if (socket.writableNeedDrain) pendingPong = payload;
+          else if (!closed && !socket.destroyed) socket.write(buildWsFrame(0xA, payload));
           continue;
         }
         if (opcode === 0xA) continue;
@@ -348,8 +417,16 @@ export function attachNodeWebSocket(
 
     socket.on('data', (chunk: Buffer) => {
       if (closed || socket.destroyed) return;
-      buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
+      append(chunk);
       processFrames();
+    });
+    socket.on('drain', () => {
+      if (closed || socket.destroyed) return;
+      if (pendingPong) {
+        socket.write(buildWsFrame(0xA, pendingPong));
+        pendingPong = undefined;
+      }
+      wsCfg.adapter.drain?.(wsWrapper);
     });
     socket.on('end', () => {
       if (!closed) {
@@ -378,7 +455,7 @@ export function attachNodeWebSocket(
     });
   };
 
-  server.on('upgrade', async (req, socket, head) => {
+  server.on('upgrade', async (req, socket: Duplex & Partial<Pick<Socket, 'setKeepAlive'>>, head) => {
     const onPreUpgradeError = () => {
       try { socket.destroy(); } catch {}
     };
@@ -421,6 +498,12 @@ export function attachNodeWebSocket(
       }
       const data = result.data;
       detachPreUpgradeError();
+      // stop() was called in the meantime, and it does not know this socket
+      if (server.listening === false) {
+        socket.destroy();
+        return;
+      }
+      socket.setKeepAlive?.(true, WS_KEEPALIVE_MS);
       if (!wss) {
         handleNativeWsUpgrade(req, socket, head, data);
         return;
@@ -428,7 +511,29 @@ export function attachNodeWebSocket(
       wss.handleUpgrade(req, socket, head, (rawWs: any) => {
         rawWs.data = data;
         activeWsSockets.add(socket);
-        const cleanupRawTopics = attachWsPubSub(wsTopics, rawWs);
+        const rawSend = rawWs.send;
+        let queuedFrames = 0;
+        rawWs.send = (msg: any, options?: any, cb?: any) => {
+          if (rawWs.bufferedAmount + queuedFrames * WS_FRAME_OVERHEAD > MAX_WS_BUFFERED) {
+            rawWs.terminate();
+            return 0;
+          }
+          if (typeof options === 'function') {
+            cb = options;
+            options = undefined;
+          }
+          if (socket.writableNeedDrain) {
+            const done = cb;
+            queuedFrames++;
+            cb = (err?: Error) => { queuedFrames--; done?.(err); };
+          }
+          rawSend.call(rawWs, msg, options, cb);
+          if (rawWs.readyState !== 1) return 0;
+          return socket.writableNeedDrain ? -1 : 1;
+        };
+        socket.on('drain', () => wsCfg.adapter.drain?.(rawWs));
+        (socket as any)[WS_CLOSE] = (code: number, reason: string) => rawWs.close(code, reason);
+        const cleanupRawTopics = attachWsPubSub(wsTopics, rawWs, relay);
         let cleaned = false;
         const cleanupRaw = () => {
           if (cleaned) return;
@@ -438,6 +543,7 @@ export function attachNodeWebSocket(
         };
         wsCfg.adapter.open(rawWs);
         rawWs.on('message', (msg: any, isBinary: boolean) => {
+          if (rawWs.readyState > 1) return; // closing: `ws` still delivers what the client sends
           const payload = isBinary ? (Buffer.isBuffer(msg) ? msg : Buffer.from(msg)) : msg.toString();
           wsCfg.adapter.message(rawWs, payload);
         });

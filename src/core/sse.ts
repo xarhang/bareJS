@@ -1,6 +1,9 @@
 import type { SseResponse } from "./context";
+import { isHeadRequest } from "./head-request";
 
 const _sharedTextEncoder = new TextEncoder();
+/** Unsent bytes a callback stream may queue before a client that does not read is disconnected. */
+const MAX_BACKLOG_BYTES = 16 * 1024 * 1024;
 
 /** Configuration and type contract for `SseContextHost`. */
 export interface SseContextHost {
@@ -26,7 +29,7 @@ export function createSseResponse<T = any>(
   init?: { status?: number; headers?: Record<string, string> }
 ): SseResponse<T> {
 
-    // Auto-detach pooled Context so long-lived SSE streams can safely read ctx.signal / ctx.params
+    // Detach the Context so that long-lived SSE streams can safely read ctx.signal / ctx.params
     ctx.detach();
     const encoder = _sharedTextEncoder;
     const formatDataLines = (raw: string): string =>
@@ -70,7 +73,8 @@ export function createSseResponse<T = any>(
         try { await it.return?.(); } catch {}
       }
     };
-    const stream = new ReadableStream<Uint8Array>({
+    // Nobody reads the events of a HEAD reply
+    const stream = isHeadRequest(ctx.req) ? new ReadableStream<Uint8Array>() : new ReadableStream<Uint8Array>({
       async start(controller) {
         const safeClose = () => {
           if (!closed) {
@@ -88,6 +92,10 @@ export function createSseResponse<T = any>(
           try {
             const send = (data: any, event?: string, id?: string) => {
               if (closed) return;
+              if (controller.desiredSize !== null && controller.desiredSize < -MAX_BACKLOG_BYTES) {
+                safeError(new Error('SSE client is too slow'));
+                return;
+              }
               let encoded: Uint8Array;
               try {
                 encoded = formatChunk({ data, event, id });
@@ -156,7 +164,7 @@ export function createSseResponse<T = any>(
           try { Promise.resolve(it.return?.()).catch(() => {}); } catch {}
         }
       }
-    });
+    }, { highWaterMark: 1, size: (chunk) => chunk!.byteLength });
 
     const headers: Record<string, string> = {
       'content-type': 'text/event-stream; charset=utf-8',

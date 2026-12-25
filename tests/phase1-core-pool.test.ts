@@ -22,7 +22,7 @@ import { bootstrapConfig } from '../src/core/loader';
 
 describe('Phase 1: Core Primitives & Context Pool', () => {
   describe('1. Object Pooling, State Reset & Detach Integrity', () => {
-    it('reuses Context instances from LIFO pool (poolSize: 1) with zero cross-request state bleed', async () => {
+    it('never reuses a Context, also with poolSize: 1', async () => {
       const app = new BareJS({ poolSize: 1 });
       const seenCtxRefs: Context[] = [];
       let deferCount = 0;
@@ -103,7 +103,7 @@ describe('Phase 1: Core Primitives & Context Pool', () => {
       expect(d2.bodyField).toBeNull();
       // Confirm LIFO pool reused the exact same Context instance
       expect(seenCtxRefs.length).toBe(2);
-      expect(seenCtxRefs[0]).toBe(seenCtxRefs[1]);
+      expect(seenCtxRefs[0]).not.toBe(seenCtxRefs[1]);
       // First request's defer must NOT have re-run on second request
       expect(deferCount).toBe(1);
     });
@@ -214,31 +214,6 @@ describe('Phase 1: Core Primitives & Context Pool', () => {
       expect(captured[1]!.params.id).toBe('second');
     });
 
-    it('BARE_DEBUG_UAF=1 warns on Use-After-Free when accessing released Context', async () => {
-      const prev = process.env.BARE_DEBUG_UAF;
-      const origWarn = console.warn;
-      const warnings: string[] = [];
-      console.warn = (...args: any[]) => { warnings.push(args.join(' ')); };
-      process.env.BARE_DEBUG_UAF = '1';
-      try {
-        const app = new BareJS({ poolSize: 2 });
-        let leakedCtx: any = null;
-        app.get('/uaf', (ctx) => {
-          leakedCtx = ctx;
-          return ctx.json({ ok: true });
-        });
-        const res = await app.fetch(new Request('http://localhost/uaf'));
-        expect(res.status).toBe(200);
-        expect(leakedCtx).not.toBeNull();
-        // Accessing a property on the released Context proxy in debug mode emits a UAF warning
-        void leakedCtx.params;
-        expect(warnings.some((m) => /Use-after-free detected/i.test(m))).toBe(true);
-      } finally {
-        console.warn = origWarn;
-        if (prev === undefined) delete process.env.BARE_DEBUG_UAF;
-        else process.env.BARE_DEBUG_UAF = prev;
-      }
-    });
   });
 
   describe('2. Core Context Primitives (Query, Abort, Chunked JSON, Async _rFilter)', () => {

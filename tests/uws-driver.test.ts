@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { BareJS } from '../src/core/bare';
+import { Type } from '@sinclair/typebox';
+import { z } from 'zod';
+import { securityHeaders } from '../src/security/headers';
 import { serveUws } from '../src/runtime/uws';
 
 function createMockUws() {
-  const routes: Record<string, Record<string, Function>> = { get: {}, head: {}, del: {}, options: {} };
+  const routes: Record<string, Record<string, Function>> = { get: {}, head: {}, del: {}, options: {}, post: {} };
   let anyHandler: Function | null = null;
   let wsConfig: any = null;
   let closedSocket: any = null;
@@ -17,6 +20,7 @@ function createMockUws() {
         head: (p: string, fn: Function) => { routes.head[p] = fn; return appObj; },
         del: (p: string, fn: Function) => { routes.del[p] = fn; return appObj; },
         options: (p: string, fn: Function) => { routes.options[p] = fn; return appObj; },
+        post: (p: string, fn: Function) => { routes.post[p] = fn; return appObj; },
         any: (_p: string, fn: Function) => { anyHandler = fn; return appObj; },
         ws: (_p: string, cfg: any) => { wsConfig = cfg; return appObj; },
         listen: (_host: string, _port: number, cb: Function) => { cb({ id: 'sock-1' }); }
@@ -357,6 +361,261 @@ describe('uWebSockets.js driver (serveUws)', () => {
       if (prevEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = prevEnv;
     }
+  });
+
+  it('reads a JSON body that uWebSockets.js has in memory with the same limits and checks as a streamed one', async () => {
+    const { mockModule, getAny, makeRes, makeReq } = createMockUws();
+    const app = new BareJS();
+    app.post('/users', { body: Type.Object({ name: Type.String() }), maxBodySize: 64 }, (ctx: any) => ctx.json(ctx.body));
+    app.post('/any', async (ctx: any) => ctx.json(await ctx.jsonBody()));
+    app.post('/text-after', async (ctx: any) => {
+      await ctx.jsonBody();
+      return ctx.json({ again: await ctx.req.text().then(() => 'read twice', () => 'refused') });
+    });
+    for (const read of ['rawText', 'rawBytes']) {
+      app.post(`/${read}-after`, async (ctx: any) => {
+        await ctx.jsonBody();
+        return ctx.json({ again: await Promise.resolve().then(() => ctx[read]()).then(() => 'read twice', () => 'refused') });
+      });
+    }
+    app.post('/locked', async (ctx: any) => {
+      ctx.req.body.getReader();
+      return ctx.json({ again: await ctx.jsonBody(1024, true).then(() => 'read twice', () => 'refused') });
+    });
+    app.post('/text-before', async (ctx: any) => {
+      await ctx.req.text();
+      return ctx.json({ again: await ctx.jsonBody(1024, true).then(() => 'read twice', () => 'refused') });
+    });
+    app.post('/other-request', async (ctx: any) => {
+      ctx.req = new Request('http://localhost/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"from":"middleware"}' });
+      return ctx.json(await ctx.jsonBody());
+    });
+    const srv: any = serveUws({ port: 0, hostname: '127.0.0.1', reusePort: false, maxRequestBodySize: 1024, fetch: (req: Request, ip: any) => app.fetch(req, ip) } as any, mockModule);
+    const post = async (path: string, chunks: string[], headers: Record<string, string> = {}) => {
+      const res = makeRes();
+      getAny()!(res, makeReq('POST', path, '', { host: 'localhost', 'content-type': 'application/json', ...headers }));
+      chunks.forEach((c, i) => res._pushData(Buffer.from(c), i === chunks.length - 1));
+      for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+      const { status, body } = res._result();
+      return `${status.slice(0, 3)} ${body}`;
+    };
+
+    const good = '{"name":"Al"}';
+    expect(await post('/users', [good])).toBe(`200 ${good}`);
+    expect(await post('/users', [...good])).toBe(`200 ${good}`);
+    expect(await post('/users', ['{"name":'])).toMatch(/^400/);
+    expect(await post('/users', ['{"name":1}'])).toMatch(/^400/);
+    // The route limit counts bytes that arrived, whatever the client declared and however it cut them
+    const large = JSON.stringify({ name: 'x'.repeat(60) });
+    expect(await post('/users', [large])).toMatch(/^413/);
+    expect(await post('/users', [...large])).toMatch(/^413/);
+    expect(await post('/users', [large], { 'content-length': '5' })).toMatch(/^413/);
+    expect(await post('/users', [JSON.stringify({ name: 'ລ'.repeat(20) })])).toMatch(/^413/);
+    expect(await post('/any', ['{"__proto__":{"admin":true},"a":{"\\u005f_proto__":{"admin":true},"b":1}}'])).toBe('200 {"a":{"b":1}}');
+    expect(await post('/text-after', [good])).toBe('200 {"again":"refused"}');
+    for (const path of ['/rawText-after', '/rawBytes-after', '/locked']) {
+      expect(await post(path, [good])).toBe('200 {"again":"refused"}');
+      expect(await post(path, [good], { 'content-length': '13' })).toBe('200 {"again":"refused"}');
+    }
+    expect(await post('/text-before', [good])).toBe('200 {"again":"refused"}');
+    expect(await post('/other-request', [good])).toBe('200 {"from":"middleware"}');
+    await srv.stop(true);
+  });
+
+  it('answers a route with a body schema on the fast path exactly as on the slow one', async () => {
+    const { mockModule, routes, getAny, makeRes, makeReq } = createMockUws();
+    const app = new BareJS();
+    const user = Type.Object({ name: Type.String() });
+    app.post('/users', { body: user, maxBodySize: 64 }, (ctx: any) => ctx.json({ body: ctx.body, host: ctx.getHeader('host'), a: ctx.query.a }));
+    app.post('/fail', { body: user }, (ctx: any) => { throw Object.assign(new Error(ctx.body.name), { status: 409 }); });
+    // These need more than the fast path has
+    app.post('/raw', { body: user }, async (ctx: any) => ctx.json({ raw: await ctx.rawText() }));
+    app.post('/filtered', { body: user, response: user }, (ctx: any) => ctx.json(ctx.body));
+    app.post('/helper', { body: user }, (ctx: any) => JSON.stringify(ctx));
+    app.compile();
+    const srv: any = serveUws({
+      port: 0, hostname: '127.0.0.1', reusePort: false, maxRequestBodySize: 1024,
+      uwsRoutes: (app as any).buildUwsRoutes(), fetch: (req: Request, ip: any) => app.fetch(req, ip)
+    } as any, mockModule);
+    expect(Object.keys(routes.post!).sort()).toEqual(['/fail', '/filtered', '/users']);
+
+    const send = async (handler: Function, path: string, chunks: string[], headers: [string, string][]) => {
+      const res = makeRes();
+      const req = { ...makeReq('POST', path, 'a=1'), forEach: (cb: Function) => headers.forEach(([k, v]) => cb(k, v)) };
+      handler(res, req);
+      chunks.forEach((c, i) => res._pushData(Buffer.from(c), i === chunks.length - 1));
+      for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+      const { status, body } = res._result();
+      return `${status.slice(0, 3)} ${body}`;
+    };
+    const json: [string, string] = ['content-type', 'application/json'];
+    const host: [string, string] = ['host', 'localhost'];
+    const good = '{"name":"Al"}';
+    const large = JSON.stringify({ name: 'x'.repeat(60) });
+    const cases: Array<[status: number, chunks: string[], headers?: [string, string][], path?: string]> = [
+      [200, [good]],
+      [200, [...good]],
+      [200, ['{"name":"Al","\\u005f_proto__":{"admin":true}}'], [host, ['content-type', 'a/b+json; x']]],
+      [409, [good], [host, json], '/fail'],
+      [400, ['{"name":']],
+      [400, ['{"name":1}']],
+      [400, ['']],
+      [400, ['null']],
+      [400, [good], [host]],
+      [400, [good], [host, ['content-type', 'text/plain']]],
+      [400, [good], [host, json, ['content-type', 'text/plain']]],
+      [413, [large]],
+      [413, [...large]],
+      [413, [large], [host, json, ['content-length', '5']]],
+      [413, [JSON.stringify({ name: 'ລ'.repeat(20) })]],
+      [413, ['x'.repeat(2000)]],
+      [400, [good], [host, ['host', 'evil.example'], json]],
+      [400, [good], [['host', '1.2.3.999'], json]],
+      [400, [good], [['host', 'a/b'], json]],
+      [400, [good], [host, json, ['x-a', '\u0100']]],
+      [200, [good], [host, json, ['x-a', '1'], ['x-a', '2']]]
+    ];
+    for (const [status, chunks, headers = [host, json], path = '/users'] of cases) {
+      const fast = await send(routes.post![path]!, path, chunks, headers);
+      expect(fast).toMatch(new RegExp(`^${status}`));
+      expect(fast).toBe(await send(getAny()!, path, chunks, headers));
+      expect(fast).not.toContain('admin');
+    }
+    await srv.stop(true);
+  });
+
+  it('runs every kind of body schema, response schemas and securityHeaders() on the fast path as on the slow one', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    const { mockModule, routes, getAny, makeRes, makeReq } = createMockUws();
+    const app = new BareJS();
+    app.use(securityHeaders());
+    const later = z.object({ name: z.string().refine(async (s) => { await new Promise((r) => setTimeout(r, 1)); return s !== 'taken'; }) });
+    const user = Type.Object({ name: Type.String() });
+    const bodies: Record<string, any> = {
+      zod: z.object({ name: z.string() }), later, typebox: user, native: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }
+    };
+    for (const [kind, body] of Object.entries(bodies)) {
+      app.post(`/${kind}/echo`, { body, maxBodySize: 64 }, (ctx: any) => ctx.json(ctx.body));
+      app.post(`/${kind}/strip`, { body, stripUnknown: true }, async (ctx: any) => ({ got: ctx.body, ip: ctx.ip }));
+    }
+    for (const [kind, response] of Object.entries({ checked: user, later })) {
+      app.get(`/${kind}/json`, { response }, (ctx: any) => ctx.json({ name: ctx.query.name, secret: 'S3' }));
+      app.get(`/${kind}/object`, { response }, (ctx: any) => ({ name: ctx.query.name, secret: 'S3' }));
+      app.get(`/${kind}/async`, { response }, async (ctx: any) => ({ name: ctx.query.name, secret: 'S3' }));
+      app.get(`/${kind}/wrong`, { response }, (ctx: any) => ctx.json({ name: 5, secret: 'S3' }));
+      app.post(`/${kind}/body`, { body: user, response }, (ctx: any) => { ctx.setHeader('X-Frame-Options', 'SAMEORIGIN'); return { ...ctx.body, secret: 'S3' }; });
+    }
+    app.get('/late-header', (ctx: any) => { const res = ctx.json({}); ctx.setHeader('x-late', '1'); return res; });
+    app.get('/changed-header', (ctx: any) => { ctx.setHeader('x-late', '0'); const res = ctx.json({}); ctx.setHeader('x-late', '1'); return res; });
+    app.get('/late-type', (ctx: any) => { ctx.setHeader('vary', 'a'); const res = ctx.json({}); ctx.setHeader('vary', 'A, b'); ctx.setHeader('content-type', 'text/html'); return res; });
+    app.get('/line-breaks', (ctx: any) => { ctx.setHeader('x-text', `a\r\nx-evil: ${ctx.query.name}\0`); return ctx.json({}); });
+    // `fetch()` keeps the encoding of a body that it has decompressed already
+    app.get('/fetched', (ctx: any) => Object.assign(new Response('plain', { status: ctx.query.name ? 201 : 200, headers: { 'content-encoding': 'gzip' } }), { [Symbol.for('barejs.fetched')]: true }));
+    app.post('/fetched', { body: user }, (ctx: any) => Object.assign(new Response(ctx.body.name, { headers: { 'content-encoding': 'gzip' } }), { [Symbol.for('barejs.fetched')]: true }));
+    app.get('/bad-name', (ctx: any) => { ctx.setHeader('a b', ctx.query.name); return ctx.json({}); });
+    app.get('/bad-value', (ctx: any) => { ctx.setHeader('x-a', `\u0100${ctx.query.name}`); return ctx.json({}); });
+    app.get('/crash', (ctx: any) => { throw new Error(`crash ${ctx.query.name}`); });
+    app.get('/generator', (ctx: any) => (function* (a) { yield a; yield 'b'; })(ctx.query.name));
+    app.get('/throws', (ctx: any) => { ctx.setHeader('retry-after', '3'); throw Object.assign(new Error('busy'), { status: 429 }); });
+    app.compile();
+    const uwsRoutes = (app as any).buildUwsRoutes();
+    expect(uwsRoutes).toHaveLength(app.listRoutes().length);
+    const srv: any = serveUws({ port: 0, hostname: '127.0.0.1', reusePort: false, uwsRoutes, fetch: (req: Request, ip: any) => app.fetch(req, ip) } as any, mockModule);
+
+    const send = async (handler: Function, method: string, path: string, query: string, body: string) => {
+      const res = makeRes();
+      handler(res, makeReq(method, path, query, { host: 'localhost', 'content-type': 'application/json' }));
+      if (method === 'POST') res._pushData(Buffer.from(body), true);
+      for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+      const { status, headers, body: text } = res._result();
+      if (path === '/crash') expect(JSON.parse(text).stack).toContain('Error: crash');
+      // Bun and Node.js write the charset of a `Response` differently
+      const type = String(headers['content-type']).split(';')[0];
+      // The lines of a stack depend on who called the handler, and the text about a bad header on the runtime
+      return { status: status.slice(0, 3), headers: { ...headers, 'content-type': type }, text: status.startsWith('500') && /crash|header/i.test(text) ? text.slice(0, 13) : text };
+    };
+    const seen = new Set<string>();
+    for (const { method, path } of uwsRoutes) {
+      const inputs = method === 'POST'
+        ? ['{"name":"Al","more":{"a":1}}', '{"name":"taken"}', '{"name":1}', '{"name":', '', '{"name":"Al","__proto__":{"admin":true}}', JSON.stringify({ name: 'x'.repeat(60) })]
+        : ['name=Al', 'name=taken', ''];
+      for (const input of inputs) {
+        const fast = await send(routes[method.toLowerCase()]![path]!, method, path, method === 'GET' ? input : '', input);
+        const slow = await send(getAny()!, method, path, method === 'GET' ? input : '', input);
+        // The slow path loses its other headers with a bad one
+        if (path === '/bad-name') slow.headers = fast.headers;
+        expect({ path, input, ...fast }).toEqual({ path, input, ...slow });
+        expect(fast.text).not.toMatch(/S3|admin/);
+        expect(fast.headers['x-content-type-options']).toBe('nosniff');
+        expect(fast.headers['content-encoding']).toBeUndefined();
+        seen.add(fast.status);
+      }
+    }
+    expect([...seen].sort()).toEqual(['200', '201', '400', '413', '429', '500']);
+
+    // Other middleware can use all of `ctx`, which only the slow path has
+    const other = new BareJS();
+    other.use((_ctx: any, next: any) => next());
+    other.get('/', (ctx: any) => ctx.text('x'));
+    expect((other as any).buildUwsRoutes()).toBeUndefined();
+    const partly = new BareJS();
+    partly.get('/own', (_ctx: any, next: any) => next(), (ctx: any) => ctx.text('x'));
+    partly.post('/query', { body: user, query: user }, (ctx: any) => ctx.json(ctx.query));
+    partly.get('/query', { response: user, query: user }, (ctx: any) => ctx.json(ctx.query));
+    expect((partly as any).buildUwsRoutes()).toBeUndefined();
+    await srv.stop(true);
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  });
+
+  it('answers a handler that returns NaN', async () => {
+    const { mockModule, routes, makeRes, makeReq } = createMockUws();
+    const app = new BareJS();
+    app.get('/sync', (ctx) => Number(ctx.query.n) * 2);
+    app.get('/async', async (ctx) => { await null; return Number(ctx.query.n); });
+    app.get('/zero', () => NaN);
+    app.get('/zero-async', async () => NaN);
+    app.compile();
+    const srv: any = serveUws({
+      port: 0, hostname: '127.0.0.1', reusePort: false, uwsRoutes: (app as any).buildUwsRoutes(), fetch: (req: Request, ip: any) => app.fetch(req, ip)
+    } as any, mockModule);
+    for (const path of ['/sync', '/async', '/zero', '/zero-async']) {
+      const res = makeRes();
+      routes.get![path]!(res, makeReq('GET', path, 'n=x', { host: 'localhost' }));
+      for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+      expect([path, res._result().ended, String(res._result().body)]).toEqual([path, true, 'null']);
+    }
+    await srv.stop(true);
+  });
+
+  it('sends each name in `vary` once, like the slow path', async () => {
+    const { mockModule, routes, getAny, makeRes, makeReq } = createMockUws();
+    const app = new BareJS();
+    const reply = Type.Object({});
+    const set = (path: string, handler: (ctx: any) => any) => { app.get(path, handler); app.get(`/schema${path}`, { response: reply }, handler); };
+    set('/same', (ctx: any) => { ctx.setHeader('vary', 'Origin, Accept-Encoding'); ctx.setHeader('Vary', 'Origin, Accept-Encoding'); return ctx.json({}); });
+    set('/partly', (ctx: any) => { ctx.setHeader('vary', 'Origin'); ctx.setHeader('vary', 'ORIGIN , Cookie'); ctx.setHeader('vary', 'cookie'); return ctx.json({}); });
+    set('/blank', (ctx: any) => { ctx.setHeader('vary', 'Origin'); ctx.setHeader('vary', ', ,'); ctx.setHeader('vary', ''); return ctx.json({}); });
+    set('/similar', (ctx: any) => { ctx.setHeader('vary', 'X-Origin'); ctx.setHeader('vary', 'Origin'); return ctx.json({}); });
+    app.compile();
+    const srv: any = serveUws({
+      port: 0, hostname: '127.0.0.1', reusePort: false, uwsRoutes: (app as any).buildUwsRoutes(), fetch: (req: Request, ip: any) => app.fetch(req, ip)
+    } as any, mockModule);
+    const vary = async (handler: Function, path: string) => {
+      const res = makeRes();
+      handler(res, makeReq('GET', path, '', { host: 'localhost' }));
+      for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+      return res._result().headers.vary;
+    };
+    const expected = { '/same': 'Origin, Accept-Encoding', '/partly': 'Origin, Cookie', '/blank': 'Origin', '/similar': 'X-Origin, Origin' };
+    for (const [path, value] of Object.entries(expected)) {
+      for (const full of [path, `/schema${path}`]) {
+        expect({ full, vary: await vary(routes.get![full]!, full) }).toEqual({ full, vary: value });
+        expect({ full, vary: await vary(getAny()!, full) }).toEqual({ full, vary: value });
+      }
+    }
+    await srv.stop(true);
   });
 });
 

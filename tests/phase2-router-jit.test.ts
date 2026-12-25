@@ -351,11 +351,10 @@ describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
         const bunRoutes = buildBunRoutes(host)!;
         expect(bunRoutes).toBeDefined();
 
-        // Pure static string becomes pre-allocated Response + auto HEAD
+        // Pure static string becomes a pre-allocated Response. Bun answers HEAD from it, with its length.
         expect(bunRoutes['/static'].GET).toBeInstanceOf(Response);
         expect(await bunRoutes['/static'].GET.text()).toBe('hello-static');
-        expect(bunRoutes['/static'].HEAD).toBeInstanceOf(Response);
-        expect(await bunRoutes['/static'].HEAD.text()).toBe('');
+        expect(bunRoutes['/static'].HEAD).toBeUndefined();
 
         // Zero-arg sync & async
         const rZeroSync = bunRoutes['/zero-sync'].GET();
@@ -368,10 +367,10 @@ describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
         const rZeroErr = bunRoutes['/zero-err'].GET();
         expect(rZeroErr.status).toBe(400);
 
-        // Zero-arg HEAD strips body
+        // Bun leaves out the body of a HEAD reply, and needs it for the Content-Length
         const rZeroHead = bunRoutes['/zero-head'].HEAD();
         expect(rZeroHead.status).toBe(200);
-        expect(await rZeroHead.text()).toBe('');
+        expect(await rZeroHead.text()).toBe('{"head":true}');
 
         // Async handler error masks 500 message in production
         const rAsyncErr = await bunRoutes['/async-err'].POST(new Request('http://localhost/async-err', { method: 'POST' }));
@@ -401,7 +400,6 @@ describe('Phase 2: Router, Radix Tree & JIT Compiler', () => {
         const rParam1 = await pRoutes['/items/:id'].GET(fakeReq);
         expect(await rParam1.json()).toEqual({ item: '55' });
         expect(deferRan).toBe(true);
-        expect(paramHost._poolState.top).toBe(1); // returned to pool
         // Second call pops from pool
         const rParam2 = await pRoutes['/items/:id'].GET(fakeReq);
         expect(await rParam2.json()).toEqual({ item: '55' });

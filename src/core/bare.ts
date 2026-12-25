@@ -1,7 +1,9 @@
-import { BareRouter, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes, type ExtractRouteParams } from './router';
+import { okInit } from './ok-init';
+import { BareRouter, type RouterCore, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes, type ExtractRouteParams } from './router';
 import { RadixNode } from './radix';
 import { Context, type Middleware } from './context';
 import { Type as typebox, Type as t } from '@sinclair/typebox';
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { bootstrapConfig } from "./loader";
@@ -11,38 +13,35 @@ import type { RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
-import type { WebSocketRouteHandler, WsMatchResult, WsUpgradeResult } from "./ws-match";
+import { runWsHook, type WebSocketRouteHandler, type WsMatchResult, type WsUpgradeResult } from "./ws-match";
 import { requireAtomicStore } from "../utils/store-lock";
-import { isRawBody, rawBodyResponse, type RawBody } from "./raw-body";
+import { generatorToResponse, isRawBody, rawBodyResponse, unshareResponse, type RawBody } from "./raw-body";
+import { keepFetched } from "./fetched";
+import { LazyReply, ON_NODE } from "./lazy-request";
 import { authorizeWsUpgrade, wrapWsHandlerWithValidation } from "./ws-adapter";
 import { startCluster, type ClusterListenOptions } from "./cluster";
+import { claimCronRun, clusterLink, endCronRun, sharedId, workerCrons } from "./cluster-link";
 import { canUseJit, compileBareApp } from "./jit-compiler";
 import { buildBunRoutes, buildUwsRoutes } from "./native-routes";
 import { isProdEnv, isDevEnv } from "./env";
 import { suggestRoute } from "./route-diagnostics";
+import { isRpcId } from "./safe-json";
+import { isPolicy } from "../utils/cache-check";
 
 export type { WebSocketRouteHandler, ServeTlsOptions, ClusterListenOptions };
-
-/** BareJS `normalizePoolSize` helper function. */
-export function normalizePoolSize(
-  poolSize: number,
-  defaultSize = 1024,
-  maximumSize = 65_536
-): number {
-  const requested = Number.isFinite(poolSize) ? Math.floor(poolSize) : defaultSize;
-  return Math.min(maximumSize, Math.max(0, requested));
-}
 
 /** Configuration and type contract for `CronOptions`. */
 export interface CronOptions {
   /** Execute the cron job immediately upon registration (default: false) */
   runOnStart?: boolean;
   /** Optional error handler when the cron callback throws or rejects */
-  onError?: (err: any) => void;
+  onError?: (err: any) => void | Promise<void>;
   /** Optional distributed store (e.g. from `barejs/store`) so multi-worker / Kubernetes pods never run the same cron tick twice. */
   store?: { incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }>; readonly atomic?: boolean };
   /** Distributed lock TTL in ms (default: `Math.max(1000, Math.floor(intervalMs * 0.9))`). */
   lockTtlMs?: number;
+  /** Run the job in every worker of `listenCluster()`, for work on the memory of the worker itself. Default: `false`, one worker runs it. */
+  perWorker?: boolean;
 }
 
 /** Configuration and type contract for `NotFoundResponse`. */
@@ -78,7 +77,7 @@ export interface MacroDefinition<
 > {
   /** Runs before the route handler when enabled on a route; return a Response to short-circuit */
   beforeHandle?: (ctx: Context & Derived, value: OptVal) => Response | void | Promise<Response | void>;
-  /** Resolves per-route derived properties attached to ctx (auto-cleaned on pool release) */
+  /** Resolves per-route derived properties attached to ctx (they belong to one request) */
   resolve?: (ctx: Context & Derived, value: OptVal) => Out | Promise<Out>;
 }
 
@@ -180,7 +179,7 @@ type AddRoute<
 
 /** Configuration and type contract for `BareJSOptions`. */
 export interface BareJSOptions {
-  /** Context object pool size (default: 1024, max: 65536). */
+  /** @deprecated Has no effect. Every request has its own `Context`. */
   poolSize?: number;
   /** Base path prefix applied to all registered routes (e.g. '/api' for Next.js, Astro, SvelteKit). */
   prefix?: string;
@@ -190,6 +189,86 @@ export interface BareJSOptions {
   seed?: unknown;
 }
 
+const ON_BUN = typeof (globalThis as any).Bun !== 'undefined';
+const MAX_TIMER_MS = 2 ** 31 - 1;
+/** The onDrain or the onStop hooks of an app, while they run and after. */
+interface HookRun {
+  done: Promise<void>;
+  /** Other runs that a hook of this one started or waits for. */
+  waitsFor: Set<HookRun>;
+}
+
+/** The shutdown of one `listen()`. A step is set once it has started, so that every caller can wait for the same one. */
+interface Lifecycle {
+  drain?: HookRun;
+  stop?: HookRun;
+  server?: ServerHandle;
+  /** Servers of earlier `listen()` calls that still run. They stop with this one. */
+  others?: ServerHandle[];
+  closed?: Promise<void>;
+}
+
+const serversOf = (life: Lifecycle): ServerHandle[] => (life.server ? [life.server, ...(life.others ?? [])] : []);
+
+/** The hooks that the running code belongs to. */
+const currentHooks = new AsyncLocalStorage<HookRun>();
+
+const waitsForRun = (run: HookRun, other: HookRun, seen = new Set<HookRun>()): boolean => {
+  if (run === other) return true;
+  if (seen.has(run)) return false;
+  seen.add(run);
+  for (const next of run.waitsFor) if (waitsForRun(next, other, seen)) return true;
+  return false;
+};
+
+/** Waits for `run`. Returns `false` at once in a hook that `run` itself waits for, which would never end. */
+const waitForHooks = async (run: HookRun): Promise<boolean> => {
+  const self = currentHooks.getStore();
+  if (self) {
+    if (waitsForRun(run, self)) return false;
+    self.waitsFor.add(run);
+  }
+  await run.done;
+  return true;
+};
+
+/** Every drain() and stop() in progress. Shared by all apps, because one signal ends the process for all of them. */
+const closing = new Set<Promise<void>>();
+const trackClosing = (run: Promise<void>): Promise<void> => {
+  closing.add(run);
+  const done = () => { closing.delete(run); };
+  run.then(done, done);
+  return run;
+};
+
+
+/** The reply to an error for the hooks of a mounted app: the same one that the app would give. */
+const replyToError = async (
+  err: any, ctx: Context, handler: ((err: any, ctx: Context) => any) | undefined, finish: (res: Response, ctx: Context) => Response
+): Promise<Response> => {
+  // The compiled handler did not get as far as its log line
+  (ctx as any)._subError = true;
+  let failed = err;
+  if (handler) {
+    try {
+      const out = await handler(err, ctx);
+      if (out instanceof Response) return finish(out, ctx);
+      const status = ctx._status >= 400 ? ctx._status : err?.status >= 400 && err.status < 600 ? err.status : 500;
+      return finish(typeof out === 'string' ? new Response(out, { status }) : Response.json(out ?? null, { status }), ctx);
+    } catch (handlerErr) {
+      failed = handlerErr;
+    }
+  }
+  if (failed?.status >= 400 && failed.status < 500) {
+    return finish(Response.json({ status: failed.status, message: failed.message || 'Bad Request' }, { status: failed.status }), ctx);
+  }
+  const dev = isDevEnv();
+  return finish(Response.json({
+    status: 500,
+    message: dev ? (failed?.message || 'Internal Server Error') : 'Internal Server Error',
+    stack: dev ? failed?.stack : undefined
+  }, { status: 500 }), ctx);
+};
 const WS_GRANT_KEY = '\0wsGrant';
 
 /** Carries a WebSocket route's params into its middleware, and the accepted context state back out. */
@@ -198,19 +277,19 @@ interface WsGrant {
   data?: { store: Map<string, any>; user?: any };
 }
 
+// A typed variable, because JSR refuses an expression after `extends`
+const RouterBase: typeof RouterCore = BareRouter as unknown as typeof RouterCore;
+
 /** BareJS `BareJS` class. */
 export class BareJS<
   Derived extends Record<string, any> = {},
   Routes extends RouteSchema = {},
   Macros extends Record<string, MacroDefinition<any, any, any>> = {}
-> extends BareRouter<Routes> {
+> extends RouterBase {
   declare readonly __routes: Routes;
   private tree = new RadixNode();
-  private pool: Array<Context | undefined> = [];
-  private readonly _poolState = { top: 0 };
-  private readonly maxPool: number;
-  // private poolIdx = 0;
   private hotFetch?: (req: Request, peerIp?: string) => any;
+  private lazyFetch: ((req: any, peerIp?: any) => any) | null = null;
   private compiled = false;
   private _useLog: boolean = false;
   private _logFormat: 'pretty' | 'json' = 'pretty';
@@ -224,6 +303,8 @@ export class BareJS<
       this.compiled = false;
       this.fetch = this._lazyFetch;
     }
+    // Routes that the server matches natively do not know about hooks or routes added after listen()
+    this._dropRoutes();
   }
   private errorHandler?: (err: any, ctx: Context) => any;
   private wsRoutes = new Map<string, WebSocketRouteHandler>();
@@ -236,13 +317,12 @@ export class BareJS<
   private server?: ServerHandle;
   private shutdownHandler?: () => Promise<void>;
   private ipcDrainHandler?: (msg: any) => void;
-  private _draining = false;
-  private _stopped = false;
+  private _life: Lifecycle = {};
   private wsAdapter = {
-    open(ws: any) { ws.data?.open?.(ws); },
-    message(ws: any, msg: any) { ws.data?.message?.(ws, msg); },
-    close(ws: any, code: any, reason: any) { ws.data?.close?.(ws, code, reason); },
-    drain(ws: any) { ws.data?.drain?.(ws); }
+    open(ws: any) { runWsHook(ws, ws.data?.open); },
+    message(ws: any, msg: any) { runWsHook(ws, ws.data?.message, msg); },
+    close(ws: any, code: any, reason: any) { runWsHook(ws, ws.data?.close, code, reason); },
+    drain(ws: any) { runWsHook(ws, ws.data?.drain); }
   };
 
   public useLog(enabledOrOptions: boolean | UseLogOptions = true): this {
@@ -290,20 +370,77 @@ export class BareJS<
    * Gracefully drains the server by running all onDrain hooks and stopping
    * the server while allowing in-flight requests to complete.
    */
-  public async drain(closeActiveConnections = false): Promise<void> {
-    if (this._draining) return;
-    this._draining = true;
+  public drain(closeActiveConnections = false): Promise<void> {
+    return trackClosing(this._drain(closeActiveConnections));
+  }
+
+  /** Lets every drain()/stop() in progress finish, of all apps in this process, before the process ends. */
+  /** @internal */
+  async _exit(): Promise<never> {
+    while (closing.size > 0) await Promise.allSettled([...closing]);
+    process.exit(0);
+  }
+
+  private async _drain(closeActiveConnections: boolean): Promise<void> {
+    const life = this._life;
+    this._abortShutdownSignal();
+    if (closeActiveConnections && life.drain) this._closeServer(life, true);
+    if (!life.drain) this._runHooks(life, 'drain');
+    // Called by one of these hooks: the run that called the hook goes on to stop the server
+    if (!(await waitForHooks(life.drain!))) return;
+    await this._stop(closeActiveConnections, life);
+  }
+
+  /** Runs the hooks of one step, one after the other. */
+  private _runHooks(life: Lifecycle, step: 'drain' | 'stop'): void {
+    const run: HookRun = { done: Promise.resolve(), waitsFor: new Set() };
+    // Both are set before a hook runs, because it can call stop() or drain()
+    life[step] = run;
+    currentHooks.getStore()?.waitsFor.add(run);
+    run.done = currentHooks.run(run, async () => {
+      for (const hook of step === 'drain' ? this.drainHooks : this.stopHooks) {
+        try {
+          await hook();
+        } catch (e) {
+          console.error(`[${this.name}] ${step === 'drain' ? 'onDrain' : 'onStop'} error:`, e);
+        }
+      }
+      run.waitsFor.clear();
+    });
+  }
+
+  private _dropRoutes(): void {
+    this.server?.dropRoutes?.();
+    for (const server of this._life.others ?? []) server.dropRoutes?.();
+  }
+
+  private _removeProcessHandlers(): void {
+    if (this.shutdownHandler) {
+      process.off("SIGINT", this.shutdownHandler);
+      process.off("SIGTERM", this.shutdownHandler);
+      this.shutdownHandler = undefined;
+    }
+    if (this.ipcDrainHandler) {
+      process.off("message", this.ipcDrainHandler);
+      this.ipcDrainHandler = undefined;
+    }
+  }
+
+  private _abortShutdownSignal(): void {
     if (this._shutdownController && !this._shutdownController.signal.aborted) {
       this._shutdownController.abort();
     }
-    for (const hook of this.drainHooks) {
-      try {
-        await hook();
-      } catch (e) {
-        console.error(`[${this.name}] onDrain error:`, e);
-      }
+  }
+
+  private _closeServer(life: Lifecycle, closeActiveConnections: boolean): void {
+    if (life === this._life) life.server ??= this.server;
+    if (!life.server) return;
+    if (!life.closed) {
+      if (this.server === life.server) this.server = undefined;
+      life.closed = Promise.all(serversOf(life).map((server) => server.stop(closeActiveConnections))).then(() => {});
+    } else if (closeActiveConnections) {
+      for (const server of serversOf(life)) void server.stop(true);
     }
-    await this.stop(closeActiveConnections);
   }
 
   /**
@@ -319,7 +456,7 @@ export class BareJS<
   public get shutdownSignal(): AbortSignal {
     if (!this._shutdownController) {
       this._shutdownController = new AbortController();
-      if (this._draining) this._shutdownController.abort();
+      if (this._life.drain) this._shutdownController.abort();
     }
     return this._shutdownController.signal;
   }
@@ -336,83 +473,87 @@ export class BareJS<
     const distStore = options.store;
     if (distStore) requireAtomicStore(distStore, `cron("${name}")`);
     const lockTtlMs = options.lockTtlMs ?? Math.max(1000, Math.floor(intervalMs * 0.9));
+    const id = sharedId('cron', name, undefined, intervalMs);
+    clusterLink()?.cast('cronAdded', [id]);
     let running = false;
     const tick = async () => {
       if (running) return;
       running = true;
+      let end: (() => void) | undefined;
       try {
+        const link = clusterLink();
+        // The main process of a cluster only runs the jobs that no worker has
+        if (link?.main && workerCrons.has(id)) return;
+        if (!distStore && !options.perWorker) {
+          // Runs before listenCluster() count too: the main process starts the app's code first
+          if (!(link ? await link.call<boolean>('cronClaim', [id, intervalMs], () => link.cast('cronEnd', [id])) : claimCronRun(id, 0, undefined))) return;
+          end = () => (link ? link.cast('cronEnd', [id]) : endCronRun(id, undefined));
+        }
         if (distStore) {
           const { count } = await distStore.incr(`cron:lock:${name}`, lockTtlMs);
           if (count > 1) return;
         }
         await fn();
       } catch (err) {
-        options.onError?.(err);
+        try {
+          await options.onError?.(err);
+        } catch (e) {
+          console.error(`[${this.name}] cron("${name}") onError failed:`, e);
+        }
       } finally {
+        end?.();
         running = false;
       }
     };
-    const timer = setInterval(tick, intervalMs);
-    if (typeof (timer as any).unref === 'function') (timer as any).unref();
-    this.crons.push({ name, timer });
+    const job = { name, timer: undefined as any };
+    const start = (timer: any) => {
+      if (typeof timer.unref === 'function') timer.unref();
+      job.timer = timer;
+    };
+    // Timers hold at most 2^31-1 ms (24.8 days); a longer delay would fire every millisecond
+    const wait = (left: number): void =>
+      start(setTimeout(() => {
+        if (left > MAX_TIMER_MS) return wait(left - MAX_TIMER_MS);
+        wait(intervalMs);
+        void tick();
+      }, Math.min(left, MAX_TIMER_MS)));
+    if (intervalMs > MAX_TIMER_MS) wait(intervalMs);
+    else start(setInterval(tick, intervalMs));
+    this.crons.push(job);
     if (options.runOnStart) {
       void tick();
     }
     return this;
   }
 
-  public async stop(closeActiveConnections = false): Promise<void> {
-    if (this._shutdownController && !this._shutdownController.signal.aborted) {
-      this._shutdownController.abort();
-    }
-    for (const c of this.crons) {
-      clearInterval(c.timer);
-    }
-    this.crons.length = 0;
-
-    if (this.shutdownHandler) {
-      process.off("SIGINT", this.shutdownHandler);
-      process.off("SIGTERM", this.shutdownHandler);
-      this.shutdownHandler = undefined;
-    }
-    if (this.ipcDrainHandler) {
-      process.off("message", this.ipcDrainHandler);
-      this.ipcDrainHandler = undefined;
-    }
-    if (!this._draining) {
-      this._draining = true;
-      for (const hook of this.drainHooks) {
-        try {
-          await hook();
-        } catch (e) {
-          console.error(`[${this.name}] onDrain error:`, e);
-        }
-      }
-    }
-    if (this.server) {
-      const srv = this.server;
-      this.server = undefined;
-      await srv.stop(closeActiveConnections);
-    }
-    if (!this._stopped) {
-      this._stopped = true;
-      for (const hook of this.stopHooks) {
-        try {
-          await hook();
-        } catch (e) {
-          console.error(`[${this.name}] onStop error:`, e);
-        }
-      }
-    }
+  public stop(closeActiveConnections = false): Promise<void> {
+    return trackClosing(this._stop(closeActiveConnections));
   }
-  private static readonly DEFAULT_POOL_SIZE = 1024;
-  private static readonly MAX_POOL_SIZE = 65_536;
+
+  private async _stop(closeActiveConnections: boolean, life = this._life): Promise<void> {
+    this._abortShutdownSignal();
+    if (this._life === life) {
+      for (const c of this.crons) {
+        clearInterval(c.timer);
+      }
+      this.crons.length = 0;
+      this._removeProcessHandlers();
+    }
+    // A forced stop() does not wait for the hooks of an earlier graceful one before it cuts the connections
+    if (closeActiveConnections && life.drain) this._closeServer(life, true);
+    if (!life.drain) this._runHooks(life, 'drain');
+    await waitForHooks(life.drain!);
+    this._closeServer(life, closeActiveConnections);
+    // The onStop hooks must not run while requests do, whoever stopped the server
+    await life.closed;
+    if (!life.stop) this._runHooks(life, 'stop');
+    await waitForHooks(life.stop!);
+  }
   private static _skipBootstrap = false;
 
-  constructor(poolSizeOrOptions: number | BareJSOptions = BareJS.DEFAULT_POOL_SIZE) {
-    const opts: BareJSOptions = typeof poolSizeOrOptions === 'object' && poolSizeOrOptions !== null
-      ? poolSizeOrOptions
-      : { poolSize: poolSizeOrOptions };
+  /** A number was the pool size. It has no effect, because every request has its own `Context`. */
+  constructor(options?: number | BareJSOptions) {
+    const opts: BareJSOptions = typeof options === 'object' && options !== null ? options : {};
     const normalizedPrefix = opts.prefix
       ? ('/' + opts.prefix).replace(/\/+/g, '/').replace(/\/$/, '')
       : '';
@@ -422,11 +563,6 @@ export class BareJS<
     if (!BareJS._skipBootstrap && BARE_CONFIG === DEFAULT_CONFIG) {
       bootstrapConfig();
     }
-    this.maxPool = normalizePoolSize(
-      opts.poolSize ?? BareJS.DEFAULT_POOL_SIZE,
-      BareJS.DEFAULT_POOL_SIZE,
-      BareJS.MAX_POOL_SIZE
-    );
     try {
       const pkgPath = join(process.cwd(), "package.json");
       const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
@@ -540,7 +676,7 @@ export class BareJS<
 
     this.get(jsonPath, () => {
       if (!cachedSpec) {
-        cachedSpec = JSON.stringify(generateOpenAPISpec(this.routes, { title: this.name, excludePaths: [fullBase, fullJson], ...opts }));
+        cachedSpec = JSON.stringify(generateOpenAPISpec(this.routes, { title: this.name, ...opts, excludePaths: [fullBase, fullJson, ...(opts.excludePaths ?? [])] }));
       }
       return new Response(cachedSpec, {
         status: 200,
@@ -566,25 +702,30 @@ export class BareJS<
     const maxBatchSize = options.maxBatchSize ?? 100;
 
     const execCall = async (reqObj: any, ctx: Context) => {
-      if (!reqObj || reqObj.jsonrpc !== '2.0' || typeof reqObj.method !== 'string') {
-        return { jsonrpc: '2.0', error: { code: -32600, message: 'Invalid Request' }, id: reqObj?.id ?? null };
+      const id = reqObj?.id;
+      if (!reqObj || reqObj.jsonrpc !== '2.0' || typeof reqObj.method !== 'string' || !isRpcId(id)) {
+        return { jsonrpc: '2.0', error: { code: -32600, message: 'Invalid Request' }, id: isRpcId(id) ? id ?? null : null };
       }
+      // A call without an id is a notification: it is never answered, not even when it fails
+      const notification = id === undefined;
       const fn = Object.hasOwn(procedures, reqObj.method) ? procedures[reqObj.method] : undefined;
       if (!fn) {
-        return { jsonrpc: '2.0', error: { code: -32601, message: 'Method not found' }, id: reqObj.id ?? null };
+        return notification ? null : { jsonrpc: '2.0', error: { code: -32601, message: 'Method not found' }, id };
       }
       try {
         const result = await fn(reqObj.params, ctx);
-        if (reqObj.id === undefined) return null; // Notification
-        return { jsonrpc: '2.0', result, id: reqObj.id };
+        if (notification) return null;
+        // A reply needs `result`, and JSON leaves `undefined` out
+        return { jsonrpc: '2.0', result: result === undefined ? null : result, id };
       } catch (err: any) {
-        const msg = !isProdEnv() || err?.expose || (err?.status >= 400 && err?.status < 500)
+        if (notification) return null;
+        const msg = isDevEnv() || err?.expose || (err?.status >= 400 && err?.status < 500)
           ? (err?.message || 'Internal error')
           : 'Internal error';
         return {
           jsonrpc: '2.0',
           error: { code: -32603, message: msg },
-          id: reqObj.id ?? null
+          id
         };
       }
     };
@@ -802,12 +943,17 @@ export class BareJS<
     });
   }
 
+  protected override _isRouteOption(key: string): boolean {
+    return super._isRouteOption(key) || Object.hasOwn(this.macros, key);
+  }
+
   protected override _add(method: string, path: string, handlers: any[]): this {
     const macroKeys = Object.keys(this.macros);
     if (macroKeys.length === 0) {
       return super._add(method, path, handlers);
     }
 
+    this._checkHandlers(`${method} ${path}`, handlers);
     const expanded: any[] = [];
     for (let i = 0; i < handlers.length; i++) {
       const h = handlers[i];
@@ -836,7 +982,6 @@ export class BareJS<
               if (resolved && typeof resolved === 'object') {
                 BareJS._registerDisposable(ctx, resolved);
                 const keys = Object.keys(resolved);
-                if (!ctx._derivedKeys) ctx._derivedKeys = [];
                 for (let kIdx = 0; kIdx < keys.length; kIdx++) {
                   const k = keys[kIdx]!;
                   const val = (resolved as any)[k];
@@ -844,9 +989,8 @@ export class BareJS<
                     ctx.set('user', val);
                   } else if (!BareJS.DERIVE_RESERVED.has(k)) {
                     ctx[k] = val;
-                    ctx._derivedKeys.push(k);
                   }
-                  BareJS._registerDisposable(ctx, val);
+                  BareJS._registerDisposable(ctx, val, k);
                 }
               }
               return next();
@@ -867,7 +1011,9 @@ export class BareJS<
     return super._add(method, path, expanded);
   }
 
-  private static _registerDisposable(ctx: any, val: any): void {
+  /** Registers a value that a `derive()` or macro returned. Not the server of Bun that `{ ...ctx }` copies: disposing it stops the app. */
+  private static _registerDisposable(ctx: any, val: any, key?: string): void {
+    if (val === ctx || key === '_peerSource') return;
     if (!val || typeof val !== 'object') return;
     const asyncDisp = (Symbol as any).asyncDispose;
     if (asyncDisp && typeof val[asyncDisp] === 'function') {
@@ -889,7 +1035,7 @@ export class BareJS<
     'set', 'get', 'setHeader', 'setCookie', 'getSignedCookie', 'deleteCookie',
     'jsonBody', 'jsonBodySyncOrAsync', 'send', 'getQuery', 'defer', 'problem', 'detach', 'onAbort',
     '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
-    '_requestId', '_peerIp', '_peerIpVal', '_peerSource', '_trustProxy', '_detached', '_poolDetached',
+    '_requestId', '_store', '_peerIp', '_peerIpVal', '_peerSource', '_trustProxy', '_detached', '_poolDetached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight',
     '_rFilter', '_keepRawJson', '_rawJson', '_rawBody', '_jsonKeepingRaw', '_trustedLength', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
   ]);
@@ -900,7 +1046,6 @@ export class BareJS<
       if (derived && typeof derived === 'object') {
         BareJS._registerDisposable(ctx, derived);
         const keys = Object.keys(derived);
-        if (!ctx._derivedKeys) ctx._derivedKeys = [];
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i]!;
           const val = (derived as any)[k];
@@ -908,9 +1053,8 @@ export class BareJS<
             ctx.set('user', val);
           } else if (!BareJS.DERIVE_RESERVED.has(k)) {
             ctx[k] = val;
-            ctx._derivedKeys.push(k);
           }
-          BareJS._registerDisposable(ctx, val);
+          BareJS._registerDisposable(ctx, val, k);
         }
       }
       return next();
@@ -942,6 +1086,8 @@ export class BareJS<
 
     const applyCtxHeadersToRes = (res: Response, ctx: Context): Response => {
       if (!ctx._headers && !ctx._setCookies) return res;
+      if (LazyReply.adopt(res, ctx._headers, ctx._setCookies)) return res;
+      res = unshareResponse(res, ON_BUN ? ctx.req : undefined);
       const applyTo = (headers: Headers, strict: boolean) => {
         if (ctx._headers) {
           for (const k in ctx._headers) {
@@ -979,11 +1125,11 @@ export class BareJS<
           applyTo(headers, false);
           ctx._setCookies = undefined;
           const isNullBody = res.status === 204 || res.status === 205 || res.status === 304;
-          return new Response(isNullBody ? null : res.body, {
+          return keepFetched(res, new Response(isNullBody ? null : res.body, {
             status: res.status,
             statusText: res.statusText,
             headers
-          });
+          }));
         }
         ctx._setCookies = undefined;
         return res;
@@ -1021,7 +1167,13 @@ export class BareJS<
 
     const wrapIdx = pipeline.findIndex((fn) => fn?.__wrapHandler);
     if (wrapIdx !== -1) {
-      const applyWrap = pipeline[wrapIdx]!.__wrapHandler;
+      const wrapMw = pipeline[wrapIdx]!;
+      const applyWrap = wrapMw.__wrapHandler;
+      // For the hooks of a mounted app, which also see the reply to an error
+      const onFail = wrapMw.__needsErrors
+        ? (err: any, ctx: Context, own?: (err: any, ctx: Context) => any) => replyToError(err, ctx, own ?? this.errorHandler, applyCtxHeadersToRes)
+        : undefined;
+      const trackReads = pipeline.find((fn) => fn?.__trackReads)?.__trackReads;
       const rawPre = pipeline.slice(0, wrapIdx);
       const prePipeline: any[] = [];
       const hoistedToPost: any[] = [];
@@ -1035,11 +1187,17 @@ export class BareJS<
       }
       const postPipeline = [...hoistedToPost, ...pipeline.slice(wrapIdx + 1)];
       const postCompiled = this.compileHandler(postPipeline, isLog);
+      let shadowCompiled: Function | undefined;
+      // Runs the handler again for the development check of `cache()`
+      const extra = wrapMw.__trackReads
+        ? (shadow: Context) => (shadowCompiled ??= this.compileHandler(postPipeline.filter((fn) => !isPolicy(fn)), false))(shadow)
+        : onFail;
       if (prePipeline.length === 0) {
         return (ctx: Context, doLog?: any) => {
           let innerRan = false;
           const finish = (out: any) => {
-            if (!innerRan && out instanceof Response) {
+            if ((!innerRan || (ctx as any)._subError) && out instanceof Response) {
+              (ctx as any)._subError = undefined;
               out = applyCtxHeadersToRes(out, ctx);
               if (isLog && doLog && !ctx._detached) doLog(out.status);
             }
@@ -1048,10 +1206,11 @@ export class BareJS<
           const out = applyWrap(ctx, () => {
             innerRan = true;
             return postCompiled(ctx, doLog);
-          });
+          }, extra);
           return out && typeof out.then === 'function' ? out.then(finish) : finish(out);
         };
       }
+      if (trackReads) prePipeline.unshift((ctx: Context) => { trackReads(ctx); });
       const noopPre = () => {};
       return async (ctx: Context, doLog?: any) => {
         for (let i = 0; i < prePipeline.length; i++) {
@@ -1067,8 +1226,9 @@ export class BareJS<
         let out = await applyWrap(ctx, () => {
           innerRan = true;
           return postCompiled(ctx, doLog);
-        });
-        if (!innerRan && out instanceof Response) {
+        }, extra);
+        if ((!innerRan || (ctx as any)._subError) && out instanceof Response) {
+          (ctx as any)._subError = undefined;
           out = applyCtxHeadersToRes(out, ctx);
           if (isLog && doLog && !ctx._detached) doLog(out.status);
         }
@@ -1135,13 +1295,17 @@ export class BareJS<
         try {
           const timeoutPromise = new Promise<Response>((resolve) => {
             timer = setTimeout(() => {
+              // `idempotency()` keeps its lock until the handler ends, so a retry cannot run next to it
               ctx._detached = true;
-              if ((ctx as any)._idempotencyKey && (ctx as any)._idemInFlight) {
-                (ctx as any)._idemInFlight.delete((ctx as any)._idempotencyKey);
-                (ctx as any)._idempotencyKey = undefined;
-                (ctx as any)._idemInFlight = undefined;
-              }
-              if (typeof res.catch === 'function') res.catch(() => {});
+              // The handler is still running: tell it to stop, and keep its defer() cleanups until it does
+              ctx._triggerAbort();
+              const held = ctx._defers;
+              ctx._defers = undefined;
+              const settled = () => {
+                ctx._defers = [...(held ?? []), ...(ctx._defers ?? [])];
+                return ctx._runDefers();
+              };
+              res.then(settled, settled);
               if (isLog && doLog) doLog(status);
               resolve(applyCtxHeadersToRes(Response.json({ status: 'error', code: 'REQUEST_TIMEOUT', message }, { status }), ctx));
             }, ms);
@@ -1162,7 +1326,7 @@ export class BareJS<
 
     // Static ResponseInit for 200 OK (Zero Allocation)
     const json200 = { status: 200, headers: { "content-type": "application/json" } };
-    const text200 = { status: 200, headers: { "content-type": "text/plain" } };
+    const text200 = okInit('text/plain');
 
     const logStatusCode = isLog ? 'if (!ctx._detached) doLog(finalStatus);' : '';
 
@@ -1173,45 +1337,6 @@ export class BareJS<
       return _outRes;
     `;
 
-    const genEncoder = new TextEncoder();
-    const generatorToResponse = (gen: any, status: number, hdrs?: Record<string, string>): Response => {
-      const stream = new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          try {
-            while (true) {
-              const step = await gen.next();
-              if (step.done) {
-                controller.close();
-                return;
-              }
-              const val = step.value;
-              if (val === undefined || val === null) continue;
-              if (val instanceof Uint8Array) {
-                controller.enqueue(val);
-              } else if (typeof val === 'string') {
-                controller.enqueue(genEncoder.encode(val));
-              } else {
-                controller.enqueue(genEncoder.encode(JSON.stringify(val) + '\n'));
-              }
-              return;
-            }
-          } catch (err) {
-            controller.error(err);
-          }
-        },
-        cancel() {
-          try { gen.return?.(); } catch {}
-        }
-      });
-      const outHeaders: Record<string, string> = hdrs ? { ...hdrs } : {};
-      if (!outHeaders['content-type'] && !outHeaders['Content-Type']) {
-        outHeaders['content-type'] = 'text/plain; charset=utf-8';
-      }
-      const streamRes = new Response(stream, { status, headers: outHeaders });
-      (streamRes as any)[Symbol.for('barejs.streaming')] = true;
-      return streamRes;
-    };
-
     const rawToResponse = (body: RawBody, ctx: Context): Response => {
       if (body instanceof ReadableStream) ctx.detach();
       return rawBodyResponse(body, ctx._status || 200, ctx._headers);
@@ -1220,6 +1345,10 @@ export class BareJS<
     const buildNonResFinalize = `
       ${logStatusCode}
       let outRes;
+      ${ON_NODE ? `if (ctx._lazy !== undefined && !(res !== null && typeof res === 'object' && typeof res.next === 'function')) {
+        const reply = ctx._replyTo(res, finalStatus);
+        if (reply !== undefined) return reply;
+      }` : ''}
       if (finalStatus === 204 || finalStatus === 205 || finalStatus === 304) {
         outRes = new Response(null, ctx._headers ? { status: finalStatus, headers: ctx._headers } : { status: finalStatus });
       } else if (typeof res === 'string') {
@@ -1516,10 +1645,7 @@ export class BareJS<
 
   public trustProxy(enabled: boolean | string[] = true): this {
     this._trustProxyBox.val = enabled;
-    for (let i = 0; i < this.pool.length; i++) {
-      const ctx = this.pool[i];
-      if (ctx) ctx._trustProxy = enabled;
-    }
+    this._dropRoutes();
     return this;
   }
 
@@ -1564,7 +1690,7 @@ export class BareJS<
   \x1b[33m |____/ \\__,_|_|  \\___| \\___/|_____|\x1b[0m
                                          
    \x1b[32m🚀 ${this.name} is running in development mode\x1b[0m
-   \x1b[90m⚙️  Runtime: ${runtime.name} | Pool Size: ${this.maxPool} | JIT: ${canUseJit() ? 'Enabled' : 'Fallback (Interpreted)'} | Port: ${finalPort}\x1b[0m
+   \x1b[90m⚙️  Runtime: ${runtime.name} | JIT: ${canUseJit() ? 'Enabled' : 'Fallback (Interpreted)'} | Port: ${finalPort}\x1b[0m
    \x1b[36m🛡️  Hash: ${BARE_CONFIG.hash.algorithm} (${BARE_CONFIG.hash.memoryCost / 1024}MB) | Iterations: ${BARE_CONFIG.hash.timeCost}\x1b[0m
       `);
       const table = this.listRoutes();
@@ -1598,18 +1724,18 @@ export class BareJS<
       fetch(req: Request, peerIp?: string) {
         return self.fetch(req, peerIp);
       },
+      // Not when an app has put its own function in `app.fetch`, or when it has to compile again
+      lazyFetch: () => (self.compiled && self.fetch === self.lazyFetch ? self.lazyFetch : null),
       ws: hasWs
         ? { routes: wsRoutes, adapter: this.wsAdapter, authorize: (m, req, ip) => this._authorizeWs(m, req, ip) }
         : undefined
     });
 
     this.server = server;
-    this._draining = false;
-    this._stopped = false;
+    const before = this._life;
+    this._life = { server, others: before.closed ? undefined : serversOf(before) };
+    this._removeProcessHandlers();
     this._shutdownController = undefined;
-    for (const hook of this.startHooks) {
-      Promise.resolve(hook()).catch((e) => console.error(`[${this.name}] onStart error:`, e));
-    }
 
     const shutdown = async () => {
       const isProdNow = isProdEnv();
@@ -1626,21 +1752,28 @@ export class BareJS<
         await this.stop(false);
         process.stdout.write(`\x1b[32m${checkIcon} ${serverName} has been stopped.\x1b[0m\n`);
       }
-      process.exit(0);
+      await this._exit();
     };
 
     this.shutdownHandler = shutdown;
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+    // Typed as an emitter: with some versions of @types/node, the overloads of @types/bun hide all other event names
+    const processEvents: NodeJS.EventEmitter = process;
+    processEvents.on("SIGINT", shutdown);
+    processEvents.on("SIGTERM", shutdown);
 
     const onIpcMessage = async (msg: any) => {
       if (msg === "DRAIN_REQUEST" || msg?.type === "DRAIN_REQUEST") {
         await this.drain(false);
-        process.exit(0);
+        await this._exit();
       }
     };
     this.ipcDrainHandler = onIpcMessage;
-    process.on("message", onIpcMessage);
+    processEvents.on("message", onIpcMessage);
+
+    // Last, so that a hook can already stop the app
+    for (const hook of this.startHooks) {
+      (async () => hook())().catch((e) => console.error(`[${this.name}] onStart error:`, e));
+    }
     return server.raw;
   }
 

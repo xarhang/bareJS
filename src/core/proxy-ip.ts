@@ -116,6 +116,18 @@ export function isValidHostHeader(host: string): boolean {
   return true;
 }
 
+/** Drops the port that some proxies add to a forwarded address (`1.2.3.4:5678`, `[2001:db8::1]:5678`). */
+export function stripForwardedPort(addr: string): string {
+  if (addr.charCodeAt(0) === 91 /* '[' */) {
+    const m = IPV6_HOST_RE.exec(addr);
+    return m && parseIpv6Groups(m[1]!) ? m[1]! : addr;
+  }
+  const colon = addr.indexOf(':');
+  return colon > 0 && ipv4ToInt(addr.slice(0, colon)) !== null && /^\d{1,5}$/.test(addr.slice(colon + 1))
+    ? addr.slice(0, colon)
+    : addr;
+}
+
 /** BareJS `isTrustedProxyIp` helper function. */
 export function isTrustedProxyIp(peerIp: string | undefined, trustProxy: boolean | string[]): boolean {
   if (trustProxy === true) return true;
@@ -212,7 +224,19 @@ export function extractPeerIp(req: Request, peerIp?: any): string | undefined {
   if (typeof peerIp.remoteAddr?.hostname === 'string') return peerIp.remoteAddr.hostname;
   if (typeof peerIp.requestIP === 'function') {
     const addr = peerIp.requestIP(req)?.address;
-    if (typeof addr === 'string') return addr;
+    // The client is already gone. It must not look like loopback (the default without a peer source).
+    return typeof addr === 'string' ? addr : '0.0.0.0';
   }
   return undefined;
 }
+
+/** One IPv6 client usually controls a whole /64, so every address in it shares a key. */
+export const ipKey = (ip: string): string => {
+  if (ip.indexOf(':') === -1) return ip;
+  const g = parseIpv6Groups(ip.split('%', 1)[0]!);
+  if (!g) return ip;
+  if (g[5] === 0xffff && !g[0] && !g[1] && !g[2] && !g[3] && !g[4]) {
+    return `${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}`;
+  }
+  return `${g.slice(0, 4).map((n) => n.toString(16)).join(':')}::/64`;
+};

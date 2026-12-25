@@ -15,6 +15,15 @@ export interface CircuitBreakerOptions {
   onStateChange?: (from: CircuitState, to: CircuitState) => void;
 }
 
+/** A thrown client error (`status` 4xx, except 408) says nothing about the health of the service. */
+const defaultIsFailure = (res: any, err?: any): boolean => {
+  if (err !== undefined) {
+    const status = typeof err?.status === 'number' ? err.status : 500;
+    return status < 400 || status >= 500 || status === 408;
+  }
+  return res instanceof Response && (res.status >= 500 || res.status === 408);
+};
+
 /**
  * Lightweight Circuit Breaker middleware.
  * Protects downstream databases and external APIs from cascading failures.
@@ -22,7 +31,7 @@ export interface CircuitBreakerOptions {
 export const circuitBreaker = (options: CircuitBreakerOptions = {}): Middleware => {
   const failureThreshold = options.failureThreshold ?? 5;
   const resetTimeoutMs = options.resetTimeoutMs ?? 30_000;
-  const isFailure = options.isFailure ?? ((res: any, err?: any) => Boolean(err) || (res instanceof Response && (res.status >= 500 || res.status === 408)));
+  const isFailure = options.isFailure ?? defaultIsFailure;
 
   let state: CircuitState = 'CLOSED';
   let failures = 0;

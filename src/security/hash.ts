@@ -2,18 +2,29 @@
 import { BARE_CONFIG } from '../core/config';
 import { runtime } from '../runtime';
 
+/** Messages that were shown, so that each login does not repeat them. */
+const shown = new Set<string>();
+
 /** BareJS exported `Hash`. */
 export const Hash = {
   make: (data: string): Promise<string> => {
     if (!data) return Promise.reject(new Error('Password cannot be empty'));
+    // A promise that was not awaited would be hashed as the text "[object Promise]"
+    if (typeof data !== 'string') return Promise.reject(new TypeError('Password must be a string'));
     return runtime.password.hash(data, BARE_CONFIG.hash);
   },
 
   verify: async (data: string, hash: string): Promise<boolean> => {
-    if (!hash || typeof hash !== 'string') return false;
+    if (!hash || typeof hash !== 'string' || typeof data !== 'string') return false;
     try {
       return await runtime.password.verify(data, hash);
-    } catch {
+    } catch (err: any) {
+      // Without the package that checks the hash, every correct password looks wrong
+      const message = String(err?.message);
+      if (message.startsWith('[BareJS]') && !shown.has(message)) {
+        shown.add(message);
+        console.error(message);
+      }
       return false;
     }
   },

@@ -1,4 +1,5 @@
 import type { Middleware } from '../core/context';
+import { keepFetched } from '../core/fetched';
 
 /** Configuration and type contract for `SecurityHeadersOptions`. */
 export interface SecurityHeadersOptions {
@@ -89,11 +90,11 @@ export const securityHeaders = (options: SecurityHeadersOptions = {}): Middlewar
           if (!headers.has(pair[0])) headers.set(pair[0], pair[1]);
         }
         const isNullBody = r.status === 204 || r.status === 205 || r.status === 304;
-        return new Response(isNullBody ? null : r.body, {
+        return keepFetched(r, new Response(isNullBody ? null : r.body, {
           status: r.status,
           statusText: r.statusText,
           headers
-        });
+        }));
       }
       throw err;
     }

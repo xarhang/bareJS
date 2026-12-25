@@ -4,12 +4,13 @@
  * Optimized for Bun Runtime & Mechanical Sympathy [2026-01-05]
  */
 
-import { FormatRegistry } from '@sinclair/typebox';
+import { FormatRegistry, Type } from '@sinclair/typebox';
 import * as Compiler from '@sinclair/typebox/compiler';
 import { z } from 'zod';
 import type { Context, Middleware, Next } from '../core/context';
 import { isProdEnv } from '../core/env';
-import { DEFAULT_FORMATS, compileNativeCheck } from './native-schema';
+import { requestOf } from '../core/head-request';
+import { DEFAULT_FORMATS, compileNativeCheck, isNativeRefSchema } from './native-schema';
 import { createProjectorEngine, isStatusResponseMap } from './response-projector';
 import { objectSchemaProps, unwrapZod, zodArrayElement, zodTypeName } from './zod-compat';
 
@@ -304,8 +305,8 @@ type SchemaChecker = (val: any) => CheckResult | Promise<CheckResult>;
 export const unwrapSchema = (schema: any): any =>
   typeof schema === 'function' && '__schema' in schema ? (schema as any).__schema : schema;
 
-/** BareJS exported `compileSingleSchema`. */
-export const compileSingleSchema = (rawSchema: any): SchemaChecker => {
+/** BareJS exported `compileSingleSchema`. `root` is the schema that `rawSchema` is a part of, for its references. */
+export const compileSingleSchema = (rawSchema: any, root?: any): SchemaChecker => {
   const schema = unwrapSchema(rawSchema);
   if (!schema || typeof schema !== 'object') {
     return () => ({ ok: false, error: { message: 'Invalid schema definition' } });
@@ -344,10 +345,17 @@ export const compileSingleSchema = (rawSchema: any): SchemaChecker => {
       return formatStandardResult(raw);
     };
   }
-  const tbOptional = Symbol.for('TypeBox.Optional');
-  const isTopOptional = schema[tbOptional] !== undefined;
+  const isTopOptional = schema[Symbol.for('TypeBox.Optional')] !== undefined;
+  const compileNative = (): SchemaChecker => {
+    const check = compileNativeCheck(schema, root);
+    return isTopOptional ? (val) => (val === undefined ? { ok: true, data: undefined } : check(val)) : check;
+  };
+  if (root && isNativeRefSchema(root)) return compileNative();
   try {
-    const check = Compiler.TypeCompiler.Compile(schema);
+    // TypeBox only knows a recursive schema (`$id`) once it has compiled it, so it goes in as a branch that never matches
+    const whole = root?.$id && root !== schema ? Type.Union([schema, Type.Intersect([Type.Never(), root])]) : schema;
+    const references = [root, ...Object.values<any>(root?.$defs ?? {})].filter((def) => def?.$id !== undefined);
+    const check = Compiler.TypeCompiler.Compile(whole, references);
     return (val: any) => {
       if (isTopOptional && val === undefined) return { ok: true, data: undefined };
       if (check.Check(val)) return { ok: true, data: val };
@@ -355,11 +363,23 @@ export const compileSingleSchema = (rawSchema: any): SchemaChecker => {
       return { ok: false, error: { message: first?.message || 'Invalid input', path: first?.path } };
     };
   } catch {
-    return compileNativeCheck(schema);
+    return compileNative();
   }
 };
 
 const { compileProjector } = createProjectorEngine({ compileSingleSchema, unwrapSchema });
+
+/** Projector for request data. Data that is nested too deeply to strip is refused with a 400. */
+const compileInputProjector = (schema: any): ((val: any) => any) | null => {
+  const project = compileProjector(schema);
+  return project && ((val: any) => {
+    try {
+      return project(val);
+    } catch (e) {
+      throw e instanceof RangeError ? Object.assign(new Error('Value is nested too deeply'), { status: 400 }) : e;
+    }
+  });
+};
 
 /** BareJS exported `createResponseFilter`. */
 export const createResponseFilter = (rawSchema: any): ((val: any, status?: number) => any) => {
@@ -396,7 +416,15 @@ export const createResponseFilter = (rawSchema: any): ((val: any, status?: numbe
 
   return (val: any) => {
     if (val instanceof Response) return val;
-    const filtered = project ? project(val) : val;
+    let filtered = val;
+    if (project) {
+      try {
+        filtered = project(val);
+      } catch (e) {
+        if (e instanceof RangeError) return finalize({ ok: false, error: { message: 'Value is nested too deeply' } });
+        throw e;
+      }
+    }
     const r = check(filtered);
     if (r && typeof (r as any).then === 'function') {
       return (r as Promise<CheckResult>).then(finalize);
@@ -524,10 +552,10 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   const paramsCheck = paramsSchema !== undefined ? compileSingleSchema(paramsSchema) : null;
   const headersCheck = headersSchema !== undefined ? compileSingleSchema(headersSchema) : null;
   const cookiesCheck = cookiesSchema !== undefined ? compileSingleSchema(cookiesSchema) : null;
-  const bodyProjector = schemas.stripUnknown && bodySchema ? compileProjector(bodySchema) : null;
-  const queryProjector = schemas.stripUnknown && querySchema ? compileProjector(querySchema) : null;
-  const paramsProjector = schemas.stripUnknown && paramsSchema ? compileProjector(paramsSchema) : null;
-  const cookiesProjector = schemas.stripUnknown && cookiesSchema ? compileProjector(cookiesSchema) : null;
+  const bodyProjector = schemas.stripUnknown && bodySchema ? compileInputProjector(bodySchema) : null;
+  const queryProjector = schemas.stripUnknown && querySchema ? compileInputProjector(querySchema) : null;
+  const paramsProjector = schemas.stripUnknown && paramsSchema ? compileInputProjector(paramsSchema) : null;
+  const cookiesProjector = schemas.stripUnknown && cookiesSchema ? compileInputProjector(cookiesSchema) : null;
   const responseFilter = responseSchema !== undefined ? createResponseFilter(responseSchema) : null;
   const maxBodySize = schemas.maxBodySize ?? 1048576;
   const queryArrayKeys: string[] = [];
@@ -640,6 +668,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
       return next ? next() : undefined;
     };
     (syncMw as any).__routeSchemas = schemas;
+    (syncMw as any).__responseOnly = !hasSyncParts;
     if (responseFilter) (syncMw as any).__responseFilter = responseFilter;
     return syncMw;
   }
@@ -664,7 +693,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
       const finishTbFast = (ctx: Context, rawBody: any, next?: Next): any => {
         let body = rawBody;
         if (body === null) {
-          const reqHdrs = ctx.req?.headers;
+          const reqHdrs = requestOf(ctx)?.headers;
           const ct = reqHdrs?.get?.('content-type');
           const cl = reqHdrs?.get?.('content-length');
           const te = reqHdrs?.get?.('transfer-encoding');
@@ -709,6 +738,9 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
         return finishTbFast(ctx, bodyOrPromise, next);
       };
       (fastMw as any).__schema = bodySchema;
+      (fastMw as any).__bodyOnly = true;
+      // For the server routes of Bun, which read the body themselves and so save the promises between these steps
+      (fastMw as any).__bodySteps = { maxBodySize, onBody: finishTbFast, onUnreadable: handleBodyParseError };
       (fastMw as any).__routeSchemas = schemas;
       if (responseFilter) (fastMw as any).__responseFilter = responseFilter;
       return fastMw;
@@ -724,7 +756,7 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
   const finishBodyValidation = (ctx: Context, rawBody: any, next?: Next): any => {
     let body = rawBody;
     if (body === null) {
-      const reqHdrs = ctx.req?.headers;
+      const reqHdrs = requestOf(ctx)?.headers;
       const ct = reqHdrs?.get?.('content-type');
       const cl = reqHdrs?.get?.('content-length');
       const te = reqHdrs?.get?.('transfer-encoding');
@@ -780,6 +812,8 @@ export const schemaValidator = (schemas: RouteSchemas): Middleware => {
     return runBodyStep(ctx, next);
   };
   (mw as any).__schema = bodySchema;
+  // Only uses `ctx.jsonBodySyncOrAsync()`, `ctx.body` and `ctx.req.headers`, so the uWebSockets.js fast path can run it too
+  (mw as any).__bodyOnly = !hasSyncParts;
   (mw as any).__routeSchemas = schemas;
   if (responseFilter) (mw as any).__responseFilter = responseFilter;
   return mw;

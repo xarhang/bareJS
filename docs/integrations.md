@@ -116,32 +116,26 @@ app.onError((err, ctx) => {
 
 ## 6. OpenTelemetry (`@opentelemetry/api`)
 
-`@opentelemetry/instrumentation-http` captures HTTP spans at the runtime layer. Add a lightweight middleware to attach route metadata and `requestId`:
+On `BareJS`, `await next()` in a middleware returns before the handler runs, so a middleware cannot end a span after it. (`BareEdge` does wait.) Make the span in an `onResponse` hook, which runs when the response is ready:
 
 ```typescript
 import { trace, SpanStatusCode } from '@opentelemetry/api';
 import { BareJS } from 'barejs';
 
 const tracer = trace.getTracer('barejs-app');
-const app = new BareJS();
 
-app.use(async (ctx, next) => {
-  return tracer.startActiveSpan(`${ctx.req.method} ${new URL(ctx.req.url).pathname}`, async (span) => {
-    span.setAttribute('http.request_id', ctx.requestId);
-    try {
-      const res = await next();
-      if (res instanceof Response) span.setAttribute('http.status_code', res.status);
-      return res;
-    } catch (err: any) {
-      span.recordException(err);
-      span.setStatus({ code: SpanStatusCode.ERROR });
-      throw err;
-    } finally {
-      span.end();
-    }
-  });
-});
+const app = new BareJS()
+  .onResponse((req, res, durationMs) => {
+    const end = Date.now();
+    const span = tracer.startSpan(`${req.method} ${new URL(req.url).pathname}`, { startTime: end - durationMs });
+    span.setAttribute('http.response.status_code', res.status);
+    if (res.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
+    span.end(end);
+  })
+  .get('/users/:id', (ctx) => ({ id: ctx.params.id }));
 ```
+
+This span is made after the request, so spans that your handler starts are not its children. If you do not need the OpenTelemetry SDK, the built-in exporter wraps the handler: `app.use(otel({ url, serviceName }))` from `barejs/otel`.
 
 ---
 

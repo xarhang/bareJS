@@ -180,7 +180,7 @@ describe('Phase 14 Squad 3 Audit Fixes (F1–F23)', () => {
     const rNoPeer = await appDefault.fetch(
       new Request('http://localhost/ip', { headers: { 'x-forwarded-for': '8.8.8.8' } })
     );
-    expect(await rNoPeer.json()).toEqual({ ip: '127.0.0.1' });
+    expect(await rNoPeer.json()).toEqual({ ip: '0.0.0.0' });
 
     // trustProxy: true via constructor -> leftmost XFF, fallback CF / X-Real-IP
     const appTrue = new BareEdge({ trustProxy: true }).get('/ip', (ctx) => ({ ip: ctx.ip }));

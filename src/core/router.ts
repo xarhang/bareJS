@@ -1,3 +1,4 @@
+import { encodeRoutePath } from './route-path';
 import { findRouteIssues } from "./route-diagnostics";
 import {
   type Context,
@@ -153,9 +154,62 @@ type AddRouterRoute<Routes extends RouteSchema, M extends string> = {
   ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res>; error: any }>>;
 };
 
-/** BareJS `BareRouter` class. */
-export class BareRouter<Routes extends RouteSchema = {}> {
-  declare readonly __routes: Routes;
+const SCHEMA_KEYS = new Set(['body', 'query', 'params', 'headers', 'cookies', 'response', 'stripUnknown', 'detail', 'maxBodySize']);
+
+/** A middleware that cannot run must stop the app at startup: skipping it would leave the route open. */
+const rejectHandler = (where: string, item: unknown): never => {
+  const got = Array.isArray(item) ? 'an array (spread it: ...middlewares)' : item === null ? 'null' : typeof item;
+  throw new TypeError(`${where}: expected a middleware function, got ${got}`);
+};
+
+type OnFail = (err: any, ctx: Context, own?: (err: any, ctx: Context) => any) => Promise<Response>;
+
+/**
+ * Runs the `onRequest`, `onResponse` and `onError` hooks of a sub-app, scoped to the routes it brings to its parent.
+ * `requestOnly`: for WebSocket routes, whose upgrade has no response for a hook.
+ */
+const subAppHooks = (router: any, requestOnly = false): any[] => {
+  const before: Array<(req: Request, peerIp?: string) => any> = router.requestHooks?.slice() ?? [];
+  const after: Array<(req: Request, res: Response, durationMs: number) => any> = router.responseHooks?.slice() ?? [];
+  const onError: ((err: any, ctx: Context) => any) | undefined = router.errorHandler;
+  const early = async (ctx: Context) => {
+    for (let i = 0; i < before.length; i++) {
+      const res = await before[i]!(ctx.req, ctx._peerIp);
+      if (res instanceof Response) return res;
+    }
+  };
+  if (requestOnly || (after.length === 0 && !onError)) return before.length > 0 ? [early] : [];
+  const wrap: any = async (ctx: Context, next: () => any, onFail: OnFail) => {
+    const start = performance.now();
+    let res: any;
+    try {
+      res = (await early(ctx)) ?? (await next());
+    } catch (err) {
+      res = await onFail(err, ctx, onError);
+    }
+    // The check that `cache()` makes in development must not count as a request
+    if (!(res instanceof Response) || (ctx as any)._shadow) return res;
+    try {
+      for (let i = 0; i < after.length; i++) {
+        const changed = await after[i]!(ctx.req, res, performance.now() - start);
+        if (changed instanceof Response) res = changed;
+      }
+    } catch (err) {
+      res = await onFail(err, ctx, onError);
+    }
+    return res;
+  };
+  wrap.__wrapHandler = wrap;
+  wrap.__needsErrors = true;
+  return [wrap];
+};
+
+/**
+ * The code of `BareRouter`, without the types of its routes. `BareRouter` and `BareJS` add those themselves: if one of
+ * them inherited the types of the other, TypeScript would compare every route method with every other one, several levels
+ * deep, which takes over 5 million steps and is an error (TS2589) in TypeScript 7.
+ */
+export class RouterCore {
   public routes: any[] = [];
   protected _onRouteMutate?(): void;
 
@@ -215,12 +269,33 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     return findRouteIssues(this.listRoutes());
   }
 
+  /** @internal Keys accepted in a route options object. */
+  protected _isRouteOption(key: string): boolean {
+    return SCHEMA_KEYS.has(key);
+  }
+
+  /** @internal Throws on route arguments that would otherwise be ignored without a word. */
+  protected _checkHandlers(where: string, handlers: unknown[]): void {
+    for (const h of handlers) {
+      if (typeof h === 'function' || h === false) continue;
+      if (!h || typeof h !== 'object' || Array.isArray(h)) rejectHandler(where, h);
+      for (const key of Object.keys(h as object)) {
+        if (!this._isRouteOption(key)) {
+          throw new TypeError(`${where}: unknown route option "${key}". Schemas go under body/query/params/headers/cookies/response, and a macro must be registered with app.macro() first.`);
+        }
+      }
+    }
+  }
+
   protected _add(method: string, path: string, handlers: HandlersChain): this {
-    let fullPath = (this.prefix + "/" + path)
-        .replace(/\/+/g, "/");
+    let fullPath = encodeRoutePath((this.prefix + "/" + path).replace(/\/+/g, "/"));
 
     if (fullPath.endsWith("/")) fullPath = fullPath.slice(0, -1);
 
+    this._checkHandlers(`${method} ${fullPath || '/'}`, handlers);
+    if (!handlers.some((h) => typeof h === 'function')) {
+      throw new TypeError(`${method} ${fullPath || '/'}: a route needs a handler function`);
+    }
     const resolvedHandlers: any[] = [];
     for (let i = 0; i < handlers.length; i++) {
       const h = handlers[i];
@@ -231,7 +306,7 @@ export class BareRouter<Routes extends RouteSchema = {}> {
       }
     }
 
-    const expanded = BareRouter.expandOptionalPaths(fullPath || "");
+    const expanded = RouterCore.expandOptionalPaths(fullPath || "");
     const upperMethod = method.toUpperCase();
     for (let i = 0; i < expanded.length; i++) {
       this.routes.push({
@@ -244,19 +319,19 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     return this;
   }
 
-  public get: AddRouterRoute<Routes, 'GET'> = ((path: string, ...h: HandlersChain) => this._add("GET", path, h)) as any;
-  public post: AddRouterRoute<Routes, 'POST'> = ((path: string, ...h: HandlersChain) => this._add("POST", path, h)) as any;
-  public put: AddRouterRoute<Routes, 'PUT'> = ((path: string, ...h: HandlersChain) => this._add("PUT", path, h)) as any;
-  public patch: AddRouterRoute<Routes, 'PATCH'> = ((path: string, ...h: HandlersChain) => this._add("PATCH", path, h)) as any;
-  public delete: AddRouterRoute<Routes, 'DELETE'> = ((path: string, ...h: HandlersChain) => this._add("DELETE", path, h)) as any;
-  public options: AddRouterRoute<Routes, 'OPTIONS'> = ((path: string, ...h: HandlersChain) => this._add("OPTIONS", path, h)) as any;
-  public head: AddRouterRoute<Routes, 'HEAD'> = ((path: string, ...h: HandlersChain) => this._add("HEAD", path, h)) as any;
-  public all: AddRouterRoute<Routes, 'ALL'> = ((path: string, ...h: HandlersChain) => {
+  public get: any = (path: string, ...h: HandlersChain) => this._add("GET", path, h);
+  public post: any = (path: string, ...h: HandlersChain) => this._add("POST", path, h);
+  public put: any = (path: string, ...h: HandlersChain) => this._add("PUT", path, h);
+  public patch: any = (path: string, ...h: HandlersChain) => this._add("PATCH", path, h);
+  public delete: any = (path: string, ...h: HandlersChain) => this._add("DELETE", path, h);
+  public options: any = (path: string, ...h: HandlersChain) => this._add("OPTIONS", path, h);
+  public head: any = (path: string, ...h: HandlersChain) => this._add("HEAD", path, h);
+  public all: any = (path: string, ...h: HandlersChain) => {
     for (const m of ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]) {
       this._add(m, path, h);
     }
     return this;
-  }) as any;
+  };
 
   protected _createGroupRouter(prefix: string, middleware: any[]): BareRouter<any> {
     return new BareRouter(prefix, middleware);
@@ -268,21 +343,28 @@ export class BareRouter<Routes extends RouteSchema = {}> {
   public group(path: string, ...args: [...Middleware[], (router: BareRouter<any>) => void]): this;
   public group(path: string, ...args: any[]): this {
     const callback = args.pop();
-    const middleware = args;
+    const middleware = args.filter((mw) => mw !== false);
+    for (const mw of middleware) if (typeof mw !== 'function') rejectHandler(`group("${path}")`, mw);
 
     const newPrefix = (this.prefix + "/" + path).replace(/\/+/g, "/");
     const subRouter = this._createGroupRouter(newPrefix, [...this.groupMiddleware, ...middleware]);
 
     callback(subRouter);
-    this.routes.push(...subRouter.routes);
-    this._onMergeRouter("", subRouter, []);
+    const hooks = subAppHooks(subRouter);
+    // After the middleware of this app, as in `route()`
+    const at = this.groupMiddleware.length;
+    for (const r of subRouter.routes) {
+      this.routes.push(hooks.length > 0 ? { ...r, handlers: [...r.handlers.slice(0, at), ...hooks, ...r.handlers.slice(at)] } : r);
+    }
+    this._onMergeRouter("", subRouter, subAppHooks(subRouter, true));
     this._onRouteMutate?.();
     return this;
   }
 
   private _mountRouter(prefix: string, router: BareRouter<any>, prefixMws: any[] = []) {
-    const middleware = [...this.groupMiddleware, ...prefixMws];
-    const base = (this.prefix + "/" + prefix).replace(/\/+/g, "/").replace(/\/$/, "");
+    const own = [...this.groupMiddleware, ...prefixMws];
+    const middleware = [...own, ...subAppHooks(router)];
+    const base = encodeRoutePath((this.prefix + "/" + prefix).replace(/\/+/g, "/").replace(/\/$/, ""));
     for (const r of router.routes) {
       let fullPath = (base + "/" + r.path).replace(/\/+/g, "/");
       if (fullPath.endsWith("/")) fullPath = fullPath.slice(0, -1);
@@ -292,18 +374,15 @@ export class BareRouter<Routes extends RouteSchema = {}> {
         handlers: [...middleware, ...r.handlers]
       });
     }
-    this._onMergeRouter(base, router, middleware);
+    this._onMergeRouter(base, router, [...own, ...subAppHooks(router, true)]);
     this._onRouteMutate?.();
   }
 
-  public route<P extends string, R2 extends RouteSchema = {}>(
-    prefix: P,
-    router: BareRouter<R2>
-  ): BareRouter<Routes & PrefixRoutes<P, R2>> {
+  public route(prefix: string, router: any): any {
     if (!this._isPluginInstalled(router)) {
       this._mountRouter(prefix, router);
     }
-    return this as any;
+    return this;
   }
 
   protected _installedPlugins?: Set<string>;
@@ -325,10 +404,6 @@ export class BareRouter<Routes extends RouteSchema = {}> {
     return false;
   }
 
-  public use<R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareRouter<Routes & R2>;
-  public use<P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareRouter<Routes & PrefixRoutes<P, R2>>;
-  public use(mw: Middleware): BareRouter<Routes>;
-  public use(...mws: any[]): BareRouter<Routes>;
   public use(prefixOrMw: any, ...rest: any[]): any {
     if (typeof prefixOrMw === 'string') {
       const prefixMws: any[] = [];
@@ -339,6 +414,8 @@ export class BareRouter<Routes extends RouteSchema = {}> {
           if (!this._isPluginInstalled(item)) prefixRouters.push(item);
         } else if (typeof item === 'function') {
           prefixMws.push(item);
+        } else if (item !== false) {
+          rejectHandler(`use("${prefixOrMw}")`, item);
         }
       }
       if (prefixRouters.length === 0) {
@@ -363,9 +440,40 @@ export class BareRouter<Routes extends RouteSchema = {}> {
         if (!this._isPluginInstalled(item)) item.install(this);
       } else if (typeof item === 'function') {
         this.groupMiddleware.push(item);
+      } else if (item !== false) {
+        rejectHandler('use()', item);
       }
     }
     this._onRouteMutate?.();
     return this;
+  }
+}
+
+/** BareJS `BareRouter` class. */
+export class BareRouter<Routes extends RouteSchema = {}> extends RouterCore {
+  declare readonly __routes: Routes;
+
+  declare public get: AddRouterRoute<Routes, 'GET'>;
+  declare public post: AddRouterRoute<Routes, 'POST'>;
+  declare public put: AddRouterRoute<Routes, 'PUT'>;
+  declare public patch: AddRouterRoute<Routes, 'PATCH'>;
+  declare public delete: AddRouterRoute<Routes, 'DELETE'>;
+  declare public options: AddRouterRoute<Routes, 'OPTIONS'>;
+  declare public head: AddRouterRoute<Routes, 'HEAD'>;
+  declare public all: AddRouterRoute<Routes, 'ALL'>;
+
+  public override route<P extends string, R2 extends RouteSchema = {}>(
+    prefix: P,
+    router: BareRouter<R2>
+  ): BareRouter<Routes & PrefixRoutes<P, R2>> {
+    return super.route(prefix, router);
+  }
+
+  public override use<R2 extends RouteSchema = {}>(mw: BareRouter<R2>): BareRouter<Routes & R2>;
+  public override use<P extends string, R2 extends RouteSchema = {}>(prefix: P, mw: BareRouter<R2>): BareRouter<Routes & PrefixRoutes<P, R2>>;
+  public override use(mw: Middleware): BareRouter<Routes>;
+  public override use(...mws: any[]): BareRouter<Routes>;
+  public override use(prefixOrMw: any, ...rest: any[]): any {
+    return super.use(prefixOrMw, ...rest);
   }
 }

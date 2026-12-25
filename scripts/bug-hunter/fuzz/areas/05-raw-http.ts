@@ -1,6 +1,9 @@
 /** HTTP on the wire: every answer belongs to its request, has the length it promises and carries no injected header, and no body hides a second request. */
 import type { Rng } from '../../prng.ts';
-import net from 'node:net';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import net, { type AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { fail, sleep, text, type Area, type Target } from '../core.ts';
 import { exchange, header, headerSafe, parseResponses, rawRequest } from '../net.ts';
 
@@ -173,6 +176,56 @@ const attack = (port: number, bytes: Buffer, split: number, gap: number, probe: 
     });
   });
 
+/** The body that a handler gets from the same bytes when the server of the runtime runs without BareJS, and whether the hidden request runs there. */
+const plainRead = async (t: Target, bytes: Buffer, split: number, gap: number): Promise<{ body: string | undefined; smuggled: boolean }> => {
+  let body: string | undefined;
+  let smuggled = false;
+  const isMine = (url: string) => {
+    const path = new URL(url, 'http://localhost').pathname;
+    if (path === '/r/SMUGGLED') smuggled = true;
+    return path === '/r/f';
+  };
+  let port: number;
+  if (t.engine === 'bun') {
+    const server = (globalThis as any).Bun.serve({
+      port: 0, hostname: '127.0.0.1',
+      async fetch(req: Request) { const text = await req.text(); if (isMine(req.url)) body = text; return new Response('ok'); }
+    });
+    t.cleanup(() => server.stop(true));
+    port = server.port;
+  } else if (t.engine === 'uws') {
+    const uws = createRequire(join(process.cwd(), 'index.js'))('uWebSockets.js');
+    port = await new Promise<number>((resolve) => {
+      const app = uws.App().any('/*', (res: any, req: any) => {
+        const url = req.getUrl();
+        const parts: Buffer[] = [];
+        res.onAborted(() => {});
+        res.onData((part: ArrayBuffer, isLast: boolean) => {
+          parts.push(Buffer.from(part.slice(0)));
+          if (!isLast) return;
+          if (isMine(url)) body = Buffer.concat(parts).toString();
+          res.end('ok');
+        });
+      });
+      t.cleanup(() => app.close());
+      app.listen('127.0.0.1', 0, (socket: any) => resolve(uws.us_socket_local_port(socket)));
+    });
+  } else {
+    const server = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      try { for await (const part of req) parts.push(part as Buffer); } catch { return; }
+      if (isMine(req.url!)) body = Buffer.concat(parts).toString();
+      res.end('ok');
+    });
+    t.cleanup(() => { server.closeAllConnections(); server.close(); });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    port = (server.address() as AddressInfo).port;
+  }
+  await attack(port, bytes, split, gap, false, []);
+  await sleep(2);
+  return { body, smuggled };
+};
+
 const frame = async (c: Case, f: Framing, t: Target): Promise<string[]> => {
   const { BareJS } = await t.lib();
   const app = new BareJS();
@@ -192,25 +245,31 @@ const frame = async (c: Case, f: Framing, t: Target): Promise<string[]> => {
   // The handler of a refused message may still be settling
   await sleep(2);
   const sent = { head, payload: payload.slice(0, 300), rfc: x.kind, status: a.status, served, got: got?.slice(0, 200) };
+  /** For a message that BareJS cannot see in full: true when the server of the runtime reads the same without BareJS. */
+  const isRuntime = async (): Promise<boolean> => {
+    const plain = await plainRead(t, bytes, Math.min(c.split, 100), Math.min(c.gap, 2));
+    return plain.body !== undefined && (got === undefined || plain.body === got) && (plain.smuggled || !served.includes('SMUGGLED'));
+  };
   // Excluded: plain uWebSockets.js, also 20.72, takes every last coding that ends in "chunked" ("xchunked", "chunked, chunked") as chunked, and frames it right.
   // It reads only the first of several Transfer-Encoding lines. With a Content-Length it refuses all of these.
   const looksChunked = t.engine === 'uws' && /transfer-encoding[^\n]*chunked[ \t]*\r?\n/i.test(head) && !/^content-length/im.test(head);
   if (x.kind === 'invalid' && x.coding && looksChunked) return ['framing:uws-coding'];
-  // Plain uWebSockets.js, also 20.72, reads a chunk size without a digit as 0
-  if (x.kind === 'invalid' && t.engine === 'uws' && f.chunked && !/^[0-9a-f]/i.test(f.chunked.size)) return ['framing:uws-size'];
   // uWebSockets.js trims bytes above 0x7f, so a length of only those is an empty one. No proxy forwards that.
   if (x.kind === 'invalid' && t.engine === 'uws' && /^content-length:[^\r\n]*[^\x00-\x7f]/im.test(head)) return ['framing:uws-length'];
-  if (served.includes('SMUGGLED') && x.kind !== 'none' && !nextIsHidden(x)) fail('http: a second request hidden in a body runs a handler', sent);
+  if (served.includes('SMUGGLED') && x.kind !== 'none' && !nextIsHidden(x) && !(await isRuntime())) fail('http: a second request hidden in a body runs a handler', sent);
   // Excluded: node:http of Deno runs the handler, without a body, for an empty `Transfer-Encoding`, and then answers 400
-  if (x.kind === 'invalid' && x.coding && !(t.engine === 'deno' && got === '' && a.status === 400) && (got !== undefined || (a.status < 400 && served.includes('PROBE') && served.includes('f')))) fail('http: a Transfer-Encoding that does not end in one chunked is accepted', sent);
+  if (x.kind === 'invalid' && x.coding && !(t.engine === 'deno' && got === '' && a.status === 400) && (got !== undefined || (a.status < 400 && served.includes('PROBE') && served.includes('f'))) && !(await isRuntime())) fail('http: a Transfer-Encoding that does not end in one chunked is accepted', sent);
   if (got !== undefined && x.kind !== 'none' && !(x.kind === 'invalid' && x.coding)) {
     const want = x.kind === 'ok' ? new TextDecoder().decode(x.body) : undefined;
     // uWebSockets.js and Bun run the handler when they have the body, before the end of the trailers
     const early = 'known' in x && x.known !== undefined && got === new TextDecoder().decode(x.known);
-    if (got !== want && !early) fail('http: handler reads a body cut at another length than RFC 9112 gives', sent);
+    if (got !== want && !early) {
+      if (await isRuntime()) return ['framing:runtime'];
+      fail('http: handler reads a body cut at another length than RFC 9112 gives', sent);
+    }
   }
   if (served.includes('PROBE') && served.includes('f') && a.status < 400) {
-    if (x.kind === 'invalid') fail('http: a request with an ambiguous length is served and the connection stays open', sent);
+    if (x.kind === 'invalid' && !(await isRuntime())) fail('http: a request with an ambiguous length is served and the connection stays open', sent);
     if (x.kind === 'ok' && x.close) fail('http: the connection stays open after Content-Length together with Transfer-Encoding', sent);
   }
   const ok = await exchange(port, [rawRequest('GET', '/none')], ['GET']);
@@ -321,7 +380,7 @@ const area: Area<Case> = {
     const chunks: Buffer[] = [];
     const step = c.split > 0 ? Math.max(c.split, Math.ceil(all.length / 200)) : all.length;
     for (let i = 0; i < all.length; i += step) chunks.push(all.subarray(i, i + step));
-    const x = await exchange(port, chunks, c.reqs.map((q) => q.method), { ms: 900, gap: c.gap, settle: 4 });
+    const x = await exchange(port, chunks, c.reqs.map((q) => q.method), { ms: 900 + chunks.length * 5 * c.gap, gap: c.gap, settle: 4 });
     const seen: string[] = [];
     if (/^x-evil:/im.test(x.data.toString('latin1'))) fail('http: header injected through a header or cookie value', { head: x.data.toString('latin1', 0, 400) });
     const bad = served.find((s) => s.includes('differs'));
@@ -341,7 +400,9 @@ const area: Area<Case> = {
     // A server may close after an answer whose length it could not keep, never because of a normal one
     const last = c.reqs[x.list.length - 1];
     // uWebSockets.js and Bun close a connection that sends the next request before an asynchronous answer is ready
-    if (x.list.length < c.reqs.length && !(t.engine !== 'http' && x.closed) && !c.reqs.slice(0, x.list.length + 1).some((q) => ['wronglength', 'streamlength', 'length', 'streamfail', 'encoded'].includes(q.answer) || q.extra.length > 0 || q.body.length > 20_000)) fail('http: a request gets no answer', { got: x.list.length, sent: c.reqs.length, last });
+    // A failed or cut answer closes the connection, also when it belongs to a later request and an earlier answer is still being sent
+    const breaks = x.closed && c.reqs.some((q) => ['wronglength', 'streamlength', 'length', 'streamfail'].includes(q.answer));
+    if (x.list.length < c.reqs.length && !breaks && !(t.engine !== 'http' && x.closed) && !c.reqs.slice(0, x.list.length + 1).some((q) => ['wronglength', 'streamlength', 'length', 'streamfail', 'encoded'].includes(q.answer) || q.extra.length > 0 || q.body.length > 20_000)) fail('http: a request gets no answer', { got: x.list.length, sent: c.reqs.length, last });
     await alive();
     return seen;
   }

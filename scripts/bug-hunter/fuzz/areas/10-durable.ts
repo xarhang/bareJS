@@ -418,7 +418,7 @@ const runIdem = async (c: Extract<Case, { kind: 'idem' }>, t: Target): Promise<s
         if (got.who !== me) fail(`idempotency: result of another caller (${c.app})`, detail);
         if ('secret' in got && c.app === 'main') fail(`idempotency: field outside the response schema${replayed ? ' in a replay' : ''}`, detail);
         if (got.q !== fixText(q.query)) fail(`idempotency: result of another query string${c.reqs.some((x) => x.type === 'multipart') ? ' (multipart)' : ''} (${c.app})`, detail);
-        if (q.type !== 'multipart' && got.b !== fixText(body ?? '').replace(/^\ufeff/, '') && !c.reqs.some((x) => x.type === 'multipart')) fail(`idempotency: result of another body (${c.app})`, detail);
+        if (q.type !== 'multipart' && fixText(got.b) !== fixText(body ?? '').replace(/^\ufeff/, '') && !c.reqs.some((x) => x.type === 'multipart')) fail(`idempotency: result of another body (${c.app})`, detail);
       }
       if (!key || q.verb === 'GET') {
         if (replayed) fail(`idempotency: ${key ? 'GET' : 'request without a key'} is answered from the store (${c.app})`, detail);

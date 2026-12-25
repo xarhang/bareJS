@@ -4,6 +4,7 @@ import { openHeadRequest } from './head-request';
 import { Context, TRUSTED_FRAMING } from "./context";
 import { RadixNode } from "./radix";
 import { isDevEnv } from "./env";
+import { readsFormOf } from "../utils/form-params";
 import type { WebSocketRouteHandler, WsMatchResult, WsUpgradeResult } from "./ws-match";
 import { wrapDenoWsFetch } from "./ws-adapter";
 import { createInterpretedFetch } from "./interpreted-fetch";
@@ -633,6 +634,7 @@ export function compileBareApp(host: BareCompilerHost): void {
     host.hotFetch = (req: Request, peerIp?: any) => {
       const { url } = req;
       if (!url.startsWith(knownOrigin) || url.indexOf('//', 8) !== -1) knownOrigin = fixRequestUrl(req) ?? knownOrigin;
+      readsFormOf(req);
       const out: any = dispatch(req, peerIp);
       return out !== undefined && typeof out.then === 'function' ? out.then(finishFetched) : finishFetched(out);
     };

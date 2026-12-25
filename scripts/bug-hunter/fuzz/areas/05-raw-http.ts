@@ -221,7 +221,8 @@ const plainRead = async (t: Target, bytes: Buffer, split: number, gap: number): 
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = (server.address() as AddressInfo).port;
   }
-  await attack(port, bytes, split, gap, false, []);
+  // With a probe, so that a hidden request has the time to run
+  await attack(port, bytes, split, gap, true, []);
   await sleep(2);
   return { body, smuggled };
 };

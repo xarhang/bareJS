@@ -1,4 +1,5 @@
 import type { Context, Middleware, Next } from '../core/context';
+import { discardReply } from '../core/discard-reply';
 import { joinPipeline } from '../core/pipeline';
 
 /** Configuration and type contract for `TimeoutOptions`. */
@@ -22,8 +23,13 @@ export const timeout = (ms = 10000, options: TimeoutOptions = {}): Middleware =>
       const timeoutPromise = new Promise<Response>((resolve) => {
         timer = setTimeout(() => {
           ctx._detached = true;
-          nextPromise.catch(() => {});
-          if (late) late.work = nextPromise;
+          // `idempotency()` stores the late reply. Otherwise nobody reads it.
+          if (late) {
+            late.work = nextPromise;
+            nextPromise.catch(() => {});
+          } else {
+            nextPromise.then(discardReply, discardReply);
+          }
           resolve(
             Response.json(
               { status: 'error', code: 'REQUEST_TIMEOUT', message },

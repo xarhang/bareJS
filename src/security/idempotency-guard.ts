@@ -3,11 +3,13 @@
  */
 import type { CachedIdempotentEntry } from './store';
 import { checkLimits } from '../core/check-limit';
+import { discardReply } from '../core/discard-reply';
 import { isFetched, isStillEncoded, toWeakTag } from '../core/fetched';
 import { callerHeaders } from '../core/known-headers';
 import { ipKey } from '../core/proxy-ip';
 import { readBody, readLimited } from '../core/read-body';
 import { hashText } from '../core/text-hash';
+import { readsForm } from '../utils/form-params';
 
 /** The servers stop at their own limit, which is lower unless the app raised it. */
 const MAX_CHUNKED_BODY = 100 * 1024 * 1024;
@@ -53,7 +55,7 @@ export const takeChunkedBody = async (ctx: any): Promise<Uint8Array | undefined>
   if (!req.body || req.headers.get('content-length') !== null) return undefined;
   const bytes = await readLimited(req.body, MAX_CHUNKED_BODY);
   void ctx._peerIp; // Bun only knows the address of the request that it created
-  ctx.req = new Request(req.url, { method: req.method, headers: req.headers, body: bytes as any, signal: req.signal });
+  ctx.req = readsForm(new Request(req.url, { method: req.method, headers: req.headers, body: bytes as any, signal: req.signal }));
   return bytes;
 };
 
@@ -118,7 +120,7 @@ export const readForReplay = async (res: Response, maxSize: number, ctx: any): P
 
 /** Ends the source of a reply that came after the 408 of `timeout()`: nobody reads it. */
 export const discardLate = (res: any, ctx: any): void => {
-  if (ctx._detached && res instanceof Response && res.body && !res.body.locked) res.body.cancel().catch(() => {});
+  if (ctx._detached) discardReply(res);
 };
 
 /** Drops `content-encoding` and weakens the `ETag` when `fetch()` has decompressed the stored bytes, as for the first reply. */

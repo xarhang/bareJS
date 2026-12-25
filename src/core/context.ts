@@ -148,6 +148,7 @@ export interface UploadStreamPart {
 
 import { extractPeerIp, isTrustedProxyIp, stripForwardedPort } from './proxy-ip';
 import { parseSafeJson } from './safe-json';
+import { formParams } from '../utils/form-params';
 import { requireSecret } from './web-crypto';
 import { readLimited } from './read-body';
 import { createSseResponse } from './sse';
@@ -358,7 +359,7 @@ export class Context {
     const hashIdx = url!.indexOf('#', qIdx);
     const search = hashIdx === -1 ? url!.slice(qIdx + 1) : url!.slice(qIdx + 1, hashIdx);
     const out: string[] = [];
-    const sp = new URLSearchParams(search);
+    const sp = formParams(search);
     for (const [k, v] of sp) if (k === key) out.push(v);
     return out;
   }
@@ -535,7 +536,6 @@ export class Context {
         const tp = this._src.text();
         const peeked = _peek !== undefined ? _peek(tp) : tp;
         if (typeof peeked === "string") {
-          if (peeked.length === 0) return (this.body = null);
           try {
             return this._parseAndSanitizeJson(peeked, maxBytes);
           } catch (e: any) {
@@ -545,7 +545,6 @@ export class Context {
         }
         return tp.then(
           (text) => {
-            if (text.length === 0) return (this.body = null);
             try {
               return this._parseAndSanitizeJson(text, maxBytes);
             } catch (e: any) {

@@ -481,7 +481,8 @@ const runCookie = async (c: Case, t: Target): Promise<string[]> => {
     const same = read === name && key === SECRET && sameText(text, cookiesOf(`${name}=${own}`)[name] ?? '');
     if (r.error) fail(`tokens: getSignedCookie() throws on a cookie of a client (${reader.name})`, about);
     if (typeof r.v === 'string' && !same) fail(`tokens: getSignedCookie() accepts ${read !== name ? 'the cookie of another name' : key !== SECRET ? 'another secret' : 'a changed cookie'} (${reader.name})`, about);
-    if (same && r.v !== value) fail(`tokens: getSignedCookie() refuses its own cookie (${side.name} to ${reader.name})`, about);
+    // Another spelling of the same signature may be refused
+    if (same && text === (cookiesOf(`${name}=${own}`)[name] ?? '') && r.v !== value) fail(`tokens: getSignedCookie() refuses its own cookie (${side.name} to ${reader.name})`, about);
     seen.push(`cookie:${side.name}:${reader.name}:${c.twists.map((w: any) => w.op).join('+')}:${same}`);
   }
   return seen;

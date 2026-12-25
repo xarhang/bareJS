@@ -17,6 +17,7 @@ import { runWsHook, type WebSocketRouteHandler, type WsMatchResult, type WsUpgra
 import { requireAtomicStore } from "../utils/store-lock";
 import { isAppMiddleware, pipelineNext } from "./pipeline";
 import { generatorToResponse, isRawBody, rawBodyResponse, unshareResponse, type RawBody } from "./raw-body";
+import { discardReply } from "./discard-reply";
 import { keepFetched } from "./fetched";
 import { LazyReply, ON_NODE } from "./lazy-request";
 import { authorizeWsUpgrade, wrapWsHandlerWithValidation } from "./ws-adapter";
@@ -1222,7 +1223,8 @@ export class BareJS<
               ctx._triggerAbort();
               const held = ctx._defers;
               ctx._defers = undefined;
-              const settled = () => {
+              const settled = (reply: unknown) => {
+                discardReply(reply);
                 ctx._defers = [...(held ?? []), ...(ctx._defers ?? [])];
                 return ctx._runDefers();
               };

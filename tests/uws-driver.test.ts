@@ -4,6 +4,8 @@ import { BareJS } from '../src/core/bare';
 import { Type } from '@sinclair/typebox';
 import { z } from 'zod';
 import { securityHeaders } from '../src/security/headers';
+import { ON_NODE as ONLY_NODE } from '../src/core/lazy-request';
+import { compress } from '../src/utils/compress';
 import { serveUws, tryLoadUws } from '../src/runtime/uws';
 
 function createMockUws() {
@@ -75,10 +77,11 @@ function createMockUws() {
       getMethod: () => method.toLowerCase(),
       getUrl: () => url,
       getQuery: () => query,
-      getHeader: (k: string) => hdrs[k.toLowerCase()] || '',
+      // As the real one: only the first value of a repeated header, here one per line
+      getHeader: (k: string) => (hdrs[k.toLowerCase()] || '').split('\n')[0]!,
       getParameter: (i: number) => params[i] ?? '',
       forEach: (cb: (k: string, v: string) => void) => {
-        for (const [k, v] of Object.entries(hdrs)) cb(k.toLowerCase(), v);
+        for (const [k, v] of Object.entries(hdrs)) for (const line of v.split('\n')) cb(k.toLowerCase(), line);
       }
     };
   }
@@ -364,6 +367,30 @@ describe('uWebSockets.js driver (serveUws)', () => {
     }
   });
 
+  it('compresses with every Accept-Encoding line of a request, as the slow path does', async () => {
+    const { mockModule, routes, getAny, makeRes, makeReq } = createMockUws();
+    const app = new BareJS();
+    const mw = compress({ minSize: 0, encodings: ['br', 'gzip'] });
+    app.get('/text', mw, (ctx: any) => ctx.text(`${ctx.query.a}${'abc '.repeat(100)}`));
+    app.get('/later', mw, async (ctx: any) => { await Promise.resolve(); return ctx.text(`${ctx.query.a}${'abc '.repeat(100)}`); });
+    app.compile();
+    const srv: any = serveUws({ port: 0, hostname: '127.0.0.1', reusePort: false, uwsRoutes: (app as any).buildUwsRoutes(), fetch: (req: Request, ip: any) => app.fetch(req, ip) } as any, mockModule);
+    const encoding = async (handler: Function, path: string, accept: string) => {
+      const res = makeRes();
+      handler(res, makeReq('GET', path, 'a=1', { host: 'localhost', 'accept-encoding': accept }));
+      for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+      return res._result().headers['content-encoding'];
+    };
+    for (const path of ['/text', '/later']) {
+      for (const [accept, want] of [['gzip', 'gzip'], ['gzip\nbr, gzip;q=0.5', 'br'], ['identity\ngzip', 'gzip'], ['br\nbr;q=0, gzip', undefined]] as const) {
+        const fast = await encoding(routes.get[path]!, path, accept);
+        expect(fast).toBe(await encoding(getAny()!, path, accept));
+        if (want) expect(fast).toBe(want);
+      }
+    }
+    await srv.stop(true);
+  });
+
   it('reads a JSON body that uWebSockets.js has in memory with the same limits and checks as a streamed one', async () => {
     const { mockModule, getAny, makeRes, makeReq } = createMockUws();
     const app = new BareJS();
@@ -386,6 +413,10 @@ describe('uWebSockets.js driver (serveUws)', () => {
     app.post('/text-before', async (ctx: any) => {
       await ctx.req.text();
       return ctx.json({ again: await ctx.jsonBody(1024, true).then(() => 'read twice', () => 'refused') });
+    });
+    app.post('/form', async (ctx: any) => {
+      const isOwnReader = Object.hasOwn(ctx.req, 'formData');
+      return ctx.json([isOwnReader === ONLY_NODE, ...(await ctx.req.formData()).keys()]);
     });
     app.post('/other-request', async (ctx: any) => {
       ctx.req = new Request('http://localhost/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"from":"middleware"}' });
@@ -419,6 +450,8 @@ describe('uWebSockets.js driver (serveUws)', () => {
       expect(await post(path, [good], { 'content-length': '13' })).toBe('200 {"again":"refused"}');
     }
     expect(await post('/text-before', [good])).toBe('200 {"again":"refused"}');
+    // Some versions of Node.js read this very slowly, see `formParams()`
+    expect(await post('/form', ['a&', 'b'], { 'content-type': 'application/x-www-form-urlencoded' })).toBe('200 [true,"a","b"]');
     expect(await post('/other-request', [good])).toBe('200 {"from":"middleware"}');
     await srv.stop(true);
   });

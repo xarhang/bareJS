@@ -148,10 +148,13 @@ const csrfRun = async (c: CsrfCase, t: any): Promise<string[]> => {
   for (const h of c.headers) { try { headers.append(h.name, headerSafe(h.value)); } catch {} }
   const method = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(c.method) ? c.method : 'POST';
   // The peer is not a trusted proxy, so forwarded headers must not help
-  await app.fetch(new Request('http://localhost/x', { method, headers }), c.app === 'edge' ? { ip: '203.0.113.5' } : '203.0.113.5');
-  const origin = headers.get('origin');
+  const request = new Request('http://localhost/x', { method, headers });
+  // A `Request` of Deno drops an empty value next to another one
+  const origin = request.headers.get('origin');
+  const referer = request.headers.get('referer');
+  await app.fetch(request, c.app === 'edge' ? { ip: '203.0.113.5' } : '203.0.113.5');
   let source = origin;
-  if (!source && headers.get('referer')) { try { source = new URL(headers.get('referer')!).origin; } catch { source = 'invalid'; } }
+  if (!source && referer) { try { source = new URL(referer).origin; } catch { source = 'invalid'; } }
   let host = 'http://localhost';
   try { host = new URL(`http://${headers.get('host') ?? 'localhost'}`).origin; } catch {}
   const fine = source === host || source === 'http://localhost' || (c.list && source === GOOD) || (!source && headers.get('sec-fetch-site') === 'same-origin');

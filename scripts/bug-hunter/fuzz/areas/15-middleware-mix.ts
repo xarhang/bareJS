@@ -379,7 +379,8 @@ const fetched = async (c: Fetched, t: Target): Promise<string[]> => {
     const headers: Array<[string, string]> = [['Accept-Encoding', through.includes('compress') ? 'gzip, br' : 'identity']];
     if (method === 'POST' && through.includes('idempotency')) headers.push(['Idempotency-Key', 'key-1']);
     // A kept response is good for one reply: take a new one before each request
-    const prepare = async () => { if (early) { await kept?.body?.cancel().catch(() => {}); kept = await get(); } };
+    // Without waiting: `cancel()` of a body that was cloned does not end while the copy is still read
+    const prepare = async () => { if (early) { kept?.body?.cancel().catch(() => {}); kept = await get(); } };
     const ways = [call.via, ...through].join('+');
     const info = { via: call.via, through, method: head ? 'HEAD' : method, wire: c.wire, codes, raw, answer, total, first, piece, declared: c.declared, tag: c.tag, damage, live };
     seen.push(`${c.wire ? 'w' : 'm'}:${ways}:${codes.join(',')}:${answer}:${damage}${raw ? ':raw' : ''}`);
@@ -388,8 +389,8 @@ const fetched = async (c: Fetched, t: Target): Promise<string[]> => {
       const hasEvent = (header: string | undefined, b: Buffer) => { try { return decode(header, b, true).includes('data: one'); } catch { return false; } };
       // What the runtime itself holds back is not a finding
       const own = await get();
-      // Bun gives a body with several codings as it came
-      const isCoded = raw || (t.engine === 'bun' && codes.length > 1);
+      // Bun and Deno give a body with several codings as it came
+      const isCoded = raw || ((t.engine === 'bun' || t.engine === 'deno') && codes.length > 1);
       const reader = own.body!.getReader();
       let start = Buffer.alloc(0);
       let timer: any;

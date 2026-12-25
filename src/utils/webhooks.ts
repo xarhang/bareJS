@@ -377,11 +377,14 @@ const withSignal = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> =>
 const blockedError = (hostname: string): Error =>
   Object.assign(new Error(`[BareJS Webhooks] Blocked webhook request to private/loopback host: ${hostname}`), { blocked: true });
 
+/** `URL` writes every IPv4 address like this. Other names of digits and dots, such as `0..`, need a DNS answer to check. */
+const IPV4_RE = /^\d+\.\d+\.\d+\.\d+$/;
+
 /** Addresses of `hostname`. Throws a blocked error when the name or any of its addresses is private. */
 const resolvePublic = async (hostname: string, net: NodeNet | undefined, signal: AbortSignal): Promise<string[]> => {
   if (isPrivateOrReservedHost(hostname)) throw blockedError(hostname);
   if (hostname.startsWith('[')) return [hostname.slice(1, -1)];
-  if (/^[\d.]+$/.test(hostname) || !net) return [hostname];
+  if (IPV4_RE.test(hostname) || !net) return [hostname];
   const found: Array<{ address: string }> = await withSignal(net.dns.lookup(hostname, { all: true }), signal);
   // Without an address the request would go to localhost
   if (found.length === 0) throw new Error(`[BareJS Webhooks] No address found for ${hostname}`);
@@ -400,7 +403,7 @@ const requestAddress = (
 ): Promise<WebhookReply> =>
   new Promise((resolve, reject) => {
     const isTls = url.protocol === 'https:';
-    const isIp = url.hostname.startsWith('[') || /^[\d.]+$/.test(url.hostname);
+    const isIp = url.hostname.startsWith('[') || IPV4_RE.test(url.hostname);
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(init.headers)) headers[name.toLowerCase()] = value;
     delete headers['transfer-encoding'];

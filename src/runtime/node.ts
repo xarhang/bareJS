@@ -15,6 +15,7 @@ import { readyOf } from './ready';
 import { serveUws, tryLoadUws } from './uws';
 import { createWsRelay } from '../core/ws-relay';
 import { attachNodeWebSocket, shouldUpgradeCallback, WS_CLOSE } from './node-ws';
+import { readsForm } from '../utils/form-params';
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -254,6 +255,7 @@ function makeRequest(url: string, method: string, headers: Headers, body: Readab
     init.duplex = 'half';
   }
   const webReq = new Request(url, init);
+  if (body) readsForm(webReq);
   (webReq as any)[TRUSTED_FRAMING] = true;
   return webReq;
 }
@@ -326,6 +328,17 @@ function writeLazyReply(out: unknown, res: ServerResponse): boolean {
   res.writeHead(reply.status, head);
   res.end(reply.text);
   return true;
+}
+
+/**
+ * Ends a reply that failed halfway together with its connection. A reply behind another one on the connection has no
+ * socket yet, and Node.js 24 later sends what it holds and keeps the connection open, so that the client takes the next
+ * reply for the rest of this one.
+ */
+function breakReply(res: ServerResponse): void {
+  const queued = !res.socket;
+  res.destroy();
+  if (queued) res.once('socket', (socket) => socket.destroy());
 }
 
 async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<void> {
@@ -440,7 +453,7 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
     }
   } catch (err) {
     // A body that fails halfway must not look like a complete response
-    if (res.headersSent) res.destroy();
+    if (res.headersSent) breakReply(res);
     throw err;
   } finally {
     res.off('close', onClientClose);
@@ -491,7 +504,7 @@ export const nodeDriver: RuntimeDriver = {
           ? 'Payload Too Large'
           : (isDevEnv() ? (err?.message || 'Internal Server Error') : 'Internal Server Error');
         res.end(JSON.stringify({ status: 'error', message: msg }));
-      } else if (!res.writableEnded) {
+      } else if (!res.writableEnded && !res.destroyed) {
         res.end();
       }
     };

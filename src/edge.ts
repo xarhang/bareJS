@@ -17,6 +17,7 @@ import { fixRequestUrl, encodeRoutePath } from './core/route-path';
 import { finishFetchedOnEdge, keepFetched } from './core/fetched';
 import { isRawBody, rawBodyResponse, unshareResponse } from './core/raw-body';
 import { isPolicy } from './utils/cache-check';
+import { readsFormOf } from './utils/form-params';
 import { circuitBreaker } from './security/resilience';
 import { redisStore, type SecurityStore } from './security/store';
 import {
@@ -431,6 +432,7 @@ export class BareEdge<Env = Record<string, any>> {
   }
 
   public fetch = async (req: Request, env?: Env, executionCtx?: any): Promise<Response> => {
+    readsFormOf(req);
     const url = req.url;
     const pathStart = url.indexOf('/', 8);
     let pathEnd = url.length;

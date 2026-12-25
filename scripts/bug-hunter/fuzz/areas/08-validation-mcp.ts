@@ -117,7 +117,8 @@ const toTypeBox = (T: any, s: S, defs: S[], open: Map<number, any> = new Map()):
     case 'rec': return T.Record(T.String(), go(s.s!));
     case 'union': return T.Union(s.list!.map(go));
     case 'inter': return T.Intersect(s.list!.map(go));
-    case 'ref': return open.get(s.ref!) ?? T.Recursive((self: any) => toTypeBox(T, defs[s.ref!]!, defs, new Map([...open, [s.ref!, self]])));
+    // TypeBox gives `Type.Recursive()` directly inside another one a single id, so an alias is followed
+    case 'ref': return defs[s.ref!]!.t === 'ref' ? go(defs[s.ref!]!) : open.get(s.ref!) ?? T.Recursive((self: any) => toTypeBox(T, defs[s.ref!]!, defs, new Map([...open, [s.ref!, self]])));
     case 'any': return T.Any();
     default: return T.Unsafe(toJson(s));
   }
@@ -404,6 +405,13 @@ const uses = (s: S, t: Set<string>): boolean => t.has(s.t) || [s.s, ...(s.list ?
 /** TypeBox cannot compile a strict object with a quote in a field name. */
 const quoted = (s: S): boolean => [s.s, ...(s.list ?? []), ...(s.props ?? []).map((p) => p.s)].some((x) => x !== undefined && quoted(x)) || (s.props ?? []).some((p) => p.name.includes("'"));
 /** One name for one problem: this one shows up wherever a schema is used. */
+/** An intersection of Zod keeps the fields that an "any" on one side lets through and the other side drops. PLAIN_ONLY become "any". */
+const zodKeeps = (s: S, defs: S[], engine: Engine): boolean => {
+  const all = JSON.stringify([s, defs]);
+  return engine === 'zod' && all.includes('"t":"inter"') && ['any', ...PLAIN_ONLY].some((t) => all.includes(`"t":"${t}"`));
+};
+/** Zod itself throws for a limit on an array when the value is an object whose `length` cannot become a number. */
+const zodThrows = (schema: any, engine: Engine, v: any): boolean => { if (engine !== 'zod') return false; try { schema.safeParse(v); return false; } catch (e) { return e instanceof TypeError; } };
 const refuses = (s: S, defs: S[], engine: Engine, usual: string): string => (engine === 'typebox' && s.t === 'obj' && s.props!.length > 0 && s.props!.every((p) => p.opt) && [s, ...defs].some((x) => uses(x, PLAIN_ONLY) || quoted(x)) ? 'validation: optional TypeBox fields are required when TypeBox cannot compile the schema' : usual);
 const JSON_TYPE: Array<[string, string]> = [['content-type', 'application/json']];
 const sure = <X>(fn: () => X): X | typeof UNSURE => { try { return fn(); } catch (e) { if (e === UNSURE) return UNSURE; throw e; } };
@@ -447,10 +455,9 @@ const runCheck = async (c: Case, t: Target): Promise<string[]> => {
     seen.push(`${c.how}:${engine}:${res.status}:${why === UNSURE ? '?' : why}`);
     if (why === UNSURE) continue;
     if (why !== null && res.status === 200) fail(`validation: ${engine} does not enforce ${why}`, about);
-    if (why === null && res.status === 400) { if (deep) continue; fail(refuses(s, defs, engine, `validation: ${engine} refuses a value that fits`), about); }
+    if (why === null && res.status === 400) { if (deep || zodThrows(schema, engine, v)) continue; fail(refuses(s, defs, engine, `validation: ${engine} refuses a value that fits`), about); }
     if (why !== null) continue;
-    // An intersection of Zod keeps the fields that an "any" on one side lets through and the other side drops. PLAIN_ONLY become "any"
-    if (engine === 'zod' && /"t":"inter"/.test(JSON.stringify(s)) && ['any', ...PLAIN_ONLY].some((t) => JSON.stringify(s).includes(`"t":"${t}"`))) continue;
+    if (zodKeeps(s, defs, engine)) continue;
     const want = sure(() => (engine === 'zod' || c.how === 'strip' ? project([s], v, ref) : v));
     if (want !== UNSURE && canon(JSON.parse(res.body).v) !== canon(want)) {
       const lost = canon(JSON.parse(res.body).v).length < canon(want).length;
@@ -503,9 +510,12 @@ const runStrip = async (c: Case, t: Target): Promise<string[]> => {
     }
     if (depthOf(v) > 100) continue;
     const want = sure(() => { const p = project([s], v, ref); return c.how === 'body' ? (bad(s, v, ref) === null ? { p } : { no: 400 }) : engine === 'zod' ? (bad(s, v, ref) === null ? { p } : { no: 500 }) : bad(s, p, ref) === null ? { p } : { no: 500 }; });
-    if (want === UNSURE) continue;
+    if (want === UNSURE || zodThrows(schema, engine, v) || zodKeeps(s, defs, engine)) continue;
+    // A strict member of a union that fits without the planted fields may add the fields that it names
+    const clear = sure(() => project([s], unplant(v), ref));
+    if (clear === UNSURE) continue;
     if ('p' in want && res.status !== 200) fail(refuses(s, defs, engine, `validation: ${place} refuses a value that fits (${engine})`), about);
-    if ('p' in want && ![JSON.parse(res.body), ...(mayKeep(s, v, ref) ? [unplant(JSON.parse(res.body))] : [])].some((x) => canon(x) === canon(want.p) || canon(x) === canon(unplant(want.p)))) fail(`validation: ${place} drops or changes a declared field (${engine})`, { ...about, want: canon(want.p).slice(0, 300) });
+    if ('p' in want && canon(JSON.parse(res.body)) !== canon(clear) && ![JSON.parse(res.body), ...(mayKeep(s, v, ref) ? [unplant(JSON.parse(res.body))] : [])].some((x) => canon(x) === canon(want.p) || canon(x) === canon(unplant(want.p)))) fail(`validation: ${place} drops or changes a declared field (${engine})`, { ...about, want: canon(want.p).slice(0, 300) });
     // An answer that fits after unknown fields were removed is right too
     if ('no' in want && c.how !== 'body' && res.status === 200 && sure(() => bad(s, JSON.parse(res.body), ref)) === null) continue;
     if ('no' in want && res.status !== want.no) fail(`validation: ${place} lets a wrong value through (${engine})`, about);
@@ -774,7 +784,8 @@ const runJrpc = async (c: Case, t: Target): Promise<string[]> => {
   for (const a of Array.isArray(answers) ? answers : [answers]) {
     if (a?.jsonrpc !== '2.0' || !('id' in a) || ('result' in a) === ('error' in a)) fail('rpc: answer has not exactly one of result and error', about);
   }
-  const asked = (Array.isArray(msg) ? msg : [msg]).filter((x: any) => x?.id !== undefined && x.id !== null).map((x: any) => canon(x.id));
+  // An id such as 1e309 is no JSON number once it is read, so the answer has null
+  const asked = (Array.isArray(msg) ? msg : [msg]).filter((x: any) => x?.id !== undefined && x.id !== null && Math.abs(x.id) !== Infinity).map((x: any) => canon(x.id));
   const got = (Array.isArray(answers) ? answers : [answers]).filter((x: any) => x.id !== null).map((x: any) => canon(x.id));
   if (canon(asked) !== canon(got)) fail('rpc: answers do not have the ids of the requests', about);
   if (!Array.isArray(msg) && 'result' in answers && !['echo', 'nothing'].includes(msg.method)) fail('rpc: a method that does not exist has a result', about);

@@ -6,35 +6,28 @@ import { areasFor, minutesFor, plan } from '../scripts/bug-hunter/schedule';
 import { collect, fingerprint, issueBody, main, title } from '../scripts/bug-hunter/report-issues';
 
 describe('fuzz schedule', () => {
-  const at = (hour: number) => new Date(Date.UTC(2026, 0, 1, hour, 59));
+  const all = Array.from({ length: 16 }, (_, i) => i + 1);
 
-  it('gives every area 6 runs a day, 4 areas an hour', () => {
-    const runs = new Map<number, number>();
-    for (let hour = 0; hour < 24; hour++) {
-      const areas = areasFor('schedule', at(hour));
-      expect(areas.length).toBe(4);
-      for (const a of areas) runs.set(a, (runs.get(a) ?? 0) + 1);
+  it('takes all areas, for 10 minutes at night and 5 after a push, and leaves runners free', () => {
+    for (const [event, seconds] of [['schedule', '600'], ['push', '300']] as const) {
+      const { matrix, seconds: time, max_parallel } = plan(event, { areas: '1', minutes: '99' });
+      expect(JSON.parse(matrix!)).toEqual({ area: all });
+      expect([time, max_parallel]).toEqual([seconds, '8']);
     }
-    expect([...runs.keys()].sort((a, b) => a - b)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
-    expect(new Set(runs.values())).toEqual(new Set([6]));
-    expect(areasFor('schedule', at(1))).toEqual([5, 6, 7, 8]);
-    expect(areasFor('schedule', at(4))).toEqual([1, 2, 3, 4]);
   });
 
-  it('takes all areas for a push and the asked ones by hand', () => {
-    expect(areasFor('push', at(0)).length).toBe(16);
-    expect(areasFor('workflow_dispatch', at(0), { areas: 'all' }).length).toBe(16);
-    expect(areasFor('workflow_dispatch', at(0), {}).length).toBe(16);
-    expect(areasFor('workflow_dispatch', at(0), { areas: ' 6, 16,6 ' })).toEqual([6, 16]);
+  it('takes the asked areas and minutes by hand', () => {
+    expect(areasFor('workflow_dispatch', { areas: 'all' })).toEqual(all);
+    expect(areasFor('workflow_dispatch')).toEqual(all);
+    expect(areasFor('workflow_dispatch', { areas: ' 6, 16,6 ' })).toEqual([6, 16]);
     expect(minutesFor('workflow_dispatch', { minutes: '5' })).toBe(5);
-    expect(minutesFor('push', { minutes: '5' })).toBe(45);
-    expect(plan('push', at(0)).seconds).toBe('2700');
+    expect(plan('workflow_dispatch').seconds).toBe('2700');
   });
 
   it('refuses bad input', () => {
-    for (const areas of ['0', '17', '1,,2', '1-4', 'x', '1.5', '-1', '1;echo']) expect(() => areasFor('workflow_dispatch', at(0), { areas })).toThrow();
+    for (const areas of ['0', '17', '1,,2', '1-4', 'x', '1.5', '-1', '1;echo']) expect(() => areasFor('workflow_dispatch', { areas })).toThrow();
     for (const minutes of ['0', '-5', '1.5', '999', 'x']) expect(() => minutesFor('workflow_dispatch', { minutes })).toThrow();
-    expect(() => areasFor('pull_request', at(0))).toThrow();
+    expect(() => areasFor('pull_request')).toThrow();
   });
 });
 

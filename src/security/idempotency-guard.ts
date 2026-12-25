@@ -3,6 +3,7 @@
  */
 import type { CachedIdempotentEntry } from './store';
 import { checkLimits } from '../core/check-limit';
+import { discardReply } from '../core/discard-reply';
 import { isFetched, isStillEncoded, toWeakTag } from '../core/fetched';
 import { callerHeaders } from '../core/known-headers';
 import { ipKey } from '../core/proxy-ip';
@@ -118,7 +119,7 @@ export const readForReplay = async (res: Response, maxSize: number, ctx: any): P
 
 /** Ends the source of a reply that came after the 408 of `timeout()`: nobody reads it. */
 export const discardLate = (res: any, ctx: any): void => {
-  if (ctx._detached && res instanceof Response && res.body && !res.body.locked) res.body.cancel().catch(() => {});
+  if (ctx._detached) discardReply(res);
 };
 
 /** Drops `content-encoding` and weakens the `ETag` when `fetch()` has decompressed the stored bytes, as for the first reply. */

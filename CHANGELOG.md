@@ -6,6 +6,7 @@ All notable changes to **BareJS** are documented in this file.
 
 ### Fixed
 - **Node.js 24**: when a reply fails halfway while an earlier one is still being sent on the same connection, the connection is closed. It stayed open, and the failed reply could look complete.
+- **`timeout()`** cancels the stream of a reply that comes after its 408. Before, the source of that stream stayed open.
 - **Forms and `ctx.queryAll()`** are fast on Node.js 24.21 to 24.24 and 26.10 to 26.15.0, whose `URLSearchParams` is slow for many names without a value (nodejs/node#67652).
 - **Response schemas and `stripUnknown`**: a field that matches several patterns or records, for example in `Type.Intersect()`, keeps what all of them declare. A union finds the branch that fits when the object without extra fields is further down.
 - **JSON bodies** that hold only a byte order mark get the same `400` on every server.

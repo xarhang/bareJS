@@ -1,5 +1,6 @@
 import { compileSingleSchema, buildHeaderObject, coerceFields } from '../security/validators';
 import { isAllowedOrigin } from './origin';
+import { formParams } from '../utils/form-params';
 import {
   matchWsRoute,
   attachWsPubSub,
@@ -155,7 +156,7 @@ export function wrapWsHandlerWithValidation(handler: WebSocketRouteHandler): Web
         const qIdx = cleanUrl.indexOf('?');
         const qObj: Record<string, string> = {};
         if (qIdx !== -1) {
-          const sp = new URLSearchParams(cleanUrl.slice(qIdx + 1));
+          const sp = formParams(cleanUrl.slice(qIdx + 1));
           sp.forEach((v, k) => {
             if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') qObj[k] = v;
           });

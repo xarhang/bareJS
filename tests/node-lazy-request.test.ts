@@ -37,6 +37,13 @@ describe.skipIf(!ON_NODE)('light requests on node:http', () => {
       .get('/header', (c) => { c.setHeader(c.query.k!, c.query.v!); return c.text('ok'); })
       .get('/mutate', (c) => { const r = c.text('abc'); r.headers.set('x-m', '1'); return r; })
       .get('/used', async (c) => { const r = c.text('abc'); await r.text(); return c.json({ used: r.bodyUsed, response: r instanceof Response }); })
+      .get('/parts', () => new Response(new ReadableStream({
+        async start(c) { for (const p of ['a', 'b', 'c']) { c.enqueue(new TextEncoder().encode(p)); await new Promise((r) => setTimeout(r, 5)); } c.close(); }
+      })))
+      .get('/breaks', () => new Response(new ReadableStream({
+        async start(c) { c.enqueue(new TextEncoder().encode('half')); await new Promise((r) => setTimeout(r, 2)); c.error(new Error('source failed')); }
+      })))
+      .post('/form', async (c) => { const f = await c.req.formData(); return c.json([...f.entries()]); })
       .get('/slow/:ms', async (c) => { await new Promise((r) => setTimeout(r, Number(c.params.ms))); return c.text(`${c.params.ms}:${c.getHeader('x-a')}`); })
       .get('/late', (c) => { setTimeout(() => late.push([c.getHeader('x-a'), c.cookies.s, c.req.headers.get('x-a')]), 40); return c.text('x'); })
       .post('/late', (c) => { setTimeout(async () => late.push(await c.jsonBody()), 40); return c.text('x'); })
@@ -99,6 +106,21 @@ describe.skipIf(!ON_NODE)('light requests on node:http', () => {
   it('keeps replies in order and requests apart on one connection', async () => {
     const out = await send(port, get('/slow/40', 'X-A: one\r\n') + get('/slow/1', 'X-A: two\r\n') + post('/ignore', '{"a":1}') + get('/text'), 200);
     expect(out.match(/40:one|1:two|ignored|pong/g)).toEqual(['40:one', '1:two', 'ignored', 'pong']);
+  });
+
+  it('closes the connection when a reply behind another one fails halfway', async () => {
+    const out = await send(port, get('/parts') + get('/breaks') + get('/text'));
+    expect(out).toContain('a\r\n');
+    expect(out).not.toContain('pong');
+    // The failed reply has no end
+    const failed = out.slice(out.indexOf('HTTP/1.1', 1));
+    if (failed !== out && failed.startsWith('HTTP')) expect(failed).not.toContain('0\r\n\r\n');
+    expect(out.split('0\r\n\r\n').length).toBe(2);
+  });
+
+  it('reads a form', async () => {
+    const form = (path: string, body: string) => post(path, body).replace('application/json', 'application/x-www-form-urlencoded; charset=utf-8');
+    expect(await send(port, form('/form', 'a&b=1&a=2&c=%26+x&=y'))).toContain('[["a",""],["b","1"],["a","2"],["c","& x"],["","y"]]');
   });
 
   it('does not let a handler change how a reply is framed', async () => {

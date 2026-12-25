@@ -233,7 +233,7 @@ jobs:
           status=${PIPESTATUS[0]}
           if [ "$status" -eq 0 ]; then exit 0; fi
           if [ "$status" -eq 1 ] && ! grep -q 'An area ran no case at all' "$RUNNER_TEMP/fuzz.log" \
-            && jq -e '.findings | length > 0' fuzz-out/findings.json > /dev/null; then
+            && bun -e 'process.exit(JSON.parse(require("fs").readFileSync("fuzz-out/findings.json", "utf8")).findings.length > 0 ? 0 : 1)'; then
             echo "::warning::The fuzzer found a problem, see the report job"
             exit 0
           fi

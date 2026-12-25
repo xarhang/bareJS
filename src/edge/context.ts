@@ -7,6 +7,7 @@ import { readLimited } from '../core/read-body';
 import { parseSafeJson } from '../core/safe-json';
 import { extractPeerIp, isTrustedProxyIp, stripForwardedPort } from '../core/proxy-ip';
 import { encodeText } from '../core/encode';
+import { formParams } from '../utils/form-params';
 
 /** BareJS exported `FORBIDDEN_KEYS`. */
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -132,7 +133,7 @@ export class EdgeContext<Env = Record<string, any>> {
     const searchUrl = hIdx === -1 ? url : url.slice(0, hIdx);
     const qIdx = searchUrl.indexOf('?');
     if (qIdx !== -1) {
-      const sp = new URLSearchParams(searchUrl.slice(qIdx + 1));
+      const sp = formParams(searchUrl.slice(qIdx + 1));
       for (const [k, v] of sp) {
         if (!FORBIDDEN_KEYS.has(k)) out[k] = v;
       }

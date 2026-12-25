@@ -233,6 +233,30 @@ const hasStrictObjectSchema = (s: any, rootSchema?: any, depth = 0): boolean => 
   return false;
 };
 
+const _strictInside = new WeakMap<object, boolean>();
+/** Whether `s` refuses extra fields somewhere, also in a field, an item or a branch. Only then can stripping make a value valid. */
+const hasStrictInside = (s: any, root: any, seen = new Set<object>()): boolean => {
+  if (!s || typeof s !== 'object') return false;
+  const known = _strictInside.get(s);
+  if (known !== undefined) return known;
+  if (seen.has(s)) return false;
+  seen.add(s);
+  const some = (list: any[]): boolean => list.some((sub) => hasStrictInside(sub, root, seen));
+  const inner = (): boolean => {
+    if (typeof s.$ref === 'string') return hasStrictInside(resolveRef(s.$ref, root), root, seen);
+    if (s.additionalProperties === false && (s.properties || s.patternProperties)) return true;
+    const { prefix, rest } = tupleParts(s);
+    return some([
+      ...(s.allOf ?? []), ...(s.anyOf ?? []), ...(s.oneOf ?? []), ...Object.values(s.properties ?? {}), ...Object.values(s.patternProperties ?? {}),
+      s.additionalProperties, ...prefix, rest
+    ]);
+  };
+  const result = inner();
+  // In a cycle, only the outermost result is complete
+  if (result || seen.values().next().value === s) _strictInside.set(s, result);
+  return result;
+};
+
 const resolveBranch = (branch: any, rootSchema: any): any => {
   const resolved = typeof branch.$ref === 'string' ? resolveRef(branch.$ref, rootSchema) : branch;
   return resolved && typeof resolved === 'object' ? resolved : branch;
@@ -317,13 +341,13 @@ const withoutUnnamed = (schema: any, val: any, own: any, others: any[], root: an
     collectAllOfObjectProps(schema, val, props, state, root, depth);
     const properties: Record<string, any> = {};
     for (const k of Object.keys(own)) {
-      const pattern = Object.hasOwn(props, k) ? undefined : state.patProps.find((p) => p.re.test(k));
-      const isNamed = Object.hasOwn(props, k) || (pattern !== undefined && !isAnyName(pattern.re));
+      const patterns = Object.hasOwn(props, k) ? [] : patternsFor(state.patProps, k);
+      const isNamed = Object.hasOwn(props, k) || patterns.some((p) => !isAnyName(p.re));
       if (!isNamed && !others.every((o) => Object.hasOwn(o, k))) {
         note.isNarrowed = true;
         continue;
       }
-      const sub = Object.hasOwn(props, k) ? props[k] : pattern ? pattern.sub : state.addProps;
+      const sub = Object.hasOwn(props, k) ? props[k] : patterns.length > 0 ? mergedPatterns(patterns, root) : state.addProps;
       properties[k] = withoutUnnamed(sub, val[k], own[k], within(k), root, depth + 1, note);
     }
     return { properties };
@@ -360,8 +384,12 @@ const pickNarrowed = (branches: any[], val: any, rootSchema: any, depth: number,
   if (!isPlainObject(val) || (isOneOf && exact.length > 0)) return { picked: exact, result: exact };
   const known = _picked?.get(val)?.get(branches);
   if (known) return known;
-  const picked = branches.filter((b) =>
+  let picked = branches.filter((b) =>
     exact.includes(b) || (isPlainObject(b) && hasStrictObjectSchema(b, rootSchema) && stripFor(b, val, rootSchema, depth) !== undefined));
+  // The strict object may be further down, in a field of the branch
+  if (picked.length === 0) {
+    picked = branches.filter((b) => isPlainObject(b) && hasStrictInside(b, rootSchema) && stripFor(b, val, rootSchema, depth) !== undefined);
+  }
   if (picked.length === exact.length || (isOneOf && picked.length > 1)) return { picked, result: picked };
   const isGuess = (b: any): boolean => !exact.includes(b) && acceptsUnnamed(b, rootSchema);
   if ((exact.length > 0 || picked.length === 1) && !picked.some(isGuess)) return { picked, result: picked };
@@ -415,10 +443,15 @@ const mergePropSchemas = (outProps: Record<string, any>, srcProps: Record<string
 interface CollectedObjectMeta {
   hasProps: boolean;
   invalidOneOf: boolean;
-  patProps: Array<{ re: RegExp; sub: any }>;
+  patProps: NamePattern[];
   addProps: any;
   allowAllAddProps: boolean;
 }
+
+interface NamePattern { re: RegExp; sub: any }
+const patternsFor = (patterns: NamePattern[], name: string): NamePattern[] => patterns.filter(({ re }) => re.test(name));
+/** Every pattern that matches a name applies to its value, also when they come from different members of an `allOf`. */
+const mergedPatterns = (patterns: NamePattern[], root: any): any => patterns.reduce((sub, p) => bothSchemas(sub, p.sub, root), undefined as any);
 
 const newObjectMeta = (): CollectedObjectMeta => ({ hasProps: false, invalidOneOf: false, patProps: [], addProps: null, allowAllAddProps: false });
 
@@ -498,15 +531,10 @@ const emitCollectedObject = (val: Record<string, any>, mergedProps: Record<strin
     for (const k of Object.keys(val)) {
       if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       if (val[k] === undefined || Object.hasOwn(mergedProps, k)) continue;
-      let matched = false;
-      for (let i = 0; i < state.patProps.length; i++) {
-        if (state.patProps[i]!.re.test(k)) {
-          out[k] = projectWithSchema(val[k], state.patProps[i]!.sub, rootSchema, depth + 1);
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) {
+      const patterns = patternsFor(state.patProps, k);
+      if (patterns.length > 0) {
+        out[k] = projectWithSchema(val[k], mergedPatterns(patterns, rootSchema), rootSchema, depth + 1);
+      } else {
         if (state.addProps) {
           out[k] = projectWithSchema(val[k], state.addProps, rootSchema, depth + 1);
         } else if (state.allowAllAddProps) {
@@ -611,7 +639,7 @@ const projectUncached = (val: any, schema: any, root: any, depth: number): any =
       }
     }
     if (hasPatProps || hasAddProps) {
-      const patterns: Array<{ re: RegExp; sub: any }> = [];
+      const patterns: NamePattern[] = [];
       if (hasPatProps) {
         for (const [pat, sub] of Object.entries<any>(schema.patternProperties)) {
           try {
@@ -624,15 +652,10 @@ const projectUncached = (val: any, schema: any, root: any, depth: number): any =
       for (const k of Object.keys(val)) {
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
         if (val[k] === undefined || (props && Object.hasOwn(props, k))) continue;
-        let matched = false;
-        for (let i = 0; i < patterns.length; i++) {
-          if (patterns[i]!.re.test(k)) {
-            out[k] = projectWithSchema(val[k], patterns[i]!.sub, root, depth + 1);
-            matched = true;
-            break;
-          }
-        }
-        if (!matched && hasAddProps) {
+        const matching = patternsFor(patterns, k);
+        if (matching.length > 0) {
+          out[k] = projectWithSchema(val[k], mergedPatterns(matching, root), root, depth + 1);
+        } else if (hasAddProps) {
           out[k] = projectWithSchema(val[k], schema.additionalProperties, root, depth + 1);
         }
       }

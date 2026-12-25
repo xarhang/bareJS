@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
+import net from 'node:net';
 import { BareJS } from '../src/core/bare';
 import { Type } from '@sinclair/typebox';
 import { z } from 'zod';
 import { securityHeaders } from '../src/security/headers';
-import { serveUws } from '../src/runtime/uws';
+import { serveUws, tryLoadUws } from '../src/runtime/uws';
 
 function createMockUws() {
   const routes: Record<string, Record<string, Function>> = { get: {}, head: {}, del: {}, options: {}, post: {} };
@@ -764,4 +765,81 @@ describe('Security, OpenAPI & Startup DX enhancements', () => {
     expect(caught).not.toBeNull();
     expect(caught!.message).toContain('already in use');
   });
+});
+
+/** The setup file puts a stand-in for `Bun` here, and with it BareJS does not load uWebSockets.js. */
+const ON_NODE = !(globalThis as any).process?.versions?.bun;
+const asNode = <T>(run: () => T): T => {
+  const bun = (globalThis as any).Bun;
+  if (ON_NODE) delete (globalThis as any).Bun;
+  try {
+    return run();
+  } finally {
+    if (ON_NODE && bun) (globalThis as any).Bun = bun;
+  }
+};
+const hasUws = ON_NODE && asNode(tryLoadUws) !== null;
+
+describe('a request with Content-Length: 0', () => {
+  it('is answered without onData(), which uWebSockets.js does not always call', async () => {
+    const { mockModule, routes, getAny, makeRes, makeReq } = createMockUws();
+    let runs = 0;
+    serveUws({
+      port: 0,
+      hostname: '127.0.0.1',
+      reusePort: false,
+      uwsRoutes: [{ method: 'POST', path: '/fast', paramNames: [], rawHandler: () => { runs++; return { ok: true }; }, isPureStaticString: false, isTrulyZeroArg: false }],
+      fetch: async (req: Request) => { runs++; return new Response(`[${await req.text()}]`); }
+    } as any, mockModule);
+    const send = async (handler: Function, path: string, headers: Record<string, string>) => {
+      const res = makeRes();
+      handler(res, makeReq('POST', path, '', { host: 'x', ...headers }));
+      await new Promise((r) => setTimeout(r, 5));
+      return res;
+    };
+    for (const [handler, path, body] of [[routes.post!['/fast']!, '/fast', '{"ok":true}'], [getAny()!, '/slow', '[]']] as const) {
+      runs = 0;
+      const res = await send(handler, path, { 'content-length': '0' });
+      expect(res._result().body).toBe(body);
+      res._pushData(Buffer.alloc(0), true);
+      await new Promise((r) => setTimeout(r, 5));
+      expect(runs).toBe(1);
+      expect(res._result().body).toBe(body);
+      // A body that is still to come is waited for
+      for (const headers of [{ 'content-length': '2' }, { 'transfer-encoding': 'chunked' }, { 'content-length': '0', 'transfer-encoding': 'chunked' }] as Array<Record<string, string>>) {
+        expect((await send(handler, path, headers))._result().ended).toBe(false);
+      }
+    }
+  });
+
+  for (const engine of ['http', 'uws'] as const) {
+    it.skipIf(!ON_NODE || (engine === 'uws' && !hasUws))(`is answered when its headers come in two packets: ${engine}`, async () => {
+      const app = new BareJS();
+      app.post('/fast', () => 'fast');
+      app.post('/slow', (_ctx: any, next: any) => next(), async (ctx: any) => `[${await ctx.rawText()}]`);
+      const server: any = await asNode(() => app.listen(0, '127.0.0.1', false, { engine }));
+      try {
+        for (const [path, body] of [['/fast', 'fast'], ['/slow', '[]']]) {
+          const reply = await new Promise<string>((resolve, reject) => {
+            const socket = net.connect(server.port, '127.0.0.1');
+            socket.setNoDelay(true);
+            const timer = setTimeout(() => { socket.destroy(); reject(new Error(`no answer from ${path}`)); }, 2000);
+            socket.on('error', reject);
+            socket.on('data', (data) => {
+              if (!String(data).includes('\r\n\r\n')) return;
+              clearTimeout(timer);
+              socket.destroy();
+              resolve(String(data));
+            });
+            socket.write(`POST ${path} HTTP/1.1\r\nHost: x\r\nX-Long: aa`);
+            setTimeout(() => socket.write('aa\r\nContent-Length: 0\r\n\r\n'), 30);
+          });
+          expect(reply).toContain('200 OK');
+          expect(reply).toContain(body);
+        }
+      } finally {
+        await app.stop();
+      }
+    });
+  }
 });

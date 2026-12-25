@@ -95,6 +95,13 @@ const HEADER_LINE_RE = /^[a-z0-9_-]+:(?:[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])
 let knownHost = 'localhost';
 
 /**
+ * `Content-Length: 0`. uWebSockets.js does not call `onData()` for it when the headers came in more than one packet, so
+ * waiting for the body would never end.
+ */
+const hasEmptyBody = (req: any): boolean =>
+  typeof req?.getHeader === 'function' && /^0+$/.test(req.getHeader('content-length')) && !req.getHeader('transfer-encoding');
+
+/**
  * The headers of a request for a route with a body schema, or `undefined` when something about them is unusual: two
  * hosts, a host that makes no valid url, or a value that `Headers` could change or refuse. `dispatchWeb` decides on those.
  */
@@ -1205,6 +1212,7 @@ export function serveUws(
             release(ctx);
           };
 
+          if (hasEmptyBody(req)) return runHandler(EMPTY_U8);
           res.onData((ab: ArrayBuffer, isLast: boolean) => {
             if (watch.aborted || rejected) return;
             totalLen += ab.byteLength;
@@ -1405,6 +1413,8 @@ export function serveUws(
       dispatchFetch();
       return;
     }
+
+    if (hasEmptyBody(req)) return dispatchFetch(EMPTY_U8);
 
     let body: Uint8Array = EMPTY_U8;
     let totalLen = 0;

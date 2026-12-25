@@ -140,34 +140,10 @@
     .icon-btn:active { background: var(--surface-2); }
     .burger span, .burger span::before {
       display: block; width: 20px; height: 2px; border-radius: 2px; background: currentColor;
-      transition: transform 0.25s ease, background 0.25s ease;
     }
     .burger span { transform: translateY(-3.5px); }
     .burger span::before { content: ""; transform: translateY(7px); }
-    .burger[aria-expanded="true"] span { transform: rotate(45deg); }
-    .burger[aria-expanded="true"] span::before { transform: rotate(-90deg); }
-    .menu {
-      display: none; position: fixed; inset: 57px 0 0; z-index: 19;
-      flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
-      padding: 12px 16px calc(24px + env(safe-area-inset-bottom)); background: var(--bg);
-      visibility: hidden; opacity: 0; transform: translateY(-8px);
-      transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
-    }
-    .menu.open { visibility: visible; opacity: 1; transform: none; transition-property: opacity, transform; }
-    .menu a {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 13px 4px; color: var(--text); font-size: 1.3rem; font-weight: 650;
-      letter-spacing: -0.02em; -webkit-tap-highlight-color: transparent;
-    }
-    .menu a:hover { text-decoration: none; }
-    .menu a:active { color: var(--accent); }
-    .menu .more { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
-    .menu .more a { padding: 10px 4px; font-size: 1rem; font-weight: 500; letter-spacing: 0; color: var(--muted); }
-    .menu .more a::after { content: "\2197"; font-size: 0.9rem; }
-    .menu a.btn {
-      justify-content: center; margin-top: auto; padding: 14px 18px;
-      font-size: 1rem; font-weight: 600; letter-spacing: 0; color: #0b0d12;
-    }
+    .sheet, .backdrop { display: none; }
 
     .hero { padding: 72px 0 52px; text-align: center; }
     .hero h1 {
@@ -287,8 +263,57 @@
       .nav-links { overflow-x: auto; white-space: nowrap; }
       .js .nav-links { display: none; }
       .js .nav-tools { display: flex; }
-      .js .menu { display: flex; }
       .menu-open { overflow: hidden; }
+      .js .backdrop {
+        display: block; position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, 0.6);
+        opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+      }
+      .menu-open .backdrop { opacity: 1; pointer-events: auto; }
+      .js .sheet {
+        display: block; position: fixed; inset: auto 0 0; z-index: 31; max-height: 90vh; max-height: 90dvh;
+        overflow-y: auto; overscroll-behavior: contain; -webkit-tap-highlight-color: transparent;
+        padding: 0 16px calc(20px + env(safe-area-inset-bottom)); background: var(--surface);
+        border: 0; border-top: 1px solid var(--border); border-radius: 22px 22px 0 0;
+        visibility: hidden; transform: translateY(100%);
+        transition: transform 0.38s cubic-bezier(0.32, 0.72, 0, 1), visibility 0.38s;
+      }
+      .js .sheet.open { visibility: visible; transform: none; transition-property: transform; }
+      .js .sheet.still { transition: none; }
+      .js .sheet-head {
+        display: flex; align-items: center; justify-content: space-between;
+        position: sticky; top: 0; z-index: 1; margin: 0 -16px; padding: 22px 16px 12px 20px;
+        background: var(--surface); font-size: 1.25rem; letter-spacing: -0.02em; touch-action: none;
+      }
+      .sheet-head::before {
+        content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 5px;
+        margin-left: -19px; border-radius: 3px; background: #3a4560;
+      }
+      .sheet-close {
+        display: flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+        border: 0; border-radius: 50%; background: #242c3f; color: var(--muted); cursor: pointer;
+      }
+      .sheet .group { margin: 0 0 16px; border-radius: 14px; background: var(--surface-2); overflow: hidden; }
+      .sheet .row {
+        display: flex; align-items: center; gap: 12px; position: relative; min-height: 50px;
+        margin: 0; padding: 8px 14px; border: 0; border-radius: 0;
+        color: var(--text); font-size: 1rem; font-weight: 500;
+      }
+      .sheet .row:hover { background: none; text-decoration: none; }
+      .sheet .row:active { background: #242c3f; }
+      .sheet .row + .row::before {
+        content: ""; position: absolute; top: 0; left: 56px; right: 0; height: 1px; background: var(--border);
+      }
+      .sheet .row::after {
+        content: ""; width: 7px; height: 7px; margin-left: auto; flex-shrink: 0;
+        border: solid #5b6885; border-width: 2px 2px 0 0; transform: rotate(45deg);
+      }
+      .sheet .row[target]::after { content: "\2197"; width: auto; height: auto; border: 0; transform: none; color: #5b6885; }
+      .sheet .ico {
+        display: block; width: 30px; height: 30px; padding: 6px; flex-shrink: 0; border-radius: 8px;
+        background: var(--c); fill: none; stroke: #0b0d12; stroke-width: 2.2;
+        stroke-linecap: round; stroke-linejoin: round;
+      }
+      .sheet .btn { display: flex; justify-content: center; padding: 14px 18px; border-radius: 14px; font-size: 1rem; }
       .hero .actions .btn:nth-child(n+4) { display: none; }
       section[id] { scroll-margin-top: 32px; }
       .hero { padding-top: 32px; }
@@ -300,7 +325,7 @@
       footer.container { margin-top: 24px; padding-top: 24px; padding-bottom: 36px; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .menu, .menu * , .burger span, .burger span::before { transition: none !important; }
+      .sheet, .backdrop { transition: none !important; }
     }
   </style>
   <script>document.documentElement.classList.add('js');</script>
@@ -326,17 +351,35 @@
     </div>
   </header>
 
-  <nav id="menu" class="menu" aria-label="Menu">
-    <a href="#examples">Examples</a>
-    <a href="#features">Features</a>
-    <a href="#ai-skill">AI Skill</a>
-    <a href="#docs">Docs</a>
-    <div class="more">
-      <a href="./dev/benchmarks/">Benchmarks</a>
-      <a href="https://http-arena.com/frameworks/barejs/" target="_blank" rel="noopener">HttpArena Results</a>
-      <a href="https://web-frameworks-benchmark.netlify.app/result?l=javascript" target="_blank" rel="noopener">Web Frameworks Benchmark</a>
-      <a href="https://context7.com/xarhang/barejs" target="_blank" rel="noopener">Context7 MCP</a>
-      <a href="https://github.com/xarhang/bareJS" target="_blank" rel="noopener">GitHub</a>
+  <div id="backdrop" class="backdrop"></div>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M12 9l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-2-1.5-5-2-8-1.5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5v-13c-3-.5-6 0-8 1.5zM12 6v13"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20v-7M12 20V4M19 20v-11"/></symbol>
+    <symbol id="i-cup" viewBox="0 0 24 24"><path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H4c0 3 1 4 3 4M17 6h3c0 3-1 4-3 4M12 15v5M8 20h8"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-11 6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h5"/></symbol>
+  </svg>
+  <nav id="menu" class="sheet" aria-label="Menu">
+    <div class="sheet-head">
+      <strong>Menu</strong>
+      <button id="menu-close" class="sheet-close" type="button" aria-label="Close"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m2 2 10 10M12 2 2 12"/></svg></button>
+    </div>
+    <div class="group">
+      <a class="row" href="#examples"><svg class="ico" style="--c:#34d399" aria-hidden="true"><use href="#i-code"/></svg>Examples</a>
+      <a class="row" href="#features"><svg class="ico" style="--c:#f5b942" aria-hidden="true"><use href="#i-bolt"/></svg>Features</a>
+      <a class="row" href="#ai-skill"><svg class="ico" style="--c:#c084fc" aria-hidden="true"><use href="#i-spark"/></svg>AI Skill</a>
+      <a class="row" href="#docs"><svg class="ico" style="--c:#38bdf8" aria-hidden="true"><use href="#i-book"/></svg>Docs</a>
+    </div>
+    <div class="group">
+      <a class="row" href="./dev/benchmarks/"><svg class="ico" style="--c:#fb923c" aria-hidden="true"><use href="#i-chart"/></svg>Benchmarks</a>
+      <a class="row" href="https://http-arena.com/frameworks/barejs/" target="_blank" rel="noopener"><svg class="ico" style="--c:#f5b942" aria-hidden="true"><use href="#i-cup"/></svg>HttpArena Results</a>
+      <a class="row" href="https://web-frameworks-benchmark.netlify.app/result?l=javascript" target="_blank" rel="noopener"><svg class="ico" style="--c:#38bdf8" aria-hidden="true"><use href="#i-layers"/></svg>Web Frameworks Benchmark</a>
+      <a class="row" href="https://context7.com/xarhang/barejs" target="_blank" rel="noopener"><svg class="ico" style="--c:#34d399" aria-hidden="true"><use href="#i-file"/></svg>Context7 MCP</a>
+      <a class="row" href="https://github.com/xarhang/bareJS" target="_blank" rel="noopener"><svg class="ico" style="--c:#e8edf7" aria-hidden="true"><use href="#i-branch"/></svg>GitHub</a>
     </div>
     <a class="btn btn-primary" href="./docs.html#guide">Read the Guide</a>
   </nav>
@@ -645,21 +688,52 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
   </footer>
 
   <script>
-    // Full-screen menu on small screens
+    // Bottom sheet menu on small screens
     const menu = document.getElementById('menu');
     const menuToggle = document.getElementById('menu-toggle');
     function setMenu(open) {
+      menu.style.transform = '';
+      menu.classList.remove('still');
       menu.classList.toggle('open', open);
       document.documentElement.classList.toggle('menu-open', open);
       menuToggle.setAttribute('aria-expanded', String(open));
     }
-    menuToggle.addEventListener('click', () => setMenu(!menu.classList.contains('open')));
+    function closeMenu() { setMenu(false); menuToggle.focus({ preventScroll: true }); }
+    menuToggle.addEventListener('click', () => {
+      menu.scrollTop = 0;
+      setMenu(true);
+      document.getElementById('menu-close').focus({ preventScroll: true });
+    });
+    document.getElementById('menu-close').addEventListener('click', closeMenu);
+    document.getElementById('backdrop').addEventListener('click', closeMenu);
     // Capture: unlock the page before the link scrolls it
     menu.addEventListener('click', (e) => { if (e.target.closest('a')) setMenu(false); }, true);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && menu.classList.contains('open')) { setMenu(false); menuToggle.focus(); }
+      if (e.key === 'Escape' && menu.classList.contains('open')) closeMenu();
     });
     matchMedia('(min-width: 721px)').addEventListener('change', (e) => { if (e.matches) setMenu(false); });
+
+    // Drag the top of the sheet down to close it
+    const sheetHead = menu.querySelector('.sheet-head');
+    let dragFrom = null;
+    sheetHead.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      dragFrom = e.clientY;
+      sheetHead.setPointerCapture(e.pointerId);
+      menu.classList.add('still');
+    });
+    sheetHead.addEventListener('pointermove', (e) => {
+      if (dragFrom !== null) menu.style.transform = `translateY(${Math.max(0, e.clientY - dragFrom)}px)`;
+    });
+    const endDrag = (e) => {
+      if (dragFrom === null) return;
+      const far = e.type === 'pointerup' && e.clientY - dragFrom > 90;
+      dragFrom = null;
+      menu.classList.remove('still');
+      if (far) closeMenu(); else menu.style.transform = '';
+    };
+    sheetHead.addEventListener('pointerup', endDrag);
+    sheetHead.addEventListener('pointercancel', endDrag);
 
     function showTab(name, btn) {
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));

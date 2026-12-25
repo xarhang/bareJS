@@ -39,7 +39,8 @@ it('createQueue() waits for a worker that is still ending before it takes its jo
 describe.skipIf(!ON_BUN)('state shared by the workers of listenCluster()', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bare-shared-utils-'));
   const log = join(dir, 'log');
-  const port = 40_000 + (process.pid % 10_000);
+  // Below the ports of outgoing connections, or a request of `until()` can take it before the server does
+  const port = 20_000 + (process.pid % 10_000);
   const src = (path: string) => JSON.stringify(resolve(import.meta.dirname, '../src', path));
   let main: ChildProcess | undefined;
 

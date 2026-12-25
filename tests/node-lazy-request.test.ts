@@ -40,9 +40,9 @@ describe.skipIf(!ON_NODE)('light requests on node:http', () => {
       .get('/parts', () => new Response(new ReadableStream({
         async start(c) { for (const p of ['a', 'b', 'c']) { c.enqueue(new TextEncoder().encode(p)); await new Promise((r) => setTimeout(r, 5)); } c.close(); }
       })))
-      .get('/breaks', () => new Response(new ReadableStream({
+      .get('/breaks/:length', (c) => new Response(new ReadableStream({
         async start(c) { c.enqueue(new TextEncoder().encode('half')); await new Promise((r) => setTimeout(r, 2)); c.error(new Error('source failed')); }
-      })))
+      }), { headers: c.params.length === 'none' ? {} : { 'content-length': c.params.length! } }))
       .post('/form', async (c) => { const f = await c.req.formData(); return c.json([...f.entries()]); })
       .get('/slow/:ms', async (c) => { await new Promise((r) => setTimeout(r, Number(c.params.ms))); return c.text(`${c.params.ms}:${c.getHeader('x-a')}`); })
       .get('/late', (c) => { setTimeout(() => late.push([c.getHeader('x-a'), c.cookies.s, c.req.headers.get('x-a')]), 40); return c.text('x'); })
@@ -109,13 +109,17 @@ describe.skipIf(!ON_NODE)('light requests on node:http', () => {
   });
 
   it('closes the connection when a reply behind another one fails halfway', async () => {
-    const out = await send(port, get('/parts') + get('/breaks') + get('/text'));
-    expect(out).toContain('a\r\n');
-    expect(out).not.toContain('pong');
-    // The failed reply has no end
-    const failed = out.slice(out.indexOf('HTTP/1.1', 1));
-    if (failed !== out && failed.startsWith('HTTP')) expect(failed).not.toContain('0\r\n\r\n');
-    expect(out.split('0\r\n\r\n').length).toBe(2);
+    // Without a length, shorter than promised, and exactly what was promised before it failed
+    for (const length of ['none', '100', '4']) {
+      const start = performance.now();
+      const out = await send(port, get('/parts') + get(`/breaks/${length}`) + get('/text'), 4000);
+      // The server closes the connection, before `send()` gives up
+      expect(performance.now() - start).toBeLessThan(3500);
+      expect(out).toContain('a\r\n');
+      expect(out).not.toContain('pong');
+      // The first reply has an end, the failed one has none
+      expect(out.split('0\r\n\r\n').length).toBe(2);
+    }
   });
 
   it('reads a form', async () => {

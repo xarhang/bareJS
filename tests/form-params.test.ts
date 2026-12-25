@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import { BareJS } from '../src/index';
+import { ON_NODE } from '../src/core/lazy-request';
+import { BareEdge } from '../src/edge';
 import { formParams } from '../src/utils/form-params';
 
 test('formParams() reads the same as URLSearchParams', () => {
@@ -36,4 +38,42 @@ test('a JSON body of only a byte order mark gets one answer on every path', asyn
   } finally {
     await app.stop();
   }
+});
+
+test('no server path gives a name without a value to URLSearchParams, which is slow at many of them on some Node.js versions', async () => {
+  const query = { type: 'object', properties: { a: { type: 'string' } } } as any;
+  const app = new BareJS()
+    .get('/all', (c) => c.json(c.queryAll('a')))
+    .get('/query', (c) => c.json(c.query))
+    .get('/schema', { query }, (c: any) => c.json(c.query))
+    .post('/form', async (c) => c.json([...(await c.req.formData()).keys()]));
+  app.ws('/ws', { query, message() {} } as any);
+  const edge = new BareEdge()
+    .get('/query', (c) => c.json(c.query));
+  const server: any = await app.listen(0, '127.0.0.1');
+  const port = server?.port ?? (app as any).server?.port;
+  const Original = globalThis.URLSearchParams;
+  const bare: string[] = [];
+  globalThis.URLSearchParams = class extends Original {
+    constructor(init?: any) {
+      if (typeof init === 'string' && /(^|&)[^=&]+(&|$)/.test(init)) bare.push(init);
+      super(init);
+    }
+  } as any;
+  try {
+    for (const path of ['/all', '/query', '/schema']) {
+      expect((await app.fetch(new Request(`http://localhost${path}?a&b&a`))).status).toBe(200);
+      expect((await fetch(`http://127.0.0.1:${port}${path}?a&b&a`)).status).toBe(200);
+    }
+    expect((await edge.fetch(new Request('http://localhost/query?a&b&a'))).status).toBe(200);
+    await (app as any)._authorizeWs({ handler: (app as any).wsRoutes.get('/ws'), params: {} }, new Request('http://localhost/ws?a&b&a'), '127.0.0.1');
+    if (ON_NODE) {
+      const res = await fetch(`http://127.0.0.1:${port}/form`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a&b&a' });
+      expect(await res.json()).toEqual(['a', 'b', 'a']);
+    }
+  } finally {
+    globalThis.URLSearchParams = Original;
+    await app.stop();
+  }
+  expect(bare).toEqual([]);
 });

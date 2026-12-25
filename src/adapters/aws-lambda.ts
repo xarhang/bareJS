@@ -18,6 +18,7 @@ export interface LambdaEvent {
     http?: { method?: string; path?: string; sourceIp?: string };
     identity?: { sourceIp?: string };
     domainName?: string;
+    elb?: { targetGroupArn?: string };
   };
   // API Gateway REST API v1 & ALB
   httpMethod?: string;
@@ -53,6 +54,19 @@ const isBinaryResponse = (headers: Headers): boolean => {
   const ct = (headers.get('content-type') || '').split(';', 1)[0]!.trim();
   if (!ct) return false;
   return !TEXT_MIME_RE.test(ct);
+};
+
+/** The address that connected to the load balancer: an ALB event only has it as the last `X-Forwarded-For` entry. */
+const albSourceIp = (xff: string | null): string | undefined => {
+  const last = (xff ?? '').split(',').pop()!.trim();
+  const m = /^\[(.+)\](?::\d+)?$/.exec(last) ?? /^(\d+(?:\.\d+){3}):\d+$/.exec(last);
+  return (m ? m[1] : last) || undefined;
+};
+
+/** `set-cookie`, `Set-cookie`, `sEt-cookie`, … */
+const cookieHeaderName = (index: number): string => {
+  let bit = 0;
+  return 'set-cookie'.replace(/[a-z]/g, (c) => ((index >> bit++) & 1 ? c.toUpperCase() : c));
 };
 
 const toBase64 = (bytes: Uint8Array): string => {
@@ -92,18 +106,25 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
       if (eqHash !== -1) extraQuery = extraQuery.slice(0, eqHash);
     } else {
       const sp = new URLSearchParams();
+      // A load balancer passes the query on as it was sent, API Gateway decodes it
+      const isAlb = Boolean(event.requestContext?.elb);
+      const raw: string[] = [];
+      const append = (k: string, v: string) => {
+        if (isAlb) raw.push(`${k}=${v}`.replace(/[#\s]/g, encodeURIComponent));
+        else sp.append(k, v);
+      };
       if (event.multiValueQueryStringParameters) {
         for (const [k, vals] of Object.entries(event.multiValueQueryStringParameters)) {
           if (!vals) continue;
-          for (const v of vals) sp.append(k, v);
+          for (const v of vals) append(k, v);
         }
       }
       if (event.queryStringParameters) {
         for (const [k, v] of Object.entries(event.queryStringParameters)) {
-          if (v !== undefined && !sp.has(k)) sp.append(k, v);
+          if (v !== undefined && !event.multiValueQueryStringParameters?.[k]) append(k, v);
         }
       }
-      extraQuery = sp.toString();
+      extraQuery = isAlb ? raw.join('&') : sp.toString();
     }
     const queryString = pathQuery
       ? (extraQuery ? `${pathQuery}&${extraQuery}` : pathQuery)
@@ -184,7 +205,7 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
     const sourceIp =
       event.requestContext?.http?.sourceIp ||
       event.requestContext?.identity?.sourceIp ||
-      undefined;
+      (event.requestContext?.elb ? albSourceIp(headers.get('x-forwarded-for')) : undefined);
 
     let webReq: Request;
     try {
@@ -214,8 +235,9 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
     if (rawSetCookies.length > 0) cookies.push(...rawSetCookies);
 
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const binary = isBinaryResponse(res.headers) || (!res.headers.has('content-type') && !isUtf8Text(bytes));
-    const body = binary ? toBase64(bytes) : new TextDecoder().decode(bytes);
+    // Lambda takes the body as a string, so bytes that are not UTF-8 text need base64
+    const binary = isBinaryResponse(res.headers) || !isUtf8Text(bytes);
+    const body = binary ? toBase64(bytes) : new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
 
     if (isV2) {
       return {
@@ -235,6 +257,11 @@ export const awsLambda = (app: FetchableApp): ((event: LambdaEvent) => Promise<L
     }
     if (cookies.length > 0) {
       multiValueHeaders['set-cookie'] = cookies;
+      if (event.requestContext?.elb && !isMultiValueMode) {
+        // This target group only reads `headers`, where each name can be used once. Names ignore case, so each cookie
+        // gets its own spelling.
+        cookies.forEach((cookie, i) => { outHeaders[cookieHeaderName(i)] = cookie; });
+      }
     }
     const includeMultiValue = isMultiValueMode || cookies.length > 0;
     return {

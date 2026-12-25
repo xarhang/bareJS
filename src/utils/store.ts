@@ -4,9 +4,18 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import type { CachedIdempotentEntry, IdempotencyStore, RateLimitStore } from '../security/store';
 import type { CacheLike } from './cache';
 import { requireAtomicStore } from './store-lock';
+import { isFetched, isStillEncoded, toWeakTag } from '../core/fetched';
+import { clusterLink, sharedId, type ClusterLink } from '../core/cluster-link';
+import { readBody } from '../core/read-body';
+import { idempotencyLimits } from '../security/idempotency-guard';
+import { memoryIdempotencyStore, setHidden, withLocalTokens } from '../security/idempotency-store';
+
+/** A body that ends shortly after its client left is still stored. */
+const ABORT_GRACE_MS = 5000;
 
 /**
  * Unified async key-value store interface shared across `rateLimit`, `cache`, `idempotency`,
@@ -33,98 +42,258 @@ export interface BareStore {
 
 /** Configuration and type contract for `MemoryStoreOptions`. */
 export interface MemoryStoreOptions {
-  /** Maximum number of keys kept in memory (LRU eviction, default: `10_000`). */
+  /**
+   * Maximum number of keys kept in memory (default: `10_000`). The least recently used one is dropped. Locks and
+   * unfinished workflows have as many places of their own, and so have the replies of `idempotency()`. Locks and
+   * workflows are never dropped before they expire: when their places are full, new ones throw. Entries of cron jobs
+   * and queues always have a place.
+   */
   maxEntries?: number;
+  /** Idempotency-Keys known until they expire (default: `1_000_000`), as for `idempotency()` without a store. */
+  maxKnownKeys?: number;
+  /** Keep a store of its own in each worker of `listenCluster()` (default: `false`). Then values can be anything, not only JSON. */
+  perWorker?: boolean;
+  /** Stores with the same name are one store in the workers of `listenCluster()`. Only needed for one that is created after the start. */
+  name?: string;
 }
+
+/** Limit for all response bodies that `cache()` keeps in one `memoryStore()`, in base64 characters. */
+const MAX_CACHED_BODY_CHARS = 64 * 1024 * 1024;
+
+/** What `toIdempotencyStore()` uses of a `memoryStore()`, so that keys which clients choose do not take the room of locks. */
+const IDEMPOTENCY = Symbol.for('barejs.store.idempotency');
 
 /**
  * Bounded in-memory `BareStore` with TTL and LRU eviction.
  * Zero dependencies, Edge-safe.
+ *
+ * The workers of `listenCluster()` share it, so its values must be JSON there. Responses of `cache()` stay in the worker
+ * that cached them, because sending them around would cost more than it saves, but `del()` removes them everywhere.
  */
 export const memoryStore = (options: MemoryStoreOptions = {}): BareStore => {
+  checkLimits('memoryStore()', { maxEntries: options.maxEntries, maxKnownKeys: options.maxKnownKeys });
   const maxEntries = Math.max(1, options.maxEntries ?? 10_000);
-  const map = new Map<string, { value: any; expiresAt: number }>();
+  const limits = idempotencyLimits({ maxKeys: maxEntries, maxKnownKeys: options.maxKnownKeys });
+  const local = localStore(maxEntries);
+  const withIdempotency = (store: BareStore, findLink: () => { link: ClusterLink; id: string } | undefined): BareStore =>
+    setHidden(store, IDEMPOTENCY, memoryIdempotencyStore(limits, findLink));
+  if (options.perWorker) return withIdempotency(local, () => undefined);
+  const id = sharedId('store', options.name, memoryStore, maxEntries);
+  const isLocal = (key: string) => key.startsWith('cache:');
+  const forget = `forget:${id}`;
+  const link = clusterLink();
+  link?.on(forget, (key: string) => { void local.del(key); });
+  const run = (at: ClusterLink, method: string, ...args: unknown[]): Promise<any> => at.call('store', [id, maxEntries, method, args]);
+  const shared: BareStore = {
+    async get<T = any>(key: string): Promise<T | undefined> {
+      const at = clusterLink();
+      if (!at || isLocal(key)) return local.get<T>(key);
+      const text = await run(at, 'get', key);
+      return text === undefined || text === null ? undefined : JSON.parse(text);
+    },
+    async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
+      const at = clusterLink();
+      if (!at || isLocal(key)) return local.set(key, value, ttlMs);
+      return run(at, 'set', key, JSON.stringify(value) ?? 'null', ttlMs, placeOf(key, value) ?? null);
+    },
+    async del(key: string): Promise<void> {
+      const at = clusterLink();
+      if (!at) return local.del(key);
+      if (!isLocal(key)) return run(at, 'del', key);
+      await local.del(key);
+      return at.call('tell', [forget, [key]]);
+    },
+    async incr(key: string, ttlMs: number) {
+      const at = clusterLink();
+      return at ? run(at, 'incr', key, ttlMs) : local.incr(key, ttlMs);
+    },
+    async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
+      const at = clusterLink();
+      return at ? run(at, 'lock', key, JSON.stringify(token), ttlMs) : local.lock!(key, token, ttlMs);
+    },
+    async unlock(key: string, token: string): Promise<void> {
+      const at = clusterLink();
+      return at ? run(at, 'unlock', key, JSON.stringify(token)) : local.unlock!(key, token);
+    },
+    async keys(prefix = ''): Promise<string[]> {
+      const own = await local.keys!(prefix);
+      const at = clusterLink();
+      return at ? [...(await run(at, 'keys', prefix)), ...own] : own;
+    },
+    // The other workers may still use what they share
+    close: () => local.close!()
+  };
+  return withIdempotency(shared, () => {
+    const at = clusterLink();
+    return at && { link: at, id };
+  });
+};
 
+/**
+ * Where an entry is kept that must not be forgotten early, because that would run a payment, a workflow step or a job
+ * twice. Each place has its own limit, so that keys which clients choose do not take the room of locks.
+ */
+type Place = 'idempotency' | 'locks' | 'jobs';
+
+/** `undefined` for an entry that may be dropped when there are too many. */
+const placeOf = (key: string, value: any): Place | undefined => {
+  if (key.startsWith('idem:')) return 'idempotency';
+  // The app has a fixed number of cron jobs and queues
+  if (key.startsWith('cron:') || key.startsWith('bare:queue') || isQueueSnapshot(value)) return 'jobs';
+  if (key.startsWith('wf:') && value?.status !== 'completed' && value?.status !== 'failed') return 'locks';
+};
+
+/** A queue can have a `storeKey` of any name. */
+const isQueueSnapshot = (value: any): boolean =>
+  typeof value?.writer === 'string' && typeof value.savedAt === 'number' && Array.isArray(value.pending);
+
+/** Belongs to something that has its place already, so it is not refused. */
+const isPartOfKept = (key: string): boolean =>
+  key.startsWith('idem:data:') || key.startsWith('idem:owner:') || key.startsWith('wf:sleep-idx:');
+
+interface StoredValue { value: any; expiresAt: number }
+
+const localStore = (maxEntries: number): BareStore => {
+  const map = new Map<string, StoredValue>();
+  const kept: Record<Place, Map<string, StoredValue>> = { idempotency: new Map(), locks: new Map(), jobs: new Map() };
+
+  // Anyone can add `cache:` entries by changing the query string, so these are evicted first (never a lock or
+  // a counter while there are any) and their bodies have a size limit. Key -> body size, oldest first.
+  const cached = new Map<string, number>();
+  let cachedBytes = 0;
+  const find = (key: string): StoredValue | undefined =>
+    kept.locks.get(key) ?? kept.idempotency.get(key) ?? kept.jobs.get(key) ?? map.get(key);
+  const dropKept = (key: string) => {
+    for (const place in kept) kept[place as Place].delete(key);
+  };
+  const drop = (key: string) => {
+    map.delete(key);
+    dropKept(key);
+    cachedBytes -= cached.get(key) ?? 0;
+    cached.delete(key);
+  };
+  const trackCached = (key: string, size: number) => {
+    if (!key.startsWith('cache:')) return;
+    cachedBytes += size - (cached.get(key) ?? 0);
+    cached.delete(key);
+    cached.set(key, size);
+    while (cachedBytes > MAX_CACHED_BODY_CHARS) drop(cached.keys().next().value!);
+  };
+
+  const prunedAt = { idempotency: 0, locks: 0 };
+  const makeRoomIn = (place: Place) => {
+    const table = kept[place];
+    if (place === 'jobs' || table.size < maxEntries) return;
+    const now = Date.now();
+    if (now - prunedAt[place] >= 1000 || now < prunedAt[place]) {
+      prunedAt[place] = now;
+      for (const [k, entry] of table) {
+        if (entry.expiresAt > 0 && now >= entry.expiresAt) table.delete(k);
+      }
+    }
+    if (table.size >= maxEntries) {
+      const what = place === 'locks' ? 'locks and unfinished workflows' : 'Idempotency-Keys';
+      throw Object.assign(new Error(`[BareJS Store] memoryStore() is full of ${maxEntries} ${what} that must not be forgotten yet. Raise maxEntries, or use another store.`), { status: 503 });
+    }
+  };
+
+  let lastPruneAt = 0;
   const pruneIfNeeded = () => {
     if (map.size < maxEntries) return;
     const now = Date.now();
-    for (const [k, entry] of map) {
-      if (entry.expiresAt > 0 && now >= entry.expiresAt) map.delete(k);
+    // Scanning a table full of live entries on every new key would make a key flood quadratic
+    if (now - lastPruneAt >= 1000 || now < lastPruneAt) {
+      lastPruneAt = now;
+      for (const [k, entry] of map) {
+        if (entry.expiresAt > 0 && now >= entry.expiresAt) drop(k);
+      }
     }
     while (map.size >= maxEntries) {
-      const oldest = map.keys().next().value;
+      const oldest = cached.keys().next().value ?? map.keys().next().value;
       if (oldest === undefined) break;
-      map.delete(oldest);
+      drop(oldest);
     }
   };
 
   return {
     async get<T = any>(key: string): Promise<T | undefined> {
-      const entry = map.get(key);
+      const entry = find(key);
       if (!entry) return undefined;
       if (entry.expiresAt > 0 && Date.now() >= entry.expiresAt) {
-        map.delete(key);
+        drop(key);
         return undefined;
       }
-      map.delete(key);
-      map.set(key, entry);
+      if (map.delete(key)) map.set(key, entry);
+      trackCached(key, cached.get(key) ?? 0);
       return entry.value as T;
     },
-    async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
-      if (map.has(key)) {
-        map.delete(key);
-      } else {
-        pruneIfNeeded();
-      }
+    /** `place` comes from the worker, because the main process gets `value` as text. */
+    async set<T = any>(key: string, value: T, ttlMs?: number, place: Place | null | undefined = placeOf(key, value)): Promise<void> {
       const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0;
+      if (place) {
+        if (!kept[place].has(key) && !isPartOfKept(key)) makeRoomIn(place);
+        drop(key);
+        kept[place].set(key, { value, expiresAt });
+        return;
+      }
+      dropKept(key);
+      if (!map.delete(key)) pruneIfNeeded();
       map.set(key, { value, expiresAt });
+      trackCached(key, (value as any)?.bodyB64?.length ?? 0);
     },
     async del(key: string): Promise<void> {
-      map.delete(key);
+      drop(key);
     },
     async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
       const now = Date.now();
-      const existing = map.get(key);
+      const existing = find(key);
+      const place = placeOf(key, undefined);
+      const into = place ? kept[place] : map;
       if (!existing || (existing.expiresAt > 0 && now >= existing.expiresAt)) {
-        if (existing) map.delete(key);
+        if (existing) drop(key);
+        else if (place) makeRoomIn(place);
         else pruneIfNeeded();
         const resetAt = now + ttlMs;
-        map.set(key, { value: 1, expiresAt: resetAt });
+        into.set(key, { value: 1, expiresAt: resetAt });
         return { count: 1, resetAt };
       }
       const next = (Number(existing.value) || 0) + 1;
+      // Like the other stores: a counter must not stay forever because `set()` made it without a TTL
+      if (existing.expiresAt === 0) existing.expiresAt = now + ttlMs;
       existing.value = next;
-      map.delete(key);
-      map.set(key, existing);
+      if (map.delete(key)) map.set(key, existing);
       return { count: next, resetAt: existing.expiresAt || now + ttlMs };
     },
     async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
       // No await in here: reading and writing must be one step
-      const held = map.get(key);
+      const held = find(key);
       const now = Date.now();
       if (held && held.value !== token && (held.expiresAt === 0 || now < held.expiresAt)) return false;
-      if (!held) pruneIfNeeded();
-      map.delete(key);
-      map.set(key, { value: token, expiresAt: now + ttlMs });
+      const place = placeOf(key, undefined) ?? 'locks';
+      if (!kept[place].has(key)) makeRoomIn(place);
+      drop(key);
+      kept[place].set(key, { value: token, expiresAt: now + ttlMs });
       return true;
     },
     async unlock(key: string, token: string): Promise<void> {
-      if (map.get(key)?.value === token) map.delete(key);
+      if (find(key)?.value === token) drop(key);
     },
     async keys(prefix = ''): Promise<string[]> {
       const now = Date.now();
       const out: string[] = [];
-      for (const [k, entry] of map) {
-        if (entry.expiresAt > 0 && now >= entry.expiresAt) {
-          map.delete(k);
-          continue;
+      for (const table of [map, ...Object.values(kept)]) {
+        for (const [k, entry] of table) {
+          if (entry.expiresAt > 0 && now >= entry.expiresAt) drop(k);
+          else if (!prefix || k.startsWith(prefix)) out.push(k);
         }
-        if (!prefix || k.startsWith(prefix)) out.push(k);
       }
       return out;
     },
     close() {
       map.clear();
+      for (const table of Object.values(kept)) table.clear();
+      cached.clear();
+      cachedBytes = 0;
     }
   };
 };
@@ -311,8 +480,11 @@ const sqlStatements = (tableName: string | undefined) => {
     del: `DELETE FROM ${t} WHERE k = ?`,
     /** k, now */
     prune: `DELETE FROM ${t} WHERE k = ? AND ${expired}`,
-    /** pattern */
-    keys: `SELECT k, expires_at FROM ${t} WHERE k LIKE ? ESCAPE '\\'`,
+    createIndex: `CREATE INDEX IF NOT EXISTS "${table}_expires" ON ${t} (expires_at) WHERE expires_at > 0`,
+    /** now, limit; deletes some of the rows that expired and were never read again */
+    sweep: `DELETE FROM ${t} WHERE k IN (SELECT k FROM ${t} WHERE expires_at > 0 AND expires_at <= ? ORDER BY expires_at LIMIT ?)`,
+    /** prefix, prefix; the byte FF sorts after every UTF-8 character */
+    keys: `SELECT k, expires_at FROM ${t} WHERE k >= ? AND k < (? || x'ff')`,
     /** k, '1', expires_at, now, now */
     incr:
       `${upsert} v = CASE WHEN ${expired} THEN '1' ELSE CAST(CAST(${t}.v AS INTEGER) + 1 AS TEXT) END, ` +
@@ -328,7 +500,12 @@ const parseSqlValue = (v: string): any => {
   try { return JSON.parse(v); } catch { return v; }
 };
 
-const escapeLike = (prefix: string): string => `${prefix.replace(/[\\%_]/g, '\\$&')}%`;
+/**
+ * About one write in 64 deletes up to 256 expired rows, so they go faster than they can be added.
+ * Random and not counted, because a Worker may create the store for each request.
+ */
+const isSweepDue = (): boolean => Math.random() * 64 < 1;
+const SWEEP_LIMIT = 256;
 
 /**
  * Zero-dependency SQLite `BareStore` adapter. Processes that open the same database file can share it.
@@ -347,6 +524,11 @@ export const sqliteStore = (
     // Not every driver supports pragmas
   }
   db.exec(sql.create);
+  try {
+    db.exec(sql.createIndex);
+  } catch {
+    // Only makes the sweep faster; a read-only database cannot add it
+  }
 
   const stmtGet = db.prepare(sql.get);
   const stmtSet = db.prepare(sql.set);
@@ -356,7 +538,16 @@ export const sqliteStore = (
   const stmtIncr = db.prepare(sql.incr);
   const stmtLock = db.prepare(sql.lock);
   const stmtUnlock = db.prepare(sql.unlock);
+  const stmtSweep = db.prepare(sql.sweep);
   let closed = false;
+  const sweep = () => {
+    if (!isSweepDue()) return;
+    try {
+      stmtSweep.run(Date.now(), SWEEP_LIMIT);
+    } catch {
+      // The write itself is done; the next sweep tries again
+    }
+  };
 
   return {
     async get<T = any>(key: string): Promise<T | undefined> {
@@ -373,6 +564,7 @@ export const sqliteStore = (
       const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0;
       const serialized = JSON.stringify(value);
       stmtSet.run(key, serialized === undefined ? 'null' : serialized, expiresAt);
+      sweep();
     },
     async del(key: string): Promise<void> {
       stmtDel.run(key);
@@ -380,6 +572,7 @@ export const sqliteStore = (
     async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
       const now = Date.now();
       const row = stmtIncr.get(key, '1', now + ttlMs, now, now);
+      sweep();
       return { count: Number(row.v), resetAt: Number(row.expires_at) };
     },
     async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
@@ -392,14 +585,13 @@ export const sqliteStore = (
     async keys(prefix = ''): Promise<string[]> {
       if (!stmtKeys.all) return [];
       const now = Date.now();
-      const rows = stmtKeys.all(escapeLike(prefix));
+      const rows = stmtKeys.all(prefix, prefix);
       const out: string[] = [];
       for (const r of rows) {
         if (r.expires_at > 0 && now >= r.expires_at) {
           stmtPrune.run(r.k, now);
           continue;
         }
-        // SQLite LIKE is ASCII case-insensitive by default; enforce exact case-sensitive prefix isolation.
         if (prefix && !r.k.startsWith(prefix)) continue;
         out.push(r.k);
       }
@@ -431,11 +623,21 @@ export interface D1DatabaseLike {
 export const d1Store = (db: D1DatabaseLike, options: { tableName?: string } = {}): BareStore => {
   const sql = sqlStatements(options.tableName);
   let created: Promise<unknown> | undefined;
+  const sweep = async () => {
+    if (!isSweepDue()) return;
+    try {
+      await (await bind(sql.sweep, Date.now(), SWEEP_LIMIT)).run();
+    } catch {
+      // The write itself is done; the next sweep tries again
+    }
+  };
   const bind = async (statement: string, ...params: any[]) => {
-    created ??= db.prepare(sql.create).bind().run().catch((err) => {
-      created = undefined;
-      throw err;
-    });
+    created ??= db.prepare(sql.create).bind().run()
+      .then(() => db.prepare(sql.createIndex).bind().run().catch(() => {})) // only makes the sweep faster
+      .catch((err) => {
+        created = undefined;
+        throw err;
+      });
     await created;
     return db.prepare(statement).bind(...params);
   };
@@ -454,6 +656,7 @@ export const d1Store = (db: D1DatabaseLike, options: { tableName?: string } = {}
     async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
       const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0;
       await (await bind(sql.set, key, JSON.stringify(value) ?? 'null', expiresAt)).run();
+      await sweep();
     },
     async del(key: string): Promise<void> {
       await (await bind(sql.del, key)).run();
@@ -461,6 +664,7 @@ export const d1Store = (db: D1DatabaseLike, options: { tableName?: string } = {}
     async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
       const now = Date.now();
       const row = await (await bind(sql.incr, key, '1', now + ttlMs, now, now)).first();
+      await sweep();
       return { count: Number(row.v), resetAt: Number(row.expires_at) };
     },
     async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
@@ -472,7 +676,7 @@ export const d1Store = (db: D1DatabaseLike, options: { tableName?: string } = {}
     },
     async keys(prefix = ''): Promise<string[]> {
       const now = Date.now();
-      const { results } = await (await bind(sql.keys, escapeLike(prefix))).all();
+      const { results } = await (await bind(sql.keys, prefix, prefix)).all();
       return results
         .filter((r) => (r.expires_at === 0 || r.expires_at > now) && r.k.startsWith(prefix))
         .map((r) => r.k);
@@ -497,8 +701,9 @@ const base64ToBytes = (b64: string): Uint8Array => {
 
 /**
  * Bridges any `BareStore` directly into `barejs/cache` (`cache({ cache: toCacheStore(store, 60_000) })`).
+ * Responses larger than `maxSize` bytes (default: 10MB) are not stored.
  */
-export const toCacheStore = (store: BareStore, defaultTtlMs = 60_000): CacheLike => ({
+export const toCacheStore = (store: BareStore, defaultTtlMs = 60_000, maxSize = 10 * 1024 * 1024): CacheLike => ({
   async match(request: Request | string): Promise<Response | undefined> {
     const key = typeof request === 'string' ? request : request.url;
     const entry = await store.get<{ status: number; headers: Array<[string, string]>; bodyB64?: string; body?: string }>(`cache:${key}`);
@@ -509,25 +714,42 @@ export const toCacheStore = (store: BareStore, defaultTtlMs = 60_000): CacheLike
     const body = entry.bodyB64 !== undefined ? base64ToBytes(entry.bodyB64) : entry.body;
     return new Response(body as any, { status: entry.status, headers: entry.headers });
   },
-  async put(request: Request | string, response: Response): Promise<void> {
+  async put(request: Request | string, response: Response, reader?: { signal?: AbortSignal }): Promise<void> {
     const key = typeof request === 'string' ? request : request.url;
     const cc = response.headers.get('cache-control');
     const ccLower = cc ? cc.toLowerCase() : '';
-    if (ccLower.includes('no-store')) return;
+    if (ccLower.includes('no-store')) {
+      response.body?.cancel().catch(() => {});
+      return;
+    }
     let ttlMs = defaultTtlMs;
     const m = cc?.match(/max-age=(\d+)/i);
     if (m) {
       const sec = Number(m[1]);
       if (sec <= 0) {
+        response.body?.cancel().catch(() => {});
         await store.del(`cache:${key}`);
         return;
       }
       ttlMs = sec * 1000;
     }
-    const headers: Array<[string, string]> = [];
-    response.headers.forEach((v, k) => headers.push([k, v]));
     const isNullBody = response.status === 204 || response.status === 205 || response.status === 304;
-    const bodyB64 = isNullBody ? '' : bytesToBase64(new Uint8Array(await response.clone().arrayBuffer()));
+    let bytes: Uint8Array | undefined;
+    const body = isNullBody ? null : response.body;
+    if (body) {
+      const read = await readBody(body, maxSize, { signal: reader?.signal, graceMs: ABORT_GRACE_MS });
+      if ('reader' in read) read.reader.cancel().catch(() => {});
+      if (!('bytes' in read)) return;
+      bytes = read.bytes;
+    }
+    const encoding = isFetched(response) ? response.headers.get('content-encoding') : null;
+    const decoded = encoding !== null && !isStillEncoded(encoding, bytes);
+    const headers: Array<[string, string]> = [];
+    response.headers.forEach((v, k) => {
+      if (!decoded) headers.push([k, v]);
+      else if (k !== 'content-encoding' && k !== 'content-length') headers.push([k, k === 'etag' ? toWeakTag(v) : v]);
+    });
+    const bodyB64 = bytes ? bytesToBase64(bytes) : '';
     await store.set(`cache:${key}`, { status: response.status, headers, bodyB64 }, ttlMs);
   }
 });
@@ -537,8 +759,9 @@ export const toCacheStore = (store: BareStore, defaultTtlMs = 60_000): CacheLike
  */
 export const toIdempotencyStore = (store: BareStore): IdempotencyStore => {
   requireAtomicStore(store, 'idempotency()');
-  const localTokens = new Map<string, string[]>();
-  return {
+  const own: IdempotencyStore | undefined = (store as any)[IDEMPOTENCY];
+  if (own) return own;
+  const adapter = {
     async get(key: string) {
       const raw = await store.get<any>(`idem:data:${key}`);
       if (!raw) return undefined;
@@ -562,27 +785,12 @@ export const toIdempotencyStore = (store: BareStore): IdempotencyStore => {
       const token = crypto.randomUUID();
       await store.set(`idem:owner:${key}`, token, ttlMs);
       return token;
-    },
-    async acquire(key: string, ttlMs = 30_000) {
-      const token = await this.acquireToken!(key, ttlMs);
-      if (!token) return false;
-      let q = localTokens.get(key);
-      if (!q) { q = []; localTokens.set(key, q); }
-      q.push(token);
-      return true;
-    },
-    async release(key: string, tokenOverride?: string) {
-      let token = tokenOverride;
-      if (token === undefined) {
-        const q = localTokens.get(key);
-        token = q?.pop();
-        if (q && q.length === 0) localTokens.delete(key);
-      }
-      if (!token) return;
-      const owner = await store.get<string>(`idem:owner:${key}`);
-      if (owner === token) {
-        await Promise.all([store.del(`idem:lock:${key}`), store.del(`idem:owner:${key}`)]);
-      }
     }
   };
+  const unlock = async (key: string, token: string) => {
+    if ((await store.get<string>(`idem:owner:${key}`)) === token) {
+      await Promise.all([store.del(`idem:lock:${key}`), store.del(`idem:owner:${key}`)]);
+    }
+  };
+  return { ...adapter, ...withLocalTokens(adapter, unlock) };
 };

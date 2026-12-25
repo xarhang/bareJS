@@ -15,6 +15,7 @@ import {
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { freePort } from './shims/free-port';
 
 describe("Full Live-Server E2E Test Suite (HTTP + WS + SSE + Security)", () => {
   const SECRET = "e2e_jwt_secret";
@@ -86,7 +87,7 @@ describe("Full Live-Server E2E Test Suite (HTTP + WS + SSE + Security)", () => {
 
     const prevEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
-    const port = 28000 + Math.floor(Math.random() * 10000);
+    const port = await freePort();
     server = app.listen(port, "127.0.0.1", false);
     await (server as any).ready;
     process.env.NODE_ENV = prevEnv;

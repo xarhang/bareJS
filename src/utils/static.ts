@@ -1,8 +1,9 @@
 import { resolve, sep } from 'node:path';
-import { realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync, type Stats } from 'node:fs';
 import { stat, realpath } from 'node:fs/promises';
 import { runtime } from '../runtime';
 import { isProdEnv } from '../core/env';
+import { canSendOpened, openInside, type OpenedFile } from './open-inside';
 
 /** Configuration and type contract for `StaticMetadataCacheOptions`. */
 export interface StaticMetadataCacheOptions {
@@ -32,6 +33,10 @@ interface StaticMetaEntry {
   etag: string;
   expiresAt: number;
 }
+
+// `%2F`, `%5C` and the escapes of A-Z a-z 0-9 - . _ ~, which no client has a reason to send
+const DISGUISED_ESCAPE_RE = /%(?:2[def]|3\d|4[1-9a-f]|5[0-9acf]|6[1-9a-f]|7[0-9ae])/i;
+const ODD_SEGMENT_RE = /[\\/]{2}|(?:^|[\\/])\.\.?(?:[\\/]|$)/;
 
 /** BareJS exported `staticFile`. */
 export const staticFile = (
@@ -76,11 +81,14 @@ export const staticFile = (
       ]);
       const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
       if (resolvedFallback !== realRoot && !resolvedFallback.startsWith(realPrefix)) return downstream;
-      const st = await stat(resolvedFallback);
-      if (st.isDirectory()) return downstream;
+      const opened = openInside(resolvedFallback, realRoot);
+      if (!opened) return downstream;
+      const sz = Number(opened.st.size);
+      const sendBody = method !== 'HEAD' && sz > 0;
+      if (!sendBody || !opened.st.isFile()) opened.close();
+      if (!opened.st.isFile()) return downstream;
       const file = runtime.openFile(resolvedFallback);
-      const sz = Number(st.size);
-      return new Response(method === 'HEAD' ? null : (sz === 0 ? '' : file.full()), {
+      return new Response(sendBody ? opened.body(file, 0, sz) : (method === 'HEAD' ? null : ''), {
         headers: {
           'Content-Type': file.type || 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache'
@@ -127,6 +135,16 @@ export const staticFile = (
 
     if (filePath !== rootDir && !filePath.startsWith(rootPrefix)) {
       return ctx.status(403).send('Forbidden');
+    }
+
+    // Routes and middleware match the raw path. Another spelling of it (`/%61dmin/x`, `/a/..%2Fadmin/x`,
+    // `//admin/x`) would skip their auth checks and still name the same file, so it is treated as missing.
+    // The existence check saves requests for other routes three trips through the async file system queue.
+    if (
+      DISGUISED_ESCAPE_RE.test(rawPath) || ODD_SEGMENT_RE.test(decodedPath) ||
+      (!existsSync(filePath) && (filePath.endsWith('.html') || !existsSync(`${filePath}.html`)))
+    ) {
+      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
     }
 
     let realFile = filePath;
@@ -188,11 +206,11 @@ export const staticFile = (
       try {
         const realRoot = await getRealRoot();
         const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
-        const resolveSafeFile = async (candidate: string): Promise<{ sourcePath: string; resolved: string; st: Awaited<ReturnType<typeof stat>> } | null> => {
+        const resolveSafeFile = async (candidate: string): Promise<{ sourcePath: string; resolved: string; st: Stats } | null> => {
           try {
-            const r = await realpath(candidate);
+            const r = realpathSync.native(candidate);
             if (r !== realRoot && !r.startsWith(realPrefix)) return null;
-            const s = await stat(r);
+            const s = statSync(r);
             return { sourcePath: candidate, resolved: r, st: s };
           } catch {
             return null;
@@ -245,82 +263,119 @@ export const staticFile = (
       }
     }
 
-    const file = runtime.openFile(realFile);
-
-    const headers: Record<string, string> = {
-      'Cache-Control': `public, max-age=${maxAge}`,
-      'Accept-Ranges': 'bytes'
-    };
-
-    if (enableEtag) {
-      headers['ETag'] = etag;
-      const ifNoneMatch = ctx.req.headers?.get?.('if-none-match')?.trim();
-      if (ifNoneMatch) {
-        const stripWeak = (t: string): string => (t.startsWith('W/') ? t.slice(2) : t);
-        const target = stripWeak(etag);
-        const matched =
-          ifNoneMatch === '*' ||
-          ifNoneMatch.split(',').some((t: string) => stripWeak(t.trim()) === target);
-        if (matched) {
-          return new Response(null, { status: 304, headers });
+    const openFirst = canSendOpened(fileSize);
+    let opened: OpenedFile | null = null;
+    try {
+      if (openFirst) opened = openInside(realFile, await getRealRoot());
+    } catch (err: any) {
+      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR' && err?.code !== 'ENXIO') throw err;
+      metaCache?.delete(filePath);
+      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+    }
+    if (openFirst && !opened) {
+      metaCache?.delete(filePath);
+      return ctx.status(403).send('Forbidden');
+    }
+    let bodyTaken = false;
+    try {
+      if (opened) {
+        if (!opened.st.isFile()) {
+          metaCache?.delete(filePath);
+          return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+        }
+        const openedMtime = Math.floor(Number(opened.st.mtimeMs));
+        if (Number(opened.st.size) !== fileSize || openedMtime !== mtimeMs) {
+          // Replaced since the check above
+          metaCache?.delete(filePath);
+          fileSize = Number(opened.st.size);
+          mtimeMs = openedMtime;
+          etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
         }
       }
-    }
+      const file = runtime.openFile(realFile);
+      const takeBody = (start: number, end: number): any => {
+        if (!opened) return start === 0 && end === fileSize ? file.full(end) : file.slice(start, end);
+        bodyTaken = true;
+        return opened.body(file, start, end);
+      };
 
-    const rangeHeader = ctx.req.headers?.get?.('range');
-    // Ignore Range (send the full 200) for multi-range requests, and whenever If-Range is present: the
-    // validators here are weak, and RFC 9110 §13.1.5 requires a strong match before sending a partial body.
-    if (
-      rangeHeader && rangeHeader.startsWith('bytes=') && fileSize > 0 &&
-      rangeHeader.indexOf(',') === -1 && !ctx.req.headers.get('if-range')
-    ) {
-      const rangeSpec = rangeHeader.slice(6);
-      const parts = rangeSpec.split('-');
-      if (parts.length !== 2) {
-        return new Response(null, {
-          status: 416,
-          headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
-        });
+      const headers: Record<string, string> = {
+        'Cache-Control': `public, max-age=${maxAge}`,
+        'Accept-Ranges': 'bytes'
+      };
+
+      if (enableEtag) {
+        headers['ETag'] = etag;
+        const ifNoneMatch = ctx.req.headers?.get?.('if-none-match')?.trim();
+        if (ifNoneMatch) {
+          const stripWeak = (t: string): string => (t.startsWith('W/') ? t.slice(2) : t);
+          const target = stripWeak(etag);
+          const matched =
+            ifNoneMatch === '*' ||
+            ifNoneMatch.split(',').some((t: string) => stripWeak(t.trim()) === target);
+          if (matched) {
+            return new Response(null, { status: 304, headers });
+          }
+        }
       }
-      const [startStr, endStr] = parts as [string, string];
-      const validDigits = /^\d+$/;
-      if ((!startStr && !endStr) || (startStr && !validDigits.test(startStr)) || (endStr && !validDigits.test(endStr))) {
-        return new Response(null, {
-          status: 416,
-          headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
-        });
-      }
-      let start = startStr ? Number(startStr) : 0;
-      let end = endStr ? Math.min(Number(endStr), fileSize - 1) : fileSize - 1;
-      if (!startStr && endStr) {
-        const suffixLen = Number(endStr);
-        if (suffixLen === 0) {
+
+      const rangeHeader = ctx.req.headers?.get?.('range');
+      // Ignore Range (send the full 200) for multi-range requests, and whenever If-Range is present: the
+      // validators here are weak, and RFC 9110 §13.1.5 requires a strong match before sending a partial body.
+      if (
+        rangeHeader && rangeHeader.startsWith('bytes=') && fileSize > 0 &&
+        rangeHeader.indexOf(',') === -1 && !ctx.req.headers.get('if-range')
+      ) {
+        const rangeSpec = rangeHeader.slice(6);
+        const parts = rangeSpec.split('-');
+        if (parts.length !== 2) {
           return new Response(null, {
             status: 416,
             headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
           });
         }
-        start = Math.max(0, fileSize - suffixLen);
-        end = fileSize - 1;
-      }
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= fileSize || start > end) {
-        return new Response(null, {
-          status: 416,
-          headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
+        const [startStr, endStr] = parts as [string, string];
+        const validDigits = /^\d+$/;
+        if ((!startStr && !endStr) || (startStr && !validDigits.test(startStr)) || (endStr && !validDigits.test(endStr))) {
+          return new Response(null, {
+            status: 416,
+            headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
+          });
+        }
+        let start = startStr ? Number(startStr) : 0;
+        let end = endStr ? Math.min(Number(endStr), fileSize - 1) : fileSize - 1;
+        if (!startStr && endStr) {
+          const suffixLen = Number(endStr);
+          if (suffixLen === 0) {
+            return new Response(null, {
+              status: 416,
+              headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
+            });
+          }
+          start = Math.max(0, fileSize - suffixLen);
+          end = fileSize - 1;
+        }
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= fileSize || start > end) {
+          return new Response(null, {
+            status: 416,
+            headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
+          });
+        }
+        headers['Content-Range'] = `bytes ${start}-${end}/${fileSize}`;
+        headers['Content-Length'] = String(end - start + 1);
+        if (file.type) headers['Content-Type'] = file.type;
+        return new Response(method === 'HEAD' ? null : takeBody(start, end + 1), {
+          status: 206,
+          headers
         });
       }
-      headers['Content-Range'] = `bytes ${start}-${end}/${fileSize}`;
-      headers['Content-Length'] = String(end - start + 1);
-      if (file.type) headers['Content-Type'] = file.type;
-      return new Response(method === 'HEAD' ? null : file.slice(start, end + 1), {
-        status: 206,
-        headers
-      });
-    }
 
-    if (file.type) headers['Content-Type'] = file.type;
-    headers['Content-Length'] = String(fileSize);
-    return new Response(method === 'HEAD' ? null : (fileSize === 0 ? '' : file.full(fileSize)), { status: 200, headers });
+      if (file.type) headers['Content-Type'] = file.type;
+      headers['Content-Length'] = String(fileSize);
+      return new Response(method === 'HEAD' ? null : (fileSize === 0 ? '' : takeBody(0, fileSize)), { status: 200, headers });
+    } finally {
+      if (opened && !bodyTaken) opened.close();
+    }
   };
   (mw as any).__isStatic = true;
   return mw;

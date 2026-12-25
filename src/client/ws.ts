@@ -1,18 +1,16 @@
 /**
  * WebSocket Client Implementations (in-memory BareJS app testing + standard network WebSocket).
  */
+import { parseSafeJson } from '../core/safe-json';
 import { matchWsRoute, attachWsPubSub } from '../core/ws-match';
 import type { BareWsClient } from './types';
-
-const safeWsReviver = (k: string, v: any) =>
-  k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v;
 
 const parseWsPayload = (raw: any): any => {
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
     if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
       try {
-        return JSON.parse(trimmed, safeWsReviver);
+        return parseSafeJson(trimmed);
       } catch {
         return raw;
       }
@@ -152,10 +150,13 @@ export const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsCl
   const msgListeners = new Set<(data: In) => void>();
   const openListeners = new Set<() => void>();
   const closeListeners = new Set<(code: number, reason: string) => void>();
+  /** Sent before the connection was open. A `WebSocket` throws for those, the in-memory client keeps them. */
+  let pending: any[] = [];
   let closeEmitted = false;
   const emitClose = (code: number, reason: string) => {
     if (closeEmitted) return;
     closeEmitted = true;
+    pending = [];
     for (const cb of closeListeners) cb(code, reason);
   };
 
@@ -164,6 +165,8 @@ export const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsCl
     for (const cb of msgListeners) cb(decoded);
   };
   socket.onopen = () => {
+    for (const data of pending) socket.send(data);
+    pending = [];
     for (const cb of openListeners) cb();
   };
   socket.onclose = (ev) => {
@@ -180,7 +183,9 @@ export const createNetworkWsClient = <In = any, Out = In>(url: string): BareWsCl
   return {
     get readyState() { return socket.readyState; },
     send(data: Out) {
-      socket.send(serializeWsPayload(data));
+      const serialized = serializeWsPayload(data);
+      if (socket.readyState === 0) pending.push(serialized);
+      else socket.send(serialized);
     },
     onMessage(cb) {
       msgListeners.add(cb);

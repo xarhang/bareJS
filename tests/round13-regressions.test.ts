@@ -512,7 +512,7 @@ describe('Round 13 Permanent Regressions', () => {
       .get('/ok', () => 'ok');
 
     const res = await app.request('/ok');
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ caught: 'denied' });
 
     await app.drain(true);

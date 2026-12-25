@@ -231,7 +231,10 @@ const orderWorkflow = defineWorkflow('order-fulfillment', async (input: { orderI
 
 const app = new BareJS()
   .cron('wake-orders', 10_000, async () => { await orderWorkflow.resumeDue(); }, { store })
-  .post('/orders/:id', (ctx) => orderWorkflow.start({ orderId: ctx.params.id }, { runId: ctx.params.id }))
+  .post('/orders/:id', async (ctx) => {
+    const order = await db.orders.find(ctx.params.id); // the price comes from your data, never from the client
+    return orderWorkflow.start({ orderId: order.id, amount: order.amount }, { runId: order.id });
+  })
   .post('/webhooks/fraud', verifyWebhook({ secret: process.env.WEBHOOK_SECRET! }), async (ctx) => {
     const { orderId, approvedBy } = ctx.body;
     // bufferIfNotFound: true buffers webhooks that arrive before start() finishes creating the run
@@ -299,14 +302,14 @@ const app = new BareJS()
   .use(otelMw)
   .use(metrics({ path: '/metrics', prefix: 'billing_' }))
   .get('/health', () => ({ ok: true }))
-  .onStop(() => otelMw.stop());
+  .onStop(() => otelMw.exporter.stop());
 ```
 
 ---
 
 ## 7. Multi-Core Cluster, Distributed Cron, Restart-Safe In-Process Queue & Graceful Shutdown
 
-> **Scaling note:** `app.cron({ store })` uses a distributed lock across all cluster workers and Kubernetes pods so only **one** instance executes per tick. `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per worker/pod (e.g. `process.env.POD_NAME`) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()` or `kvStore()` for shared multi-node state.
+> **Scaling note:** on one machine, the workers of `listenCluster()` run each `app.cron()` job once per tick without a `store` ([what the workers share](guide.md#what-the-workers-share)). For several machines or Kubernetes pods, `app.cron({ store })` uses a distributed lock so only **one** instance executes per tick. `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per pod (e.g. `process.env.POD_NAME`; the workers of one `listenCluster()` separate their jobs by themselves) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()` or `kvStore()` for shared multi-node state.
 
 ```typescript
 import { BareJS, healthcheck } from 'barejs';
@@ -318,15 +321,16 @@ const store = upstashStore({
   token: process.env.UPSTASH_REDIS_REST_TOKEN!,
 });
 
-// Scope storeKey per worker/pod in multi-instance deployments (single-node can use a static key)
-const workerId = process.env.POD_NAME || process.env.BARE_WORKER_ID || 'primary';
-const jobs = createQueue({ concurrency: 4, store, storeKey: `app:queue:email:${workerId}` })
+// One storeKey per pod. The workers of listenCluster() keep their jobs apart under it, and take over those of a dead worker
+const jobs = createQueue({ concurrency: 4, store, storeKey: `app:queue:email:${process.env.POD_NAME ?? 'main'}` })
   .process('welcome', async (p: { to: string }) => { /* send email */ });
-await jobs.restore(); // Re-run pending and interrupted jobs after a restart (at-least-once, claim-locked against concurrent boots)
 
 const app = new BareJS()
   .use(healthcheck({ path: '/healthz' }))
-  // Distributed lock: only 1 worker/pod executes per tick across the entire cluster
+  // onStart() runs in the workers, not in the main process of listenCluster().
+  // Re-run pending and interrupted jobs after a restart (at-least-once, claim-locked against concurrent boots)
+  .onStart(async () => { await jobs.restore(); })
+  // The store makes one pod run the job per tick; the workers of one machine do not need it
   .cron('sync-invoices', 60_000, async () => { /* ... */ }, { store, lockTtlMs: 55_000 })
   // Clean rolling-update exit for long-lived SSE / AI streams
   .get('/events', (ctx) => ctx.sse(async (send) => {
@@ -358,9 +362,41 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
   `devtools()` automatically disables itself when `NODE_ENV=production` for security. Pass `devtools({ enabled: true })` only if you explicitly protect `/__bare` behind auth/VPN.
 - **Why did `barejs/edge` fail to import `node:fs`?**
   `barejs/edge` is intentionally zero-Node (zero `node:*` imports) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
-- **How do I avoid `Context` Use-After-Free in background tasks?**
-  `Context` instances are pooled and reset after the response is sent. Either call `ctx.detach()` before handing `ctx` to a background task (`setTimeout`, queue, etc.) so that instance is never recycled, or copy the needed primitives (`const ip = ctx.ip; const body = ctx.body;`) beforehand.
+- **Why is my response not cached?**
+  `cache()` prints one warning that names the reason. See [what `cache()` stores](guide.md#what-cache-stores).
+- **Can a background task use `ctx` after the reply?**
+  A `Context` is never reused, so it cannot touch another request. Read what the task needs (`ctx.ip`, headers, body) before you return, because changes made after the reply have no effect and request data may be gone.
 - **How do I keep TypeScript fast with 100–300+ routes?**
   Split domain endpoints into separate `new BareRouter()` modules (e.g. `usersRouter`, `ordersRouter`) and mount them via `app.route('/users', usersRouter)` instead of chaining 200+ `.get()` calls on a single `BareJS` instance.
 - **Does BareJS work under strict CSP / `--disallow-code-generation-from-strings`?**
   Yes. BareJS probes dynamic code evaluation once at startup and automatically falls back to interpreted Radix routing, pipeline execution, and response projection with zero `EvalError`s when `new Function` is blocked.
+
+---
+
+## 9. Proxy Another Server
+
+Returning the `fetch()` response as it is works on every engine. `fetch()` decompresses the body, and BareJS removes the `Content-Encoding` and `Content-Length` of the compressed one:
+
+```typescript
+import { BareJS } from 'barejs';
+
+const app = new BareJS().get('/api/*', (ctx) => {
+  const { pathname, search } = new URL(ctx.req.url);
+  return fetch(`https://upstream.example.com${pathname}${search}`, { signal: ctx.signal });
+});
+```
+
+If you build a new `Response` from it, BareJS cannot tell that it came from `fetch()`, so delete both headers yourself:
+
+```typescript
+import { BareJS } from 'barejs';
+
+const app = new BareJS().get('/proxy', async () => {
+  const r = await fetch('https://upstream.example.com/data');
+  const headers = new Headers(r.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  headers.set('x-proxied', '1');
+  return new Response(r.body, { status: r.status, headers });
+});
+```

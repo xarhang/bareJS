@@ -1,4 +1,5 @@
 import type { Context, Middleware, Next } from '../core/context';
+import { keepFetched } from '../core/fetched';
 
 /** Configuration and type contract for `TracingSpan`. */
 export interface TracingSpan {
@@ -101,14 +102,15 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
         } catch {
           const h = new Headers(res.headers);
           h.append('Server-Timing', timingVal);
-          res = new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+          res = keepFetched(res, new Response(res.body, { status: res.status, statusText: res.statusText, headers: h }));
         }
       } else {
         ctx.setHeader('Server-Timing', timingVal);
       }
     }
 
-    if (onSpan) {
+    // Not for the second run that `cache()` makes in development
+    if (onSpan && !(ctx as any)._shadow) {
       const url = ctx.req.url;
       const slash = url.indexOf('/', 8);
       const q = slash === -1 ? -1 : url.indexOf('?', slash);

@@ -16,7 +16,7 @@ export interface OtlpExporterOptions {
   serviceVersion?: string;
   /** Optional HTTP headers (e.g. `{ Authorization: 'Bearer ...' }` or `{ 'x-honeycomb-team': '...' }`). */
   headers?: Record<string, string>;
-  /** Max spans buffered before immediate flush (default: `32`). */
+  /** Spans that start an export (default: `32`). While exports are slow, up to 2048 spans wait and newer ones are dropped. */
   batchSize?: number;
   /** Periodic flush interval in ms (default: `5000`; set `0` to flush on every batchSize/manual flush). */
   flushIntervalMs?: number;
@@ -37,6 +37,13 @@ export interface OtlpExporter {
   /** Number of spans currently buffered. */
   readonly buffered: number;
 }
+
+/** Automatic exports that may run at the same time. */
+const MAX_EXPORTS = 4;
+/** Spans kept while the collector is slow or down (or `batchSize` when larger). Newer spans are dropped. */
+const MAX_BUFFERED = 2048;
+const EXPORT_TIMEOUT_MS = 10_000;
+const MAX_PATH_CHARS = 1024;
 
 interface BufferedSpan {
   span: TracingSpan;
@@ -107,45 +114,73 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
   const fetchImpl = options.fetchImpl ?? fetch;
   const onError = options.onError;
 
+  const maxBuffered = Math.max(MAX_BUFFERED, batchSize);
+
   let buffer: BufferedSpan[] = [];
+  let active = 0;
+  let dropped = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
+
+  /** An `onError` that throws or rejects must not become an unhandled rejection. */
+  const report = (err: unknown): void => {
+    try {
+      const ret: any = onError?.(err);
+      if (ret && typeof ret.catch === 'function') ret.catch(() => {});
+    } catch {}
+  };
 
   const flush = async (): Promise<boolean> => {
     if (buffer.length === 0) return true;
     const batch = buffer;
     buffer = [];
+    active++;
+    if (dropped > 0) {
+      report(new Error(`[BareJS OTLP] Dropped ${dropped} spans: the collector is too slow or down`));
+      dropped = 0;
+    }
     try {
       const payload = toOtlpPayload(batch, serviceName, serviceVersion);
       const res = await fetchImpl(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...headers },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(EXPORT_TIMEOUT_MS)
       });
       try { await res.body?.cancel(); } catch {}
       if (!res.ok) {
-        onError?.(new Error(`[BareJS OTLP] Export failed with HTTP ${res.status}`));
+        report(new Error(`[BareJS OTLP] Export failed with HTTP ${res.status}`));
         return false;
       }
       return true;
     } catch (err) {
-      onError?.(err);
+      report(err);
       return false;
+    } finally {
+      active--;
+      flushFullBatch();
     }
+  };
+
+  const flushFullBatch = (): void => {
+    if (buffer.length >= batchSize && active < MAX_EXPORTS) void flush();
   };
 
   if (flushIntervalMs > 0) {
     timer = setInterval(() => {
-      if (buffer.length > 0) void flush();
+      if (buffer.length > 0 && active < MAX_EXPORTS) void flush();
     }, flushIntervalMs);
     if (typeof (timer as any).unref === 'function') (timer as any).unref();
   }
 
   return {
     record(span: TracingSpan) {
-      buffer.push({ span, endTimeMs: Date.now() });
-      if (buffer.length >= batchSize) {
-        void flush();
+      if (buffer.length >= maxBuffered) {
+        dropped++;
+        return;
       }
+      const path = span.path.length > MAX_PATH_CHARS ? span.path.slice(0, MAX_PATH_CHARS) : span.path;
+      buffer.push({ span: path === span.path ? span : { ...span, path }, endTimeMs: Date.now() });
+      flushFullBatch();
     },
     flush,
     async stop() {
@@ -174,7 +209,11 @@ export interface OtelMiddlewareOptions extends OtlpExporterOptions {
  */
 export const otel = (
   options: OtelMiddlewareOptions
-): ((ctx: any, next: any) => Promise<any>) & { exporter: ReturnType<typeof createOtlpExporter> } => {
+): ((ctx: any, next: any) => Promise<any>) & {
+  exporter: OtlpExporter;
+  flush: () => Promise<boolean>;
+  stop: () => Promise<void>;
+} => {
   const exporter = createOtlpExporter(options);
   const mw = tracing({
     exposeTraceparent: options.setResponseHeader ?? true,

@@ -8,6 +8,17 @@ import type {
 
 const _sharedTextDecoder = new TextDecoder();
 
+/** File systems allow 255 bytes, and apps often add a prefix. The extension stays. */
+const MAX_SAFE_NAME = 200;
+
+const toSafeName = (baseName: string): string => {
+  const name = baseName.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '') || 'file';
+  if (name.length <= MAX_SAFE_NAME) return name;
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 && name.length - dot <= 20 ? name.slice(dot) : '';
+  return name.slice(0, MAX_SAFE_NAME - ext.length) + ext;
+};
+
 /**
  * Buffered multipart/form-data upload parser with size, count, MIME type,
  * and path-traversal filename sanitization guards.
@@ -83,7 +94,7 @@ export async function parseMultipartUpload(
 
       const rawName = fileObj.name || 'file';
       const baseName = rawName.split(/[\\/]/).pop() || 'file';
-      const safeName = baseName.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '') || 'file';
+      const safeName = toSafeName(baseName);
 
       files.push({
         fieldName,
@@ -121,6 +132,10 @@ export async function* streamMultipartUpload(
     const boundary = bMatch?.[1] || bMatch?.[2];
     if (!boundary) {
       throw Object.assign(new Error('Missing multipart boundary'), { status: 400 });
+    }
+    // RFC 2046 limit. Searching costs up to body size x boundary length, so a long one is a DoS vector.
+    if (boundary.length > 70) {
+      throw Object.assign(new Error('Multipart boundary too long'), { status: 400 });
     }
 
     if (!req.body) {
@@ -293,12 +308,14 @@ export async function* streamMultipartUpload(
     let fieldCount = 0;
     const maxFields = (options as any).maxFields ?? 1000;
     const maxPreambleBytes = 65536;
+    const preambleWindow = maxPreambleBytes + firstBoundary.byteLength + 66;
 
     try {
       // 1. Find initial boundary (cap preamble bytes to prevent infinite-stream DoS)
       let preambleBytes = 0;
       while (true) {
-        const found = findVerifiedBoundary(buf, firstBoundary);
+        // One chunk can hold the whole body, so never search past the preamble limit
+        const found = findVerifiedBoundary(buf.subarray(0, preambleWindow), firstBoundary);
         if (found.idx !== -1) {
           if (preambleBytes + found.idx > maxPreambleBytes) {
             throw Object.assign(new Error('Multipart preamble too large'), { status: 413 });
@@ -306,7 +323,7 @@ export async function* streamMultipartUpload(
           advancePastBoundary(found.idx, firstBoundary.byteLength);
           break;
         }
-        if (!found.needMore && buf.byteLength > firstBoundary.byteLength + 2) {
+        if ((!found.needMore || buf.byteLength > preambleWindow) && buf.byteLength > firstBoundary.byteLength + 2) {
           const discard = buf.byteLength - (firstBoundary.byteLength + 2);
           preambleBytes += discard;
           if (preambleBytes > maxPreambleBytes) {
@@ -342,8 +359,9 @@ export async function* streamMultipartUpload(
 
         // 2. Read part headers up to \r\n\r\n (cap at 16KB)
         let hdrEnd = -1;
+        let hdrScanned = 0;
         while (true) {
-          hdrEnd = indexOfBytes(buf, crlfcrlf);
+          hdrEnd = indexOfBytes(buf, crlfcrlf, hdrScanned);
           if (hdrEnd !== -1) {
             if (hdrEnd > 16384) {
               throw Object.assign(new Error('Multipart header too large'), { status: 400 });
@@ -353,6 +371,7 @@ export async function* streamMultipartUpload(
           if (buf.byteLength > 16384) {
             throw Object.assign(new Error('Multipart header too large'), { status: 400 });
           }
+          hdrScanned = Math.max(0, buf.byteLength - 3);
           if (!(await readMore())) {
             throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
           }
@@ -421,7 +440,7 @@ export async function* streamMultipartUpload(
           }
 
           const baseName = filename.split(/[\\/]/).pop() || 'file';
-          const safeName = baseName.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '') || 'file';
+          const safeName = toSafeName(baseName);
 
           let fileBytes = 0;
           let boundaryConsumed = false;

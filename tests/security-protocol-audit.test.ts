@@ -4,8 +4,7 @@ import {
   BareRouter,
   Type,
   bareAuth,
-  createToken,
-  normalizePoolSize
+  createToken
 } from '../src/index';
 
 describe('Protocol, Header Injection, SSE & Sub-Router Isolation Audit', () => {
@@ -130,11 +129,7 @@ describe('Protocol, Header Injection, SSE & Sub-Router Isolation Audit', () => {
   });
 
   // ── 6. Pool Size Boundary Clamping & Zero-Pool Mode ──
-  test('normalizePoolSize clamps extreme/invalid values and new BareJS(0) works cleanly', async () => {
-    expect(normalizePoolSize(0)).toBe(0);
-    expect(normalizePoolSize(-100)).toBe(0);
-    expect(normalizePoolSize(NaN)).toBe(1024);
-    expect(normalizePoolSize(999_999)).toBe(65_536);
+  test('new BareJS(0) works cleanly', async () => {
 
     const app = new BareJS(0).get('/zero-pool', () => ({ ok: true }));
     const r = await app.request('/zero-pool');

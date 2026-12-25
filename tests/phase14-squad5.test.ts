@@ -416,7 +416,7 @@ describe('Phase 14 Squad 5 — 34 Audit Findings Regression Suite', () => {
       expect(cur).toEqual({ safe: 'ok' });
     });
 
-    test('#3.6 [LOW]: invalid regex in patternProperties is caught without crashing', () => {
+    test('#3.6 [LOW]: invalid regex in patternProperties is refused when the schema is compiled', () => {
       const schema = {
         type: 'object',
         patternProperties: {
@@ -424,8 +424,7 @@ describe('Phase 14 Squad 5 — 34 Audit Findings Regression Suite', () => {
           '^ok_': { type: 'string' }
         }
       };
-      const proj = compileProjector(schema)!;
-      expect(proj({ ok_1: 'yes', secret: 'no' })).toEqual({ ok_1: 'yes' });
+      expect(() => compileProjector(schema)).toThrow(/regular expression/i);
     });
   });
 

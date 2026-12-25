@@ -4,7 +4,10 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
+import { ChunkList } from '../core/read-body';
 import type { Context, Middleware, Next } from '../core/context';
+import { requireSecret } from '../core/web-crypto';
 
 /** Configuration and type contract for `VerifyWebhookOptions`. */
 export interface VerifyWebhookOptions {
@@ -68,7 +71,7 @@ const timingSafeEqualStr = (a: string, b: string): boolean => {
   return diff === 0;
 };
 
-const hmacSha256Hex = async (secret: string, message: string): Promise<string> => {
+const hmacSha256Hex = async (secret: string, message: Uint8Array<ArrayBuffer>): Promise<string> => {
   const key = await crypto.subtle.importKey(
     'raw',
     _enc.encode(secret),
@@ -76,8 +79,17 @@ const hmacSha256Hex = async (secret: string, message: string): Promise<string> =
     false,
     ['sign']
   );
-  const sig = await crypto.subtle.sign('HMAC', key, _enc.encode(message));
+  const sig = await crypto.subtle.sign('HMAC', key, message);
   return toHex(new Uint8Array(sig));
+};
+
+/** `<timestamp>.<body>` as bytes. */
+const timestamped = (timestampSec: number, body: Uint8Array): Uint8Array<ArrayBuffer> => {
+  const prefix = _enc.encode(`${timestampSec}.`);
+  const out = new Uint8Array(prefix.byteLength + body.byteLength);
+  out.set(prefix);
+  out.set(body, prefix.byteLength);
+  return out;
 };
 
 /**
@@ -89,7 +101,7 @@ export const signWebhookPayload = async (
   secret: string,
   timestampSec: number = Math.floor(Date.now() / 1000)
 ): Promise<{ timestamp: number; signature: string; header: string }> => {
-  const signature = await hmacSha256Hex(secret, `${timestampSec}.${rawBody}`);
+  const signature = await hmacSha256Hex(requireSecret(secret, '[BareJS Webhooks]'), timestamped(timestampSec, _enc.encode(rawBody)));
   return {
     timestamp: timestampSec,
     signature,
@@ -102,9 +114,10 @@ export const signWebhookPayload = async (
  * timestamp replay protection, secret rotation, and raw-body preservation (`ctx.get('rawBody')`).
  */
 export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
-  const secrets = (Array.isArray(options.secret) ? options.secret : [options.secret]).filter(
-    (s): s is string => typeof s === 'string' && s.length > 0
-  );
+  // An empty rotation slot is normal; anything else that is not a string is a mistake
+  const secrets = (Array.isArray(options.secret) ? options.secret : [options.secret])
+    .filter((s) => s !== undefined && s !== null && s !== '')
+    .map((s) => requireSecret(s, '[BareJS Webhooks]'));
   if (secrets.length === 0) {
     throw new Error('[BareJS Webhooks] verifyWebhook requires at least one non-empty secret');
   }
@@ -131,37 +144,30 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
       }
     }
 
-    let rawBody = '';
+    // The HMAC covers the received bytes: decoding first would drop a byte order mark and merge invalid UTF-8
+    let bytes: Uint8Array<ArrayBuffer>;
     if (ctx.req.body) {
       const reader = ctx.req.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
+      const chunks = new ChunkList();
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          if (value && value.byteLength > 0) {
-            total += value.byteLength;
-            if (total > maxBytes) {
+          if (value) {
+            if (chunks.size + value.byteLength > maxBytes) {
               await reader.cancel().catch(() => {});
               return ctx.status(413).json({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' });
             }
-            chunks.push(value);
+            chunks.add(value);
           }
         }
       } finally {
         try { reader.releaseLock(); } catch {}
       }
-      const merged = new Uint8Array(total);
-      let off = 0;
-      for (let i = 0; i < chunks.length; i++) {
-        merged.set(chunks[i]!, off);
-        off += chunks[i]!.byteLength;
-      }
-      rawBody = new TextDecoder().decode(merged);
+      bytes = chunks.bytes() as Uint8Array<ArrayBuffer>;
     } else {
-      rawBody = await ctx.req.text();
-      if (_enc.encode(rawBody).byteLength > maxBytes) {
+      bytes = new Uint8Array(await ctx.req.arrayBuffer());
+      if (bytes.byteLength > maxBytes) {
         return ctx.status(413).json({ status: 'error', code: 'PAYLOAD_TOO_LARGE', message: 'Payload Too Large' });
       }
     }
@@ -192,7 +198,7 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
       if (toleranceSec > 0 && Math.abs(nowSec - ts) > toleranceSec) {
         return ctx.status(401).json({ status: 'error', code: 'WEBHOOK_TIMESTAMP_EXPIRED', message: 'Webhook timestamp outside tolerance window' });
       }
-      const signedPayload = `${ts}.${rawBody}`;
+      const signedPayload = timestamped(ts, bytes);
       for (const sec of secrets) {
         const expected = await hmacSha256Hex(sec, signedPayload);
         for (const candidate of v1Sigs) {
@@ -214,7 +220,7 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
         candidate = sigHeader.toLowerCase();
       }
       for (const sec of secrets) {
-        const expected = await hmacSha256Hex(sec, rawBody);
+        const expected = await hmacSha256Hex(sec, bytes);
         if (timingSafeEqualStr(expected, candidate)) {
           valid = true;
           break;
@@ -226,6 +232,7 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
       return ctx.status(401).json({ status: 'error', code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Invalid webhook signature' });
     }
 
+    const rawBody = new TextDecoder().decode(bytes);
     ctx.set('rawBody', rawBody);
     if (parseJson && rawBody.length > 0) {
       try {
@@ -376,6 +383,8 @@ const resolvePublic = async (hostname: string, net: NodeNet | undefined, signal:
   if (hostname.startsWith('[')) return [hostname.slice(1, -1)];
   if (/^[\d.]+$/.test(hostname) || !net) return [hostname];
   const found: Array<{ address: string }> = await withSignal(net.dns.lookup(hostname, { all: true }), signal);
+  // Without an address the request would go to localhost
+  if (found.length === 0) throw new Error(`[BareJS Webhooks] No address found for ${hostname}`);
   if (found.some((a) => isPrivateOrReservedHost(a.address))) throw blockedError(hostname);
   return found.map((a) => a.address);
 };
@@ -414,6 +423,12 @@ const requestAddress = (
         res.destroy();
       }
     );
+    // Without this listener a `101` reply closes the socket and the promise never settles
+    req.on('upgrade', (res: any, socket: any) => {
+      socket.destroy();
+      resolve({ status: res.statusCode ?? 0, location: null });
+    });
+    req.on('close', () => reject(new Error('[BareJS Webhooks] Connection closed before a response')));
     req.on('error', reject);
     req.end(init.body);
   });
@@ -489,11 +504,13 @@ export const sendWebhook = async (
     options.allowPrivateIps === false || (options.allowPrivateIps !== true && !options.fetchImpl);
   if (shouldBlockPrivate && isPrivateOrReservedHost(parsedUrl.hostname)) throw blockedError(parsedUrl.hostname);
 
+  requireSecret(options.secret, '[BareJS Webhooks]');
   const rawBody = typeof payload === 'string' ? payload : JSON.stringify(payload);
   const headerName = options.header ?? 'x-bare-signature';
+  checkLimits('sendWebhook()', { retries: options.retries, backoffMs: options.backoffMs, timeoutMs: options.timeoutMs });
   const retries = Math.max(0, options.retries ?? 3);
   const backoffMs = Math.max(1, options.backoffMs ?? 200);
-  const timeoutMs = Math.max(100, options.timeoutMs ?? 10_000);
+  const timeoutMs = Math.min(Math.max(100, options.timeoutMs ?? 10_000), 2 ** 31 - 1); // The longest timer that every engine takes
   const redirectMode: 'follow' | 'manual' = options.allowRedirects ? 'follow' : 'manual';
   const doFetch = options.fetchImpl ?? fetch;
 

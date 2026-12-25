@@ -3,6 +3,7 @@
  * Used by both `src/security/auth.ts` (Node/Bun/Deno) and `src/security/edge-auth.ts` (Edge Workers).
  * Zero `node:*` imports — 100% Web Standard.
  */
+import type { CryptoKey } from '../core/crypto-key';
 import type { RevocationStore } from './store';
 import { base64UrlDecode, base64UrlDecodeText, base64UrlEncode } from '../core/web-crypto';
 
@@ -193,6 +194,21 @@ export const inferJwkAlg = (jwk: any): AsymmetricJwtAlgorithm => {
   return 'RS256';
 };
 
+const MAX_REVOKE_TTL_MS = 10 * 365 * 86_400_000;
+
+/** Default `revokeToken()` TTL: the remaining life of a JWT (no `exp`: 10 years), at least 1 hour; 1 hour for a bare JTI. */
+export const getDefaultRevokeTtlMs = (tokenOrJti: string): number => {
+  const parts = tokenOrJti.split('.', 4);
+  if (parts.length !== 3) return 3600_000;
+  try {
+    const exp = JSON.parse(base64UrlDecodeText(parts[1]!)).exp;
+    const ttl = typeof exp === 'number' ? Math.ceil(exp * 1000 - Date.now()) : MAX_REVOKE_TTL_MS;
+    return Math.min(Math.max(ttl, 3600_000), MAX_REVOKE_TTL_MS);
+  } catch {
+    return 3600_000;
+  }
+};
+
 const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 const P384_N = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973n;
 const P521_N = 0x01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409n;
@@ -257,6 +273,13 @@ export const getEcdsaTwinToken = (token: string): string | null => {
     twinBytes[coordLen + i] = parseInt(twinHex.slice(i * 2, i * 2 + 2), 16);
   }
   return token.slice(0, d2 + 1) + base64UrlEncode(twinBytes);
+};
+
+/** Refuses a missing user or password (e.g. an unset environment variable), which would let blank credentials in. */
+export const requireBasicCredentials = (credentials: { user: string; pass: string }): void => {
+  if (typeof credentials?.user !== 'string' || typeof credentials.pass !== 'string' || credentials.pass === '') {
+    throw new TypeError('[BareJS Auth] basicAuth() requires a string user and a non-empty string pass');
+  }
 };
 
 /** BareJS exported `parseDurationSeconds`. */

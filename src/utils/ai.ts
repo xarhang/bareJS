@@ -4,6 +4,8 @@
  * @module
  */
 
+import { lineSplitter } from './stream-text';
+
 /** Configuration and type contract for `AiUsage`. */
 export interface AiUsage {
   promptTokens?: number;
@@ -237,7 +239,7 @@ export async function* parseOpenAISSE(
   if (!body) return;
   const reader = body.getReader();
   const dec = new TextDecoder();
-  let buffer = '';
+  const splitter = lineSplitter();
 
   const parseLine = (rawLine: string): { done: true } | { chunk: OpenAIStreamChunk } | null => {
     const line = rawLine.trim();
@@ -284,14 +286,9 @@ export async function* parseOpenAISSE(
     while (true) {
       const { done, value } = await reader.read();
       if (done) {
-        buffer += dec.decode();
         break;
       }
-      buffer += dec.decode(value, { stream: true });
-      let nl: number;
-      while ((nl = buffer.indexOf('\n')) !== -1) {
-        const line = buffer.slice(0, nl);
-        buffer = buffer.slice(nl + 1);
+      for (const line of splitter.push(dec.decode(value, { stream: true }))) {
         const res = parseLine(line);
         if (res) {
           if ('done' in res) return;
@@ -299,15 +296,8 @@ export async function* parseOpenAISSE(
         }
       }
     }
-    if (buffer.length > 0) {
-      for (const trailing of buffer.split('\n')) {
-        const res = parseLine(trailing);
-        if (res) {
-          if ('done' in res) return;
-          yield res.chunk;
-        }
-      }
-    }
+    const res = parseLine(splitter.rest() + dec.decode());
+    if (res && 'chunk' in res) yield res.chunk;
   } finally {
     try { await reader.cancel().catch(() => {}); } catch {}
     try { reader.releaseLock(); } catch {}

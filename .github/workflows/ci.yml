@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test-and-build:
     name: Bun (Tests & Build)
@@ -62,6 +65,8 @@ jobs:
         with:
           deno-version: v2.x
       - run: bun install --frozen-lockfile
+      - name: JSR accepts the package
+        run: npx --yes jsr@0.16.1 publish --dry-run
       - run: bun run build
       - run: deno test --allow-all --unstable-sloppy-imports --no-check --v8-flags=--expose-gc --config deno.test.json --ignore=tests/playwright.test.ts,tests/production-db.test.ts tests/
       - run: deno run --allow-net --allow-read --allow-write --allow-env tests/deno-smoke.ts

@@ -1,6 +1,9 @@
 import { isRawBody, rawBodyResponse } from './raw-body';
+import { finishFetched } from './fetched';
+import { openHeadRequest } from './head-request';
 import { Context, TRUSTED_FRAMING } from "./context";
-import { isDevEnv, isProdEnv, isDebugUafEnv } from "./env";
+import { isDevEnv } from "./env";
+import { fixRequestUrl, isValidUrl } from "./route-path";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
 
 const isStaticSegment = (seg: string): boolean =>
@@ -68,14 +71,21 @@ export interface NativeRouteHost {
   _useLog: boolean;
   _hasDerive: boolean;
   errorHandler: ((err: any, ctx: Context) => any) | null;
-  pool: Array<Context | undefined>;
-  _poolState: { top: number };
-  maxPool: number;
   _trustProxyBox: { val: boolean | string[] };
   compileHandler(handlers: any[], ...args: any[]): any;
+  fetch(req: Request, peerIp?: any): any;
 }
 
+/** Bun reads a colon inside a segment (`/v1/users:export`) as a param, and rejects repeated param names. */
+const isBunRoutablePath = (path: string): boolean => {
+  if (/[^/]:|[^\x00-\x7F]/.test(path)) return false;
+  const names = path.match(/:[^/]+/g);
+  return !names || new Set(names).size === names.length;
+};
+
 const ZERO_ARG_RE = /^\s*(?:async\s+)?(?:\(\s*\)|function\s*(?:\w+\s*)?\(\s*\))/;
+/** The source of a bound function shows neither its parameters nor its body. */
+const NATIVE_SRC_RE = /\{\s*\[native code\]\s*\}\s*$/;
 const PURE_STATIC_STR_RE = /^\s*\(\s*\)\s*=>\s*(?:'[^'\\]*'|"[^"\\]*")\s*$/;
 const _genEncoder = new TextEncoder();
 
@@ -84,7 +94,7 @@ function isTrulyZeroArg(fn: unknown): fn is (...args: any[]) => any {
   const ctorName = fn.constructor?.name;
   if (ctorName === 'GeneratorFunction' || ctorName === 'AsyncGeneratorFunction') return false;
   const src = fn.toString();
-  return ZERO_ARG_RE.test(src) && !/\barguments\b/.test(src);
+  return ZERO_ARG_RE.test(src) && !NATIVE_SRC_RE.test(src) && !/\barguments\b/.test(src);
 }
 
 function isPureStaticStringFn(fn: unknown): fn is () => string {
@@ -152,10 +162,58 @@ function zeroArgErrorRes(err: any): Response {
   }, { status: 500 });
 }
 
-function stripHeadBody(v: Response): Response {
-  try { v.body?.cancel?.().catch?.(() => {}); } catch {}
-  return new Response(null, { status: v.status, statusText: v.statusText, headers: v.headers });
+/** Keeps what the handler set before it threw, such as `Retry-After`. */
+function ctxErrorRes(err: any, ctx: Context): Response {
+  // A client can send a Host that leaves `req.url` unparsable. That is not an error of the server.
+  if (!(err?.status >= 400 && err?.status < 500) && !isValidUrl(ctx.req.url)) {
+    err = Object.assign(new Error('Bad Request'), { status: 400 });
+  }
+  const res = zeroArgErrorRes(err);
+  for (const name in ctx._headers) {
+    try { if (!res.headers.has(name)) res.headers.set(name, ctx._headers[name]!); } catch { /* invalid header */ }
+  }
+  for (const cookie of ctx._setCookies ?? []) {
+    try { res.headers.append('Set-Cookie', cookie); } catch { /* invalid header */ }
+  }
+  return res;
 }
+
+/**
+ * Answers a `HEAD` request with the response of `run`. Bun leaves out the body and keeps the length it has, but only the
+ * signal tells a source that watches nothing else to stop.
+ */
+const toHeadHandler = (run: (req: any, server?: any) => any) => (req: any, server?: any): any => {
+  const { end } = openHeadRequest(req, false);
+  // After Bun has taken the response
+  const later = () => { setTimeout(end); };
+  const out = run(req, server);
+  if (typeof out.then === 'function') out.then(later, later);
+  else later();
+  return out;
+};
+
+/** Whether a handler only uses members of `ctx` that every engine has on its fast path. `false` when it gives `ctx` away. */
+const usesOnlyUwsContextApi = (src: string, params = /^(?:async\s*)?(?:function\s*[\w$]*\s*)?\(\s*([a-zA-Z_$][\w$]*)\s*\)/, members = UWS_CTX_MEMBERS): boolean => {
+  const m = src.match(params)
+    || src.match(/^(?:async\s*)?([a-zA-Z_$][\w$]*)\s*=>/);
+  if (!m || /\barguments\b/.test(src)) return false;
+  const escaped = m[1]!.replace(/\$/g, '\\$');
+  const uses = src.slice(m[0].length).matchAll(new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)${escaped}(?![\\w$])(?:\\s*\\??\\.\\s*([\\w$]+))?`, 'g'));
+  for (const u of uses) {
+    if (u[1] === undefined || !members.has(u[1])) return false;
+  }
+  return true;
+};
+
+const CTX_AND_NEXT_RE = /^(?:async\s*)?(?:function\s*[\w$]*\s*)?\(\s*([a-zA-Z_$][\w$]*)\s*(?:,\s*[a-zA-Z_$][\w$]*\s*)?\)/;
+
+/** Whether a handler can look at `ctx.req`, itself or in a helper that gets `ctx`. */
+const readsRequest = (handler: Function): boolean => {
+  // The validator of a route schema only reads headers, params, query and body
+  if ((handler as any).__routeSchemas || isTrulyZeroArg(handler)) return false;
+  const src = Function.prototype.toString.call(handler);
+  return /\breq\b/.test(src) || !usesOnlyUwsContextApi(src, CTX_AND_NEXT_RE, NO_URL_CTX_MEMBERS);
+};
 
 /** BareJS `buildBunRoutes` helper function. */
 export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | undefined {
@@ -174,25 +232,14 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
     }
 
     const routes: Record<string, Record<string, any>> = {};
-    const pool = host.pool;
-    const poolState = host._poolState;
-    const maxPool = host.maxPool;
-    const isProd = isProdEnv();
-    const recycle = (ctx: Context): void => {
-      if (!ctx._detached && !ctx._poolDetached) {
-        ctx.reset(undefined as any);
-        if (poolState.top < maxPool) pool[poolState.top++] = ctx;
-      }
-    };
-    const finishAndRecycle = (ctx: Context, resVal: Response): Response | Promise<Response> => {
+    const runDefers = (ctx: Context, resVal: Response): Response | Promise<Response> => {
       if (ctx._defers) {
         const dp = ctx._runDefers();
         if (dp && typeof (dp as any).then === 'function') {
-          const done = () => { recycle(ctx); return resVal; };
+          const done = () => resVal;
           return (dp as Promise<void>).then(done, done);
         }
       }
-      recycle(ctx);
       return resVal;
     };
     const normStatic = (p: string) => {
@@ -217,10 +264,13 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         }
       }
       if (normPath.includes(':')) {
-        const mList = skippedByMethod.get(method);
-        if (mList) {
-          for (let i = 0; i < mList.length; i++) {
-            if (couldShadowSkippedRoute(normPath, mList[i]!)) return true;
+        // Bun answers HEAD from a GET route too
+        for (const m of method === 'GET' ? ['GET', 'HEAD'] : [method]) {
+          const mList = skippedByMethod.get(m);
+          if (mList) {
+            for (let i = 0; i < mList.length; i++) {
+              if (couldShadowSkippedRoute(normPath, mList[i]!)) return true;
+            }
           }
         }
       }
@@ -243,11 +293,11 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       return false;
     };
 
-    const explicitHeadPaths = new Set<string>();
+    const headPaths: string[] = [];
     for (const route of host.routes) {
       const normPath = normStatic(route.path);
       if (route.method === 'HEAD' || route.method === 'ALL') {
-        explicitHeadPaths.add(normPath);
+        headPaths.push(normPath);
       }
       const eligible =
         route.method !== 'ALL' &&
@@ -255,32 +305,29 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         !route.path.includes('?') &&
         !route.path.includes('(') &&
         !route.path.includes('{') &&
+        isBunRoutablePath(route.path) &&
         isEligibleHandlers(route.handlers) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic);
       if (!eligible) recordSkipped(route.method, normPath);
     }
 
-    const autoHeadPaths = new Set<string>();
     const deleteStaleEntry = (normPath: string, method: string) => {
       const existing = routes[normPath];
       if (!existing) return;
       if (method === 'ALL') {
         delete routes[normPath];
-        autoHeadPaths.delete(normPath);
         return;
       }
       if (method in existing) {
         delete existing[method];
-      }
-      if (method === 'GET' && autoHeadPaths.has(normPath)) {
-        delete existing['HEAD'];
-        autoHeadPaths.delete(normPath);
       }
       if (Object.keys(existing).length === 0) {
         delete routes[normPath];
       }
     };
 
+    /** GET handlers that can look at the signal of the request. */
+    const readsContext = new Set<Function>();
     for (const route of host.routes) {
       const normPath = normStatic(route.path);
       const rawHandler = route.handlers[0] as any;
@@ -291,6 +338,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         !route.path.includes('?') &&
         !route.path.includes('(') &&
         !route.path.includes('{') &&
+        isBunRoutablePath(route.path) &&
         isEligibleHandlers(route.handlers) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic) &&
         !isShadowed(route.method, normPath);
@@ -306,41 +354,29 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         routes[normPath] = methodMap;
       }
 
-      if (isSingle && isProd && isPureStaticStringFn(rawHandler)) {
-        const res = new Response(rawHandler());
-        methodMap[route.method] = route.method === 'HEAD'
-          ? new Response(null, { status: res.status, headers: res.headers })
-          : res;
-        if (route.method === 'GET' && !methodMap['HEAD'] && !explicitHeadPaths.has(normPath)) {
-          methodMap['HEAD'] = new Response(null, { status: res.status, headers: res.headers });
-          autoHeadPaths.add(normPath);
-        }
+      if (isSingle && isPureStaticStringFn(rawHandler)) {
+        methodMap[route.method] = new Response(rawHandler());
         continue;
       }
 
-      if (route.method === 'GET' && autoHeadPaths.has(normPath)) {
-        delete methodMap['HEAD'];
-        autoHeadPaths.delete(normPath);
-      }
-
-      if (isSingle && isProd && isTrulyZeroArg(rawHandler)) {
+      if (isSingle && isTrulyZeroArg(rawHandler)) {
         const isAsync = rawHandler.constructor?.name === 'AsyncFunction';
-        const isHead = route.method === 'HEAD';
-        const toZeroRes = isHead
-          ? (out: any) => {
-              const r = toZeroArgResponse(out);
-              try { r.body?.cancel?.().catch?.(() => {}); } catch {}
-              return new Response(null, { status: r.status, statusText: r.statusText, headers: r.headers });
-            }
-          : toZeroArgResponse;
+        const toFetchedRes = (out: any) => finishFetched(toZeroArgResponse(out));
+        const settled = (out: any) => {
+          try {
+            return toFetchedRes(out);
+          } catch (e) {
+            return zeroArgErrorRes(e); // Not JSON, such as a BigInt
+          }
+        };
         methodMap[route.method] = isAsync
           ? () => {
               try {
                 const out = rawHandler();
                 if (out && typeof out.then === 'function') {
-                  return out.then(toZeroRes, zeroArgErrorRes);
+                  return out.then(settled, zeroArgErrorRes);
                 }
-                return toZeroRes(out);
+                return toFetchedRes(out);
               } catch (e) {
                 return zeroArgErrorRes(e);
               }
@@ -348,14 +384,12 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
           : () => {
               try {
                 const out = rawHandler();
-                if (!isHead) {
-                  if (typeof out === 'string') return new Response(out);
-                  if (out instanceof Response) return out;
-                }
+                if (typeof out === 'string') return new Response(out);
+                if (out instanceof Response) return finishFetched(out);
                 if (out && typeof out.then === 'function') {
-                  return out.then(toZeroRes, zeroArgErrorRes);
+                  return out.then(settled, zeroArgErrorRes);
                 }
-                return toZeroRes(out);
+                return toFetchedRes(out);
               } catch (e) {
                 return zeroArgErrorRes(e);
               }
@@ -365,70 +399,120 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
 
       const compiledFn = host.compileHandler(route.handlers, false);
       const hasParams = normPath.includes(':');
-      const isHeadRoute = route.method === 'HEAD';
-      methodMap[route.method] = isHeadRoute
-        ? (req: any, server?: any) => {
-            (req as any)[TRUSTED_FRAMING] = true;
-            let ctx: Context;
-            if (poolState.top > 0) {
-              const slot = --poolState.top;
-              ctx = pool[slot]!;
-              pool[slot] = undefined;
-            } else {
-              ctx = new Context(false);
-            }
-            ctx.req = req;
-            ctx._peerSource = server;
-            if (hasParams) ctx.params = req.params;
-            try {
-              const out = compiledFn(ctx);
-              if (out && typeof out.then === 'function') {
-                return out.then(
-                  (v: Response) => finishAndRecycle(ctx, stripHeadBody(v)),
-                  (e: any) => finishAndRecycle(ctx, zeroArgErrorRes(e))
-                );
-              }
-              return finishAndRecycle(ctx, stripHeadBody(out));
-            } catch (e) {
-              return finishAndRecycle(ctx, zeroArgErrorRes(e));
-            }
+      const mayReadUrl = route.handlers.some((h: Function) => readsRequest(h));
+      const errorRes = (e: any, ctx: Context) => {
+        // The url was not looked at yet, and an invalid one would make this a 400 whatever `e` is
+        if (!mayReadUrl && !isSingle) fixRequestUrl(ctx.req);
+        return ctxErrorRes(e, ctx);
+      };
+      let knownOrigin = '\n';
+      const run = (req: any, server?: any) => {
+        // Bun accepts a `Host` that leaves no valid url, such as an empty one or `%`
+        if (mayReadUrl && !req.url.startsWith(knownOrigin)) knownOrigin = fixRequestUrl(req) ?? knownOrigin;
+        (req as any)[TRUSTED_FRAMING] = true;
+        const ctx = new Context(false, hasParams ? req.params : undefined);
+        ctx.req = req;
+        ctx._peerSource = server;
+        try {
+          const out = finishFetched(compiledFn(ctx));
+          if (out && typeof out.then === 'function') {
+            return out.then(
+              (v: Response) => {
+                const fixed = finishFetched(v);
+                return fixed === v ? runDefers(ctx, v) : fixed.then((r: Response) => runDefers(ctx, r));
+              },
+              (e: any) => runDefers(ctx, errorRes(e, ctx))
+            );
           }
-        : (req: any, server?: any) => {
-            (req as any)[TRUSTED_FRAMING] = true;
-            let ctx: Context;
-            if (poolState.top > 0) {
-              const slot = --poolState.top;
-              ctx = pool[slot]!;
-              pool[slot] = undefined;
-            } else {
-              ctx = new Context(false);
-            }
-            ctx.req = req;
-            ctx._peerSource = server;
-            if (hasParams) ctx.params = req.params;
+          return runDefers(ctx, out);
+        } catch (e) {
+          return runDefers(ctx, errorRes(e, ctx));
+        }
+      };
+      const steps = isSingle || route.method === 'GET' || route.method === 'HEAD' ? undefined : rawHandler.__bodySteps;
+      if (steps && !rawHandler.__responseFilter) {
+        const { maxBodySize, onBody, onUnreadable } = steps;
+        const handle = host.compileHandler(route.handlers.slice(1), false);
+        methodMap[route.method] = (req: any, server?: any) => {
+          const { headers } = req;
+          const length = headers.get('content-length');
+          // Only a plain JSON body whose length Bun enforces and the route allows. `run` knows what to do with all others.
+          if (
+            headers.get('content-type') !== 'application/json' ||
+            length === null || !BODY_LENGTH_RE.test(length) || !(Number(length) <= maxBodySize) ||
+            headers.get('transfer-encoding') !== null
+          ) return run(req, server);
+          if (mayReadUrl && !req.url.startsWith(knownOrigin)) knownOrigin = fixRequestUrl(req) ?? knownOrigin;
+          req[TRUSTED_FRAMING] = true;
+          const ctx = new Context(false, hasParams ? req.params : undefined);
+          ctx.req = req;
+          ctx._peerSource = server;
+          return req.text().then((text: string) => {
+            let body: any;
             try {
-              const out = compiledFn(ctx);
-              if (out && typeof out.then === 'function') {
+              body = (ctx as any)._parseAndSanitizeJson(text, maxBodySize);
+            } catch (e) {
+              return onUnreadable(e);
+            }
+            try {
+              const out = finishFetched(onBody(ctx, body, () => handle(ctx)));
+              if (typeof out.then === 'function') {
                 return out.then(
-                  (v: Response) => finishAndRecycle(ctx, v),
-                  (e: any) => finishAndRecycle(ctx, zeroArgErrorRes(e))
+                  (v: any) => {
+                    const fixed = finishFetched(v);
+                    return fixed === v ? runDefers(ctx, v) : fixed.then((r: Response) => runDefers(ctx, r));
+                  },
+                  (e: any) => runDefers(ctx, errorRes(e, ctx))
                 );
               }
-              return finishAndRecycle(ctx, out);
+              return runDefers(ctx, out);
             } catch (e) {
-              return finishAndRecycle(ctx, zeroArgErrorRes(e));
+              return runDefers(ctx, errorRes(e, ctx));
             }
-          };
+          }, onUnreadable);
+        };
+        continue;
+      }
+      methodMap[route.method] = route.method === 'HEAD' ? toHeadHandler(run) : run;
+      if (route.method === 'GET') readsContext.add(run);
+    }
+
+    for (const path in routes) {
+      const methodMap = routes[path]!;
+      if (!methodMap.GET || methodMap.HEAD) continue;
+      // Without a HEAD entry Bun uses the GET one, but a HEAD route that matches goes first on every other engine
+      if (headPaths.some((p) => couldShadowSkippedRoute(path, p))) {
+        methodMap.HEAD = (req: any, server?: any) => {
+          req[TRUSTED_FRAMING] = true;
+          return host.fetch(req, server);
+        };
+      } else if (readsContext.has(methodMap.GET)) {
+        methodMap.HEAD = toHeadHandler(methodMap.GET);
+      }
     }
 
     return Object.keys(routes).length > 0 ? routes : undefined;
 }
+
+/** A `Content-Length` above 0 that needs no more checks than its size. */
+const BODY_LENGTH_RE = /^[1-9][0-9]{0,14}$/;
 
 /** `Context` members that `UwsContext` implements with the same behaviour. */
 const UWS_CTX_MEMBERS = new Set([
   'req', 'params', 'query', 'ip', 'status', 'setHeader', 'getHeader', 'header',
   'json', 'text', 'html', 'bytes', 'redirect', 'rawBytes', 'rawText'
 ]);
+/** For `readsRequest()`: `ctx.body` is what the validator made of the body. */
+const NO_URL_CTX_MEMBERS = new Set(['body', ...UWS_CTX_MEMBERS]);
+
+/**
+ * The one middleware that can run on the fast path: it only sets `ctx._headers`. Other middleware may use any part of
+ * `ctx`, and its source does not show what the functions that it calls do with it.
+ */
+const isSecurityHeaders = (fn: any): boolean => fn?.__isSecurityHeaders === true;
+
+/** After a body schema the body is parsed already, and reading it again as text fails on every engine. */
+const UWS_CTX_MEMBERS_WITH_BODY = new Set(['body', ...UWS_CTX_MEMBERS].filter((name) => name !== 'rawBytes' && name !== 'rawText'));
 
 /** BareJS `buildUwsRoutes` helper function. */
 export function buildUwsRoutes(host: NativeRouteHost): Array<{
@@ -442,7 +526,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
 
     if (
       host._useLog ||
-      host.groupMiddleware.length > 0 ||
+      !host.groupMiddleware.every(isSecurityHeaders) ||
       host.requestHooks.length > 0 ||
       host.responseHooks.length > 0 ||
       host.errorHandler !== undefined ||
@@ -463,6 +547,9 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       usesIp?: boolean;
       usesHeaders?: boolean;
       usesReq?: boolean;
+      validate?: Function;
+      responseFilter?: Function;
+      before?: Function[];
       compressRaw?: (acceptEncoding: string | null, raw: Uint8Array, contentType: string) => { encoding: string; data: Uint8Array } | null;
       compressResponse?: (ctx: any, res: Response) => Response | Promise<Response>;
     };
@@ -489,10 +576,13 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         }
       }
       if (normPath.includes(':')) {
-        const mList = skippedByMethod.get(method);
-        if (mList) {
-          for (let i = 0; i < mList.length; i++) {
-            if (couldShadowSkippedRoute(normPath, mList[i]!)) return true;
+        // Bun answers HEAD from a GET route too
+        for (const m of method === 'GET' ? ['GET', 'HEAD'] : [method]) {
+          const mList = skippedByMethod.get(m);
+          if (mList) {
+            for (let i = 0; i < mList.length; i++) {
+              if (couldShadowSkippedRoute(normPath, mList[i]!)) return true;
+            }
           }
         }
       }
@@ -508,42 +598,47 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       method === 'POST' ||
       method === 'PUT' ||
       method === 'PATCH';
-    const extractUwsHandlers = (route: any): { rawHandler: any; compressRaw?: UwsRouteEntry['compressRaw']; compressResponse?: UwsRouteEntry['compressResponse'] } | null => {
+    type UwsHandlers = Pick<UwsRouteEntry, 'validate' | 'responseFilter' | 'before' | 'compressRaw' | 'compressResponse'> & { rawHandler: any };
+    const extractUwsHandlers = (route: any): UwsHandlers | null => {
+      const hasBody = route.method === 'POST' || route.method === 'PUT' || route.method === 'PATCH';
+      if (route.handlers.length > 1 && isSecurityHeaders(route.handlers[0]) && (hasBody || route.method === 'GET')) {
+        const count = route.handlers.findIndex((h: any) => !isSecurityHeaders(h));
+        const rest = count === -1 ? null : extractUwsHandlers({ ...route, handlers: route.handlers.slice(count) });
+        return rest && !rest.compressRaw ? { ...rest, before: route.handlers.slice(0, count) } : null;
+      }
       if (route.handlers.length === 1) {
         return { rawHandler: route.handlers[0] };
       }
       if (route.handlers.length === 2 && typeof route.handlers[0]?.__compressRaw === 'function') {
         return { rawHandler: route.handlers[1], compressRaw: route.handlers[0].__compressRaw, compressResponse: route.handlers[0].__compress };
       }
+      if (
+        route.handlers.length === 2 &&
+        (route.handlers[0]?.__bodyOnly === true ? hasBody : route.handlers[0]?.__responseOnly === true && (hasBody || route.method === 'GET'))
+      ) {
+        const [schemas, rawHandler] = route.handlers;
+        return { rawHandler, validate: schemas.__bodyOnly ? schemas : undefined, responseFilter: schemas.__responseFilter };
+      }
       return null;
     };
-    const isUwsCompatibleHandler = (rawH: any, method: string): boolean => {
+    const isUwsCompatibleHandler = (rawH: any, method: string, validate?: Function): boolean => {
       if (typeof rawH !== 'function') return false;
       if (isPureStaticStringFn(rawH) || isTrulyZeroArg(rawH)) return true;
       try {
         const src = Function.prototype.toString.call(rawH);
         if (UNSUPPORTED_UWS_CTX_RE.test(src)) return false;
         // A helper that receives ctx may use any Context API, and Tier 1 only implements some of them
-        if (!usesOnlyUwsContextApi(src)) return false;
+        if (!usesOnlyUwsContextApi(src, undefined, validate ? UWS_CTX_MEMBERS_WITH_BODY : UWS_CTX_MEMBERS)) return false;
         // Body methods using ctx.req directly stay on Tier 2
         if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
           if (/\breq\b/.test(src)) return false;
         }
+        // Tier 1 does not read a body for these methods, but the other engines do
+        if ((method === 'DELETE' || method === 'OPTIONS') && /\b(?:req|rawBytes|rawText)\b/.test(src)) return false;
         return true;
       } catch {
         return false;
       }
-    };
-    const usesOnlyUwsContextApi = (src: string): boolean => {
-      const m = src.match(/^(?:async\s*)?(?:function\s*[\w$]*\s*)?\(\s*([a-zA-Z_$][\w$]*)\s*\)/)
-        || src.match(/^(?:async\s*)?([a-zA-Z_$][\w$]*)\s*=>/);
-      if (!m || /\barguments\b/.test(src)) return false;
-      const escaped = m[1]!.replace(/\$/g, '\\$');
-      const uses = src.slice(m[0].length).matchAll(new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)${escaped}(?![\\w$])(?:\\s*\\??\\.\\s*([\\w$]+))?`, 'g'));
-      for (const u of uses) {
-        if (u[1] === undefined || !UWS_CTX_MEMBERS.has(u[1])) return false;
-      }
-      return true;
     };
     const analyzeHandlerFlags = (rawH: Function) => {
       try {
@@ -582,7 +677,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         !rawH?.__idempotencyCommit &&
         !rawH?.__isDerive &&
         !rawH?.__isCors &&
-        isUwsCompatibleHandler(rawH, route.method) &&
+        isUwsCompatibleHandler(rawH, route.method, extracted.validate) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic);
       if (!eligible) recordSkipped(route.method, normPath);
     }
@@ -601,7 +696,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         !rawHandler?.__idempotencyCommit &&
         !rawHandler?.__isDerive &&
         !rawHandler?.__isCors &&
-        isUwsCompatibleHandler(rawHandler, route.method) &&
+        isUwsCompatibleHandler(rawHandler, route.method, extracted.validate) &&
         !couldOverlapWsRoutes(host.wsRoutes, normPath, normStatic) &&
         !isShadowed(route.method, normPath);
 
@@ -636,6 +731,9 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
         usesIp: flags.usesIp,
         usesHeaders: flags.usesHeaders,
         usesReq: flags.usesReq,
+        ...(extracted!.validate ? { validate: extracted!.validate } : {}),
+        ...(extracted!.responseFilter ? { responseFilter: extracted!.responseFilter } : {}),
+        ...(extracted!.before ? { before: extracted!.before } : {}),
         ...(extracted!.compressRaw ? { compressRaw: extracted!.compressRaw, compressResponse: extracted!.compressResponse } : {})
       });
     }

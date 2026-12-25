@@ -23,6 +23,6 @@ const app = new BareJS()
     items: ['barejs-core', 'barejs-edge', 'barejs-workflow']
   }))
   .post('/orders', idempotency({ store: toIdempotencyStore(store) }), () => ({ status: 'accepted' }))
-  .onStop(() => otelMw.stop());
+  .onStop(() => otelMw.exporter.stop());
 
 app.listen(3000);

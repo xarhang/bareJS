@@ -291,7 +291,7 @@ describe("Security Audit, Vulnerability Hunt & 100% Coverage Suite", () => {
     // Attacker tries different X-Forwarded-For on every request -> still resolves to peer IP and gets 429 on 3rd try!
     const r1 = await app.fetch(new Request("http://localhost/limited", { headers: { "x-forwarded-for": "1.1.1.1" } }));
     expect(r1.status).toBe(200);
-    expect(await r1.json()).toEqual({ ip: "127.0.0.1" });
+    expect(await r1.json()).toEqual({ ip: "0.0.0.0" });
 
     const r2 = await app.fetch(new Request("http://localhost/limited", { headers: { "x-forwarded-for": "2.2.2.2" } }));
     expect(r2.status).toBe(200);

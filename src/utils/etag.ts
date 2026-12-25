@@ -5,7 +5,9 @@
  */
 
 import type { Context, Middleware, Next } from '../core/context';
-import { keepTextType } from '../core/content-type';
+import { keepTextType, withTextType } from '../core/content-type';
+import { keepFetched } from '../core/fetched';
+import { readBody, resumeBody } from '../core/read-body';
 
 /** Configuration and type contract for `EtagOptions`. */
 export interface EtagOptions {
@@ -16,6 +18,9 @@ export interface EtagOptions {
   /** Maximum response body size in bytes to buffer for ETag hashing (default: 10MB). Larger responses pass through without an ETag. */
   maxSize?: number;
 }
+
+/** A body that takes longer than this is a stream that somebody is waiting for: it is sent as it comes, without an ETag. */
+const MAX_WAIT_MS = 1000;
 
 const DEFAULT_RETAINED = [
   'cache-control',
@@ -173,68 +178,19 @@ export const etag = (options: EtagOptions = {}): Middleware => {
     return (async () => {
       let bytes: Uint8Array;
       if (response.body) {
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let received = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value && value.byteLength > 0) {
-            chunks.push(value);
-            received += value.byteLength;
-            if (received > maxSize) {
-              if (method === 'HEAD') {
-                reader.cancel().catch(() => {});
-                return new Response(null, {
-                  status: response.status,
-                  statusText: response.statusText,
-                  headers: response.headers
-                });
-              }
-              const passthrough = new ReadableStream<Uint8Array>({
-                start(controller) {
-                  for (let i = 0; i < chunks.length; i++) {
-                    controller.enqueue(chunks[i]!);
-                  }
-                  chunks.length = 0;
-                },
-                async pull(controller) {
-                  try {
-                    const nextChunk = await reader.read();
-                    if (nextChunk.done) {
-                      controller.close();
-                    } else if (nextChunk.value) {
-                      controller.enqueue(nextChunk.value);
-                    }
-                  } catch (err) {
-                    controller.error(err);
-                  }
-                },
-                cancel(reason) {
-                  return reader.cancel(reason);
-                }
-              });
-              return new Response(passthrough, {
-                status: response.status,
-                statusText: response.statusText,
-                headers: response.headers
-              });
-            }
-          }
+        const read = await readBody(response.body, maxSize, { signal: ctx.req.signal, isDetached: () => ctx._detached, waitMs: MAX_WAIT_MS });
+        if ('gone' in read) return new Response(null, { status: response.status, headers: response.headers });
+        if ('reader' in read) {
+          let rest: ReadableStream<Uint8Array> | null = null;
+          if (method === 'HEAD') read.reader.cancel().catch(() => {});
+          else rest = resumeBody(read);
+          return keepFetched(response, new Response(rest, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: withTextType(response.headers, read.chunks[0])
+          }));
         }
-        if (chunks.length === 0) {
-          bytes = new Uint8Array(0);
-        } else if (chunks.length === 1) {
-          bytes = chunks[0]!;
-        } else {
-          bytes = new Uint8Array(received);
-          let offset = 0;
-          for (let i = 0; i < chunks.length; i++) {
-            const c = chunks[i]!;
-            bytes.set(c, offset);
-            offset += c.byteLength;
-          }
-        }
+        bytes = read.bytes;
       } else {
         bytes = new Uint8Array(0);
       }
@@ -250,10 +206,10 @@ export const etag = (options: EtagOptions = {}): Middleware => {
       const outHeaders = new Headers(response.headers);
       keepTextType(outHeaders, bytes);
       outHeaders.set('etag', tag);
-      return new Response(method === 'HEAD' ? null : (bytes as any), {
+      return keepFetched(response, new Response(method === 'HEAD' ? null : (bytes as any), {
         status: response.status,
         headers: outHeaders
-      });
+      }));
     })();
   };
 

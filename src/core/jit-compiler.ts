@@ -1,11 +1,17 @@
-import { Context } from "./context";
+import { callSink } from "./log-sink";
+import { fixRequestUrl } from './route-path';
+import { openHeadRequest } from './head-request';
+import { Context, TRUSTED_FRAMING } from "./context";
 import { RadixNode } from "./radix";
-import { isDevEnv, isDebugUafEnv } from "./env";
+import { isDevEnv } from "./env";
 import type { WebSocketRouteHandler, WsMatchResult, WsUpgradeResult } from "./ws-match";
 import { wrapDenoWsFetch } from "./ws-adapter";
 import { createInterpretedFetch } from "./interpreted-fetch";
 import { extractPeerIp } from "./proxy-ip";
 import type { UseLogEntry, NotFoundResponse } from "./bare";
+import { unshareResponse } from "./raw-body";
+import { finishFetched, keepFetched } from "./fetched";
+import { LazyContext, LazyReply, LazyRequest, ON_NODE } from "./lazy-request";
 
 /** Configuration and type contract for `BareCompilerHost`. */
 export interface BareCompilerHost {
@@ -19,18 +25,18 @@ export interface BareCompilerHost {
   _useLog: boolean;
   _logFormat: "pretty" | "json";
   _logSink?: (entry: UseLogEntry) => void;
-  _hasDerive: boolean;
   notFoundHandler: (ctx?: any) => NotFoundResponse;
   errorHandler: ((err: any, ctx: Context) => any) | null;
-  pool: Array<Context | undefined>;
-  _poolState: { top: number };
-  maxPool: number;
   _trustProxyBox: { val: boolean | string[] };
   hotFetch: ((req: Request, peerIp?: any) => any) | null;
+  /** `hotFetch`, when it also takes a `LazyRequest`. */
+  lazyFetch: ((req: any, peerIp?: any) => any) | null;
   compiled: boolean;
   fetch: (req: Request, peerIp?: any) => any;
   compileHandler(handlers: any[], ...args: any[]): any;
 }
+
+const ON_BUN = typeof (globalThis as any).Bun !== 'undefined';
 
 let _canUseJit: boolean | undefined;
 /** BareJS `canUseJit` helper function. */
@@ -88,12 +94,12 @@ export function compileBareApp(host: BareCompilerHost): void {
     }
 
     const tree = host.tree;
-    const pool = host.pool;
-    const maxPool = host.maxPool;
     const hNotFound = host.notFoundHandler;
     const customError = host.errorHandler;
     const applyCtxHeaders = (res: Response, ctx: Context): Response => {
       if (!ctx._headers && !ctx._setCookies) return res;
+      if (LazyReply.adopt(res, ctx._headers, ctx._setCookies)) return res;
+      res = unshareResponse(res, ON_BUN ? ctx.req : undefined);
       const applyTo = (headers: Headers, strict: boolean) => {
         if (ctx._headers) {
           for (const k in ctx._headers) {
@@ -129,19 +135,19 @@ export function compileBareApp(host: BareCompilerHost): void {
           const headers = new Headers(res.headers);
           applyTo(headers, false);
           const isNullBody = res.status === 204 || res.status === 205 || res.status === 304;
-          return new Response(isNullBody ? null : res.body, {
+          return keepFetched(res, new Response(isNullBody ? null : res.body, {
             status: res.status,
             statusText: res.statusText,
             headers
-          });
+          }));
         }
         return res;
       }
     };
 
-    const formatCustomError = (res: any, ctx: Context): Response => {
+    const formatCustomError = (res: any, ctx: Context, err: any): Response => {
       if (res instanceof Response) return applyCtxHeaders(res, ctx);
-      const status = ctx._status >= 400 ? ctx._status : 500;
+      const status = ctx._status >= 400 ? ctx._status : err?.status >= 400 && err.status < 600 ? err.status : 500;
       if (typeof res === 'string') return applyCtxHeaders(new Response(res, { status }), ctx);
       return applyCtxHeaders(Response.json(res ?? null, { status }), ctx);
     };
@@ -166,12 +172,9 @@ export function compileBareApp(host: BareCompilerHost): void {
         try {
           const res = customError(err, ctx);
           if (res && typeof res.then === 'function') {
-            return res.then(
-              (resolved: any) => formatCustomError(resolved, ctx),
-              (handlerErr: any) => defaultErrorRes(handlerErr, ctx)
-            );
+            return Promise.resolve(res).then((resolved: any) => formatCustomError(resolved, ctx, err)).catch((handlerErr: any) => defaultErrorRes(handlerErr, ctx));
           }
-          return formatCustomError(res, ctx);
+          return formatCustomError(res, ctx, err);
         } catch (handlerErr) {
           return defaultErrorRes(handlerErr, ctx);
         }
@@ -194,93 +197,31 @@ export function compileBareApp(host: BareCompilerHost): void {
 
     const hasIdem = host.routes.some((r: any) => r.handlers.some((h: any) => h?.__idempotencyCommit)) ||
       host.groupMiddleware.some((m: any) => m?.__idempotencyCommit);
-    const hasDerive = host._hasDerive || host.routes.some((r: any) => r.handlers.some((h: any) => h?.__isDerive));
-    const isDevUaf = isDebugUafEnv();
-    const ctxVar = isDevUaf ? 'rawCtx' : 'ctx';
-    const deriveCleanup = hasDerive
-      ? `if (${ctxVar}._derivedKeys) { for (let i = 0; i < ${ctxVar}._derivedKeys.length; i++) delete ${ctxVar}[${ctxVar}._derivedKeys[i]]; ${ctxVar}._derivedKeys = undefined; }`
-      : '';
     const idemCleanup = hasIdem
-      ? `if (${ctxVar}._idempotencyKey) { if (${ctxVar}._idemInFlight) ${ctxVar}._idemInFlight.delete(${ctxVar}._idempotencyKey); ${ctxVar}._idempotencyKey = undefined; ${ctxVar}._idemInFlight = undefined; }`
+      ? `if (ctx._idempotencyKey) { if (ctx._idemInFlight) ctx._idemInFlight.delete(ctx._idempotencyKey); ctx._idempotencyKey = undefined; ctx._idemInFlight = undefined; }`
       : '';
-    const wrapUaf = isDevUaf
-      ? (rawCtx: Context, state: { released: boolean }): Context => {
-          const warn = (prop: string | symbol) => {
-            console.warn(
-              `[BareJS] Use-after-free detected: Context.${String(prop)} accessed after response was sent and Context was released to pool.`
-            );
-          };
-          const proxy: any = new Proxy(rawCtx, {
-            get(target: any, prop) {
-              if (state.released && prop !== Symbol.toStringTag && prop !== 'then') {
-                warn(prop);
-              }
-              const val = target[prop];
-              if (typeof val === 'function') {
-                return function (this: any, ...args: any[]) {
-                  const ret = val.apply(target, args);
-                  return ret === target ? proxy : ret;
-                };
-              }
-              return val;
-            },
-            set(target: any, prop, value) {
-              if (state.released) warn(prop);
-              target[prop] = value;
-              return true;
-            }
-          });
-          return proxy;
-        }
-      : undefined;
-
+    // A `Context` is never reused: code that still holds it after the reply must not touch another request
     const recycleBody = `
-      if (!${ctxVar}._detached && !${ctxVar}._poolDetached) {
-        ${isDevUaf ? '_uaf.released = true;' : ''}
-        if (${ctxVar}.store.size > 0) ${ctxVar}.store.clear();
-        ${deriveCleanup}
-        ${idemCleanup}
-        if (${ctxVar}._abortCleanup) ${ctxVar}._cleanupAbort();
-        ${ctxVar}.req = undefined;
-        ${ctxVar}._status = 200;
-        ${ctxVar}.body = undefined;
-        ${ctxVar}._query = undefined;
-        ${ctxVar}._cookies = undefined;
-        ${ctxVar}._setCookies = undefined;
-        ${ctxVar}._headers = undefined;
-        ${ctxVar}._requestId = undefined;
-        ${ctxVar}._peerIpVal = undefined;
-        ${ctxVar}._peerSource = undefined;
-        ${ctxVar}._rFilter = undefined;
-        ${ctxVar}._keepRawJson = false;
-        ${ctxVar}._rawJson = undefined;
-        ${ctxVar}._rawBody = undefined;
-        ${ctxVar}._defers = undefined;
-        ${ctxVar}._abortController = undefined;
-        ${ctxVar}._aborted = false;
-        ${ctxVar}.params = EMPTY_PARAMS;
-        if (poolState.top < maxPool) pool[poolState.top++] = ${ctxVar};
-      }
+      ${idemCleanup ? `if (!ctx._detached && !ctx._poolDetached) { ${idemCleanup} }` : ''}
     `;
 
     const callSuffix = isLog ? '(ctx, doLog)' : '(ctx)';
     const useCompactEmit = host.routes.length > 16;
-    const relArgs = isDevUaf ? 'rawCtx, _uaf' : 'ctx';
-    const errArgs = isDevUaf ? `e, rawCtx, _uaf${isLog ? ', doLog' : ''}` : `e, ctx${isLog ? ', doLog' : ''}`;
+    const errArgs = `e, ctx${isLog ? ', doLog' : ''}`;
     const emitReleaseReturn = (resExpr: string) =>
       useCompactEmit
-        ? `return _relRet(${resExpr}, ${relArgs});`
-        : `if (${ctxVar}._defers) {
-          const _dp = ${ctxVar}._runDefers();
+        ? `return _relRet(${resExpr}, ctx);`
+        : `if (ctx._defers) {
+          const _dp = ctx._runDefers();
           if (_dp && _dp.then) {
-            const _done = () => { _recycle(${relArgs}); return ${resExpr}; };
+            const _done = () => { _recycle(ctx); return ${resExpr}; };
             return _dp.then(_done, _done);
           }
         }
         ${recycleBody}
         return ${resExpr};`;
 
-    const handleErrCode = `const errRes = hError(e, ${ctxVar});
+    const handleErrCode = `const errRes = hError(e, ctx);
       if (errRes && errRes.then) return errRes.then((r) => { ${isLog ? 'doLog(r.status || 500);' : ''} ${emitReleaseReturn('r')} });
       ${isLog ? 'doLog(errRes.status || 500);' : ''}
       ${emitReleaseReturn('errRes')}`;
@@ -288,8 +229,8 @@ export function compileBareApp(host: BareCompilerHost): void {
     const emitInvoke = (hName: string) =>
       useCompactEmit
         ? `out = ${hName}${callSuffix};
-       if (out && out.then) return out.then((v) => _relRet(v, ${relArgs}), (e) => _onErr(${errArgs}));
-       return _relRet(out, ${relArgs});`
+       if (out && out.then) return out.then((v) => _relRet(v, ctx), (e) => _onErr(${errArgs}));
+       return _relRet(out, ctx);`
         : `out = ${hName}${callSuffix};
        if (out && out.then) return out.then((v) => { ${emitReleaseReturn('v')} }, (e) => { ${handleErrCode} });
        ${emitReleaseReturn('out')}`;
@@ -361,18 +302,18 @@ export function compileBareApp(host: BareCompilerHost): void {
           if (out && out.then) {
             return out.then((v) => {
               if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${emitReleaseReturn('v')} }
-              const nfOut = hNotFound(${ctxVar});
+              const nfOut = hNotFound(ctx);
               if (nfOut && nfOut.then) {
                 return nfOut.then(
                   (nv) => {
-                    const nfRes = formatNotFound(nv, ${ctxVar});
+                    const nfRes = formatNotFound(nv, ctx);
                     ${isLog ? 'doLog(nfRes.status);' : ''}
                     ${emitReleaseReturn('nfRes')}
                   },
                   (e) => { ${handleErrCode} }
                 );
               }
-              const nfRes = formatNotFound(nfOut, ${ctxVar});
+              const nfRes = formatNotFound(nfOut, ctx);
               ${isLog ? 'doLog(nfRes.status);' : ''}
               ${emitReleaseReturn('nfRes')}
             }, (e) => {
@@ -417,18 +358,18 @@ export function compileBareApp(host: BareCompilerHost): void {
           if (out && out.then) {
             return out.then((v) => {
               if (v instanceof Response) { ${isLog ? 'doLog(v.status);' : ''} ${emitReleaseReturn('v')} }
-              const nfOut = hNotFound(${ctxVar});
+              const nfOut = hNotFound(ctx);
               if (nfOut && nfOut.then) {
                 return nfOut.then(
                   (nv) => {
-                    const nfRes = formatNotFound(nv, ${ctxVar});
+                    const nfRes = formatNotFound(nv, ctx);
                     ${isLog ? 'doLog(nfRes.status);' : ''}
                     ${emitReleaseReturn('nfRes')}
                   },
                   (e) => { ${handleErrCode} }
                 );
               }
-              const nfRes = formatNotFound(nfOut, ${ctxVar});
+              const nfRes = formatNotFound(nfOut, ctx);
               ${isLog ? 'doLog(nfRes.status);' : ''}
               ${emitReleaseReturn('nfRes')}
             }, (e) => {
@@ -464,7 +405,6 @@ export function compileBareApp(host: BareCompilerHost): void {
       return apply404Cors ? apply404Cors(rawNf, ctx) : applyCtxHeaders(rawNf, ctx);
     };
 
-    const poolState = host._poolState;
     const trustProxyBox = host._trustProxyBox;
     const emitStructuredLog = isLog && (host._logFormat === 'json' || host._logSink !== undefined)
       ? (method: string, rawUrl: string, status: number, durationMs: number, peerIp?: unknown) => {
@@ -481,12 +421,12 @@ export function compileBareApp(host: BareCompilerHost): void {
             durationMs: Number(durationMs.toFixed(3)),
             ...(ip ? { ip } : {})
           };
-          if (host._logSink) host._logSink(entry);
+          if (host._logSink) callSink(host._logSink, entry);
           else console.log(JSON.stringify(entry));
         }
       : undefined;
-    const args = ['pool', 'poolState', 'maxPool', 'Context', 'hNotFound', 'formatNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', 'extractPeerIp', ...(emitStructuredLog ? ['emitStructuredLog'] : []), ...(isDevUaf ? ['wrapUaf'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
-    const values = [pool, poolState, maxPool, Context, hNotFound, formatNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, extractPeerIp, ...(emitStructuredLog ? [emitStructuredLog] : []), ...(isDevUaf ? [wrapUaf] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
+    const args = ['Context', ...(ON_NODE ? ['LazyContext', 'LazyRequest'] : []), 'hNotFound', 'formatNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', 'extractPeerIp', ...(emitStructuredLog ? ['emitStructuredLog'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
+    const values = [Context, ...(ON_NODE ? [LazyContext, LazyRequest] : []), hNotFound, formatNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, extractPeerIp, ...(emitStructuredLog ? [emitStructuredLog] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
 
     const logInit = isLog
       ? emitStructuredLog
@@ -508,18 +448,18 @@ export function compileBareApp(host: BareCompilerHost): void {
       : '';
 
     const compactHelpers = `
-  const _recycle = (${relArgs}) => { ${recycleBody} };${
+  const _recycle = (ctx) => { ${recycleBody} };${
       useCompactEmit
         ? `
-  const _relRet = (v, ${relArgs}) => {
-    if (${ctxVar}._defers) {
-      const _dp = ${ctxVar}._runDefers();
+  const _relRet = (v, ctx) => {
+    if (ctx._defers) {
+      const _dp = ctx._runDefers();
       if (_dp && _dp.then) {
-        const _done = () => { _recycle(${relArgs}); return v; };
+        const _done = () => { _recycle(ctx); return v; };
         return _dp.then(_done, _done);
       }
     }
-    _recycle(${relArgs});
+    _recycle(ctx);
     return v;
   };
   const _onErr = (${errArgs}) => { ${handleErrCode} };`
@@ -527,39 +467,23 @@ export function compileBareApp(host: BareCompilerHost): void {
     }`;
     const fnBody = `${compactHelpers}
   return function(req, peerIp) {
-    let url = req.url;
+    const url = req.url;
     let s = url.indexOf('/', 8);
     const q = s === -1 ? -1 : url.indexOf('?', s);
     let urlLen = q === -1 ? url.length : q;
-    if (s !== -1) {
-      const ds = url.indexOf('//', s);
-      if (ds !== -1 && ds < urlLen) {
-        url = url.slice(s, urlLen).replace(/\\/+/g, '/');
-        s = 0;
-        urlLen = url.length;
-      }
-      if (urlLen > s + 1 && url.charCodeAt(urlLen - 1) === 47) urlLen--;
-    }
-    ${staticFastPathCode ? "const rawPath = s === -1 ? '/' : (s === 0 ? url : url.slice(s, urlLen));" : ''}
+    if (s !== -1 && urlLen > s + 1 && url.charCodeAt(urlLen - 1) === 47) urlLen--;
+    ${staticFastPathCode ? "const rawPath = s === -1 ? '/' : url.slice(s, urlLen);" : ''}
     if (s !== -1) s++;
     else s = urlLen;
 
     const method = req.method;
-    let ${ctxVar};
-    if (poolState.top > 0) {
-      const slot = --poolState.top;
-      ${ctxVar} = pool[slot];
-      pool[slot] = undefined;
-    } else {
-      ${ctxVar} = new Context(trustProxyBox.val);
-    }
-    ${isDevUaf ? 'const _uaf = { released: false }; const ctx = wrapUaf(rawCtx, _uaf);' : ''}
+    const ctx = ${ON_NODE ? 'req instanceof LazyRequest ? new LazyContext(trustProxyBox.val, req) : ' : ''}new Context(trustProxyBox.val);
     let out;
     ${logInit}
 
     try {
-      ${ctxVar}.req = req;
-      ${ctxVar}._peerSource = peerIp;
+      ${ON_NODE ? 'if (ctx._lazy === undefined) ' : ''}ctx.req = req;
+      ctx._peerSource = peerIp;
 
       ${staticFastPathCode}
 
@@ -569,18 +493,18 @@ export function compileBareApp(host: BareCompilerHost): void {
 
       ${staticFallback}
 
-      const nfOut = hNotFound(${ctxVar});
+      const nfOut = hNotFound(ctx);
       if (nfOut && nfOut.then) {
         return nfOut.then(
           (nv) => {
-            const nfRes = formatNotFound(nv, ${ctxVar});
+            const nfRes = formatNotFound(nv, ctx);
             ${isLog ? 'doLog(nfRes.status);' : ''}
             ${emitReleaseReturn('nfRes')}
           },
           (e) => { ${handleErrCode} }
         );
       }
-      const nfRes = formatNotFound(nfOut, ${ctxVar});
+      const nfRes = formatNotFound(nfOut, ctx);
       ${isLog ? 'doLog(nfRes.status);' : ''}
       ${emitReleaseReturn('nfRes')}
 
@@ -620,23 +544,36 @@ export function compileBareApp(host: BareCompilerHost): void {
       };
       host.hotFetch = (req: Request, peerIp?: any) => {
         if (req.method !== 'HEAD') return baseHotFetch(req, peerIp);
-        let dispatchReq = req;
+        const onBunServer = ON_BUN && (req as any)[TRUSTED_FRAMING] === true;
+        let asGet = false;
         if (hasAnyGetRoute) {
           const url = req.url;
           const s = url.indexOf('/', 8);
           const q = s === -1 ? -1 : url.indexOf('?', s);
-          const rawSlice = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
-          const rawPath = rawSlice.indexOf('//') !== -1 ? rawSlice.replace(/\/+/g, '/') : rawSlice;
+          const rawPath = s === -1 ? '/' : (q === -1 ? url.slice(s) : url.slice(s, q));
           const hasExplicitHead = hasAnyHeadRoute && (
             tree.lookup('HEAD', rawPath, 0, probeCtx) !== null ||
             tree.lookup('ALL', rawPath, 0, probeCtx) !== null
           );
           if (!hasExplicitHead && tree.lookup('GET', rawPath, 0, probeCtx) !== null) {
-            dispatchReq = new Request(req.url, { method: 'GET', headers: req.headers, signal: req.signal });
+            asGet = true;
+            // Bun only knows the address of the request it created, not of this copy
+            peerIp = extractPeerIp(req, peerIp);
           }
         }
-        const out = baseHotFetch(dispatchReq, peerIp);
-        return out && typeof (out as any).then === 'function' ? (out as Promise<Response>).then(strip) : strip(out);
+        const head = openHeadRequest(req, asGet);
+        const finish = (r: Response) => {
+          if (onBunServer) {
+            // Bun leaves out the body itself, and sends the length that it has. Without one it would say 0.
+            setTimeout(head.end);
+            return r;
+          }
+          const reply = strip(r);
+          head.end();
+          return reply;
+        };
+        const out = baseHotFetch(head.req, peerIp);
+        return out && typeof (out as any).then === 'function' ? (out as Promise<Response>).then(finish) : finish(out);
       };
     }
     if (host.requestHooks.length > 0 || host.responseHooks.length > 0) {
@@ -690,6 +627,17 @@ export function compileBareApp(host: BareCompilerHost): void {
         return runResponseHooks(req, finalRes, start, ip);
       };
     }
+    const dispatch = host.hotFetch!;
+    /** The scheme and host, with the slash after it, of an earlier request whose url was valid. */
+    let knownOrigin = '\n';
+    host.hotFetch = (req: Request, peerIp?: any) => {
+      const { url } = req;
+      if (!url.startsWith(knownOrigin) || url.indexOf('//', 8) !== -1) knownOrigin = fixRequestUrl(req) ?? knownOrigin;
+      const out: any = dispatch(req, peerIp);
+      return out !== undefined && typeof out.then === 'function' ? out.then(finishFetched) : finishFetched(out);
+    };
+    // Hooks get the request object itself, and `HEAD` needs a changed copy
+    host.lazyFetch = ON_NODE && canUseJit() && host.requestHooks.length === 0 && host.responseHooks.length === 0 ? host.hotFetch : null;
     host.compiled = true;
-    host.fetch = host.hotFetch!;
+    host.fetch = host.hotFetch;
 }

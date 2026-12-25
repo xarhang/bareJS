@@ -16,6 +16,8 @@ export interface CachedIdempotentEntry {
   cookieTag?: string;
   /** Hash of the request body the response was produced for (custom stores must round-trip this field). */
   bodyHash?: string;
+  /** @internal In-memory store only: the request ran, but its response is not in memory. */
+  notKept?: boolean;
 }
 
 /** Configuration and type contract for `IdempotencyStore`. */

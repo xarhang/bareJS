@@ -61,7 +61,7 @@ describe('Meta Framework Integrations', () => {
 
       const res = await GET(new Request('http://localhost:3000/api/ip'), nextContext);
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ ip: '127.0.0.1' });
+      expect(await res.json()).toEqual({ ip: '0.0.0.0' });
       expect(hookPeerIp).toBeUndefined();
       expect(logs.length).toBe(1);
       expect(logs[0].ip).toBeUndefined();

@@ -1,3 +1,4 @@
+import type { LazyRequest } from '../core/lazy-request';
 import type { WebSocketRouteHandler, WsUpgradeAuthorizer } from '../core/ws-match';
 
 /** Configuration and type contract for `ServeTlsOptions`. */
@@ -23,6 +24,8 @@ export interface ServeOptions {
   reusePort: boolean;
   maxRequestBodySize: number;
   fetch: (req: Request, peerIp?: string) => Response | Promise<Response>;
+  /** Gives the app's `fetch` while it also takes a `LazyRequest`, otherwise `null`. Used by the `node:http` engine. */
+  lazyFetch?: () => ((req: LazyRequest, peerIp?: string) => Response | Promise<Response>) | null;
   routes?: Record<string, any>;
   engine?: 'auto' | 'http' | 'uws';
   tls?: ServeTlsOptions;
@@ -51,6 +54,8 @@ export interface ServeOptions {
 /** Configuration and type contract for `ServerHandle`. */
 export interface ServerHandle {
   stop(closeActiveConnections?: boolean): void | Promise<void>;
+  /** Sends every request through `fetch` from now on, instead of the routes matched by the server. */
+  dropRoutes?(): void;
   port: number;
   /** Underlying runtime server instance (e.g. Bun Server or node:http Server) */
   raw: any;

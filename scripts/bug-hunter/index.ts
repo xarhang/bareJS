@@ -5,7 +5,7 @@
  *   Layer 1 — Differential Oracle (JIT BareJS vs Interpreted BareJS vs BareEdge)
  *   Layer 2 — Property-Based & Seeded Security/Parser Fuzzing
  *   Layer 3 — Stateful Model Checking (Workflow / Memory / Store / Queue Chaos)
- *   Layer 4 — Concurrency & Context-Pool Isolation Hunter
+ *   Layer 4 — Concurrency & Context Isolation Hunter
  *   Layer 5 — TypeScript AST Mutation Testing (opt-in via `--layers=1,2,3,4,5` or `bun run test:mutate`)
  *
  * Usage:

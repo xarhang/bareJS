@@ -16,7 +16,8 @@
  *   bun run scripts/bug-hunter/layer5-mutation.ts --target=workflow --max-mutants=25
  */
 
-import ts from 'typescript';
+// The compiler API of TypeScript 6: the package `typescript` 7 does not have it
+import ts from 'typescript6';
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';

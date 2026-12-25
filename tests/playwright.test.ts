@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { expect, test, describe, beforeAll, afterAll } from "bun:test";
 import { chromium, type Browser } from "playwright-core";
 import { BareJS, Context, securityHeaders, cors, Type } from "../src/index";
+import { freePort } from './shims/free-port';
 
 const chromiumPath = process.env.CI
   ? process.env.CHROMIUM_PATH
@@ -68,7 +69,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
 
     const prevEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
-    const port = 38000 + Math.floor(Math.random() * 10000);
+    const port = await freePort();
     server = app.listen(port, "127.0.0.1", false);
     process.env.NODE_ENV = prevEnv;
     baseUrl = `http://127.0.0.1:${port}`;

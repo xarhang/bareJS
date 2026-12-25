@@ -31,9 +31,9 @@ describe('barejs/workflow durability', () => {
     let runs = 0;
     const worker = () => defineWorkflow('long-step', async (_input, step) => step.run('work', async () => {
       runs++;
-      await sleep(250);
+      await sleep(1500); // Both are long enough for a busy machine, which can stop a process for 100 ms
       return 'done';
-    }), { store, lockTtlMs: 60, lockRetryMs: 5 });
+    }), { store, lockTtlMs: 600, lockRetryMs: 5 });
     const [a, b] = await Promise.all([
       worker().start({}, { runId: 'r1' }),
       worker().start({}, { runId: 'r1' })

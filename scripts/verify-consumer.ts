@@ -2,11 +2,11 @@
  * Clean Consumer Tarball + Strict TypeScript + Full-System Live E2E Gate.
  * Packs the actual npm tarball (`npm pack`), installs it into an isolated temp directory
  * with ZERO BareJS devDependencies (no zod, no @sinclair/typebox), runs strict `tsc --noEmit`
- * on a realistic `.tsx` consumer app, and executes live HTTP/WS/SQLite/Edge/Serverless E2E checks.
+ * on a realistic `.tsx` consumer app and on the published declarations (`skipLibCheck: false`), and executes live HTTP/WS/SQLite/Edge/Serverless E2E checks.
  */
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const repoRoot = process.cwd();
 const workDir = mkdtempSync(join(tmpdir(), 'barejs-consumer-e2e-'));
@@ -18,7 +18,7 @@ const run = (cmd: string[], cwd: string) => {
   const err = proc.stderr.toString();
   if (proc.exitCode !== 0) {
     console.error(`❌ Command failed (${cmd.join(' ')}):\n${out}\n${err}`);
-    process.exit(proc.exitCode || 1);
+    throw new Error(`exit code ${proc.exitCode}`);
   }
   return out.trim();
 };
@@ -66,6 +66,37 @@ try {
       null,
       2
     )
+  );
+
+  // The usual settings of a Node.js project, which need file extensions in the published type declarations
+  writeFileSync(
+    join(workDir, 'tsconfig.nodenext.json'),
+    JSON.stringify(
+      {
+        extends: './tsconfig.json',
+        compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext' },
+        include: ['nodenext.ts']
+      },
+      null,
+      2
+    )
+  );
+  writeFileSync(
+    join(workDir, 'nodenext.ts'),
+    `
+import { BareJS, cors } from 'barejs';
+import { BareEdge } from 'barejs/edge';
+import { createQueue } from 'barejs/queue';
+
+type IsAny<T> = 0 extends 1 & T ? true : false;
+const notAny = <T>(_value: T, _check: IsAny<T> extends true ? never : true) => {};
+
+const app = new BareJS().use(cors());
+// Without types for \`c\` this is an implicit \`any\`, which strict mode refuses
+app.get('/users/:id', (c) => { notAny(c.params, true); return c.json({ id: c.params.id }); });
+new BareEdge().get('/', (c) => { notAny(c, true); return c.text('ok'); });
+notAny(createQueue(), true);
+`
   );
 
   // Realistic multi-feature consumer app exercising ALL subpaths, strict TS types, and live HTTP/WS/SQLite
@@ -343,7 +374,7 @@ try {
     assert.equal((await mem.search({ tenantId: 't', userId: 'u1' }, 'consumer')).length, 1);
   }
 
-  console.log('✅ Clean Consumer Full-System E2E (All 12 Subpaths + Live HTTP/WS/SSE/Upload/SQLite/Auth/Idempotency/RPC/Cron/JSX/Adapters) PASSED!');
+  console.log('✅ Clean Consumer Full-System E2E (Live HTTP/WS/SSE/Upload/SQLite/Auth/Idempotency/RPC/Cron/JSX/Adapters) PASSED!');
 } finally {
   await multiApp.stop();
 }
@@ -353,10 +384,83 @@ try {
   console.log('📥 Installing clean tarball (zero devDependencies)...');
   run(['bun', 'install'], workDir);
 
+  // Every subpath of package.json "exports", taken from the packed package, so that a new one cannot be forgotten
+  const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
+  const specifiers = Object.keys(pkg.exports).map((key) => 'barejs' + key.slice(1));
+  writeFileSync(
+    join(workDir, 'subpaths.mjs'),
+    `const failed = [];
+for (const specifier of ${JSON.stringify(specifiers)}) {
+  try {
+    const mod = await import(specifier);
+    if (Object.keys(mod).length === 0) failed.push(specifier + ': no exports');
+  } catch (err) {
+    failed.push(specifier + ': ' + err.message);
+  }
+}
+if (failed.length) {
+  console.error(failed.join('\\n'));
+  process.exit(1);
+}
+`
+  );
+  for (const runtime of ['bun', 'node']) {
+    run([runtime, 'subpaths.mjs'], workDir);
+    console.log(`✅ All ${specifiers.length} package subpaths import on ${runtime}`);
+  }
+
+  const compiler = (path: string) => [process.execPath, resolve(repoRoot, 'node_modules', path)];
+  // The installed version, and the older ones that users have
+  const compilers: Array<[string, string[]]> = [
+    ['7', compiler('typescript/bin/tsc')],
+    ['6', compiler('typescript6/bin/tsc')],
+    ['5', compiler('typescript5/bin/tsc')]
+  ];
   console.log('🔎 Running strict consumer TypeScript check (tsc --noEmit)...');
-  const tscBin = resolve(repoRoot, 'node_modules/.bin/tsc');
-  run([tscBin, '--noEmit', '-p', join(workDir, 'tsconfig.json')], workDir);
+  run([...compilers[0]![1], '--noEmit', '-p', join(workDir, 'tsconfig.json')], workDir);
   console.log('✅ Strict Consumer TypeScript check PASSED (0 errors)!');
+
+  // The declaration files themselves: an app with `skipLibCheck: false` sees every error in them. The optional peers
+  // are part of the declarations, so they come from the repository here.
+  console.log('🔎 Checking the published declarations of all subpaths (skipLibCheck: false)...');
+  writeFileSync(
+    join(workDir, 'declarations.ts'),
+    specifiers.map((specifier, i) => `export * as m${i} from '${specifier}';`).join('\n')
+  );
+  const peerLinks = Object.keys(pkg.peerDependencies).map((peer) => join(workDir, 'node_modules', peer));
+  for (const [i, peer] of Object.keys(pkg.peerDependencies).entries()) {
+    mkdirSync(dirname(peerLinks[i]!), { recursive: true });
+    symlinkSync(resolve(repoRoot, 'node_modules', peer), peerLinks[i]!);
+  }
+  for (const [name, module, moduleResolution] of [['bundler', 'ESNext', 'bundler'], ['nodenext', 'NodeNext', 'NodeNext']]) {
+    writeFileSync(
+      join(workDir, `tsconfig.declarations.${name}.json`),
+      JSON.stringify({
+        extends: './tsconfig.json',
+        compilerOptions: { module, moduleResolution, skipLibCheck: false },
+        include: ['declarations.ts', 'nodenext.ts']
+      }, null, 2)
+    );
+  }
+  await Promise.all(compilers.flatMap(([version, tsc]) => ['bundler', 'nodenext'].map(async (name) => {
+    const proc = Bun.spawn([...tsc, '--noEmit', '-p', join(workDir, `tsconfig.declarations.${name}.json`)], { cwd: workDir, stdout: 'pipe' });
+    const out = await new Response(proc.stdout).text();
+    if ((await proc.exited) !== 0) throw new Error(`TypeScript ${version}, ${name}:\n${out}`);
+  })));
+  // The live app must run without them
+  for (const link of peerLinks) unlinkSync(link);
+  // Edge and browser apps have no optional peers and no Node.js types
+  writeFileSync(join(workDir, 'edge-client.ts'), `export * as edge from 'barejs/edge';\nexport * as client from 'barejs/client';`);
+  writeFileSync(
+    join(workDir, 'tsconfig.edge-client.json'),
+    JSON.stringify({
+      extends: './tsconfig.json',
+      compilerOptions: { lib: ['ESNext', 'DOM', 'DOM.Iterable'], types: [], skipLibCheck: false },
+      include: ['edge-client.ts']
+    }, null, 2)
+  );
+  for (const [, tsc] of compilers) run([...tsc, '--noEmit', '-p', join(workDir, 'tsconfig.edge-client.json')], workDir);
+  console.log('✅ Published declarations have 0 errors on TypeScript 5, 6 and 7, with bundler and NodeNext resolution!');
 
   console.log('🚀 Running live consumer E2E app...');
   const runtimeOut = run(['bun', 'run', 'consumer.tsx'], workDir);

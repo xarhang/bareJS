@@ -2,6 +2,7 @@
  * Pure Web Crypto & Base64URL utilities — zero `node:*` imports.
  * Works identically across Bun, Node.js >= 20, Deno, Cloudflare Workers, Vercel Edge, and browsers.
  */
+import type { CryptoKey } from './crypto-key';
 
 const _enc = new TextEncoder();
 const _dec = new TextDecoder();
@@ -59,6 +60,19 @@ export const sha256Hex = async (input: string | Uint8Array): Promise<string> => 
   return hex;
 };
 
+/**
+ * Returns `secret` if it is a non-empty string and throws otherwise. `TextEncoder` turns everything else into text, so a
+ * secret that was not awaited would become the key `"[object Promise]"`, which anyone can sign with.
+ */
+export const requireSecret = (secret: unknown, what: string, expected = 'a string'): string => {
+  if (typeof secret !== 'string') {
+    const got = secret === undefined ? 'undefined (is the environment variable set?)' : Object.prototype.toString.call(secret).slice(8, -1);
+    throw new TypeError(`${what} secret must be ${expected}, got ${got}`);
+  }
+  if (secret === '') throw new Error(`${what} secret must not be empty`);
+  return secret;
+};
+
 const _hmacKeyCache = new Map<string, CryptoKey>();
 
 /** BareJS exported `importHmacKey`. */
@@ -67,7 +81,7 @@ export const importHmacKey = async (secret: string): Promise<CryptoKey> => {
   if (cached) return cached;
   const key = await crypto.subtle.importKey(
     'raw',
-    _enc.encode(secret),
+    _enc.encode(requireSecret(secret, 'HMAC')),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign', 'verify']

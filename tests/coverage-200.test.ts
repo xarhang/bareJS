@@ -594,7 +594,7 @@ describe("100% Line & Function Coverage + 200+ Total Tests Suite (50 Tests)", ()
     expect(r2).toEqual({ total: 42 });
   });
 
-  test("55. ctx.ip extracts client IP from x-forwarded-for, x-real-ip, cf-connecting-ip, or defaults to 127.0.0.1", async () => {
+  test("55. ctx.ip extracts client IP from x-forwarded-for, x-real-ip, cf-connecting-ip, or is 0.0.0.0", async () => {
     const app = new BareJS().trustProxy(true);
     app.get("/ip", (ctx: Context) => ({ ip: ctx.ip }));
     app.compile();
@@ -609,7 +609,7 @@ describe("100% Line & Function Coverage + 200+ Total Tests Suite (50 Tests)", ()
     expect((await r3.json()).ip).toBe("192.0.2.77");
 
     const r4 = await app.fetch(new Request("http://localhost/ip"));
-    expect((await r4.json()).ip).toBe("127.0.0.1");
+    expect((await r4.json()).ip).toBe("0.0.0.0");
   });
 
   test("56. Recursive JIT Response Projector strips nested secret fields and non-object edge cases", async () => {

@@ -30,13 +30,17 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
       const bunGlobal = (globalThis as any).Bun;
       const runWithMock = async (setup: (spawnFn: any) => () => void) => {
         const kills: string[] = [];
-        let keepAlive: ReturnType<typeof setTimeout> | undefined;
-        const restore = setup(() => ({
-          kill: (sig: string) => { kills.push(sig); },
-          exited: new Promise<void>((resolve) => {
-            keepAlive = setTimeout(resolve, 140);
-          })
-        }));
+        const exits: Array<ReturnType<typeof setTimeout>> = [];
+        const restore = setup((_cmd: string[], opts: any) => {
+          setImmediate(() => opts.ipc({ type: 'BARE_WORKER_READY' }));
+          return {
+            send: () => {},
+            kill: (sig: string) => {
+              kills.push(sig);
+              if (sig === 'SIGTERM') exits.push(setTimeout(() => opts.onExit(null, 0, null), 140));
+            }
+          };
+        });
         try {
           let stopped = false;
           const handle = await startCluster(
@@ -50,9 +54,9 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
           expect(handle.workers).toBe(2);
           await handle.stop();
           expect(stopped).toBe(true);
-          expect(kills).toEqual(['SIGTERM', 'SIGKILL']);
+          expect(kills).toEqual(['SIGTERM', 'SIGTERM', 'SIGKILL', 'SIGKILL']);
         } finally {
-          if (keepAlive) clearTimeout(keepAlive);
+          for (const t of exits) clearTimeout(t);
           restore();
         }
       };
@@ -83,6 +87,7 @@ describe('Phase 7: Core Runtime, Cluster, WS Client & Adapter Production Coverag
       cluster.fork = () => {
         forkIdx++;
         const w: any = new EventEmitter();
+        setImmediate(() => w.emit('message', { type: 'BARE_WORKER_READY' }));
         if (forkIdx === 1) {
           // Worker 1: connected, responds to DRAIN_REQUEST by exiting
           w.isDead = () => false;

@@ -9,6 +9,8 @@
 import type { Context } from '../core/context';
 import type { McpCustomTool } from './mcp';
 import type { BareStore } from './store';
+import { recordTable, scopeKey } from './memory-driver';
+import { clusterLink, sharedId } from '../core/cluster-link';
 import { createStoreLock, requireAtomicStore } from './store-lock';
 
 /** Isolation boundary. Every operation is confined to exactly one scope. */
@@ -128,41 +130,51 @@ const checkId = (id: unknown): string => {
   return id;
 };
 
-const scopeKey = (s: Required<MemoryScope>): string => JSON.stringify([s.tenantId, s.userId, s.namespace]);
-
 const sameScope = (r: MemoryRecord, s: Required<MemoryScope>): boolean =>
   r.tenantId === s.tenantId && r.userId === s.userId && r.namespace === s.namespace;
 
-const clone = <T>(v: T): T => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
+/** Configuration and type contract for `MemoryDriverOptions`. */
+export interface MemoryDriverOptions {
+  /** Oldest records of a scope are dropped above this number (default: `10_000`). */
+  maxRecordsPerScope?: number;
+  /** Keep records of its own in each worker of `listenCluster()` (default: `false`). */
+  perWorker?: boolean;
+  /** Drivers with the same name share their records between the workers of `listenCluster()`. Only needed for one that is created after the start. */
+  name?: string;
+}
 
-/** Bounded in-memory driver (oldest-first eviction per scope). */
-export const memoryDriver = (options: { maxRecordsPerScope?: number } = {}): MemoryDriver => {
+/** Bounded in-memory driver (oldest-first eviction per scope). The workers of `listenCluster()` share its records. */
+export const memoryDriver = (options: MemoryDriverOptions = {}): MemoryDriver => {
   const max = Math.max(1, options.maxRecordsPerScope ?? 10_000);
-  const scopes = new Map<string, Map<string, MemoryRecord>>();
-  const bucket = (s: Required<MemoryScope>, create: boolean) => {
-    const k = scopeKey(s);
-    let b = scopes.get(k);
-    if (!b && create) scopes.set(k, (b = new Map()));
-    return b;
+  const local = recordTable(max);
+  if (options.perWorker) return local;
+  const id = sharedId('memory', options.name, memoryDriver, max);
+  const run = (method: 'put' | 'get' | 'delete' | 'list', ...args: any[]): Promise<any> => {
+    const link = clusterLink();
+    return link ? link.call('memory', [id, max, method, args]) : (local[method] as (...a: any[]) => Promise<any>)(...args);
   };
-  return {
-    async put(r) {
-      const b = bucket({ tenantId: r.tenantId, userId: r.userId, namespace: r.namespace }, true)!;
-      b.delete(r.id);
-      b.set(r.id, clone(r));
-      while (b.size > max) b.delete(b.keys().next().value as string);
-    },
-    async get(s, id) {
-      const r = bucket(s, false)?.get(id);
-      return r ? clone(r) : undefined;
-    },
-    async delete(s, id) {
-      return bucket(s, false)?.delete(id) ?? false;
-    },
-    async list(s) {
-      return Array.from(bucket(s, false)?.values() ?? [], clone);
-    }
+  const driver: MemoryDriver = {
+    put: (r) => run('put', r),
+    get: (s, key) => run('get', s, key),
+    delete: (s, key) => run('delete', s, key),
+    list: (s) => run('list', s)
   };
+  const link = clusterLink();
+  if (!link) return driver;
+  const inMain = (method: 'lock' | 'unlock', ...args: unknown[]) => link.call('store', [`lock:${id}`, 10_000, method, args]);
+  const locks: Pick<BareStore, 'lock' | 'unlock'> = {
+    lock: (key, token, ttlMs) => inMain('lock', key, token, ttlMs),
+    unlock: (key, token) => inMain('unlock', key, token)
+  };
+  const lock = createStoreLock(locks as BareStore, LOCK_OPTIONS);
+  return { ...driver, exclusive: (s, fn) => lock(scopeKey(s), `${scopeKey(s)}:lock`, `${scopeKey(s)}:owner`, fn) };
+};
+
+const LOCK_OPTIONS = {
+  ttlMs: 10_000,
+  retryMs: 10,
+  timeoutMs: 10_000,
+  onTimeout: () => '[barejs/memory] Memory index is locked by another process'
 };
 
 /** Records read from the store at the same time by `list()`. */
@@ -179,12 +191,7 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string; 
   const base = (s: Required<MemoryScope>) => `${prefix}${e(s.tenantId)}:${e(s.userId)}:${e(s.namespace)}`;
   const recKey = (s: Required<MemoryScope>, id: string) => `${base(s)}:r:${e(id)}`;
   const idxKey = (s: Required<MemoryScope>) => `${base(s)}:idx`;
-  const lock = createStoreLock(store, {
-    ttlMs: options.lock === false ? 0 : 10_000,
-    retryMs: 10,
-    timeoutMs: 10_000,
-    onTimeout: () => '[barejs/memory] Memory index is locked by another process'
-  });
+  const lock = createStoreLock(store, options.lock === false ? { ...LOCK_OPTIONS, ttlMs: 0 } : LOCK_OPTIONS);
   const withLock = <T>(k: string, fn: () => Promise<T>): Promise<T> => lock(k, `${k}:lock`, `${k}:lock-owner`, fn);
   const getAll = async (s: Required<MemoryScope>, ids: string[]): Promise<Array<MemoryRecord | undefined>> => {
     const out: Array<MemoryRecord | undefined> = [];
@@ -226,14 +233,13 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string; 
         const candidates = ids.filter((id) => !aliveSet.has(id));
         await withLock(idxKey(s), async () => {
           const cur = (await store.get<string[]>(idxKey(s))) ?? [];
-          const stillStale = new Set<string>();
-          for (const id of candidates) {
-            if (!cur.includes(id)) continue;
-            const r = await store.get<MemoryRecord>(recKey(s, id));
-            if (!r || (r.expiresAt !== undefined && r.expiresAt <= Date.now())) {
-              stillStale.add(id);
-            }
-          }
+          const curSet = new Set(cur);
+          const listed = candidates.filter((id) => curSet.has(id));
+          const again = await getAll(s, listed);
+          const stillStale = new Set(listed.filter((_, i) => {
+            const r = again[i];
+            return !r || (r.expiresAt !== undefined && r.expiresAt <= Date.now());
+          }));
           if (stillStale.size > 0) {
             const cleaned = cur.filter((id) => !stillStale.has(id));
             if (cleaned.length !== cur.length) await store.set(idxKey(s), cleaned);
@@ -281,6 +287,9 @@ const tokenize = (text: string): string[] => {
   }
   return out;
 };
+
+/** Milliseconds a search may use before other requests get a turn. */
+const SEARCH_SLICE_MS = 10;
 
 /** Characters of source text kept in the token cache. */
 const TOKEN_CACHE_CHARS = 4_000_000;
@@ -450,21 +459,35 @@ export const createMemory = (options: MemoryOptions = {}): BareMemory => {
 
       // BM25 over content + tags
       const qTerms = [...new Set(tokenize(safeQuery))];
-      const toks = docs.map((d) => tokenizeCached(`${d.content} ${d.tags.join(' ')}`));
-      const avg = toks.reduce((a, t) => a + t.length, 0) / docs.length || 1;
+      const wanted = new Set(qTerms);
       const df = new Map<string, number>();
-      for (const t of toks) for (const w of new Set(t)) df.set(w, (df.get(w) ?? 0) + 1);
-      const lex = docs.map((_, i) => {
-        const t = toks[i]!;
+      const lens: number[] = [];
+      const tfs: Array<Map<string, number>> = [];
+      let total = 0;
+      let sliceStart = Date.now();
+      for (const d of docs) {
+        const toks = tokenizeCached(`${d.content} ${d.tags.join(' ')}`);
         const tf = new Map<string, number>();
-        for (const w of t) tf.set(w, (tf.get(w) ?? 0) + 1);
+        for (const w of toks) if (wanted.has(w)) tf.set(w, (tf.get(w) ?? 0) + 1);
+        for (const w of tf.keys()) df.set(w, (df.get(w) ?? 0) + 1);
+        tfs.push(tf);
+        lens.push(toks.length);
+        total += toks.length;
+        if (Date.now() - sliceStart >= SEARCH_SLICE_MS) {
+          await new Promise<void>((r) => setTimeout(r, 0));
+          sliceStart = Date.now();
+        }
+      }
+      const avg = total / docs.length || 1;
+      const lex = docs.map((_, i) => {
+        const tf = tfs[i]!;
         let score = 0;
         for (const q of qTerms) {
           const f = tf.get(q);
           if (!f) continue;
           const n = df.get(q)!;
           const idf = Math.log(1 + (docs.length - n + 0.5) / (n + 0.5));
-          score += (idf * f * 2.2) / (f + 1.2 * (0.25 + (0.75 * t.length) / avg));
+          score += (idf * f * 2.2) / (f + 1.2 * (0.25 + (0.75 * lens[i]!) / avg));
         }
         return score;
       });

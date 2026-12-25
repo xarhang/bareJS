@@ -1,6 +1,6 @@
 # BareJS (`barejs`) — AI Quick Reference (`llms.txt`)
 
-> BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.1` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs` / `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno** (`Deno.serve(app.fetch)`), **Edge Workers** (`barejs/edge` — zero `node:*` / zero external imports), **Browser RPC** (`barejs/client` — zero `node:*`, zero server code), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`). Published on both **npm (`barejs`)** and **JSR (`@xarhang/barejs`, 100% JSR Score: `deno add jsr:@xarhang/barejs`)**, with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and automated CI verification across **Bun**, **Node.js 22/24**, and **Deno 2** (plus a 5-layer autonomous bug-hunter).
+> BareJS is a batteries-included, zero-dependency, JIT-compiled TypeScript web framework for **Bun** (`>= 1.4.4` with `Bun.serve({ routes })`), **Node.js** (`>= 20` via `barejs` / `barejs/node` with optional `uWebSockets.js` auto-detection & `uWS.SSLApp` TLS), **Deno** (`Deno.serve(app.fetch)`), **Edge Workers** (`barejs/edge` — zero `node:*` / zero external imports), **Browser RPC** (`barejs/client` — zero `node:*`, zero server code), **AWS Lambda**, **Cloudflare Pages**, **Netlify**, and **Meta Frameworks** (Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start via `new BareJS({ prefix: '/api' })` + `export const GET = app.fetch`). Published on both **npm (`barejs`)** and **JSR (`@xarhang/barejs`, 100% JSR Score: `deno add jsr:@xarhang/barejs`)**, with official scaffolding CLI **[`create-barejs`](https://github.com/xarhang/create-barejs)**, official AI Agent Skill (`bunx skills add xarhang/bareJS`), and automated CI verification across **Bun**, **Node.js 22/24**, and **Deno 2** (plus a 5-layer autonomous bug-hunter).
 >
 > *Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*
 
@@ -45,7 +45,20 @@ Search endpoint: `https://xarhang-barejs.docs7.io/ask?q=<keywords>`. It returns 
 - `barejs/queue`: `createQueue`, `type QueueOptions` (in-process persistent background job queue with retries, DLQ & claim-locked `restore()`)
 - `barejs/metrics`: `metrics`, `type MetricsOptions` (Prometheus metrics middleware)
 - `barejs/devtools`: `devtools`, `type DevtoolsOptions` (local request inspector UI, auto-disabled in production)
-- *Node.js ephemeral port tip*: When calling `const srv = await app.listen(0)` on Node.js, await `srv.ready` before reading `srv.port`.
+- *Ephemeral port tip*: use `const srv = await app.listen(0)`, then read `srv.port`. It rejects when the server cannot start.
+
+## 0.3.12 Rules That Older Examples Break
+These throw at startup or behave differently from `0.3.11` and earlier. Full list: [Upgrading to 0.3.12](https://xarhang.github.io/bareJS/docs/migration.md).
+- **Runtimes**: Bun `>= 1.4.4` (older versions only get a warning), Node.js `>= 20`, uWebSockets.js `>= 20.70` (`npm install uNetworking/uWebSockets.js#v20.72.0`; older ones are not used).
+- **Middleware**: pass functions, not arrays: `app.get('/x', ...auth, handler)`. An array, `undefined`, or a route without a handler throws.
+- **Schemas**: `app.post('/x', { body: schema }, handler)` or `z(schema)` / `t(schema)`. A bare schema as a route argument throws, and so does a JSON Schema keyword that is not supported.
+- **Secrets**: a missing, empty or unawaited secret throws in `bareAuth()`, `createToken()`, signed cookies and webhooks. Signed cookies from older versions are not accepted.
+- **Limits**: `NaN`, such as `Number(process.env.UNSET)`, throws in `rateLimit()`, `createQueue()`, `sendWebhook()`, `createAgent()` and `tokenBudgetInterceptor()`.
+- **`cors({ origin })`**: the function must return a boolean, not a promise.
+- **`Context`**: one per request, never reused. `poolSize`, `normalizePoolSize()` and `BARE_DEBUG_UAF` are gone: do not use them.
+- **`idempotency()`**: ignores `GET` and other safe methods. `409` codes: `IDEMPOTENT_IN_FLIGHT`, `IDEMPOTENCY_SCOPE_MISMATCH` (other cookies or caller headers; set `scopeCookies`, `keyScope` or `ignoreHeaders`), `IDEMPOTENT_RESULT_NOT_KEPT` (the reply was over `maxSize` or dropped). `503`: the memory is full (`maxKnownKeys`).
+- **`file()`** answers `404` for dotfiles.
+- **`await app.listen()`** rejects when the server cannot start, and then `server.port` can be read.
 
 ## 1. Scaffolding (`create-barejs`) & Minimal App (Bun, Node.js, Deno, Edge)
 ```bash
@@ -55,7 +68,7 @@ bun create barejs my-app --bun      # --bun | --node | --node-uws | --deno
 ```ts
 import { BareJS, Context, Type, file } from 'barejs'; // Use 'barejs/node' on Node.js (>= 20) or 'barejs/edge' on Cloudflare/Vercel/Deno Deploy
 
-// Optional { poolSize, prefix } (or numeric poolSize 0..65536, default 1024): lazy bounded LIFO Context pool + optional base path prefix (e.g. `new BareJS({ prefix: '/api' })` or `app.basePath('/api')`)
+// Optional base path prefix (e.g. `new BareJS({ prefix: '/api' })` or `app.basePath('/api')`)
 const app = new BareJS();
 
 // Direct return (auto-detects JSON, text, Response, file(), or sync/async generator streams)
@@ -112,9 +125,9 @@ const typedApp = app.route('/api/v1', api); // or app.use('/api/v1', api)
 - `await ctx.getSignedCookie(name, secret)`: Verifies HMAC signature with `timingSafeEqual`; returns `null` if tampered or missing.
 - `ctx.deleteCookie(name, opts?)`: Expires cookie immediately (`Max-Age=0`).
 - `ctx.requestId`: Lazy `x-request-id` header or generated `crypto.randomUUID()`.
-- `ctx.ip`: Client IP from `x-forwarded-for` (first non-empty), `x-real-ip`, `cf-connecting-ip` (only when `trustProxy` is enabled), else peer IP or `'127.0.0.1'`.
+- `ctx.ip`: Client IP from `x-forwarded-for` (first non-empty), `x-real-ip`, `cf-connecting-ip` (only when `trustProxy` is enabled), else the peer IP (`'0.0.0.0'` when a Node.js server cannot read it).
 - `ctx.user`: Authenticated user payload populated by `bareAuth` or `basicAuth`.
-- `ctx.store` / `ctx.set(k, v)` / `ctx.get(k)`: Per-request `Map<string, any>` (automatically cleared on pool release).
+- `ctx.store` / `ctx.set(k, v)` / `ctx.get(k)`: Per-request `Map<string, any>` (one per request).
 - **Response Helpers (Hono / Express style):**
   - `ctx.status(code)` (chainable)
   - `ctx.getHeader(name)` / `ctx.header(name)` (request header, `undefined` when missing)
@@ -137,7 +150,7 @@ const derivedApp = app.derive((ctx) => ({
   tenant: ctx.req.headers.get('x-tenant') || 'public'
 }));
 ```
-Derived properties are attached directly onto `ctx` with TypeScript inference (`BareJS<Derived>`), automatically dispose `Symbol.asyncDispose` / `Symbol.dispose` on **both** the returned object itself and its property values via `ctx.defer()` (LIFO order: handler `ctx.defer()` callbacks run first, then derived disposables — even on errors), and clean up when `Context` returns to the pool. Named plugins (`{ name, seed?, install }`) and sub-apps (`new BareJS({ name, seed })`) are automatically deduplicated when mounted via `.use()` or `.route()`.
+Derived properties are attached directly onto `ctx` with TypeScript inference (`BareJS<Derived>`), automatically dispose `Symbol.asyncDispose` / `Symbol.dispose` on **both** the returned object itself and its property values via `ctx.defer()` (LIFO order: handler `ctx.defer()` callbacks run first, then derived disposables — even on errors), and run after the handler. Named plugins (`{ name, seed?, install }`) and sub-apps (`new BareJS({ name, seed })`) are automatically deduplicated when mounted via `.use()` or `.route()`.
 
 ## 5. Built-in Security Middlewares, Pluggable Redis Store, Compression & Static Cache
 ```ts
@@ -156,11 +169,11 @@ app.use(cors({ origin: ['https://app.example.com'], credentials: true }));
 app.use(csrf({ allowedOrigins: ['https://app.example.com'], requireToken: true })); // Defaults: cookieName 'csrf_token', headerName 'x-csrf-token'; app sets the token cookie on GET/login
 app.use(timeout(10_000, { status: 408, message: 'Timed out' }));
 app.use(compress({ minSize: 1024, encodings: ['zstd', 'br', 'gzip'] })); // Negotiates zstd / br / gzip
-app.use(rateLimit({ windowMs: 60_000, max: 100, store })); // Omit store for zero-overhead in-memory Map
+app.use(rateLimit({ windowMs: 60_000, max: 100, store })); // Omit store for in-memory counts, shared by the workers of listenCluster()
 app.use(staticFile('public', { maxAge: 3600, etag: true, cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 } }));
 
 // Idempotency-Key double-charge & race condition guard (409 IDEMPOTENT_IN_FLIGHT + X-Idempotent-Replayed: true; reused key: 422 on a different body, 409 on different cookies unless scopeCookies/keyScope is set)
-app.post('/pay', idempotency({ ttlMs: 86_400_000, maxKeys: 10_000, store, keyScope: (ctx) => ctx.user?.id }), (ctx) => ({ paid: true }));
+app.post('/pay', idempotency({ ttlMs: 86_400_000, store, keyScope: (ctx) => ctx.user?.id }), (ctx) => ({ paid: true }));
 
 // Thundering-herd / Cache-stampede request coalescer
 // `sf.do(key, fn)` returns `Promise<T>`; calling `sf(key, fn)` returns `Promise<{ data: T; shared: boolean }>`.
@@ -168,7 +181,7 @@ const sf = createSingleflight();
 app.get('/report', () => sf.do('report-key', async () => ({ total: 100 })));
 
 // Auth & Hashing (HS256 sync fast-path + HS384/512, RS/PS/ES256-512, EdDSA, Post-Quantum ML-DSA-44/65/87, PEM/JWK/JWKS + revocationStore; rejects RFC 7515 crit headers; use jose middleware for JWE)
-// `bareAuth({ secret })` automatically checks the built-in in-memory revocation list populated by `revokeToken(tokenOrJti, ttlMs?)`; pass a shared `revocationStore` to both for multi-node setups.
+// `bareAuth({ secret })` automatically checks the built-in in-memory revocation list populated by `revokeToken(tokenOrJti, ttlMs?)`; `await` it under `listenCluster()`: it resolves when all workers refuse the token. Pass a shared `revocationStore` to both for several machines.
 const hash = await Hash.make('password'); // Argon2id (64MB default)
 const ok = await Hash.verify('password', hash);
 const token = await createToken({ id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!);
@@ -210,13 +223,16 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - **Browser-Only Typed RPC Client (`barejs/client`)**: `import { bareRpc, bareClient, bareTransformer } from 'barejs/client'` — zero `node:*` imports, zero server code; ideal for React, Vue, Next.js, Vite, and browser bundles (`import type { App } from './server'`).
 - **MCP Server (`barejs/mcp`)**: `app.use(mcp({ path: '/mcp', name: 'my-mcp', expose?: 'all' | 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, tools?, resources?, prompts? }))` — auto-exposes BareJS routes & schemas as MCP (2025-03-26 Streamable HTTP) tools (`detail: { mcp: true | false, operationId? }`, `x-bare-mcp-depth` recursion guard; default tool name is `detail.operationId` or `${method}_${segments}` with `:param` → `by_<param>` and `*` → `wildcard`, e.g. `DELETE /orders/:id` → `delete_orders_by_id`) plus optional Resources and Prompts.
 - **Live Visual DevTools (`barejs/devtools`)**: `app.use(devtools({ path: '/__bare' }))` — live dark-mode dashboard, SSE request waterfall, per-route p50/p95/p99 latency, redacted headers, and SSRF-safe replay (auto-disabled in `NODE_ENV=production`).
-- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); q.process('email', fn); await q.restore() /* at-least-once: interrupted jobs re-run */; q.enqueue('email', payload, { delayMs });` — in-process queue with exponential backoff, DLQ, claim-locked `BareStore` restart restore (register `process()` before `restore()` for multi-job-type queues; if `restore()` runs before any `process()`, pumping waits until handlers are registered), and graceful `q.stop()` (scope `storeKey` per worker or use BullMQ/QStash/SQS for multi-pod queues).
-- **Distributed Cron Lock**: `app.cron('sync', 60_000, fn, { store, lockTtlMs: 55_000 })` — uses `store.incr()` so only 1 worker/pod executes per tick across `listenCluster()` / Kubernetes.
+- **Background Job Queue (`barejs/queue`)**: `const q = createQueue({ concurrency: 4, retries: 3, store, storeKey }); q.process('email', fn); await q.restore() /* at-least-once: interrupted jobs re-run */; q.enqueue('email', payload, { delayMs });` — in-process queue with exponential backoff, DLQ, claim-locked `BareStore` restart restore (register `process()` before `restore()` for multi-job-type queues; if `restore()` runs before any `process()`, pumping waits until handlers are registered), and graceful `q.stop()` (the workers of `listenCluster()` separate their jobs; scope `storeKey` per pod, or use BullMQ/QStash/SQS for multi-pod queues).
+- **Shared State in `listenCluster()`**: `rateLimit()`, `idempotency()`, `revokeToken()`, `app.cron()`, `ws.publish()`, `memoryStore()` (JSON values), `memoryDriver()` and `metrics()` work across all workers of one machine without a store. A `store` always wins; `perWorker: true` on `rateLimit()`, `app.cron()`, `memoryStore()` and `memoryDriver()` turns sharing off. The main process serves no requests: start timers and queues in `app.onStart()`.
+- **Distributed Cron Lock**: `app.cron('sync', 60_000, fn, { store, lockTtlMs: 55_000 })` — uses `store.incr()` so only 1 pod executes per tick across several machines / Kubernetes; not needed for the workers of one `listenCluster()`.
 - **Signed Webhooks (`barejs/webhooks`)**: `app.post('/webhooks', verifyWebhook({ secret, toleranceSec: 300 }), handler)` + `sendWebhook(url, payload, { secret, retries: 3 })` — Web Crypto HMAC-SHA256, replay window, secret rotation.
 - **Prometheus Metrics (`barejs/metrics`)**: `app.use(metrics('/metrics'))` — exports `http_requests_total`, `http_request_duration_seconds`, `http_requests_in_flight`, and custom counters/gauges with ID/UUID path normalization.
 - **AI / LLM Streaming (`barejs/ai`)**: `aiStream(async (emit) => { emit.text('Hi'); emit.done(); })` (SSE), `aiDataStream(async (emit) => { emit.text('Hi'); emit.toolCall(...); emit.finish(); })` (Vercel AI SDK Data Stream Protocol v1, `x-vercel-ai-data-stream: v1`), and `parseOpenAISSE(stream)` — automatic `AbortSignal` cancellation on disconnect & production error masking.
-- **Client Disconnect, Pool Detach & Streaming RPC**: `ctx.signal` / `ctx.onAbort(cb)` on `Context` & `EdgeContext`; `ctx.detach()` retires a `Context` from the LIFO pool for safe background tasks; `ctx.json()` automatically strips secret fields on routes with a `response` schema (including Standard Schema v1 libraries exposing `~standard.jsonSchema.output`); `bareRpc(app, { transformer: bareTransformer })` preserves full types even with inline per-route middlewares, round-trips `Date`/`Map`/`Set`/`BigInt`/`RegExp`/`URL`, and decodes SSE as `AsyncIterable<T>` — **two-sided**: server JSON/SSE handlers must wrap rich-type payloads with `bareTransformer.serialize(data)` (and call `bareTransformer.deserialize(...)` on transformed request bodies).
+- **Client Disconnect, `ctx.detach()` & Streaming RPC**: `ctx.signal` / `ctx.onAbort(cb)` on `Context` & `EdgeContext`; a `Context` belongs to one request and is never reused; `ctx.json()` automatically strips secret fields on routes with a `response` schema (including Standard Schema v1 libraries exposing `~standard.jsonSchema.output`); `bareRpc(app, { transformer: bareTransformer })` preserves full types even with inline per-route middlewares, round-trips `Date`/`Map`/`Set`/`BigInt`/`RegExp`/`URL`, and decodes SSE as `AsyncIterable<T>` — **two-sided**: server JSON/SSE handlers must wrap rich-type payloads with `bareTransformer.serialize(data)` (and call `bareTransformer.deserialize(...)` on transformed request bodies).
 - **OpenTelemetry OTLP (`barejs/otel`)**: `app.use(otel({ url, serviceName, headers }))` — zero-dep OTLP/HTTP JSON (`v1/traces`) batch exporter.
+- **`cache()` (`barejs/cache`)**: `cache({ cacheControl?, vary?, ignoreHeaders?, ignoreValues?, keyGenerator? })` — a response is not stored when the request has a login or an unknown header, or when the handler reads something that is not in the key.
+- **Middleware order**: on `BareJS`, `await next()` returns before the handler runs (`BareEdge` waits). Use `app.onResponse()`, `ctx.defer()`, or `tracing()` / `otel()`.
 - **Unified Store (`barejs/store`)**: `memoryStore()`, `sqliteStore(db)` (single-node disk), `upstashStore({ url, token })` (multi-node/serverless), `d1Store(env.DB)` (Cloudflare, atomic), `kvStore(env.KV)` (cache and approximate rate limits only: no locks) + bridges `toRateLimitStore()`, `toCacheStore()`, `toIdempotencyStore()` for distributed `rateLimit()`, `cache()`, `idempotency()`, and workflows.
 - **Durable Workflows (`barejs/workflow`)**: `defineWorkflow(name, async (input, step) => { await step.run(id, fn); await step.sleep(id, ms); await step.waitForEvent(id, eventName); }, { store, suspendOnSleep? })` — crash-resumable idempotent step replay with distributed per-run locks, dedicated event keys (`sendEvent(..., { bufferIfNotFound: true })`), and `resumeDue()` for cron/serverless wake-ups. `workflow.status(runId)` returns `WorkflowRunState` (`{ runId, name, status, input, output, error, waitingFor, wakeAt }` — use `.output`, not `.result`).
 - **MCP OAuth 2.1 (`barejs/mcp`)**: `mcp({ auth: { resource: 'https://api.example.com/mcp', authorizationServers: ['https://auth.example.com'], requiredScopes?, toolScopes?, verifyToken: async (token, ctx) => ({ sub, scopes }) | null } })` — serves RFC 9728 `/.well-known/oauth-protected-resource[/path]`, answers `401`/`403` with `WWW-Authenticate: Bearer ... resource_metadata="..."`, exposes the principal via `getMcpAuth(ctx)` (also `ctx.get('mcpAuth')`).
@@ -230,11 +246,11 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - **Observability (`tracing`, `serverTiming`)**: `app.use(tracing({ serverTiming: 'app', onSpan }))` — zero-dep W3C `traceparent` + `Server-Timing` header.
 
 ## Stability & Deprecations
-- **Pre-1.0 (`0.3.x`)**: Active pre-1.0 branch (1,046 tests / 82 suites across Bun, Node.js 22/24, Deno 2.x). Patch releases can change behaviour when a fix needs it (`0.3.11` does: see [Upgrading to 0.3.11](https://xarhang-barejs.docs7.io/migration)); minor `0.x.0` releases may remove deprecated aliases; full SemVer stability starts at `v1.0.0`.
+- **Pre-1.0 (`0.3.x`)**: Active pre-1.0 branch, tested on Bun, Node.js 22/24 and Deno 2.x. Patch releases can change behaviour when a fix needs it (`0.3.12` does: see [Upgrading to 0.3.12](https://xarhang-barejs.docs7.io/migration)); minor `0.x.0` releases may remove deprecated aliases; full SemVer stability starts at `v1.0.0`.
 - **Deprecated aliases (scheduled for removal in `v1.0.0`)**:
   - `bareTreaty` → use `bareRpc` (`'barejs'` or `'barejs/client'`).
   - Root `type BareStore` from `'barejs'` → use `type SecurityStore` from `'barejs'` (for `redisStore`, `rateLimit`, `idempotency`, revocation), or `type BareStore` from `'barejs/store'` for the generic KV store interface.
-- **Key caveats**: call `ctx.detach()` if `ctx` outlives a handler; use shared stores (`redisStore` / `upstashStore`) for multi-pod deployments; `await ctx.setCookie(...)` on Edge; see [Migration Guide — Section 4](https://xarhang.github.io/bareJS/docs/migration.md) for full caveats and breaking changes (`0.1.x` → `0.3.x`).
+- **Key caveats**: read what a background task needs before you return (a `Context` is never reused); use shared stores (`redisStore` / `upstashStore`) for multi-pod deployments; `await ctx.setCookie(...)` on Edge; see [Migration Guide — Section 4](https://xarhang.github.io/bareJS/docs/migration.md) for full caveats and breaking changes (`0.1.x` → `0.3.x`).
 
 ## 9. Full Documentation & AI Resources
 - [Complete AI Documentation (`llms-full.txt`)](https://xarhang.github.io/bareJS/llms-full.txt): Single-file bundle combining `llms.txt`, all guides/references, the official AI Agent Skill, and runnable TypeScript examples.

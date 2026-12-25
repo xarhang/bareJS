@@ -3,6 +3,7 @@ import { isAllowedOrigin } from './origin';
 import {
   matchWsRoute,
   attachWsPubSub,
+  runWsHook,
   type WebSocketRouteHandler,
   type WsMatchResult,
   type WsUpgradeAuthorizer,
@@ -199,16 +200,17 @@ export function wrapDenoWsFetch(
           const { socket, response } = denoUpgrade(req);
           (socket as any).data = result.data;
           const cleanupTopics = attachWsPubSub(denoWsTopics, socket);
-          if (matched.handler.open) socket.onopen = () => matched.handler.open!(socket);
+          if (matched.handler.open) socket.onopen = () => runWsHook(socket, matched.handler.open);
           if (matched.handler.message) {
             socket.onmessage = (ev: MessageEvent) => {
+              if (socket.readyState > 1) return;
               const payload = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : ev.data;
-              matched.handler.message!(socket, payload as any);
+              runWsHook(socket, matched.handler.message, payload);
             };
           }
           socket.onclose = (ev: CloseEvent) => {
             cleanupTopics();
-            matched.handler.close?.(socket, ev.code, ev.reason);
+            runWsHook(socket, matched.handler.close, ev.code, ev.reason);
           };
           return response;
         };

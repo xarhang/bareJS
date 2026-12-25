@@ -1,13 +1,16 @@
 /**
  * Pure Web Crypto JWT / Basic Auth / RBAC / Revocation for `barejs/edge` — zero `node:*` imports.
  */
+import type { CryptoKey } from '../core/crypto-key';
 import type { RevocationStore } from './store';
+import { isMemRevoked, makeRoomForRevoked, revokedTokens, setRevokedEntry } from './revoked';
 import {
   base64UrlDecode,
   base64UrlDecodeText,
   base64UrlEncode,
   hmacSha256Base64Url,
   hmacSha256VerifyBase64Url,
+  requireSecret,
   timingSafeEqualStr
 } from '../core/web-crypto';
 import {
@@ -18,6 +21,7 @@ import {
   type HmacJwtAlgorithm,
   type JwtAlgorithm,
   getAsymmetricAlgParams,
+  getDefaultRevokeTtlMs,
   getEcdsaTwinToken,
   getExpectedEcCurve,
   getExpectedKty,
@@ -29,6 +33,7 @@ import {
   isJsonWebKey,
   isMlDsaAlg,
   parseDurationSeconds,
+  requireBasicCredentials,
   pemToDerWeb,
   stripProtoKeys,
   validateCryptoKeyForAlg
@@ -58,7 +63,9 @@ export const createToken = async (
   options?: CreateTokenOptions
 ): Promise<string> => {
   let alg: JwtAlgorithm = options?.algorithm ?? 'HS256';
+  if (options?.kid && typeof options.kid !== 'string') throw new TypeError('[BareJS Auth] "kid" must be a string');
   if (typeof secretOrKey !== 'string') {
+    if (!(secretOrKey as any)?.algorithm) requireSecret(secretOrKey, '[BareJS Auth] createToken()', 'a string or a CryptoKey');
     if (!options?.algorithm) {
       const inferred = inferAlgFromCryptoKey(secretOrKey);
       if (!inferred) {
@@ -81,7 +88,7 @@ export const createToken = async (
     if (!isHmacAlg(alg)) {
       throw new Error(`[BareJS Auth] Algorithm "${alg}" requires a CryptoKey private key, not a string secret`);
     }
-    sig = await hmacSignEdge(secretOrKey, alg, data);
+    sig = await hmacSignEdge(requireSecret(secretOrKey, '[BareJS Auth] createToken()'), alg, data);
   } else {
     const signParams = isHmacAlg(alg) ? 'HMAC' : getVerifyParams(alg);
     try {
@@ -97,46 +104,12 @@ export const createToken = async (
   return `${data}.${sig}`;
 };
 
-const MAX_REVOKED_TOKENS = 10_000;
-const REVOKED_SWEEP_INTERVAL_MS = 10_000;
-let lastRevokedSweepAt = 0;
-const revokedTokens = new Map<string, number>();
-
-const setRevokedEntry = (key: string, exp: number, now: number): void => {
-  if (revokedTokens.has(key)) {
-    revokedTokens.delete(key);
-  } else if (revokedTokens.size >= MAX_REVOKED_TOKENS) {
-    if (now - lastRevokedSweepAt >= REVOKED_SWEEP_INTERVAL_MS) {
-      lastRevokedSweepAt = now;
-      for (const [k, e] of revokedTokens) {
-        if (now >= e) revokedTokens.delete(k);
-      }
-    }
-    while (revokedTokens.size >= MAX_REVOKED_TOKENS) {
-      const oldest = revokedTokens.keys().next().value;
-      if (oldest === undefined) break;
-      revokedTokens.delete(oldest);
-    }
-  }
-  revokedTokens.set(key, exp);
-};
-
-const isMemRevoked = (key: string): boolean => {
-  const exp = revokedTokens.get(key);
-  if (exp === undefined) return false;
-  if (Date.now() >= exp) {
-    revokedTokens.delete(key);
-    return false;
-  }
-  return true;
-};
-
 /** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs?: number): void;
 /** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs: number, store: RevocationStore): Promise<void>;
 /** BareJS `revokeToken` helper function. */
-export function revokeToken(tokenOrJti: string, ttlMs: number = 3600_000, store?: RevocationStore): void | Promise<void> {
+export function revokeToken(tokenOrJti: string, ttlMs: number = getDefaultRevokeTtlMs(tokenOrJti), store?: RevocationStore): void | Promise<void> {
   const twin = getEcdsaTwinToken(tokenOrJti);
   if (store) {
     if (twin) {
@@ -144,10 +117,10 @@ export function revokeToken(tokenOrJti: string, ttlMs: number = 3600_000, store?
     }
     return store.revoke(tokenOrJti, ttlMs);
   }
-  const now = Date.now();
-  const exp = now + ttlMs;
-  setRevokedEntry(tokenOrJti, exp, now);
-  if (twin) setRevokedEntry(twin, exp, now);
+  const exp = Date.now() + ttlMs;
+  makeRoomForRevoked(twin ? 2 : 1);
+  setRevokedEntry(tokenOrJti, exp);
+  if (twin) setRevokedEntry(twin, exp);
 }
 
 /** BareJS `isTokenRevoked` helper function. */
@@ -195,8 +168,7 @@ const importPublicKey = async (keyOrPem: string | CryptoKey | BareJwk, alg: Asym
 
 /** BareJS exported `bareAuth`. */
 export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, next?: any) => Promise<any>) => {
-  const opts: BareAuthOptions = typeof secretOrOpts === 'string' ? { secret: secretOrOpts } : secretOrOpts;
-  const secret = opts.secret ?? '';
+  const opts: BareAuthOptions = secretOrOpts !== null && typeof secretOrOpts === 'object' ? secretOrOpts : { secret: secretOrOpts };
   const publicKey = opts.publicKey;
   const jwksUri = opts.jwksUri;
   const jwksCacheTtlMs = opts.jwksCacheTtlMs ?? 300_000;
@@ -204,6 +176,10 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
   const defaultAlgs: JwtAlgorithm[] = inferredAlgs
     ?? (publicKey || jwksUri ? ['RS256', 'ES256'] : ['HS256']);
   const allowedAlgs: JwtAlgorithm[] = opts.algorithms ?? defaultAlgs;
+  // The secret may only be left out when no HMAC algorithm is allowed
+  const secret = opts.secret === undefined && !allowedAlgs.some(isHmacAlg)
+    ? ''
+    : requireSecret(opts.secret, '[BareJS Auth] bareAuth()');
   const expectedIss = opts.issuer === undefined ? null : (Array.isArray(opts.issuer) ? opts.issuer : [opts.issuer]);
   const expectedAud = opts.audience === undefined ? null : (Array.isArray(opts.audience) ? opts.audience : [opts.audience]);
   const cookieName = opts.cookieName;
@@ -212,10 +188,13 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
 
   let jwksFetchedAt = 0;
   let lastForceRefreshAt = 0;
+  let lastJwksFailureAt = -Infinity;
   let jwksKeys: any[] = [];
   let inFlightJwks: Promise<any[]> | null = null;
   const jwkKeyCache = new Map<string, CryptoKey>();
   const JWKS_FORCE_COOLDOWN_MS = 15_000;
+  // While the endpoint is down or has no keys, unauthenticated requests must not each cause a fetch.
+  const JWKS_FAILURE_BACKOFF_MS = 1_000;
 
   const loadJwks = async (forceRefresh = false): Promise<any[]> => {
     const now = Date.now();
@@ -226,6 +205,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
       return jwksKeys;
     }
     if (inFlightJwks) return inFlightJwks;
+    if (performance.now() - lastJwksFailureAt < JWKS_FAILURE_BACKOFF_MS) throw new Error('JWKS unavailable');
     if (forceRefresh) lastForceRefreshAt = now;
     inFlightJwks = (async () => {
       const fetchInit: RequestInit = typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout === 'function'
@@ -234,29 +214,32 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
       const res = await fetch(jwksUri!, fetchInit);
       if (!res.ok) throw new Error(`JWKS fetch failed: ${res.status}`);
       const body = (await res.json()) as { keys?: any[] };
-      jwksKeys = Array.isArray(body?.keys) ? body.keys : [];
+      // Not a key set (e.g. an error body sent with 200): keep the current keys and their expiry.
+      if (!Array.isArray(body?.keys)) throw new Error('JWKS response has no "keys" array');
+      jwksKeys = body.keys.filter((k) => k !== null && typeof k === 'object');
       jwksFetchedAt = Date.now();
       jwkKeyCache.clear();
+      if (jwksKeys.length === 0) lastJwksFailureAt = performance.now();
       return jwksKeys;
-    })().finally(() => {
+    })().catch((err) => {
+      lastJwksFailureAt = performance.now();
+      throw err;
+    }).finally(() => {
       inFlightJwks = null;
     });
     return inFlightJwks;
   };
 
-  const matchJwk = (keys: any[], kid: string | undefined, alg: AsymmetricJwtAlgorithm): any => {
+  const matchJwks = (keys: any[], kid: string | undefined, alg: AsymmetricJwtAlgorithm): any => {
     const expectedKty = getExpectedKty(alg);
     const expectedCrv = getExpectedEcCurve(alg);
     const isUsable = (k: any) =>
-      k &&
       k.use !== 'enc' &&
-      (!k.kty || k.kty === expectedKty) &&
+      k.kty === expectedKty &&
       (!k.alg || k.alg === alg) &&
       (!expectedCrv || k.crv === expectedCrv) &&
       (alg !== 'EdDSA' || !k.crv || k.crv === 'Ed25519');
-    return kid
-      ? keys.find((k) => k.kid === kid && isUsable(k))
-      : keys.find((k) => isUsable(k));
+    return keys.filter((k) => (!kid || k.kid === kid) && isUsable(k));
   };
 
   const resolveJwksKey = async (kid: string | undefined, alg: AsymmetricJwtAlgorithm): Promise<CryptoKey | null> => {
@@ -266,23 +249,24 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     if (cached && Date.now() - jwksFetchedAt < jwksCacheTtlMs) return cached;
 
     let keys = await loadJwks(false);
-    let match = matchJwk(keys, kid, alg);
-    if (!match && kid) {
+    let matches = matchJwks(keys, kid, alg);
+    if (matches.length === 0 && kid) {
       keys = await loadJwks(true);
-      match = matchJwk(keys, kid, alg);
+      matches = matchJwks(keys, kid, alg);
     }
-    if (!match) return null;
-
-    const imported = await crypto.subtle.importKey(
-      'jwk',
-      match,
-      getAsymmetricAlgParams(alg) as any,
-      false,
-      ['verify']
-    );
-    if (!validateCryptoKeyForAlg(imported, alg)) return null;
-    jwkKeyCache.set(cacheId, imported);
-    return imported;
+    for (const jwk of matches) {
+      let imported: CryptoKey;
+      try {
+        imported = await crypto.subtle.importKey('jwk', jwk, getAsymmetricAlgParams(alg) as any, false, ['verify']);
+      } catch {
+        continue; // One broken entry must not hide the good ones after it
+      }
+      if (!validateCryptoKeyForAlg(imported, alg)) continue;
+      // A refresh may have replaced the key set during importKey: never cache a key from the old set.
+      if (keys === jwksKeys) jwkKeyCache.set(cacheId, imported);
+      return imported;
+    }
+    return null;
   };
 
   const mw = async (ctx: any, next?: any) => {
@@ -333,7 +317,6 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     let verified = false;
 
     if (isHmacAlg(alg)) {
-      if (!secret) return ctx.status(401).json({ status: 'error', message: 'Invalid token signature' });
       verified = await hmacVerifyEdge(secret, alg, signingInput, sigPart);
     } else {
       try {
@@ -384,7 +367,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     }
 
     const isEcdsa = alg === 'ES256' || alg === 'ES384' || alg === 'ES512';
-    const twin = isEcdsa ? getEcdsaTwinToken(token) : null;
+    const twin = isEcdsa && (revokedTokens.size > 0 || revocationStore || customRevoked) ? getEcdsaTwinToken(token) : null;
     if (isMemRevoked(token) || (twin && isMemRevoked(twin)) || (decoded.jti && isMemRevoked(String(decoded.jti)))) {
       return ctx.status(401).json({ status: 'error', message: 'Token revoked' });
     }
@@ -395,7 +378,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
         return ctx.status(401).json({ status: 'error', message: 'Token revoked' });
       }
     }
-    if (customRevoked && await customRevoked(decoded, token)) {
+    if (customRevoked && (await customRevoked(decoded, token) || (twin && await customRevoked(decoded, twin)))) {
       return ctx.status(401).json({ status: 'error', message: 'Token revoked' });
     }
 
@@ -421,6 +404,7 @@ const timingSafeEqualBytes = (a: Uint8Array, b: Uint8Array): boolean => {
 
 /** BareJS exported `basicAuth`. */
 export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: any, next?: any) => Promise<any>) => {
+  requireBasicCredentials(credentials);
   const expectedUserHashP = sha256Edge(credentials.user);
   const expectedPassHashP = sha256Edge(credentials.pass);
   const utf8Decoder = new TextDecoder();
@@ -471,6 +455,7 @@ export const basicAuth = (credentials: { user: string; pass: string }): ((ctx: a
 
 /** BareJS exported `hasRole`. */
 export const hasRole = (role: string): ((ctx: any, next?: any) => any) => {
+  if (typeof role !== 'string' || !role) throw new TypeError('[BareJS Auth] hasRole() requires a non-empty role name');
   return (ctx: any, next?: any) => {
     const user = ctx.user ?? ctx.get?.('user');
     if (!user || user.role !== role) {

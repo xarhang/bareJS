@@ -1,4 +1,6 @@
 import { $ } from "bun";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 console.log("🛠  Building BareJS for Release...");
 
@@ -100,4 +102,19 @@ if (!optionalBuild.success) {
 console.log("✅ Build optional subpaths (html, etag, cache, jsx, ssg, mcp, devtools, queue, webhooks, metrics, ai, otel, store, workflow, agent, memory, aws-lambda, cloudflare-pages, netlify) success!");
 
 await $`bun x tsc`;
+
+// TypeScript only follows relative imports with a file extension when a project uses `moduleResolution: "NodeNext"`
+const typesDir = './dist/types';
+for (const file of new Bun.Glob('**/*.d.ts').scanSync(typesDir)) {
+  const path = join(typesDir, file);
+  const source = readFileSync(path, 'utf8');
+  const fixed = source.replace(/((?:\bfrom|\bimport)\s*\(?\s*['"])(\.{1,2}(?:\/[^'"]*)?)(?=['"])/g, (all, start: string, target: string) => {
+    if (target.endsWith('.js')) return all;
+    const base = join(dirname(path), target);
+    if (existsSync(`${base}.d.ts`)) return `${start}${target}.js`;
+    if (existsSync(join(base, 'index.d.ts'))) return `${start}${target.replace(/\/$/, '')}/index.js`;
+    throw new Error(`${path}: no declaration file for '${target}'`);
+  });
+  if (fixed !== source) writeFileSync(path, fixed);
+}
 console.log("🚀 BareJS is ready to fly!");

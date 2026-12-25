@@ -1,4 +1,7 @@
 import type { ServeTlsOptions } from '../runtime/types';
+import { clusterHub, type ClusterMember } from './cluster-hub';
+import { CLUSTER_ENV, clusterLink, markServing, type ClusterLink } from './cluster-link';
+import { setRevokedEntry } from '../security/revoked';
 
 /** Configuration and type contract for `ClusterListenOptions`. */
 export interface ClusterListenOptions {
@@ -19,11 +22,223 @@ export interface ClusterAppLike {
     options?: ClusterListenOptions
   ): any;
   stop(closeActiveConnections?: boolean): Promise<void>;
+  /** Ends the process once all its apps have stopped. */
+  _exit?(): Promise<never>;
 }
+
+/** Workers that died sooner than this count as failing, and are started again more slowly each time. */
+const HEALTHY_AFTER_MS = 10_000;
+const MIN_RESTART_DELAY_MS = 200;
+const MAX_RESTART_DELAY_MS = 5000;
+const WORKER_READY = 'BARE_WORKER_READY';
+const DRAIN = { type: 'DRAIN_REQUEST' };
+
+/** A worker process of either runtime. */
+interface WorkerProcess {
+  /** Sends it an IPC message. Throws when the message holds a value that cannot be sent. */
+  post(message: any): void;
+  /** Asks it to finish its requests and end. */
+  drain(): void;
+  kill(): void;
+}
+
+interface WorkerEvents {
+  /** `wanted`: the app ended this worker itself and does not want another one. */
+  onExit(how: string, wanted?: boolean): void;
+  onMessage(message: any): void;
+}
+
+interface LiveWorker extends WorkerProcess {
+  ended: Promise<void>;
+}
+
+/** Keeps `count` workers running, and connects them to the shared state. `spawn` starts one of them. */
+const superviseWorkers = (count: number, spawn: (slot: number, events: WorkerEvents) => WorkerProcess) => {
+  const hub = clusterHub();
+  const firstSlot = hub.reserveSlots(count);
+  const live = new Set<LiveWorker>();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  let stopping = false;
+  /** False until one worker has served. An app that cannot start at all must end instead of being started forever. */
+  let everReady = false;
+  let waiting: Array<() => void> = [];
+  let onFirstReady!: () => void;
+  let onNoneReady!: (err: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => {
+    onFirstReady = resolve;
+    onNoneReady = reject;
+  });
+
+  const onReady = () => {
+    everReady = true;
+    onFirstReady();
+    const restarts = waiting;
+    waiting = [];
+    for (const restart of restarts) restart();
+  };
+
+  const run = (slot: number, failures: number): void => {
+    const startedAt = Date.now();
+    let worker: LiveWorker | undefined;
+    let ended = false;
+    let onEnded!: () => void;
+    const member: ClusterMember = hub.join(slot, (message) => worker?.post(message));
+    const onExit = (how: string, wanted = false) => {
+      if (ended) return;
+      ended = true;
+      hub.leave(member);
+      if (worker) live.delete(worker);
+      onEnded?.();
+      if (stopping || wanted) return;
+      const failed = Date.now() - startedAt < HEALTHY_AFTER_MS ? failures + 1 : 0;
+      const delay = Math.min(MAX_RESTART_DELAY_MS, MIN_RESTART_DELAY_MS * 2 ** Math.max(0, failed - 1));
+      const restart = () => {
+        if (stopping) return;
+        console.error(`[BareJS] A cluster worker ended (${how}). Starting a new one in ${delay} ms.`);
+        // The delay also lets `stop()` run first when a signal reached all processes at once
+        runLater(slot, failed, delay);
+      };
+      if (everReady) return restart();
+      waiting.push(restart);
+      if (waiting.length === count) onNoneReady(new Error(`[BareJS] No cluster worker could start. The last one ended with ${how}.`));
+    };
+    let started: WorkerProcess;
+    try {
+      started = spawn(slot, {
+        onExit,
+        onMessage: (message) => {
+          if (message?.type === WORKER_READY) onReady();
+          else member.receive(message);
+        }
+      });
+    } catch (err) {
+      ended = true;
+      hub.leave(member);
+      throw err;
+    }
+    if (ended) return;
+    worker = { ...started, ended: new Promise<void>((resolve) => { onEnded = resolve; }) };
+    live.add(worker);
+  };
+
+  const runLater = (slot: number, failures: number, delay: number): void => {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      try {
+        run(slot, failures);
+      } catch (err: any) {
+        // The system refused a new process, for example because memory is short: try again later
+        if (stopping) return;
+        console.error(`[BareJS] Could not start a cluster worker: ${err?.message ?? err}`);
+        runLater(slot, failures, MAX_RESTART_DELAY_MS);
+      }
+    }, delay);
+    timers.add(timer);
+  };
+
+  return {
+    /** Resolves when a worker serves, and rejects when all of them ended before that. */
+    async start() {
+      for (let i = 0; i < count; i++) run(firstSlot + i, 0);
+      await ready;
+    },
+    /** Ends all workers, and kills those that still run after `drainTimeoutMs`. No worker is started after this. */
+    async stop(drainTimeoutMs: number) {
+      stopping = true;
+      waiting = [];
+      onFirstReady();
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      const workers = [...live];
+      for (const w of workers) w.drain();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all(workers.map((w) => w.ended)),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            for (const w of workers) if (live.has(w)) w.kill();
+            resolve();
+          }, drainTimeoutMs);
+        })
+      ]);
+      clearTimeout(timer);
+    },
+    /** This cluster does not need the shared state any more. */
+    release: () => hub.release()
+  };
+};
+
+const spawnBunWorker = (slot: number, { onExit, onMessage }: WorkerEvents): WorkerProcess => {
+  const child = (globalThis as any).Bun.spawn([process.execPath, ...process.argv.slice(1)], {
+    env: { ...process.env, [CLUSTER_ENV]: `${process.pid}:${slot}` },
+    stdout: 'inherit',
+    stderr: 'inherit',
+    ipc: onMessage,
+    onExit: (_: unknown, code: number | null, signal: number | null) => onExit(signal ? `signal ${signal}` : `exit code ${code}`)
+  });
+  const kill = (signal: string) => {
+    try { child.kill(signal); } catch {}
+  };
+  return {
+    post: (message) => { if (child.connected) child.send(message); },
+    drain() {
+      try {
+        if (child.connected) return void child.send(DRAIN);
+      } catch {}
+      kill('SIGTERM');
+    },
+    kill: () => kill('SIGKILL')
+  };
+};
+
+const forkNodeWorker = (cluster: any, slot: number, { onExit, onMessage }: WorkerEvents): WorkerProcess => {
+  const w = cluster.fork({ [CLUSTER_ENV]: `${process.pid}:${slot}` });
+  w.on('message', onMessage);
+  // Sending to a worker that has just ended
+  w.on('error', () => {});
+  w.once('exit', (code: number | null, signal: string | null) =>
+    // `worker.disconnect()` and `worker.kill()`
+    onExit(signal ? `signal ${signal}` : `exit code ${code}`, Boolean(w.exitedAfterDisconnect)));
+  const kill = (signal: string) => {
+    try { if (!w.isDead?.()) w.kill(signal); } catch {}
+  };
+  return {
+    post: (message) => { if (w.isConnected()) w.send(message, undefined, undefined, () => {}); },
+    drain() {
+      try {
+        if (w.isConnected()) return void w.send(DRAIN);
+      } catch {}
+      kill('SIGTERM');
+    },
+    kill: () => kill('SIGKILL')
+  };
+};
+
+/** Every cluster of this process that is stopping because of a signal. */
+const stops = new Set<Promise<void>>();
+
+const serveAsWorker = async (link: ClusterLink | undefined, listen: () => any): Promise<void> => {
+  if (link) {
+    // Before the first request: a token that was revoked earlier must not work here
+    link.on('revoke', (keys: string[], exp: number) => { for (const key of keys) setRevokedEntry(key, exp); });
+    await link.call('join', []);
+    let revoked: Array<[string, number]>;
+    do {
+      revoked = await link.call('nextRevoked', []);
+      for (const [key, exp] of revoked) setRevokedEntry(key, exp);
+    } while (revoked.length > 0);
+  }
+  const server = listen();
+  if (!link) return;
+  markServing();
+  Promise.resolve(server?.ready ?? server).then(() => process.send!({ type: WORKER_READY }), () => {});
+};
 
 /**
  * Multi-core cluster launcher for Bun (`reusePort`) and Node.js (`node:cluster`).
- * Sends `DRAIN_REQUEST` IPC to worker processes before force-killing after `drainTimeoutMs`.
+ * The main process starts the workers, replaces those that die, and holds the state that they share. It serves no requests
+ * itself, so a slow handler cannot hold up the state of the others. Workers that have not ended `drainTimeoutMs` after
+ * `stop()` are killed.
  */
 export async function startCluster(
   app: ClusterAppLike,
@@ -39,108 +254,63 @@ export async function startCluster(
     workers ?? (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length)
   );
   const drainTimeoutMs = Math.max(100, options.drainTimeoutMs ?? 5000);
-
-  if (runtimeName === 'bun') {
-    const bunGlobal = (globalThis as any).Bun;
-    if (process.env.BARE_CLUSTER_WORKER === '1' || count === 1) {
-      app.listen(port, hostname, true, options);
-      return { stop: () => app.stop(false), workers: 1 };
-    }
-    const children: any[] = [];
-    try {
-      for (let i = 1; i < count; i++) {
-        children.push(
-          bunGlobal.spawn([process.execPath, ...process.argv.slice(1)], {
-            env: { ...process.env, BARE_CLUSTER_WORKER: '1' },
-            stdout: 'inherit',
-            stderr: 'inherit'
-          })
-        );
-      }
-      await app.listen(port, hostname, true, options);
-    } catch (err) {
-      for (const c of children) {
-        try { c.kill('SIGTERM'); } catch {}
-      }
-      throw err;
-    }
-    return {
-      workers: count,
-      stop: async () => {
-        for (const c of children) {
-          try { c.kill('SIGTERM'); } catch {}
-        }
-        const waitChildren = async () => {
-          let drainTimer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            await Promise.race([
-              Promise.all(children.map((c) => c.exited?.catch?.(() => {}) ?? Promise.resolve())),
-              new Promise<void>((resolve) => {
-                drainTimer = setTimeout(() => {
-                  for (const c of children) {
-                    try { c.kill('SIGKILL'); } catch {}
-                  }
-                  resolve();
-                }, drainTimeoutMs);
-                if (typeof (drainTimer as any).unref === 'function') (drainTimer as any).unref();
-              })
-            ]);
-          } finally {
-            if (drainTimer !== undefined) clearTimeout(drainTimer);
-          }
-        };
-        await Promise.all([app.stop(false), waitChildren()]);
-      }
-    };
+  const link = clusterLink();
+  const isWorker = link !== undefined && !link.main;
+  let cluster: any;
+  if (runtimeName !== 'bun') {
+    const clusterMod: any = await import('node:cluster');
+    cluster = clusterMod.default ?? clusterMod;
   }
 
-  const clusterMod: any = await import('node:cluster');
-  const cluster = clusterMod.default ?? clusterMod;
-  if (cluster.isPrimary && count > 1) {
-    const spawned: any[] = [];
-    for (let i = 0; i < count; i++) {
-      spawned.push(cluster.fork());
+  // A process of another cluster, such as PM2's, is one of the workers there
+  if (isWorker || count === 1 || cluster?.isPrimary === false) {
+    if (isWorker) {
+      // Typed as an emitter: with some versions of @types/node, the overloads of @types/bun hide all other event names
+      const processEvents: NodeJS.EventEmitter = process;
+      let ending = false;
+      const end = () => {
+        if (ending) return;
+        ending = true;
+        setTimeout(() => process.exit(0), drainTimeoutMs).unref();
+        Promise.resolve(app.stop(false)).then(() => (app._exit ? app._exit() : process.exit(0)), () => process.exit(1));
+      };
+      // Ctrl-C and service managers signal every process of the cluster, so a worker can get the signal while it is
+      // already stopping for the main process, and `stop()` has removed the handlers of the app. Without these, the
+      // signal would then cut its running requests.
+      processEvents.on('SIGINT', end);
+      processEvents.on('SIGTERM', end);
+      // The channel to the main process closes when that process ends, in any way. A worker left behind would keep
+      // the port and go on serving the old version of the app. node:cluster ends its workers by itself.
+      if (!cluster) processEvents.once('disconnect', end);
     }
-    return {
-      workers: count,
-      stop: async () => {
-        const waitExits = spawned.map(
-          (w) =>
-            new Promise<void>((resolve) => {
-              if (w.isDead?.()) return resolve();
-              w.once('exit', () => resolve());
-              try {
-                if (typeof w.send === 'function' && w.isConnected?.()) {
-                  w.send({ type: 'DRAIN_REQUEST' });
-                } else {
-                  w.kill('SIGTERM');
-                }
-              } catch {
-                try { w.kill('SIGTERM'); } catch {}
-              }
-            })
-        );
-        let drainTimer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await Promise.race([
-            Promise.all(waitExits),
-            new Promise<void>((resolve) => {
-              drainTimer = setTimeout(() => {
-                for (const w of spawned) {
-                  try { if (!w.isDead?.()) w.kill('SIGKILL'); } catch {}
-                }
-                resolve();
-              }, drainTimeoutMs);
-              if (typeof (drainTimer as any).unref === 'function') (drainTimer as any).unref();
-            })
-          ]);
-        } finally {
-          if (drainTimer !== undefined) clearTimeout(drainTimer);
-        }
-      }
-    };
+    await serveAsWorker(isWorker ? link : undefined, () => app.listen(port, hostname, true, options));
+    return { stop: () => app.stop(false), workers: isWorker ? count : 1 };
   }
 
-  app.listen(port, hostname, true, options);
-  return { stop: () => app.stop(false), workers: count };
+  const pool = superviseWorkers(count, cluster ? (slot, events) => forkNodeWorker(cluster, slot, events) : spawnBunWorker);
+  const processEvents: NodeJS.EventEmitter = process;
+  const onSignal = async () => {
+    const run = stop();
+    stops.add(run);
+    // One signal ends the process for all its clusters
+    await Promise.allSettled([...stops]);
+    process.exit(0);
+  };
+  let stopped: Promise<void> | undefined;
+  const stop = (): Promise<void> => (stopped ??= (async () => {
+    // The workers may still need the shared state for their last requests, so this process ends after them
+    await Promise.all([pool.stop(drainTimeoutMs), app.stop(false)]);
+    pool.release();
+    processEvents.off('SIGINT', onSignal);
+    processEvents.off('SIGTERM', onSignal);
+  })());
+  processEvents.on('SIGINT', onSignal);
+  processEvents.on('SIGTERM', onSignal);
+  try {
+    await pool.start();
+  } catch (err) {
+    await stop().catch(() => {});
+    throw err;
+  }
+  return { workers: count, stop };
 }

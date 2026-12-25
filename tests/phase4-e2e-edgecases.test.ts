@@ -440,7 +440,7 @@ describe('Phase 4: End-to-End HTTP, Streaming, Hooks & Runtime Edge Cases', () =
       expect([p1.status, p2.status].sort()).toEqual([200, 409]);
 
       // 2. Replay cached response + cross-caller keyScope isolation (different Authorization header)
-      const replay = await app.fetch(new Request('http://localhost/pay', { method: 'POST', headers: { 'idempotency-key': 'race-1' } }));
+      const replay = await app.fetch(new Request('http://localhost/pay?delay=25', { method: 'POST', headers: { 'idempotency-key': 'race-1' } }));
       expect(replay.headers.get('x-idempotent-replayed')).toBe('true');
 
       const otherUser = await app.fetch(

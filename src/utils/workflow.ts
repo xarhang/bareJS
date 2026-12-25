@@ -6,6 +6,7 @@
 
 import { memoryStore, type BareStore } from './store';
 import { createStoreLock, requireAtomicStore } from './store-lock';
+import { encodeKey } from '../core/encode';
 
 /** Configuration and type contract for `WorkflowStepContext`. */
 export interface WorkflowStepContext {
@@ -131,12 +132,12 @@ export const defineWorkflow = <In = any, Out = any>(
     }
   };
 
-  const encodedName = encodeURIComponent(name);
-  const stateKey = (runId: string) => `wf:${encodedName}:${encodeURIComponent(runId)}`;
-  const lockKey = (runId: string) => `wf:lock:${encodedName}:${encodeURIComponent(runId)}`;
-  const lockOwnerKey = (runId: string) => `wf:lock-owner:${encodedName}:${encodeURIComponent(runId)}`;
+  const encodedName = encodeKey(name);
+  const stateKey = (runId: string) => `wf:${encodedName}:${encodeKey(runId)}`;
+  const lockKey = (runId: string) => `wf:lock:${encodedName}:${encodeKey(runId)}`;
+  const lockOwnerKey = (runId: string) => `wf:lock-owner:${encodedName}:${encodeKey(runId)}`;
   const eventKey = (runId: string, eventName: string) =>
-    `wf:evt:${encodedName}:${encodeURIComponent(runId)}:${encodeURIComponent(eventName)}`;
+    `wf:evt:${encodedName}:${encodeKey(runId)}:${encodeKey(eventName)}`;
   const sleepIdxKey = `wf:sleep-idx:${encodedName}`;
 
   const withRunLock = <T>(runId: string, fn: () => Promise<T>): Promise<T> =>
@@ -160,10 +161,15 @@ export const defineWorkflow = <In = any, Out = any>(
       return true;
     });
 
+  /** Never fails: the run is already saved, and `resumeDue()` removes an entry that stays behind. */
   const removeSleepIndex = async (runId: string) => {
-    const raw = await store.get<Record<string, number>>(sleepIdxKey);
-    if (!raw || !Object.hasOwn(raw, runId)) return;
-    await updateSleepIndex((idx) => delete idx[runId]);
+    try {
+      const raw = await store.get<Record<string, number>>(sleepIdxKey);
+      if (!raw || !Object.hasOwn(raw, runId)) return;
+      await updateSleepIndex((idx) => delete idx[runId]);
+    } catch {
+      // Tried again by resumeDue()
+    }
   };
 
   const saveState = async (state: WorkflowRunState<Out>) => {
@@ -330,15 +336,26 @@ export const defineWorkflow = <In = any, Out = any>(
         }
       }
       const resumed: WorkflowRunState<Out>[] = [];
+      const awake: string[] = [];
       for (let i = 0; i < dueIds.length; i++) {
         const runId = dueIds[i]!;
         try {
-          resumed.push(await resumeRun(runId));
+          const run = await resumeRun(runId);
+          if (run.wakeAt === undefined) awake.push(runId);
+          resumed.push(run);
         } catch (err: any) {
           if (String(err?.message ?? '').includes('not found')) {
             await removeSleepIndex(runId);
           }
         }
+      }
+      if (awake.length > 0) {
+        // Entries that could not be removed earlier would resume these runs on every call. A newer sleep is kept.
+        await updateSleepIndex((cur) => {
+          const stale = awake.filter((id) => cur[id]! <= now);
+          for (const id of stale) delete cur[id];
+          return stale.length > 0;
+        }).catch(() => {});
       }
       return resumed;
     },

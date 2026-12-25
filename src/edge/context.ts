@@ -2,9 +2,11 @@
  * Pure Web-Standard request/response Context for Edge runtimes (`barejs/edge`).
  * Zero `node:*` imports.
  */
-import { hmacSha256Base64Url, hmacSha256VerifyBase64Url } from '../core/web-crypto';
+import { hmacSha256Base64Url, hmacSha256VerifyBase64Url, requireSecret } from '../core/web-crypto';
+import { readLimited } from '../core/read-body';
 import { parseSafeJson } from '../core/safe-json';
-import { extractPeerIp, isTrustedProxyIp } from '../core/proxy-ip';
+import { extractPeerIp, isTrustedProxyIp, stripForwardedPort } from '../core/proxy-ip';
+import { encodeText } from '../core/encode';
 
 /** BareJS exported `FORBIDDEN_KEYS`. */
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -47,6 +49,9 @@ export class EdgeContext<Env = Record<string, any>> {
   private _jsonParsed: boolean = false;
   private _requestId: string | null = null;
   private _peerIp: string | undefined;
+  private _onCloudflare = false;
+  /** @internal Response hooks of the mounted sub-apps that handle this request. */
+  public _mountedHooks: Array<Array<(ctx: any, res: Response) => Promise<void> | void>> | undefined = undefined;
 
   constructor(
     req: Request,
@@ -57,7 +62,13 @@ export class EdgeContext<Env = Record<string, any>> {
   ) {
     this.req = req;
     this.params = params;
-    this._peerIp = extractPeerIp(req, env);
+    // Workers and Pages pass no socket address, but Cloudflare sets `request.cf` (which a client cannot send)
+    // and overwrites `CF-Connecting-IP` with the address that connected to it.
+    if ((req as any).cf) {
+      this._peerIp = req.headers.get('cf-connecting-ip')?.trim() || undefined;
+      this._onCloudflare = this._peerIp !== undefined;
+    }
+    this._peerIp ??= extractPeerIp(req, env);
     this.env = typeof (env as any) === 'string' ? ({} as Env) : env;
     this.executionCtx = executionCtx;
     this._trustProxy = trustProxy;
@@ -87,10 +98,12 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public get ip(): string {
+    // `trustProxy: true` reads the first `X-Forwarded-For` entry, which a client can set: Cloudflare only appends to it
+    if (this._onCloudflare && this._trustProxy === true) return this._peerIp!;
     if (isTrustedProxyIp(this._peerIp, this._trustProxy)) {
       const xff = this.req.headers.get('x-forwarded-for');
       if (xff) {
-        const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+        const parts = xff.split(',').map((s) => stripForwardedPort(s.trim())).filter(Boolean);
         if (parts.length > 0) {
           if (Array.isArray(this._trustProxy)) {
             for (let i = parts.length - 1; i >= 0; i--) {
@@ -106,9 +119,9 @@ export class EdgeContext<Env = Record<string, any>> {
       const forwarded =
         this.req.headers.get('cf-connecting-ip')?.trim() ||
         this.req.headers.get('x-real-ip')?.trim();
-      if (forwarded) return forwarded;
+      if (forwarded) return stripForwardedPort(forwarded);
     }
-    return this._peerIp || '127.0.0.1';
+    return this._peerIp || '0.0.0.0';
   }
 
   public get query(): Record<string, string> {
@@ -229,7 +242,7 @@ export class EdgeContext<Env = Record<string, any>> {
   ): this | Promise<this> {
     const cleanName = name.replace(/[\r\n;= ]+/g, '');
     const finish = (finalVal: string): this => {
-      const parts = [`${cleanName}=${encodeURIComponent(finalVal)}`];
+      const parts = [`${cleanName}=${encodeText(finalVal)}`];
       parts.push(`Path=${(opts.path ?? '/').replace(/[\r\n;]+/g, '')}`);
       if (opts.maxAge !== undefined && Number.isFinite(opts.maxAge)) parts.push(`Max-Age=${Math.floor(opts.maxAge)}`);
       if (opts.expires && !Number.isNaN(opts.expires.getTime())) parts.push(`Expires=${opts.expires.toUTCString()}`);
@@ -240,13 +253,15 @@ export class EdgeContext<Env = Record<string, any>> {
       parts.push(`SameSite=${sameSite}`);
       return this.appendHeader('Set-Cookie', parts.join('; '));
     };
-    if (opts.secret) {
-      return hmacSha256Base64Url(opts.secret, value).then((sig) => finish(`${value}.${sig}`));
+    // `secret: undefined` (an unset environment variable) must not write an unsigned cookie
+    if ('secret' in opts) {
+      return hmacSha256Base64Url(requireSecret(opts.secret, 'Cookie'), `${cleanName}=${value}`).then((sig) => finish(`${value}.${sig}`));
     }
     return finish(value);
   }
 
   public async getSignedCookie(name: string, secret: string): Promise<string | null> {
+    requireSecret(secret, 'Cookie');
     const cookies = this.cookies;
     if (!Object.hasOwn(cookies, name)) return null;
     const raw = cookies[name];
@@ -255,7 +270,7 @@ export class EdgeContext<Env = Record<string, any>> {
     if (dotIdx < 0) return null;
     const value = raw.slice(0, dotIdx);
     const sigB64 = raw.slice(dotIdx + 1);
-    const ok = await hmacSha256VerifyBase64Url(secret, value, sigB64);
+    const ok = await hmacSha256VerifyBase64Url(secret, `${name}=${value}`, sigB64);
     return ok ? value : null;
   }
 
@@ -280,36 +295,7 @@ export class EdgeContext<Env = Record<string, any>> {
     }
     let raw: string;
     if (this.req.body) {
-      const reader = this.req.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let received = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          received += value.byteLength;
-          if (received > maxBytes) {
-            try { await reader.cancel(); } catch {}
-            const err: any = new Error('Payload Too Large');
-            err.status = 413;
-            throw err;
-          }
-          chunks.push(value);
-        }
-      }
-      if (received === 0) {
-        raw = '';
-      } else if (chunks.length === 1) {
-        raw = new TextDecoder().decode(chunks[0]!);
-      } else {
-        const combined = new Uint8Array(received);
-        let offset = 0;
-        for (let i = 0; i < chunks.length; i++) {
-          combined.set(chunks[i]!, offset);
-          offset += chunks[i]!.byteLength;
-        }
-        raw = new TextDecoder().decode(combined);
-      }
+      raw = new TextDecoder().decode(await readLimited(this.req.body, maxBytes));
     } else {
       raw = await this.req.text();
     }
@@ -399,7 +385,7 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public send(msg: string, extra?: Record<string, any>): Response {
-    return this.json({ status: this._status, msg, ...extra });
+    return this.json({ status: this._status >= 400 ? 'error' : 'success', msg, ...extra });
   }
 
   public _defers: Array<() => any> | undefined = undefined;

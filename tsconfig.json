@@ -18,6 +18,7 @@
     "noEmit": false,                // Allow tsc to generate files
     "declaration": true,           // Generate .d.ts files
     "emitDeclarationOnly": true,   // ONLY generate .d.ts (let Bun handle .js)
+    "rootDir": "./src",            // Required since TypeScript 6: the output keeps the layout of src/
     "outDir": "./dist",            // Put types in dist folder
     "declarationDir": "./dist/types", // Optional: organize types further
 

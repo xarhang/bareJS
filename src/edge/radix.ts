@@ -90,9 +90,11 @@ export class EdgeRadixNode<Env> {
         const res = match(child, idx + 1, vals);
         if (res) return res;
       }
+      // Check what the handler will receive, so `%2e` cannot pass a pattern that excludes `.`
+      const decoded = node.regexNodes.length > 0 ? safeDecode(seg) : seg;
       for (let i = 0; i < node.regexNodes.length; i++) {
         const rn = node.regexNodes[i]!;
-        if (rn.regex.test(seg)) {
+        if (rn.regex.test(decoded)) {
           vals.push(seg);
           const res = match(rn.target, idx + 1, vals);
           if (res) return res;

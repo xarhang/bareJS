@@ -343,7 +343,7 @@ describe("Security & QA Deep Audit v2 Fixes", () => {
     expect(() => app.cron("bad-nan", Number.NaN, () => {})).toThrow(RangeError);
   });
 
-  test("20. timeout() releases idempotency in-flight lock so retries are not stuck with 409", async () => {
+  test("20. timeout() keeps the idempotency lock while the handler runs, and the retry then gets its result", async () => {
     const { timeout } = await import("../src/index");
     const app = new BareJS();
     let attempt = 0;
@@ -363,12 +363,19 @@ describe("Security & QA Deep Audit v2 Fixes", () => {
     });
     expect(r1.status).toBe(408);
 
+    const early = await app.request("/pay", {
+      method: "POST",
+      headers: { "Idempotency-Key": "retry-after-timeout" }
+    });
+    expect(early.status).toBe(409);
+
+    await new Promise((r) => setTimeout(r, 100));
     const r2 = await app.request("/pay", {
       method: "POST",
       headers: { "Idempotency-Key": "retry-after-timeout" }
     });
     expect(r2.status).toBe(200);
-    expect(await r2.json()).toEqual({ ok: true, attempt: 2 });
+    expect(await r2.json()).toEqual({ ok: true, attempt: 1 });
   });
 
   test("21. RadixNode.lookup() ignores query string when matching path segments", async () => {

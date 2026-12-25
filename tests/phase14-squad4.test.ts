@@ -182,7 +182,7 @@ describe('Phase 14 Squad 4: Security & Idempotency Audit Fixes (17 Findings)', (
       }
     });
 
-    it('1.2 revokeToken bounds memory <= 10,000 (even with ECDSA twins) in O(1) amortized time', async () => {
+    it('1.2 revokeToken takes O(1) time and never forgets a token (even with ECDSA twins)', async () => {
       const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
       const firstToken = await createToken({ sub: 'oldest' }, kp.privateKey, { algorithm: 'ES256' });
       revokeToken(firstToken, 3_600_000);
@@ -194,8 +194,8 @@ describe('Phase 14 Squad 4: Security & Idempotency Audit Fixes (17 Findings)', (
       const elapsedMs = performance.now() - t0;
       // O(1) amortized: 11,000 revocations should be well under 500ms (O(N²) would take seconds)
       expect(elapsedMs).toBeLessThan(500);
-      // Oldest entry evicted due to 10,000 FIFO cap
-      expect(isTokenRevoked(firstToken)).toBe(false);
+      // A flood of revocations must not make an older token valid again
+      expect(isTokenRevoked(firstToken)).toBe(true);
       // Newest entry is still revoked
       expect(isTokenRevoked('flood-jti-10999')).toBe(true);
     });
@@ -276,7 +276,7 @@ describe('Phase 14 Squad 4: Security & Idempotency Audit Fixes (17 Findings)', (
       expect((await app.fetch(new Request('http://localhost/me', { headers: { Authorization: `Bearer ${mutatedTok}` } }))).status).toBe(401);
     });
 
-    it('2.2 revokes ES256/ES384/ES512 twins in edge-auth (in-memory & external store) with bounded cap', async () => {
+    it('2.2 revokes ES256/ES384/ES512 twins in edge-auth (in-memory & external store) and forgets none', async () => {
       for (const { alg, curve } of [
         { alg: 'ES256' as const, curve: 'P-256' },
         { alg: 'ES384' as const, curve: 'P-384' },
@@ -313,10 +313,10 @@ describe('Phase 14 Squad 4: Security & Idempotency Audit Fixes (17 Findings)', (
         expect((await app2.fetch(new Request('http://localhost/me', { headers: { Authorization: `Bearer ${twin2}` } }))).status).toBe(401);
       }
 
-      // Bounded map check
+      // A flood of revocations must not make an older token valid again
       edgeRevokeToken('edge-oldest', 3_600_000);
       for (let i = 0; i < 10_500; i++) edgeRevokeToken(`edge-flood-${i}`, 3_600_000);
-      expect(edgeIsTokenRevoked('edge-oldest')).toBe(false);
+      expect(edgeIsTokenRevoked('edge-oldest')).toBe(true);
       expect(edgeIsTokenRevoked('edge-flood-10499')).toBe(true);
     });
 
@@ -705,7 +705,7 @@ describe('Phase 14 Squad 4: Security & Idempotency Audit Fixes (17 Findings)', (
       expect(await rB.json()).toEqual({ tx: 2, tenant: 'org' });
     });
 
-    it('11.2 externalStore.set failure after handler execution still returns original 200 response and releases lock', async () => {
+    it('11.2 externalStore.set failure after handler execution still returns original 200 response and keeps the lock', async () => {
       let released = false;
       const flakyStore: IdempotencyStore = {
         get: async () => undefined,
@@ -730,7 +730,8 @@ describe('Phase 14 Squad 4: Security & Idempotency Audit Fixes (17 Findings)', (
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ ok: true, chargeId: 'ch_123' });
       expect(charges).toBe(1);
-      expect(released).toBe(true);
+      // Releasing it would let a retry charge again, because no response was stored to replay
+      expect(released).toBe(false);
     });
   });
 

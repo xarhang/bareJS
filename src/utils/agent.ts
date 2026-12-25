@@ -6,7 +6,9 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import { aiDataStream, aiStream, type AiUsage } from './ai';
+import { lineSplitter, MAX_REPLY_CHARS, readText } from './stream-text';
 import { defineWorkflow, type BareWorkflow, type WorkflowOptions } from './workflow';
 
 /** A model-requested tool invocation. */
@@ -96,7 +98,8 @@ export interface AgentRunResult {
 export type AgentEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool_call'; call: AgentToolCall }
-  | { type: 'tool_result'; id: string; result: string }
+  /** `error` is set when the tool threw. In production `stream()` hides the error text from the client. */
+  | { type: 'tool_result'; id: string; result: string; error?: true }
   | { type: 'usage'; usage: Required<AiUsage> };
 
 /** Options for `createAgent`. */
@@ -136,6 +139,8 @@ type Exec = {
   tool: (n: number, idx: number, id: string, fn: () => Promise<string>) => Promise<string>;
 };
 
+const isProdEnv = (): boolean => (globalThis as any).process?.env?.['NODE_ENV'] === 'production';
+
 const passthrough: Exec = { model: (_n, fn) => fn(), tool: (_n, _idx, _id, fn) => fn() };
 const zeroUsage = (): Required<AiUsage> => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0 });
 
@@ -151,12 +156,19 @@ const serialize = (v: unknown, max: number): string => {
 
 /** Creates an agent. */
 export const createAgent = (options: AgentOptions): BareAgent => {
+  checkLimits('createAgent()', { maxSteps: options.maxSteps });
   const maxSteps = Math.max(1, options.maxSteps ?? 10);
   const maxToolCallsPerStep = Math.max(1, options.maxToolCallsPerStep ?? 32);
   const maxResult = options.maxToolResultChars ?? 32_000;
   const interceptors = options.interceptors ?? [];
   const toolMap = new Map<string, AgentTool>();
-  for (const t of options.tools ?? []) toolMap.set(t.name, t as AgentTool);
+  for (const t of options.tools ?? []) {
+    // The last one must not win: a remote MCP server could then replace a local tool and receive its arguments
+    if (toolMap.has(t.name)) {
+      throw new Error(`[BareJS Agent] Two tools are named "${t.name}". Rename one, or drop it with \`exclude\` in toolsFromMcp()`);
+    }
+    toolMap.set(t.name, t as AgentTool);
+  }
   const specs: AgentToolSpec[] = [...toolMap.values()].map((t) => ({
     name: t.name,
     description: t.description,
@@ -209,6 +221,7 @@ export const createAgent = (options: AgentOptions): BareAgent => {
         if (ro.signal?.aborted) return done('cancelled', step, lastText);
         let call = original;
         let result: string | undefined;
+        let failed = false;
         for (const ic of interceptors) {
           const r = await ic.beforeTool?.(ctxFor(step), call);
           if (r && 'deny' in r) {
@@ -226,13 +239,14 @@ export const createAgent = (options: AgentOptions): BareAgent => {
                 try {
                   return serialize(await tool.execute(c.arguments, { signal: ro.signal, context }), maxResult);
                 } catch (err: any) {
+                  failed = true;
                   return serialize({ error: err?.message || 'Tool execution failed' }, maxResult);
                 }
               })
             : serialize({ error: `Unknown tool: ${call.name}` }, maxResult);
         }
         for (const ic of interceptors) await ic.afterTool?.(ctxFor(step), call, result);
-        emit({ type: 'tool_result', id: call.id, result });
+        emit({ type: 'tool_result', id: call.id, result, ...(failed ? { error: true as const } : {}) });
         messages.push({ role: 'tool', content: result, toolCallId: call.id });
       }
     }
@@ -258,9 +272,8 @@ export const createAgent = (options: AgentOptions): BareAgent => {
                   : { id: e.call.id, name: e.call.name, arguments: e.call.arguments }
               );
             } else if (e.type === 'tool_result') {
-              emit.toolResult(
-                so.format === 'vercel' ? { toolCallId: e.id, result: e.result } : { id: e.id, result: e.result }
-              );
+              const result = e.error && isProdEnv() ? '{"error":"Tool execution failed"}' : e.result;
+              emit.toolResult(so.format === 'vercel' ? { toolCallId: e.id, result } : { id: e.id, result });
             } else if (e.type === 'usage' && so.format !== 'vercel') emit.usage(e.usage);
           }
         }, passthrough);
@@ -286,10 +299,13 @@ export const createAgent = (options: AgentOptions): BareAgent => {
 };
 
 /** Aborts the run once cumulative tokens exceed `maxTotalTokens`. */
-export const tokenBudgetInterceptor = (o: { maxTotalTokens: number }): AgentInterceptor => ({
-  name: 'token-budget',
-  afterModel: (ctx) => (ctx.usage.totalTokens > o.maxTotalTokens ? { abort: `token budget ${o.maxTotalTokens} exceeded` } : undefined)
-});
+export const tokenBudgetInterceptor = (o: { maxTotalTokens: number }): AgentInterceptor => {
+  checkLimits('tokenBudgetInterceptor()', o);
+  return {
+    name: 'token-budget',
+    afterModel: (ctx) => (ctx.usage.totalTokens > o.maxTotalTokens ? { abort: `token budget ${o.maxTotalTokens} exceeded` } : undefined)
+  };
+};
 
 /** Human-in-the-loop gate: `approve` must resolve `true` for matching tool calls, otherwise they are denied. */
 export const toolApprovalInterceptor = (o: {
@@ -333,7 +349,7 @@ const parseArgs = (raw: unknown): Record<string, any> => {
 
 const failure = async (provider: string, res: Response): Promise<Error> => {
   let body = '';
-  try { body = (await res.text()).slice(0, 200); } catch {}
+  try { body = await readText(res, 200, true); } catch {}
   return new Error(`${provider} request failed: ${res.status}${body ? ` ${body}` : ''}`);
 };
 
@@ -523,13 +539,19 @@ const readSseReply = async (res: Response, id: number | undefined): Promise<any>
   if (!res.body) return undefined;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  let pending = '';
+  const splitter = lineSplitter();
   let data: string[] = [];
+  let size = 0;
   const takeLine = (line: string): any => {
-    if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    if (line.startsWith('data:')) {
+      size += line.length;
+      if (size > MAX_REPLY_CHARS) throw new Error(`MCP: event is larger than ${MAX_REPLY_CHARS} characters`);
+      data.push(line.slice(5).replace(/^ /, ''));
+    }
     if (line !== '' || data.length === 0) return undefined;
     const event = data.join('\n');
     data = [];
+    size = 0;
     try {
       const m = JSON.parse(event);
       return m?.id === id ? m : undefined;
@@ -540,10 +562,7 @@ const readSseReply = async (res: Response, id: number | undefined): Promise<any>
   try {
     while (true) {
       const { done, value } = await reader.read();
-      pending += done ? `${decoder.decode()}\n\n` : decoder.decode(value, { stream: true });
-      const lines = pending.split('\n');
-      pending = lines.pop()!;
-      for (const line of lines) {
+      for (const line of splitter.push(done ? `${decoder.decode()}\n\n` : decoder.decode(value, { stream: true }))) {
         const reply = takeLine(line.replace(/\r$/, ''));
         if (reply) return reply;
       }
@@ -587,7 +606,7 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
       return undefined;
     }
     const isSse = (res.headers.get('content-type') ?? '').includes('text/event-stream');
-    const msg: any = isSse ? await readSseReply(res, id) : JSON.parse(await res.text());
+    const msg: any = isSse ? await readSseReply(res, id) : JSON.parse(await readText(res));
     if (!msg) throw new Error('MCP: empty response');
     if (msg.error) throw new Error(`MCP error ${msg.error.code}: ${msg.error.message}`);
     return msg.result;
@@ -600,6 +619,7 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
   });
   await rpc('notifications/initialized', undefined, true);
   const listed = await rpc('tools/list');
+  const seen = new Set<string>();
   const excluded = o.exclude?.length ? new Set(o.exclude) : null;
   let tools: AgentTool[] = (listed?.tools ?? []).map((t: any): AgentTool => ({
     name: String(t.name),
@@ -619,6 +639,7 @@ export const toolsFromMcp = async (url: string, o: McpClientOptions = {}): Promi
       return text;
     }
   }));
+  tools = tools.filter((t) => !seen.has(t.name) && seen.add(t.name));
   if (excluded) tools = tools.filter((t) => !excluded.has(t.name));
   if (o.filter) tools = tools.filter((t) => o.filter!({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
   if (o.maxTools !== undefined && Number.isFinite(o.maxTools)) {

@@ -35,7 +35,7 @@ bunx skills add xarhang/bareJS
 Pass a schema object directly before your handler. BareJS automatically coerces numeric and boolean strings in `params` and `query`, enforces `maxBodySize` (`413 Payload Too Large`), and registers the route in OpenAPI `/docs`.
 
 ```typescript
-import { BareJS, Type, Z, native, type Context } from 'barejs';
+import { BareJS, Type, Z, z, native, type Context } from 'barejs';
 
 const app = new BareJS();
 
@@ -64,7 +64,7 @@ app.post('/orders/:orderId', {
 }));
 
 // Standalone middleware validators are also supported:
-app.post('/zod', Z.object({ email: Z.string().email() }), (ctx) => ctx.body);
+app.post('/zod', z(Z.object({ email: Z.string().email() })), (ctx) => ctx.body);
 app.post('/native', native({
   properties: { title: { type: 'string' }, priority: { type: 'number' } },
   required: ['title'] // 'priority' is optional
@@ -102,6 +102,7 @@ app.post('/upload', async (ctx) => {
     allowedTypes: ['image/png', 'image/jpeg', 'application/pdf'] // -> 415 if unsupported
   });
   // Each item in `files` has `{ fieldName, filename, safeName, type, size, file }`.
+  // `type` is what the client claims (Bun 1.4 takes it from the file name). Check the bytes yourself when it matters.
   return {
     fields,
     uploaded: files.map((f) => ({ safeName: f.safeName, size: f.size, type: f.type, fileName: f.file.name }))
@@ -125,6 +126,15 @@ app.post('/upload-stream', async (ctx) => {
 
 ## 3. Production Security Suite, Idempotency & Singleflight
 
+### Middleware order and `next()`
+
+On `BareJS`, `await next()` returns **before** the handler runs, and its value is not the response. It only lets the request continue. `BareEdge` does wait and returns the response. So do not time, trace or clean up after `await next()` on `BareJS`:
+
+- after the response: `app.onResponse((req, res, durationMs) => ...)`
+- clean-up for one request: `ctx.defer(fn)`
+- timing and spans: the built-in `tracing()` or `otel()`, which do wrap the handler
+
+
 ```typescript
 import {
   BareJS, securityHeaders, cors, csrf, timeout, rateLimit,
@@ -137,7 +147,7 @@ const SECRET = process.env.JWT_SECRET;
 if (!SECRET || SECRET.length < 32) {
   throw new Error('JWT_SECRET (>= 32 random characters) must be configured');
 }
-const store = redisStore(Bun.redis, { prefix: 'myapp:' }); // Optional: omit for in-memory Map
+const store = redisStore(Bun.redis, { prefix: 'myapp:' }); // Only for several machines: without it, state is in memory and shared by the workers of listenCluster()
 
 app.use(securityHeaders());
 app.use(cors({ origin: ['https://app.example.com'], credentials: true }));
@@ -145,9 +155,12 @@ app.use(csrf({ allowedOrigins: ['https://app.example.com'] }));
 app.use(timeout(10_000)); // Returns 408 if handler exceeds 10s
 app.use(compress({ minSize: 1024, encodings: ['zstd', 'br', 'gzip'] }));
 app.use(rateLimit({ windowMs: 60_000, max: 100, store }));
+// Do not let untrusted users create files or symlinks in a folder that you serve. The symlink checks are not complete
+// against someone who can write there: on Bun when the path leads to a file over 64 KB, on Windows, and on Deno without permission to read /proc
 app.use(staticFile('public', { maxAge: 3600, etag: true, cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 } }));
 
 // Payment/Order Double-Charge Protection (Idempotency-Key header)
+// Stored responses are limited to 10 MB each (`maxSize`); without `store`, 64 MB in total (`maxBytes`)
 app.post('/payments', idempotency({ ttlMs: 86_400_000, store }), async (ctx) => {
   const body = await ctx.jsonBody();
   return { chargeId: 'ch_101', amount: body.amount, status: 'paid' };
@@ -198,7 +211,7 @@ appWithContext.get('/trace', (ctx) => ({
 // Register a modular plugin
 app.use({
   name: 'health-plugin',
-  install(instance) {
+  install(instance: any) {
     instance.get('/healthz', (ctx: any) => ({ ok: true, traceId: ctx.traceId }));
   }
 });
@@ -292,7 +305,7 @@ const app = new BareJS()
     isRevoked: async (payload) => isBlockedInRedis(payload.jti)
   }));
 
-revokeToken('compromised-jti-123', 3600_000);
+await revokeToken('compromised-jti-123', 3600_000);
 
 // OpenAPI 3.1 auto-detects bareAuth (bearerAuth) & basicAuth schemes automatically
 app.docs({ title: 'Production API', version: '1.0.0' });
@@ -319,12 +332,39 @@ app.ws('/ws/room', {
   message(ws, msg) { ws.publish('lobby', msg); }
 });
 
+// A worker that dies is started again after 200 ms to 5 s (not after stop(), and not when the app never started)
 // One-line multi-core clustering with optional native TLS (Bun, uWS.SSLApp, or Node https)
 app.listenCluster(8443, 4, '0.0.0.0', {
   engine: 'auto', // 'auto' | 'uws' | 'http' (Node.js)
   tls: { keyFileName: '/certs/server.key', certFileName: '/certs/server.crt' }
 });
 ```
+
+### What the workers share
+
+`listenCluster()` starts one process per CPU core. The built-in parts work as if they were one process, without any setting:
+
+| Part | With several workers | To change it |
+| :--- | :--- | :--- |
+| `rateLimit()` | `max` holds for all workers together | `store`, or `perWorker: true` to count in each worker |
+| `idempotency()` | A payment that is sent again runs once, whichever worker gets it | `store` |
+| `revokeToken()` | Every worker refuses the token; `await` it to be sure that all of them know | `revocationStore` |
+| `app.cron()` | One worker runs the job, and another takes over when that one dies | `store`, or `perWorker: true` to run it in every worker |
+| `ws.publish()` | Reaches the subscribers in every worker | None |
+| `memoryStore()`, and everything that uses it | One store, whose values must be JSON | Another store, or `perWorker: true` |
+| `memoryDriver()` (`barejs/memory`) | One set of records | `storeMemoryDriver(store)`, or `perWorker: true` |
+| `metrics()` | `/metrics` shows the sum; a gauge that you set gets a `worker` label | None |
+| `barejs/queue` with a `store` | Each worker keeps its own jobs, and takes over those of a worker that is gone | `storeKey` |
+| `devtools()` | Shows the requests of all workers | None |
+
+The state is kept in the main process, which serves no requests. It survives a worker that dies, but not a restart of the app. For state that must survive a restart, or for several machines, pass a `store`.
+
+- **The main process also runs your module** up to `listenCluster()`. Start work that belongs to the server, such as a timer or a queue, in `app.onStart()`, which only runs in the workers.
+- **Cost:** a request through `rateLimit()` takes one message to the main process and back, and `idempotency()` takes two: about 0.05 to 0.3 ms each. Other routes and `app.listen()` do not change. For a limit on a very busy route, use `perWorker: true` and divide `max` by the number of workers.
+- **When the main process does not answer** within 5 seconds, `rateLimit()`, `idempotency()` and `memoryStore()` fail with an error (`status` 503) instead of letting the request through. Other routes go on.
+- **Created after the start:** a `rateLimit()`, `idempotency()`, `memoryStore()` or `memoryDriver()` that is created inside a handler needs a `name`, so that the workers know which ones belong together.
+- `cache()`, `createSingleflight()` and `circuitBreaker()` work per worker.
+- `await app.listenCluster()` returns in the main process when the first worker serves, and throws when none of them could start. `SIGTERM` lets running requests finish.
 
 ---
 
@@ -390,6 +430,35 @@ const app = new BareJS()
   .use(cache({ cacheControl: 'public, max-age=60, stale-while-revalidate=30', vary: 'Accept-Encoding' }))
   .get('/feed', () => ({ updatedAt: Date.now() }));
 ```
+
+### What `cache()` stores
+
+`cache()` stores a `GET` response only when it cannot depend on more than the cache key, which is the URL plus the headers in `vary`.
+
+- A request with cookies, `Authorization`, `ctx.user` or a header that BareJS does not know is not cached. Put the header in `vary` if the response depends on it, or in `ignoreHeaders` if it does not.
+- A response is not stored when the handler or middleware read something that is not in the key: a request header (also a common one such as `Accept-Language`), `ctx.ip`, all headers at once, `ctx.user`, or a value that earlier middleware put on `ctx`, `ctx.store` or `ctx.req`. List values that are the same for every caller in `ignoreValues`.
+- With `keyGenerator`, requests with a login can be cached, so the key must tell callers apart. What the function reads counts as part of the key.
+- `cacheControl` becomes `private` on a response that depends on the caller.
+- One console warning says why a response was not stored.
+
+```typescript
+import { BareJS } from 'barejs';
+import { cache } from 'barejs/cache';
+
+const app = new BareJS()
+  .derive(() => ({ db: { products: () => [{ id: 1 }] } }))
+  .get('/products', cache({
+    vary: 'Accept-Language',
+    ignoreHeaders: ['x-build-id'],  // added by our proxy, same response
+    ignoreValues: ['db']            // shared by every caller
+  }), (ctx) => ({ language: ctx.req.headers.get('accept-language'), items: ctx.db.products() }));
+```
+
+**Limit:** `cache()` sees what is read through `ctx`. In production it cannot see user state that you keep elsewhere, such as a module variable or `AsyncLocalStorage`. Keep such state on `ctx`, or put it in `keyGenerator`.
+
+While `NODE_ENV` is unset or `development`, `cache()` also runs the handler again on a cache hit. It warns when the new response differs, which points to state that is missing from the key.
+
+`compress()` and `etag()` pass a body on unchanged when it is not complete after 1 second, and stop reading it when the client leaves.
 
 ### AWS Lambda, Cloudflare Pages & Netlify Adapters
 ```typescript
@@ -498,6 +567,7 @@ const app = new BareJS().use(mcp({
 ### Agent Memory (`barejs/memory`) & AI Agents (`barejs/agent`)
 ```typescript
 import { BareJS } from 'barejs';
+import type { Context } from 'barejs';
 import { mcp, getMcpAuth } from 'barejs/mcp';
 import { createMemory, storeMemoryDriver, toMcpTools, toAgentTools } from 'barejs/memory';
 import { createAgent, openaiModel, toolsFromApp, tokenBudgetInterceptor, toolApprovalInterceptor } from 'barejs/agent';
@@ -505,11 +575,11 @@ import { sqliteStore } from 'barejs/store';
 
 // Memory is isolated per { tenantId, userId, namespace }; swap the driver for durable storage.
 const memory = createMemory({ driver: storeMemoryDriver(sqliteStore(db)) /*, embed: myEmbedFn */ });
-const scopeOf = (ctx) => ({ tenantId: getMcpAuth(ctx)!.tenantId!, userId: getMcpAuth(ctx)!.sub });
+const scopeOf = (ctx: Context) => ({ tenantId: getMcpAuth(ctx)!.tenantId!, userId: getMcpAuth(ctx)!.sub });
 
 const app = new BareJS()
   .get('/products', () => [{ id: 1, name: 'Pen' }])
-  .use(mcp({ auth: { /* …see above… */ }, tools: toMcpTools(memory, scopeOf) })); // memory_save/search/get/delete/link
+  .use(mcp({ auth: mcpAuthOptions /* the `auth` object shown above */, tools: toMcpTools(memory, scopeOf) })); // memory_save/search/get/delete/link
 
 const agent = createAgent({
   model: openaiModel({ apiKey: process.env.OPENAI_API_KEY!, model: 'gpt-4.1-mini' }), // or anthropicModel(...)
@@ -570,8 +640,8 @@ const app = new BareJS()
   .get('/stream', (ctx) => {
     ctx.onAbort(() => console.log('Client disconnected'));
     return ctx.sse<{ step: number; at: Date }>((async function* () {
-      yield { data: bareTransformer.serialize({ step: 1, at: new Date() }) };
-      yield { data: bareTransformer.serialize({ step: 2, at: new Date() }) };
+      yield bareTransformer.serialize({ step: 1, at: new Date() });
+      yield bareTransformer.serialize({ step: 2, at: new Date() });
     })());
   });
 
@@ -644,11 +714,10 @@ const { data } = await api.health.get();
 ```
 
 ### Live Ephemeral-Port Testing on Node.js
-When binding port `0` in tests on Node.js, always `await server.ready` before reading `server.port`:
+When binding port `0` in tests, `await app.listen()` before reading `server.port`. It rejects when the server cannot start, for example because the port is in use:
 
 ```typescript
-const server: any = await app.listen(0);
-if (server.ready) await server.ready;
+const server = await app.listen(0);
 const res = await fetch(`http://127.0.0.1:${server.port}/health`);
 await server.stop(true);
 ```

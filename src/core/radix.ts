@@ -6,7 +6,7 @@ export class RadixNode {
   public staticKeys: string[] = [];
   public paramNode: RadixNode | null = null;
   public paramName: string | null = null;
-  public regexParamNodes: Array<{ regex: RegExp; pattern: string; node: RadixNode }> = [];
+  public regexParamNodes: Array<{ regex: RegExp; pattern: string; node: RadixNode; methods: Set<string> }> = [];
   public wildcardNode: RadixNode | null = null;
   public handlers: Record<string, Function> = Object.create(null);
   public handlerParams: Record<string, string[]> = Object.create(null);
@@ -25,11 +25,18 @@ export class RadixNode {
         if (braceIdx !== -1 && part.endsWith('}')) {
           const pName = part.slice(1, braceIdx);
           const pattern = part.slice(braceIdx + 1, -1);
-          let entry = node.regexParamNodes.find((e) => e.pattern === pattern);
-          if (!entry) {
-            entry = { regex: new RegExp(`^(?:${pattern})$`), pattern, node: new RadixNode() };
-            node.regexParamNodes.push(entry);
+          // Patterns are tried in the order in which this method first used them. An entry of other methods can only be
+          // shared when that keeps the order; otherwise their routes would change which route of this method answers.
+          const entries = node.regexParamNodes;
+          let entry = entries.find((e) => e.pattern === pattern && e.methods.has(method));
+          for (let k = entries.length - 1; !entry && k >= 0 && !entries[k]!.methods.has(method); k--) {
+            if (entries[k]!.pattern === pattern) entry = entries[k];
           }
+          if (!entry) {
+            entry = { regex: new RegExp(`^(?:${pattern})$`), pattern, node: new RadixNode(), methods: new Set() };
+            entries.push(entry);
+          }
+          entry.methods.add(method);
           paramNames.push(pName);
           node = entry.node;
         } else {
@@ -128,9 +135,11 @@ export class RadixNode {
 
       if (node.regexParamNodes.length > 0 && segmentLen > 0) {
         const seg = url.slice(pos, j);
+        // Check what the handler will receive, so `%2e` cannot pass a pattern that excludes `.`
+        const decoded = safeDecode(seg);
         for (let r = 0; r < node.regexParamNodes.length; r++) {
           const entry = node.regexParamNodes[r]!;
-          if (entry.regex.test(seg)) {
+          if (entry.regex.test(decoded)) {
             pVals.push(seg);
             const res = matchNode(entry.node, j + 1, pVals);
             if (res) return res;
@@ -158,12 +167,16 @@ export class RadixNode {
     return matchNode(this, i, []);
   }
 
+  private static emitDecode(v: string): string {
+    return `(${v}.indexOf('%') === -1 ? ${v} : (() => { try { return decodeURIComponent(${v}); } catch { return ${v}; } })())`;
+  }
+
   private emitParamsAssign(indent: string, names: string[], vars: string[]): string {
     if (names.length === 0) return '';
     const dec = (name: string, v: string) =>
       name === '*'
         ? `(${v}.indexOf('%') === -1 ? ${v} : (() => { try { return decodeURIComponent(${v}); } catch { return ${v}.split('/').map((_s) => { if (_s.indexOf('%') === -1) return _s; try { return decodeURIComponent(_s); } catch { return _s; } }).join('/'); } })())`
-        : `(${v}.indexOf('%') === -1 ? ${v} : (() => { try { return decodeURIComponent(${v}); } catch { return ${v}; } })())`;
+        : RadixNode.emitDecode(v);
     if (names.includes('__proto__')) {
       let s = `${indent}{ const _p = Object.create(null);\n`;
       for (let i = 0; i < names.length; i++) {
@@ -309,9 +322,10 @@ export class RadixNode {
               code += `${innerIndent}switch(seg${level}) {\n`;
               for (const key of singletons) {
                 const child = this.children[key]!;
-                code += `${innerIndent}  case ${JSON.stringify(key)}:\n`;
+                code += `${innerIndent}  case ${JSON.stringify(key)}: {\n`;
                 code += child.jitCompile(register, level + 1, pathPrefix, `slash${level} + 1`, paramVars, emitCall);
                 code += `${innerIndent}    break;\n`;
+                code += `${innerIndent}  }\n`;
               }
               code += `${innerIndent}}\n`;
             }
@@ -348,11 +362,14 @@ export class RadixNode {
         code += `${innerIndent}if (slash${level} > ${idxPrefix}) {\n`;
         code += `${innerIndent}  const ${pVar} = ${pathPrefix}.slice(${idxPrefix}, slash${level});\n`;
         const newVars = [...paramVars, pVar];
+        if (this.regexParamNodes.length > 0) {
+          code += `${innerIndent}  const pD${level} = ${RadixNode.emitDecode(pVar)};\n`;
+        }
 
         for (let r = 0; r < this.regexParamNodes.length; r++) {
           const entry = this.regexParamNodes[r]!;
           const reVar = register(entry.regex as any);
-          code += `${innerIndent}  if (${reVar}.test(${pVar})) {\n`;
+          code += `${innerIndent}  if (${reVar}.test(pD${level})) {\n`;
           code += entry.node.jitCompile(register, level + 2, pathPrefix, `slash${level} + 1`, newVars, emitCall);
           code += `${innerIndent}  }\n`;
         }

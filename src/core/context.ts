@@ -1,19 +1,33 @@
+import { okInit } from './ok-init';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const _peek: ((p: any) => any) | undefined = (globalThis as any).Bun?.peek;
 /** @internal Marks Requests framed by a real HTTP server driver (Bun, Node, uWS) where Content-Length is enforced at the socket layer. */
 export const TRUSTED_FRAMING = Symbol('barejs.trustedFraming');
+/** @internal Whether a `Content-Type` header is JSON: `application/json`, or any type that ends in `+json`. */
+export const isJsonType = (contentType: string | null | undefined): boolean => {
+  if (!contentType) return false;
+  if (contentType === "application/json") return true;
+  const semi = contentType.indexOf(';');
+  const mime = (semi === -1 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
+  if (mime === "application/json") return true;
+  if (!mime.endsWith("+json")) return false;
+  const slash = mime.indexOf('/');
+  return slash > 0 && slash < mime.length - 6;
+};
+
+/** @internal The whole body of a Request, set by a driver that has it in memory already, so that nothing has to read it from a stream. */
+export const BODY_BYTES = Symbol('barejs.bodyBytes');
 
 const _sharedTextDecoder = new TextDecoder();
-const _sharedTextEncoder = new TextEncoder();
 const limitRaw = (bytes: Uint8Array, maxBytes: number): Uint8Array => {
   if (bytes.byteLength > maxBytes) throw Object.assign(new Error('Payload Too Large'), { status: 413 });
   return bytes;
 };
 const EMPTY_PARAMS: Params = Object.freeze({});
-const TEXT_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } };
-const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } };
-const BYTES_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 'application/octet-stream' } };
+const TEXT_200_INIT = okInit('text/plain; charset=utf-8');
+const HTML_200_INIT = okInit('text/html; charset=utf-8');
+const BYTES_200_INIT = okInit('application/octet-stream');
 
 
 /** Type definition for `Params`. */
@@ -132,10 +146,13 @@ export interface UploadStreamPart {
   value?: string;
 }
 
-import { extractPeerIp, isTrustedProxyIp } from './proxy-ip';
+import { extractPeerIp, isTrustedProxyIp, stripForwardedPort } from './proxy-ip';
 import { parseSafeJson } from './safe-json';
+import { requireSecret } from './web-crypto';
+import { readLimited } from './read-body';
 import { createSseResponse } from './sse';
 import { parseMultipartUpload, streamMultipartUpload } from './multipart';
+import { encodeText } from './encode';
 export { isTrustedProxyIp };
 
 function parseStrictNonNegInt(raw: string): number {
@@ -163,21 +180,36 @@ function parseStrictNonNegInt(raw: string): number {
 
 /** BareJS `Context` class. */
 export class Context {
-  public req!: Request;
-  public params: Params = {};
+  declare public req: Request;
+  public params: Params;
   public _status = 200;
   public _headers?: Record<string, string> | undefined = undefined;
-  public store: Map<string, any> = new Map<string, any>();
+  /** @internal Created on first use, because most requests never need it. */
+  declare public _store: Map<string, any> | undefined;
   public body: any = undefined;
-  public _query: Record<string, string> | undefined = undefined;
-  public _cookies: Record<string, string> | undefined = undefined;
-  public _setCookies: string[] | undefined = undefined;
-  public _requestId: string | undefined = undefined;
-  public _peerIpVal: string | undefined = undefined;
+  declare public _query: Record<string, string> | undefined;
+  declare public _cookies: Record<string, string> | undefined;
+  declare public _setCookies: string[] | undefined;
+  declare public _requestId: string | undefined;
+  declare public _peerIpVal: string | undefined;
   public _peerSource: any = undefined;
+  /**
+   * @internal The request as the framework reads it. The `node:http` engine gives a light one here, and makes the real
+   * `Request` when code looks at `ctx.req`.
+   */
+  public get _src(): Request {
+    return this.req;
+  }
+  /** Request-scoped values, also available through `ctx.set()` / `ctx.get()`. */
+  public get store(): Map<string, any> {
+    return (this._store ??= new Map<string, any>());
+  }
+  public set store(v: Map<string, any>) {
+    this._store = v;
+  }
   public get _peerIp(): string | undefined {
     if (this._peerIpVal === undefined && this._peerSource !== undefined) {
-      this._peerIpVal = extractPeerIp(this.req, this._peerSource);
+      this._peerIpVal = typeof this._peerSource === 'string' ? this._peerSource || undefined : extractPeerIp(this.req, this._peerSource);
       this._peerSource = undefined;
     }
     return this._peerIpVal;
@@ -187,20 +219,21 @@ export class Context {
     this._peerSource = undefined;
   }
   public _trustProxy: boolean | string[] = false;
-  public _detached: boolean = false;
-  public _poolDetached: boolean = false;
-  public _defers: Array<() => any> | undefined = undefined;
-  public _abortController: AbortController | undefined = undefined;
-  public _abortCleanup: (() => void) | undefined = undefined;
-  public _aborted: boolean = false;
-  public _rFilter: ((data: any, status?: number) => any) | undefined = undefined;
+  declare public _detached: boolean;
+  declare public _poolDetached: boolean;
+  declare public _defers: Array<() => any> | undefined;
+  declare public _abortController: AbortController | undefined;
+  declare public _abortCleanup: (() => void) | undefined;
+  declare public _aborted: boolean;
+  declare public _rFilter: ((data: any, status?: number) => any) | undefined;
   /** @internal Set by `compress()` routes so `json()` keeps the serialized body for `_rawJson`. */
-  public _keepRawJson: boolean = false;
+  declare public _keepRawJson: boolean;
   /** @internal The last kept `json()` response and its body, so `compress()` need not read it back. */
-  public _rawJson: { res: Response; text: string } | undefined = undefined;
+  declare public _rawJson: { res: Response; text: string } | undefined;
   /** @internal The body read by `rawText()`/`rawBytes()`, so both can be called again. */
-  public _rawBody: Promise<string | Uint8Array> | undefined = undefined;
-  constructor(trustProxy: boolean | string[] = false) {
+  declare public _rawBody: Promise<ArrayBuffer | Uint8Array> | undefined;
+  constructor(trustProxy: boolean | string[] = false, params: Params = {}) {
+    this.params = params;
     this._trustProxy = trustProxy;
   }
 
@@ -212,7 +245,7 @@ export class Context {
     if (this._abortController) return this._abortController.signal;
     const ac = new AbortController();
     this._abortController = ac;
-    const reqSig = this.req?.signal;
+    const reqSig = this._src?.signal;
     if (this._aborted || reqSig?.aborted) {
       ac.abort();
     } else if (reqSig) {
@@ -238,7 +271,7 @@ export class Context {
     return () => sig.removeEventListener('abort', cb);
   }
 
-  /** @internal Detaches any forwarded `req.signal` listener before Context recycling. */
+  /** @internal Detaches any forwarded `req.signal` listener when the request is done. */
   public _cleanupAbort(): void {
     if (this._abortCleanup) {
       this._abortCleanup();
@@ -258,7 +291,7 @@ export class Context {
   public get query(): Record<string, string> {
     if (this._query !== undefined) return this._query;
     const result: Record<string, string> = {};
-    const url = this.req?.url;
+    const url = this._src?.url;
     if (url) {
       const qIdx = url.indexOf('?');
       if (qIdx !== -1) {
@@ -267,14 +300,18 @@ export class Context {
         const len = hashIdx === -1 ? url.length : hashIdx;
         const hasPlus = url.indexOf('+', start) !== -1;
         const hasPct = url.indexOf('%', start) !== -1;
+        let eq = start - 1;
         while (start < len) {
           let amp = url.indexOf('&', start);
           if (amp === -1 || amp > len) amp = len;
           if (amp > start) {
-            const eq = url.indexOf('=', start);
+            if (eq < start) {
+              eq = url.indexOf('=', start);
+              if (eq === -1) eq = url.length;
+            }
             let k: string;
             let v: string;
-            if (eq !== -1 && eq < amp) {
+            if (eq < amp) {
               k = url.slice(start, eq);
               v = url.slice(eq + 1, amp);
             } else {
@@ -307,7 +344,7 @@ export class Context {
 
   /** All values for a (possibly repeated) query key, in order. */
   public queryAll(key: string): string[] {
-    const url = this.req?.url;
+    const url = this._src?.url;
     const qIdx = url ? url.indexOf('?') : -1;
     if (qIdx === -1) return [];
     const hashIdx = url!.indexOf('#', qIdx);
@@ -326,15 +363,19 @@ export class Context {
   public get cookies(): Record<string, string> {
     if (this._cookies !== undefined) return this._cookies;
     const result: Record<string, string> = Object.create(null);
-    const header = this.req?.headers?.get('cookie');
+    const header = this._src?.headers?.get('cookie');
     if (header) {
       let start = 0;
       const len = header.length;
+      let eq = -1;
       while (start < len) {
         let semi = header.indexOf(';', start);
         if (semi === -1) semi = len;
-        const eq = header.indexOf('=', start);
-        if (eq !== -1 && eq < semi) {
+        if (eq < start) {
+          eq = header.indexOf('=', start);
+          if (eq === -1) eq = len;
+        }
+        if (eq < semi) {
           const k = header.slice(start, eq).trim();
           let v = header.slice(eq + 1, semi).trim();
           if (v.indexOf('%') !== -1) {
@@ -369,11 +410,12 @@ export class Context {
       throw new Error('Invalid cookie sameSite');
     }
     let finalVal = value;
-    if (options.secret) {
-      const sig = createHmac('sha256', options.secret).update(value).digest('base64url');
+    // `secret: undefined` (an unset environment variable) must not write an unsigned cookie
+    if ('secret' in options) {
+      const sig = createHmac('sha256', requireSecret(options.secret, 'Cookie')).update(`${name}=${value}`).digest('base64url');
       finalVal = `${value}.${sig}`;
     }
-    let cookieStr = `${name}=${encodeURIComponent(finalVal)}`;
+    let cookieStr = `${name}=${encodeText(finalVal)}`;
     cookieStr += `; Path=${path}`;
     if (options.domain) cookieStr += `; Domain=${options.domain}`;
     if (options.maxAge !== undefined && Number.isFinite(options.maxAge)) {
@@ -392,6 +434,7 @@ export class Context {
   }
 
   public getSignedCookie(name: string, secret: string): string | null {
+    requireSecret(secret, 'Cookie');
     const cookies = this.cookies;
     if (!Object.hasOwn(cookies, name)) return null;
     const raw = cookies[name];
@@ -401,7 +444,7 @@ export class Context {
     const value = raw.slice(0, dotIdx);
     const sigB64 = raw.slice(dotIdx + 1);
     if (!/^[A-Za-z0-9_-]{43}$/.test(sigB64)) return null;
-    const expected = createHmac('sha256', secret).update(value).digest();
+    const expected = createHmac('sha256', secret).update(`${name}=${value}`).digest();
     const actual = Buffer.from(sigB64, 'base64url');
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
       return null;
@@ -419,39 +462,16 @@ export class Context {
 
   /** `Content-Length` when a real HTTP server enforces it (same rule as the `jsonBody` fast path), otherwise -1. */
   private _trustedLength(): number {
-    if ((this.req as any)[TRUSTED_FRAMING] !== true) return -1;
-    const headers = this.req.headers;
+    if ((this._src as any)[TRUSTED_FRAMING] !== true) return -1;
+    const headers = this._src.headers;
     const raw = headers.get('content-length');
     if (raw === null || headers.get('transfer-encoding') !== null) return -1;
     const len = parseStrictNonNegInt(raw);
     return Number.isSafeInteger(len) ? len : -1;
   }
 
-  private async readBodyWithLimit(maxBytes: number): Promise<Uint8Array> {
-    const reader = this.req.body!.getReader();
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        received += value.byteLength;
-        if (received > maxBytes) {
-          try { await reader.cancel(); } catch {}
-          throw Object.assign(new Error("Payload Too Large"), { status: 413 });
-        }
-        chunks.push(value);
-      }
-    }
-    if (chunks.length === 0) return new Uint8Array(0);
-    if (chunks.length === 1) return chunks[0]!;
-    const combined = new Uint8Array(received);
-    let offset = 0;
-    for (let i = 0; i < chunks.length; i++) {
-      combined.set(chunks[i]!, offset);
-      offset += chunks[i]!.byteLength;
-    }
-    return combined;
+  private readBodyWithLimit(maxBytes: number): Promise<Uint8Array> {
+    return readLimited(this._src.body!, maxBytes);
   }
 
   private _parseAndSanitizeJson(text: string, maxBytes: number): any {
@@ -466,24 +486,8 @@ export class Context {
   public jsonBodySyncOrAsync(maxBytes: number = 1048576, throwOnSyntaxError: boolean = false): any {
     if (this.body !== undefined) return this.body;
 
-    const headers = this.req.headers;
-    const contentType = headers.get("content-type");
-    let isJson = false;
-    if (contentType) {
-      if (contentType === "application/json") {
-        isJson = true;
-      } else {
-        const semi = contentType.indexOf(';');
-        const mime = (semi === -1 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
-        if (mime === "application/json") {
-          isJson = true;
-        } else if (mime.endsWith("+json")) {
-          const slash = mime.indexOf('/');
-          isJson = slash > 0 && slash < mime.length - 6;
-        }
-      }
-    }
-    if (isJson) {
+    const headers = this._src.headers;
+    if (isJsonType(headers.get("content-type"))) {
       const lenHeader = headers.get("content-length");
       let lenNum = NaN;
       if (lenHeader !== null) {
@@ -494,10 +498,25 @@ export class Context {
           throw err;
         }
       }
+      const held: Uint8Array | undefined = (this._src as any)[BODY_BYTES];
+      // A body that was read or locked already goes on below and fails there, as on the other engines
+      if (held !== undefined && !this.req.bodyUsed && !this.req.body!.locked) {
+        if (held.byteLength > maxBytes) throw Object.assign(new Error('Payload Too Large'), { status: 413 });
+        (this.req as any)[BODY_BYTES] = undefined;
+        // Marks the body as read and keeps it locked, so that `ctx.req.text()` and `ctx.rawText()` after this fail as they
+        // do on the other engines. A body that is only cancelled would read as empty.
+        this.req.body!.getReader().cancel().catch(() => {});
+        try {
+          return this._parseAndSanitizeJson(_sharedTextDecoder.decode(held), maxBytes);
+        } catch (e: any) {
+          if (e?.status === 413 || throwOnSyntaxError) throw e?.status ? e : Object.assign(new Error('Malformed JSON payload'), { status: 400 });
+          return (this.body = null);
+        }
+      }
       // Fast-path only when framed by a real HTTP server driver (socket enforces Content-Length)
       // with an exact numeric Content-Length <= maxBytes and no Transfer-Encoding.
       if (
-        (this.req as any)[TRUSTED_FRAMING] === true &&
+        (this._src as any)[TRUSTED_FRAMING] === true &&
         lenHeader !== null &&
         Number.isInteger(lenNum) &&
         lenNum >= 0 &&
@@ -505,7 +524,7 @@ export class Context {
         headers.get("transfer-encoding") === null
       ) {
         if (lenNum === 0) return (this.body = null);
-        const tp = this.req.text();
+        const tp = this._src.text();
         const peeked = _peek !== undefined ? _peek(tp) : tp;
         if (typeof peeked === "string") {
           if (peeked.length === 0) return (this.body = null);
@@ -532,7 +551,7 @@ export class Context {
           }
         );
       }
-      if (!this.req.body) return (this.body = null);
+      if (!this._src.body) return (this.body = null);
       return this.readBodyWithLimit(maxBytes).then(
         (bytes) => {
           if (bytes.byteLength === 0) return (this.body = null);
@@ -561,7 +580,7 @@ export class Context {
     this.req = req;
     this._status = 200;
     this._headers = undefined;
-    if (this.store.size > 0) this.store.clear();
+    this._store?.clear();
     this.params = EMPTY_PARAMS;
     this._query = undefined;
     this._cookies = undefined;
@@ -583,8 +602,7 @@ export class Context {
   }
 
   /**
-   * Detaches this `Context` from the LIFO object pool so it will never be recycled after the response.
-   * Call `ctx.detach()` if you pass `ctx` into a detached background task (`setTimeout`, queue, etc.).
+   * Keeps `ctx.ip`, `ctx.params` and `ctx.signal` usable in a background task after the reply.
    */
   public detach(): this {
     this._poolDetached = true;
@@ -683,12 +701,12 @@ export class Context {
   }
 
   public get(key: string): any {
-    return this.store.get(key);
+    return this._store?.get(key);
   }
 
   /** Reads a request header. Returns `undefined` when it is missing or empty. */
   public getHeader(name: string): string | undefined {
-    return this.req.headers.get(name) || undefined;
+    return this._src.headers.get(name) || undefined;
   }
 
   /** Same as `getHeader()`. */
@@ -714,11 +732,11 @@ export class Context {
   }
 
   public get user(): AuthUser | undefined {
-    return this.store.get('user');
+    return this._store?.get('user');
   }
 
   public set user(value: AuthUser | undefined) {
-    if (value === undefined) this.store.delete('user');
+    if (value === undefined) this._store?.delete('user');
     else this.store.set('user', value);
   }
   
@@ -786,11 +804,11 @@ export class Context {
     const len = this._trustedLength();
     if (len > maxBytes) return Promise.reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
     if (this._rawBody !== undefined) {
-      return this._rawBody.then((raw) => limitRaw(typeof raw === 'string' ? _sharedTextEncoder.encode(raw) : raw, maxBytes));
+      return this._rawBody.then((raw) => limitRaw(raw instanceof Uint8Array ? raw : new Uint8Array(raw), maxBytes));
     }
-    if (len <= 0 && !this.req.body) return Promise.resolve(new Uint8Array(0));
+    if (len <= 0 && !this._src.body) return Promise.resolve(new Uint8Array(0));
     const body = len > 0
-      ? this.req.arrayBuffer().then((ab) => new Uint8Array(ab))
+      ? this._src.arrayBuffer().then((ab) => new Uint8Array(ab))
       : this.readBodyWithLimit(maxBytes);
     this._rawBody = body;
     return body;
@@ -801,15 +819,14 @@ export class Context {
    * Synchronous on the uWebSockets.js Tier-1 fast path; returns a Promise on Web-Standard runtimes.
    */
   public rawText(maxBytes: number = 10 * 1024 * 1024): string | Promise<string> {
+    // Keep the bytes, not the string: decoding drops a BOM and invalid UTF-8, so rawBytes() could not restore them
     const len = this._trustedLength();
-    if (len > maxBytes) return Promise.reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
-    if (this._rawBody !== undefined || (len <= 0 && this.req.body)) {
-      return Promise.resolve(this.rawBytes(maxBytes)).then((bytes) => _sharedTextDecoder.decode(bytes));
+    if (len > 0 && len <= maxBytes && this._rawBody === undefined) {
+      const body = this._src.arrayBuffer();
+      this._rawBody = body;
+      return body.then((bytes) => _sharedTextDecoder.decode(bytes));
     }
-    if (len <= 0) return Promise.resolve('');
-    const body = this.req.text();
-    this._rawBody = body;
-    return body;
+    return Promise.resolve(this.rawBytes(maxBytes)).then((bytes) => _sharedTextDecoder.decode(bytes));
   }
 
   public redirect(url: string, status: number = 302): Response {
@@ -830,7 +847,7 @@ export class Context {
     const opts: ProblemDetails = typeof detailOrOpts === 'string'
       ? { detail: detailOrOpts }
       : (detailOrOpts ?? {});
-    const url = this.req?.url;
+    const url = this._src?.url;
     let instance = opts.instance;
     if (instance === undefined && url) {
       const pathStart = url.indexOf('/', 8);
@@ -915,7 +932,7 @@ export class Context {
 
   public get requestId(): string {
     if (this._requestId !== undefined) return this._requestId;
-    const raw = this.req?.headers?.get('x-request-id');
+    const raw = this._src?.headers?.get('x-request-id');
     const hdr = raw ? raw.replace(/[\x00-\x1f\x7f]/g, '') : '';
     this._requestId = hdr.length > 0 && hdr.length <= 128 ? hdr : crypto.randomUUID();
     return this._requestId;
@@ -923,13 +940,13 @@ export class Context {
 
   public get ip(): string {
     if (isTrustedProxyIp(this._peerIp, this._trustProxy)) {
-      const xff = this.req?.headers?.get('x-forwarded-for');
+      const xff = this._src?.headers?.get('x-forwarded-for');
       if (xff) {
         const parts = xff.split(',');
         if (Array.isArray(this._trustProxy)) {
           let leftmost: string | undefined;
           for (let i = parts.length - 1; i >= 0; i--) {
-            const seg = parts[i]!.trim();
+            const seg = stripForwardedPort(parts[i]!.trim());
             if (!seg) continue;
             leftmost = seg;
             if (!isTrustedProxyIp(seg, this._trustProxy)) return seg;
@@ -937,17 +954,17 @@ export class Context {
           if (leftmost) return leftmost;
         } else {
           for (let i = 0; i < parts.length; i++) {
-            const seg = parts[i]!.trim();
+            const seg = stripForwardedPort(parts[i]!.trim());
             if (seg) return seg;
           }
         }
       }
       const forwarded =
-        this.req?.headers?.get('x-real-ip')?.trim() ||
-        this.req?.headers?.get('cf-connecting-ip')?.trim();
-      if (forwarded) return forwarded;
+        this._src?.headers?.get('x-real-ip')?.trim() ||
+        this._src?.headers?.get('cf-connecting-ip')?.trim();
+      if (forwarded) return stripForwardedPort(forwarded);
     }
-    return this._peerIp || '127.0.0.1';
+    return this._peerIp || '0.0.0.0';
   }
 
   public async upload(options: UploadOptions = {}): Promise<UploadResult> {
@@ -958,3 +975,23 @@ export class Context {
     return streamMultipartUpload(this.req, options);
   }
 }
+
+/** Defaults of the fields that most requests never set. On the prototype they cost nothing per request. */
+Object.assign(Context.prototype, {
+  _store: undefined,
+  _query: undefined,
+  _cookies: undefined,
+  _setCookies: undefined,
+  _requestId: undefined,
+  _peerIpVal: undefined,
+  _detached: false,
+  _poolDetached: false,
+  _defers: undefined,
+  _abortController: undefined,
+  _abortCleanup: undefined,
+  _aborted: false,
+  _rFilter: undefined,
+  _keepRawJson: false,
+  _rawJson: undefined,
+  _rawBody: undefined
+});

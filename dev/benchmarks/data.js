@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798206494617,
+  "lastUpdate": 1798217390973,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11358,6 +11358,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4488.934139050497,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4d47f89965c26d249efd059d5edb18532248450f",
+          "message": "Fix what the fuzz runs found (#23)\n\n- Node.js 24: when a reply fails halfway while an earlier one is still being sent on the same connection, the connection is closed. It stayed open, and the failed reply could look complete.\n- `timeout()` cancels the stream of a reply that comes after its 408. Before, the source of that stream stayed open.\n- Forms and queries with many names without a value (`a&b&c`) no longer block Node.js 24.21 to 24.24 and 26.10 to 26.15.0, whose `URLSearchParams` is slow for them (nodejs/node#67652). This is for `ctx.req.formData()`, `ctx.upload()`, `ctx.queryAll()`, and queries on `BareEdge` and WebSocket routes.\n- Response schemas and `stripUnknown`: a field that matches several patterns or records, for example in `Type.Intersect()`, keeps what all of them declare. A union finds the branch that fits when the object without extra fields is further down.\n- uWebSockets.js: `compress()` reads every `Accept-Encoding` line of a request, not only the first.\n- `sendWebhook()` asks DNS for a host such as `0..`, which is a name and not an address, and checks the answer.\n- JSON bodies that hold only a byte order mark get the same `400` on every server.\n- Bug-Hunter runs once a night and after a change of `src/`, no longer every hour.",
+          "timestamp": "2026-12-25T16:48:11Z",
+          "tree_id": "888f4b4f7797fc9c64ade8d571c15d3093d7a1e8",
+          "url": "https://github.com/xarhang/bareJS/commit/4d47f89965c26d249efd059d5edb18532248450f"
+        },
+        "date": 1798217390661,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 911.2870279744155,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1091.2365378339316,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4253.315957476338,
             "unit": "undefined"
           }
         ]

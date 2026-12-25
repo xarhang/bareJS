@@ -131,6 +131,44 @@
     .nav-links a { color: var(--muted); font-weight: 500; }
     .nav-links a:hover { color: var(--text); text-decoration: none; }
 
+    .nav-tools { display: none; align-items: center; gap: 4px; margin-right: -10px; }
+    .icon-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 44px; height: 44px; border: 0; border-radius: 12px; cursor: pointer;
+      background: none; color: var(--text); -webkit-tap-highlight-color: transparent;
+    }
+    .icon-btn:active { background: var(--surface-2); }
+    .burger span, .burger span::before {
+      display: block; width: 20px; height: 2px; border-radius: 2px; background: currentColor;
+      transition: transform 0.25s ease, background 0.25s ease;
+    }
+    .burger span { transform: translateY(-3.5px); }
+    .burger span::before { content: ""; transform: translateY(7px); }
+    .burger[aria-expanded="true"] span { transform: rotate(45deg); }
+    .burger[aria-expanded="true"] span::before { transform: rotate(-90deg); }
+    .menu {
+      display: none; position: fixed; inset: 57px 0 0; z-index: 19;
+      flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
+      padding: 12px 16px calc(24px + env(safe-area-inset-bottom)); background: var(--bg);
+      visibility: hidden; opacity: 0; transform: translateY(-8px);
+      transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+    }
+    .menu.open { visibility: visible; opacity: 1; transform: none; transition-property: opacity, transform; }
+    .menu a {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 13px 4px; color: var(--text); font-size: 1.3rem; font-weight: 650;
+      letter-spacing: -0.02em; -webkit-tap-highlight-color: transparent;
+    }
+    .menu a:hover { text-decoration: none; }
+    .menu a:active { color: var(--accent); }
+    .menu .more { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+    .menu .more a { padding: 10px 4px; font-size: 1rem; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+    .menu .more a::after { content: "\2197"; font-size: 0.9rem; }
+    .menu a.btn {
+      justify-content: center; margin-top: auto; padding: 14px 18px;
+      font-size: 1rem; font-weight: 600; letter-spacing: 0; color: #0b0d12;
+    }
+
     .hero { padding: 72px 0 52px; text-align: center; }
     .hero h1 {
       font-size: clamp(2.2rem, 5vw, 3.6rem);
@@ -246,10 +284,11 @@
       .container { padding: 0 16px; }
       header { -webkit-backdrop-filter: blur(12px); }
       .nav { height: 56px; }
-      .nav-links { gap: 14px; font-size: 0.85rem; }
-      .nav-links a { padding: 10px 0; }
-      /* These sections are on this page; #docs and the outside links stay */
-      .nav-links a[href^="#"]:not([href="#docs"]) { display: none; }
+      .nav-links { overflow-x: auto; white-space: nowrap; }
+      .js .nav-links { display: none; }
+      .js .nav-tools { display: flex; }
+      .js .menu { display: flex; }
+      .menu-open { overflow: hidden; }
       .hero .actions .btn:nth-child(n+4) { display: none; }
       section[id] { scroll-margin-top: 32px; }
       .hero { padding-top: 32px; }
@@ -260,10 +299,11 @@
       pre { padding: 16px; font-size: 0.8rem; }
       footer.container { margin-top: 24px; padding-top: 24px; padding-bottom: 36px; }
     }
-    @media (max-width: 374px) {
-      .brand .badge { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .menu, .menu * , .burger span, .burger span::before { transition: none !important; }
     }
   </style>
+  <script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
   <header>
@@ -280,8 +320,26 @@
         <a href="./dev/benchmarks/">Benchmarks</a>
         <a href="https://github.com/xarhang/bareJS" target="_blank" rel="noopener">GitHub</a>
       </nav>
+      <div class="nav-tools">
+        <button id="menu-toggle" class="icon-btn burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu"><span></span></button>
+      </div>
     </div>
   </header>
+
+  <nav id="menu" class="menu" aria-label="Menu">
+    <a href="#examples">Examples</a>
+    <a href="#features">Features</a>
+    <a href="#ai-skill">AI Skill</a>
+    <a href="#docs">Docs</a>
+    <div class="more">
+      <a href="./dev/benchmarks/">Benchmarks</a>
+      <a href="https://http-arena.com/frameworks/barejs/" target="_blank" rel="noopener">HttpArena Results</a>
+      <a href="https://web-frameworks-benchmark.netlify.app/result?l=javascript" target="_blank" rel="noopener">Web Frameworks Benchmark</a>
+      <a href="https://context7.com/xarhang/barejs" target="_blank" rel="noopener">Context7 MCP</a>
+      <a href="https://github.com/xarhang/bareJS" target="_blank" rel="noopener">GitHub</a>
+    </div>
+    <a class="btn btn-primary" href="./docs.html#guide">Read the Guide</a>
+  </nav>
 
   <main class="container">
     <section class="hero">
@@ -587,6 +645,22 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
   </footer>
 
   <script>
+    // Full-screen menu on small screens
+    const menu = document.getElementById('menu');
+    const menuToggle = document.getElementById('menu-toggle');
+    function setMenu(open) {
+      menu.classList.toggle('open', open);
+      document.documentElement.classList.toggle('menu-open', open);
+      menuToggle.setAttribute('aria-expanded', String(open));
+    }
+    menuToggle.addEventListener('click', () => setMenu(!menu.classList.contains('open')));
+    // Capture: unlock the page before the link scrolls it
+    menu.addEventListener('click', (e) => { if (e.target.closest('a')) setMenu(false); }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && menu.classList.contains('open')) { setMenu(false); menuToggle.focus(); }
+    });
+    matchMedia('(min-width: 721px)').addEventListener('change', (e) => { if (e.matches) setMenu(false); });
+
     function showTab(name, btn) {
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
       document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));

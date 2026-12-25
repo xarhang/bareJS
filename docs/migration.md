@@ -66,8 +66,8 @@ app.listen(3000);
 import { BareJS, bareRpc, bareTransformer } from 'barejs';
 import { z } from 'zod';
 
-const app = new BareJS({ prefix: '/api' })
-  .post('/tasks', {
+const app = new BareJS()
+  .post('/api/tasks', {
     body: z.object({ title: z.string().min(1) }),
     response: z.object({ id: z.string(), title: z.string() }) // strips any extra fields!
   }, (ctx) => ({ id: crypto.randomUUID(), title: ctx.body.title, internalNote: 'stripped!' }))
@@ -123,19 +123,75 @@ const app = new BareJS()
 
 BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capable core, evolving public surface):
 
-- **Patch releases (`0.3.x`):** Bug fixes, security hardening, and performance improvements. A fix can change behaviour before `v1.0.0`; such changes are listed under "Breaking Changes" or "Security" in `CHANGELOG.md`. `0.3.11` is one of these: see [Upgrading to 0.3.11](#upgrading-to-0311).
+- **Patch releases (`0.3.x`):** Bug fixes, security hardening, and performance improvements. A fix can change behaviour before `v1.0.0`; such changes are listed under "Breaking Changes" or "Security" in `CHANGELOG.md`. `0.3.12` is one of these: see [Upgrading to 0.3.12](#upgrading-to-0312).
 - **Minor releases (`0.x.0`):** May introduce breaking changes or remove previously `@deprecated` aliases, always documented with migration steps in `CHANGELOG.md` and this guide.
 - **Full SemVer stability guarantee:** Begins at `v1.0.0`.
-- **Verification baseline:** Every release is verified by **1,046 automated tests across 82 test suites** (plus a 5-layer autonomous bug-hunter and clean-consumer tarball E2E) on **Bun**, **Node.js 22 & 24**, and **Deno 2.x**.
+- **Verification baseline:** Every release is tested on **Bun**, **Node.js 22 & 24**, and **Deno 2.x**.
 
 ### Known Caveats & Production Trade-Offs
 
-- **LIFO Context Pooling (`ctx.detach()`):** Core `Context` objects are recycled across requests to minimize GC overhead. If you pass `ctx` into a detached background task (`setTimeout`, `queueMicrotask`, fire-and-forget job), call `ctx.detach()` synchronously inside the handler so `ctx` is never recycled while still in use (this also materializes `ctx.ip` and clones `ctx.params`).
-- **In-Process Defaults vs Multi-Pod Deployments:** Default stores for `rateLimit()`, `idempotency()`, `memoryStore()`, and `barejs/queue` are **in-process**. For multi-instance / Kubernetes deployments, configure a shared store (`redisStore()` from `'barejs'`, `upstashStore()` or `d1Store(env.DB)` from `'barejs/store'`, or an external queue such as BullMQ / SQS).
-- **`uWebSockets.js` Accelerator (`barejs/node`):** Optional acceleration requires Node.js `>= 22` and `uWebSockets.js` installed. `UwsContext.text()` sets `content-type: text/plain; charset=utf-8` by default, and handlers referencing unsupported `Context` APIs (e.g., cookies, `defer`, `sse`, `upload`) automatically fall back to Tier-2 `app.fetch()`.
+- **`Context` after the reply:** a `Context` belongs to one request and is never reused. Changes made after the reply have no effect, and request data may be gone, so read what a background task needs before you return.
+- **In-Process Defaults vs Multi-Pod Deployments:** Default stores for `rateLimit()`, `idempotency()`, `memoryStore()`, and `barejs/queue` are **in memory**, and the workers of `listenCluster()` [share them](guide.md#what-the-workers-share). For several machines or Kubernetes pods, configure a shared store (`redisStore()` from `'barejs'`, `upstashStore()` or `d1Store(env.DB)` from `'barejs/store'`, or an external queue such as BullMQ / SQS).
+- **`uWebSockets.js` Accelerator (`barejs/node`):** Optional acceleration requires Node.js `>= 22` and `uWebSockets.js` 20.70 or later, which is not on npm: `npm install uNetworking/uWebSockets.js#v20.72.0`. `UwsContext.text()` sets `content-type: text/plain; charset=utf-8` by default, and handlers referencing unsupported `Context` APIs (e.g., cookies, `defer`, `sse`, `upload`) automatically fall back to Tier-2 `app.fetch()`.
 - **WebSocket clients behind auth middleware:** Middleware registered before `app.ws()` runs on the upgrade request, and browsers cannot set `Authorization` on a WebSocket. Authenticate sockets with a cookie or a query token, or register public sockets before the auth middleware.
-- **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports (28.7 KB gz). Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
+- **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports. Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
 - **Synthetic `app.fetch(new Request(...))` vs Live HTTP Framing:** When calling `app.fetch(new Request(...))` directly (tests, micro-benchmarks, Edge), BareJS enforces streaming byte-limit checking via `readBodyWithLimit()` to guard against forged `Content-Length` OOM DoS. Over real HTTP drivers (`Bun.serve`, `nodeDriver`, `uWebSockets.js`), BareJS enables its internal `TRUSTED_FRAMING` fast-path for `Content-Length <= maxBodySize` without `Transfer-Encoding`.
+
+### Upgrading to 0.3.12
+
+`0.3.12` fixes security problems in most modules, so upgrade even if some of these changes affect you.
+
+| If you use | What changed | What to do |
+| :--- | :--- | :--- |
+| Middleware in an array, or a value that may be `undefined` | Throws at startup | Spread the array: `app.get('/x', ...auth, handler)` |
+| Signed cookies | Cookies signed by an older version are not accepted | Nothing; users sign in once more |
+| An empty cookie secret, `hasRole(undefined)`, or edge `basicAuth()` without credentials | Throws | Set the value |
+| `cors({ origin })` with an async function | Throws | Return a boolean |
+| `cache()` for requests with an API key or a header that BareJS does not know | Not cached | Add the header to `vary` if the response depends on it, else to `ignoreHeaders` |
+| `cache()` on a route whose handler reads a header, `ctx.ip`, `ctx.user` or a value from middleware such as `derive()` | The response is not stored, and one console warning says why | Add the header to `vary` or the value to `keyGenerator`; list shared values such as `db` in `ignoreValues` |
+| `cache()` with state kept outside `ctx` (module variables, `AsyncLocalStorage`) | `cache()` cannot see it in production | Keep it on `ctx`, or put it in `keyGenerator` |
+| `compress()` or `etag()` on a body that takes more than 1 second | Sent without compression or `ETag` | Nothing |
+| A proxy that builds `new Response(r.body, { headers: r.headers })` from `fetch()` | Only a returned `fetch()` response is repaired | Delete `content-encoding` and `content-length` ([recipe](cookbook.md#9-proxy-another-server)) |
+| `fetch(url, { decompress: false })` on Bun from a server that sends `deflate` without its zlib header | The reply loses `Content-Encoding` | Send `Accept-Encoding: gzip, br` to that server |
+| `idempotency()` | Ignores `GET` and other safe methods; another query string answers `422`; other cookies or unknown headers answer `409 IDEMPOTENCY_SCOPE_MISMATCH` | Use a new key for a new operation. Set `scopeCookies`, `keyScope` or `ignoreHeaders` if headers change between retries |
+| `idempotency()` with large or many responses | A response over 10 MB, one dropped from the 64 MB total or past `maxKeys` (10,000), or one that could not be saved answers a retry with `409`. The request does not run again | Raise `maxSize`, `maxBytes` or `maxKeys` if you need replays |
+| `idempotency()` without `store` and a long `ttlMs` | Past 1,000,000 unexpired keys, or 500,000 of one caller or address, new keys get `503` | Set `trustProxy` behind a proxy, else all clients count as one address. Raise `maxKnownKeys`, lower `ttlMs`, or pass a `store` |
+| `memoryStore()` as the store of workflows or locks | Throws when `maxEntries` (10,000) of them have not expired. Before, the oldest was forgotten, and could run twice | Raise `maxEntries`, or use another store |
+| `memoryStore()` as the store of `idempotency()` | Has the limits of `idempotency()` without a store. Its entries are not in `store.keys()` | Nothing |
+| `response` with a union in which one branch accepts any fields (`Type.Any()`, a record) and another names them | Fields that only the first accepts are removed, unless the value fits it without undeclared fields. A `oneOf` that then fits several branches answers `500` | Name the fields that clients need |
+| `revokeToken()` | Throws past 1,000,000 unexpired tokens. Before, the oldest of 10,000 became valid again | Pass a `revocationStore` |
+| A limit from `Number(process.env.X)` in `rateLimit()`, `createQueue()`, `sendWebhook()`, `createAgent()` or `tokenBudgetInterceptor()` | `NaN` throws | Set the variable or give a default |
+| A bare schema as a route argument: `app.post('/x', Z.object({...}), handler)` | Throws at startup. Before, it was ignored and nothing was checked | Pass `z(schema)` or `{ body: schema }` |
+| A route without a handler, `BareEdge.use(undefined)`, `tls` without a key (Bun), a secret that is not a non-empty string | Throws | Pass the value |
+| `ctx.ip` compared with `127.0.0.1` | An unknown peer address is `0.0.0.0` | Do not treat an unknown address as local |
+| `bareAuth()` with an empty or missing secret, or a `Buffer` or `CryptoKey` as `secret` | Throws at startup instead of answering `401` | Await the secret and pass a string; use `publicKey` for a `CryptoKey` |
+| uWebSockets.js older than 20.70 | Not used, because it allows request smuggling: `node:http` serves with a warning, and `engine: 'uws'` throws | `npm install uNetworking/uWebSockets.js#v20.72.0` |
+| Bun older than 1.4.4 | Not supported: `listen()` warns, because its HTTP server has known problems, some of them security problems | `bun upgrade` |
+| `ws.send()` results on uWebSockets.js | Positive: sent, `-1`: queued, `0`: dropped (was `1`, `0`, `2`) | Change code that compares the number |
+| `ctx.send()` on `BareEdge` | `status` is `'success'` or `'error'`, not the number | Read the HTTP status instead |
+| Mounted apps with `onResponse()` or `onError()` | The hooks now run for the routes of that app | Remove a hook that you do not want there |
+| `group()` with `onRequest()` | The hook runs after the middleware of the parent | Register it on the parent to run it first |
+| `onError` that returns a plain object | The status is `err.status`, not always `500` | Call `ctx.status()` to choose another |
+| `rpc()` notifications and `undefined` results | A failed notification gets no answer; `undefined` is `result: null` | Nothing |
+| JSON Schema with an unsupported keyword or an unresolvable `$ref` | Throws at startup | Change the schema |
+| `response` or `stripUnknown` with undeclared fields inside unions, tuples or deep data | The fields are removed; data nested too deep is refused | Declare the fields that clients need |
+| Sub-apps with `onRequest` hooks | The hooks now run after mounting | Remove a hook that you do not want there |
+| `new BareJS({ poolSize })`, `normalizePoolSize()` or `BARE_DEBUG_UAF` | Removed: a `Context` is never reused. A `poolSize` that is still passed has no effect | Remove them |
+| A path check on the original url with repeated slashes | `ctx.req.url` of `//admin` is now `/admin` on `BareJS`, as it was on `BareEdge` | Nothing |
+| WebSocket clients that do not read (Node.js) | Disconnected at 16 MB of unsent data | Check the result of `ws.send()` |
+| SSE clients that do not read | Disconnected at 16 MB of unsent data | Nothing |
+| `file()` with a dotfile | Answers `404` | Serve it with your own route |
+| `devtools()` on Workers | Off by default | Pass `enabled: true` behind your own auth |
+| `devtools()` with your own headers | Unknown headers are shown as `[REDACTED]` | List safe ones in `showHeaders` |
+| `listenCluster()` with `rateLimit()`, `idempotency()`, `revokeToken()`, `memoryStore()` or `memoryDriver()` | The workers [share the state](guide.md#what-the-workers-share). Before, each had its own, so a limit of 100 let 100 per worker through | If you divided `max` by the number of workers, set the real limit, or `perWorker: true` |
+| `listenCluster()` with `app.cron()` | One worker runs the job, not every worker | Set `perWorker: true` for a job on the memory of the worker itself |
+| `listenCluster()` on Bun | The main process no longer serves requests, and one more worker does. The promise resolves when a worker serves, and rejects when none could start | Move work after `await app.listenCluster()` that handles requests or jobs into `app.onStart()` |
+| `memoryStore()` with values that are not JSON, under `listenCluster()` | A `Date`, `Map` or class instance comes back as `JSON.parse(JSON.stringify(value))` | Store JSON, or set `perWorker: true` |
+| `revokeToken()` | Returns a promise in a worker | `await` it, to be sure that every worker refuses the token |
+| `metrics()` gauges with `listenCluster()` | Have a `worker` label, and counters are the sum of all workers | Sum over `worker` in your queries |
+| `barejs/queue` with `storeKey` per worker | The workers keep their jobs apart by themselves | Use one `storeKey` per machine |
+| `rpc()` errors | The text is hidden unless `NODE_ENV=development` | Set `NODE_ENV` while developing |
+| Two agent tools with the same name | Throws | Rename one |
 
 ### Upgrading to 0.3.11
 
@@ -163,6 +219,7 @@ BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capa
 
 The typed proxy RPC client `bareTreaty` (re-exported from both `'barejs'` and `'barejs/client'`) has been renamed to `bareRpc` for a clearer, framework-agnostic API. `bareTreaty` remains exported as a `@deprecated` compatibility alias during `0.3.x` and is scheduled for removal in **`v1.0.0`**.
 
+<!-- docs-check: skip before and after, side by side -->
 ```typescript
 // Before (deprecated)
 import { bareTreaty } from 'barejs';
@@ -186,6 +243,7 @@ The root package export `type BareStore` from `'barejs'` collided in name with t
 - Use **`SecurityStore` from `'barejs'`** when typing `redisStore()`, `rateLimit()`, `idempotency()`, or JWT revocation stores.
 - Use **`BareStore` from `'barejs/store'`** when typing the generic KV store interface (`memoryStore()`, `sqliteStore()`, `upstashStore()`, `d1Store()`, `kvStore()`) and its adapters (`toRateLimitStore()`, `toIdempotencyStore()`, `toCacheStore()`).
 
+<!-- docs-check: skip before and after, side by side -->
 ```typescript
 // Before (deprecated root alias)
 import { redisStore, type BareStore } from 'barejs';
@@ -205,7 +263,7 @@ const rlStore = toRateLimitStore(kv);
 
 - **Fail-Closed `bareAuth()` JWT/JWKS Verification:** Empty/weak secrets are rejected, `alg: 'none'` is blocked, and non-canonical Base64URL trailing-bit mutations on asymmetric signatures are rejected. Always pass a cryptographically random secret (`>= 32` bytes) or valid `CryptoKey`/JWKS configuration and fail fast at startup if the secret env var is missing.
 - **Strict `csrf()` Origin/Host Validation & `trustProxy` CIDR Allowlisting:** `csrf()` strictly validates `Origin`/`Referer`/`Host` and rejects spoofed forwarded hosts unless the peer IP matches an explicit `trustProxy` CIDR allowlist. `trustProxy: true` should only be used behind a trusted reverse proxy that strips client-supplied `X-Forwarded-*` headers.
-- **`app.setNotFound()` Zero-Argument Signature:** Custom not-found handlers use `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))` (zero arguments) to preserve fast-path compilation and response typing.
+- **`app.setNotFound()`:** The handler gets `ctx` and returns a plain object with a `status`, such as `app.setNotFound(() => ({ status: 404, message: 'Not Found' }))`, a string or a `Response`.
 - **Validator Middleware Exports vs Schema Builders:** Lowercase `z` and `t` exported from `'barejs'` are **validator middlewares** (`z(zodSchema)`, `t(typeboxSchema)`), not schema builders. Use `import { Z, Type } from 'barejs'` or `import { z } from 'zod'` / `import { Type } from '@sinclair/typebox'` when constructing schemas.
 - **Single-Object `app.macro()` & `basicAuth()` Options:** `app.macro()` accepts a single object map (`app.macro({ auth: { beforeHandle, resolve } })`), not a 2-arg `(name, def)` signature. `basicAuth()` uses `{ user, pass }`, not `{ username, password }`.
 - **Single-Argument `ctx.json()`:** Use `ctx.status(201).json(data)` (single argument to `ctx.json`), or `ctx.status(201); return data;` so response-schema secret stripping runs.

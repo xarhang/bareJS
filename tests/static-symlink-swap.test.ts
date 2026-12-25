@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { file, staticFile } from '../src';
@@ -112,7 +112,10 @@ test('symlinks that stay in the root are followed', async () => {
 test.skipIf(process.platform !== 'linux')('no descriptor stays open', async () => {
   const mw = staticFile(root);
   const etag = (await get(mw, '/small.txt', {}, 'HEAD')).headers.get('etag')!;
-  const before = readdirSync('/proc/self/fd').length;
+  // Only the files of this test: with Vitest, other test files run as threads of the same process
+  const open = () => readdirSync('/proc/self/fd').filter((fd) => {
+    try { return readlinkSync(`/proc/self/fd/${fd}`).startsWith(realpathSync(root)); } catch { return false; }
+  }).length;
   for (let i = 0; i < 50; i++) {
     await get(mw, '/small.txt', {}, 'HEAD');
     await get(mw, '/large.txt', {}, 'HEAD');
@@ -129,5 +132,5 @@ test.skipIf(process.platform !== 'linux')('no descriptor stays open', async () =
     await get(mw, '/large.txt');
   }
   await new Promise((r) => setTimeout(r, 100));
-  expect(readdirSync('/proc/self/fd').length - before < 10).toBe(true);
+  expect(open()).toBeLessThan(10);
 });

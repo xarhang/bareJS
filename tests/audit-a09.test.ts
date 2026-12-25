@@ -191,12 +191,15 @@ const compressed = (length: number) => {
 
 test('compress() keeps the event loop free for large bodies', async () => {
   const { body, app } = compressed(3_000_000);
-  let ticks = 0;
-  const timer = setInterval(() => { ticks++; }, 1);
+  // Turns of the event loop: thousands when it is free, almost none when it is blocked, also on a slow machine
+  let turns = 0;
+  let running = true;
+  const turn = () => { turns++; if (running) setImmediate(turn); };
+  setImmediate(turn);
   const res = await get(app, '/x', { 'accept-encoding': 'br' });
-  clearInterval(timer);
+  running = false;
   // The callback functions of `node:zlib` in Deno run on the main thread
-  if (!('Deno' in globalThis)) expect(ticks).toBeGreaterThan(5);
+  if (!('Deno' in globalThis)) expect(turns).toBeGreaterThan(200);
   expect(res.headers.get('content-encoding')).toBe('br');
   expect(brotliDecompressSync(new Uint8Array(await res.arrayBuffer())).toString()).toBe(body);
 });

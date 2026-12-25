@@ -66,11 +66,21 @@ test('no server path gives a name without a value to URLSearchParams, which is s
     .get('/query', (c) => c.json(c.query))
     .get('/schema', { query }, (c: any) => c.json(c.query))
     .post('/form', async (c) => c.json([...(await c.req.formData()).keys()]))
+    .post('/copy', async (c) => {
+      const copy = await c.req.clone().formData();
+      // Both can be read
+      return c.json([...copy.keys()].length === [...(await c.req.formData()).keys()].length ? [...copy.keys()] : 'differs');
+    })
     .post('/once', idempotency(), async (c) => c.json([...(await c.req.formData()).keys()]))
     .post('/upload', async (c) => c.json((await c.upload()).fields));
   app.ws('/ws', { query, message() {} } as any);
   const edge = new BareEdge()
-    .get('/query', (c) => c.json(c.query));
+    .get('/query', (c) => c.json(c.query))
+    .post('/form', async (c) => c.json([...(await c.req.formData()).keys()]))
+    .post('/copy', async (c) => c.json([...(await c.req.clone().clone().formData()).keys()]));
+  const hooked = new BareJS()
+    .onRequest(() => undefined)
+    .post('/form', async (c) => c.json([...(await c.req.formData()).keys()]));
   const server: any = await app.listen(0, '127.0.0.1');
   const port = server?.port ?? (app as any).server?.port;
   const Original = globalThis.URLSearchParams;
@@ -97,6 +107,10 @@ test('no server path gives a name without a value to URLSearchParams, which is s
         expect(await (await fetch(`http://127.0.0.1:${port}/once`, chunked())).json()).toEqual(['a', 'b', 'a']);
         const { body } = await awsLambda(app)({ version: '2.0', rawPath: '/form', headers: init.headers, body: 'a&b&a', requestContext: { http: { method: 'POST' } } } as any);
         expect(JSON.parse(body!)).toEqual(['a', 'b', 'a']);
+        // Requests of the app, or of a server that calls `app.fetch()`
+        for (const [target, path] of [[app, '/form'], [app, '/copy'], [edge, '/form'], [edge, '/copy'], [hooked, '/form']] as const) {
+          expect(await (await target.fetch(new Request(`http://localhost${path}`, { ...init, body: 'a&b&a' }))).json()).toEqual(['a', 'b', 'a']);
+        }
       }
       const upload = await fetch(`http://127.0.0.1:${port}/upload`, { method: 'POST', headers: { 'content-type': FORM_TYPES[1]! }, body: 'a&b&a' });
       expect(await upload.json()).toEqual({ a: '', b: '' });

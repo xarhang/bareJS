@@ -14,7 +14,6 @@ import { isValidHostHeader } from '../core/proxy-ip';
 import { readBodyStart, type BodyStart } from './body-start';
 import { readyOf } from './ready';
 import { MAX_WS_BUFFERED } from './node-ws';
-import { readsForm } from '../utils/form-params';
 
 /** Configuration and type contract for `UwsRouteEntry`. */
 export interface UwsRouteEntry {
@@ -1408,10 +1407,7 @@ export function serveUws(
           body: bodyBuf && bodyBuf.length > 0 ? (bodyBuf as any) : undefined
         });
         (webReq as any)[TRUSTED_FRAMING] = true;
-        if (bodyBuf && bodyBuf.length > 0) {
-          (webReq as any)[BODY_BYTES] = bodyBuf;
-          readsForm(webReq);
-        }
+        if (bodyBuf && bodyBuf.length > 0) (webReq as any)[BODY_BYTES] = bodyBuf;
         webReq._watch = watch;
       } catch {
         if (!watch.aborted) {

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798197914856,
+  "lastUpdate": 1798204567542,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11241,6 +11241,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4646.742991053865,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ceba8284cb7223f6e1393bda87ffb248974dbe88",
+          "message": "Answer requests with Content-Length: 0 on uWebSockets.js (#11)\n\nuWebSockets.js does not call onData() for them when the headers arrive in more than one packet, so the request was never answered.",
+          "timestamp": "2026-12-25T13:14:15Z",
+          "tree_id": "bf1e884acee30a91732f3569e67a7e26cf7380e2",
+          "url": "https://github.com/xarhang/bareJS/commit/ceba8284cb7223f6e1393bda87ffb248974dbe88"
+        },
+        "date": 1798204566960,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 847.3660425482581,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 973.6782984808702,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4912.764472526881,
             "unit": "undefined"
           }
         ]

@@ -1,5 +1,6 @@
 import type { Context, Middleware, Next } from '../core/context';
 import { keepFetched } from '../core/fetched';
+import { isLater, joinPipeline } from '../core/pipeline';
 
 /** Configuration and type contract for `TracingSpan`. */
 export interface TracingSpan {
@@ -89,6 +90,7 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
     try {
       res = await next();
     } catch (err) {
+      if (isLater(err)) throw err;
       didThrow = true;
       thrownErr = err;
     }
@@ -126,8 +128,9 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
     if (didThrow) throw thrownErr;
     return res;
   };
-  (wrapTracing as any).__wrapHandler = wrapTracing;
-  return wrapTracing;
+  const mw = joinPipeline(wrapTracing);
+  (mw as any).__wrapHandler = wrapTracing;
+  return mw;
 };
 
 /** BareJS exported `serverTiming`. */

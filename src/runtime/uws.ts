@@ -91,6 +91,16 @@ function collectHeaders(req: any): Record<string, string> {
   return h;
 }
 
+/** `getHeader()` only gives the first value of a repeated header. */
+const acceptEncodingOf = (req: any): string | undefined => {
+  if (typeof req?.getHeader !== 'function') return undefined;
+  const first: string = req.getHeader('accept-encoding');
+  if (!first || typeof req.forEach !== 'function') return first || undefined;
+  const all: string[] = [];
+  req.forEach((name: string, value: string) => { if (name === 'accept-encoding') all.push(value); });
+  return all.length > 1 ? all.join(', ') : first;
+};
+
 const HEADER_LINE_RE = /^[a-z0-9_-]+:(?:[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])?)?$/;
 /** The host of an earlier request that made a valid url. */
 let knownHost = 'localhost';
@@ -1170,9 +1180,7 @@ export function serveUws(
               }
             }
           }
-          const acceptEnc = compressRaw && req && typeof req.getHeader === 'function'
-            ? (req.getHeader('accept-encoding') || undefined)
-            : undefined;
+          const acceptEnc = compressRaw ? acceptEncodingOf(req) : undefined;
           if (!snapHeaders && needsAsyncHeaders && req && typeof req.forEach === 'function') {
             snapHeaders = collectHeaders(req);
           }
@@ -1260,9 +1268,7 @@ export function serveUws(
         if (compressRaw) {
           ctx._compressRaw = compressRaw;
           ctx._compressResponse = r.compressResponse;
-          ctx._acceptEnc = req && typeof req.getHeader === 'function'
-            ? (req.getHeader('accept-encoding') || undefined)
-            : undefined;
+          ctx._acceptEnc = acceptEncodingOf(req);
         }
         if (req) {
           if (typeof req.getQuery === 'function') ctx._queryStr = req.getQuery();

@@ -6,13 +6,13 @@ Looks for bugs with random input, changed code and wrong options. It runs in Git
 | --- | --- | --- |
 | `bun run test:hunt` | Layers 1 to 4: differential, property, chaos and concurrency tests | every night |
 | `bun run test:mutate` | Layer 5: changes the source and checks that the tests notice | every night |
-| `bun run test:fuzz` | Area fuzzer: 16 areas, each on Bun, `node:http`, uWebSockets.js and Deno | every hour, and when `src/` changes on `main` |
+| `bun run test:fuzz` | Area fuzzer: 16 areas, each on Bun, `node:http`, uWebSockets.js and Deno | every night, and when `src/` changes on `main` |
 | `bun run test:package` | Installs the npm package on the oldest and newest Bun and Node.js | every night |
 | `bun run test:coverage-table` | One basic check for each export and option. Fails when a new one has no check | as part of `test:package` |
 
 ## Area fuzzer
 
-Each hourly run takes 4 areas for 45 minutes, so every area runs 6 times a day. The settings are in `schedule.ts`. To start it by hand, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes.
+Every night, each of the 16 areas runs for 10 minutes. After a change of `src/` on `main` it is 5 minutes. For a longer look, for example before a larger release, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes (45 when left empty). The settings are in `schedule.ts`.
 
 ```sh
 bun scripts/bug-hunter/fuzz/run.ts --areas=1,6 --seconds=60

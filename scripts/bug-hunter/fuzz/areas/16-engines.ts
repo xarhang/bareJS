@@ -306,7 +306,9 @@ const clientRun = async (c: CallCase, t: any): Promise<string[]> => {
     if (method !== 'get' && got.body !== JSON.stringify({ t: q.text.toWellFormed() })) fail('client: body does not arrive as it was given', detail);
     const empty = [204, 205, 304].includes(status);
     const ok = status < 300;
-    const want = empty ? null : { echo: String(status) };
+    // `fetch()` of Deno drops the body of a redirect that has no Location
+    const isDropped = c.net && t.engine === 'deno' && [301, 302, 303, 307, 308].includes(status);
+    const want = empty || isDropped ? null : { echo: String(status) };
     if (res.ok !== ok || res.status !== status || JSON.stringify(ok ? res.data : res.error) !== JSON.stringify(want)) fail('client: result differs from the answer of the server', { ...detail, status, res: { ok: res.ok, status: res.status, data: res.data, error: res.error } });
   }
   return seen;

@@ -5,6 +5,7 @@ import { Type } from '@sinclair/typebox';
 import { z } from 'zod';
 import { securityHeaders } from '../src/security/headers';
 import { ON_NODE as ONLY_NODE } from '../src/core/lazy-request';
+import { compress } from '../src/utils/compress';
 import { serveUws, tryLoadUws } from '../src/runtime/uws';
 
 function createMockUws() {
@@ -76,10 +77,11 @@ function createMockUws() {
       getMethod: () => method.toLowerCase(),
       getUrl: () => url,
       getQuery: () => query,
-      getHeader: (k: string) => hdrs[k.toLowerCase()] || '',
+      // As the real one: only the first value of a repeated header, here one per line
+      getHeader: (k: string) => (hdrs[k.toLowerCase()] || '').split('\n')[0]!,
       getParameter: (i: number) => params[i] ?? '',
       forEach: (cb: (k: string, v: string) => void) => {
-        for (const [k, v] of Object.entries(hdrs)) cb(k.toLowerCase(), v);
+        for (const [k, v] of Object.entries(hdrs)) for (const line of v.split('\n')) cb(k.toLowerCase(), line);
       }
     };
   }
@@ -363,6 +365,30 @@ describe('uWebSockets.js driver (serveUws)', () => {
       if (prevEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = prevEnv;
     }
+  });
+
+  it('compresses with every Accept-Encoding line of a request, as the slow path does', async () => {
+    const { mockModule, routes, getAny, makeRes, makeReq } = createMockUws();
+    const app = new BareJS();
+    const mw = compress({ minSize: 0, encodings: ['br', 'gzip'] });
+    app.get('/text', mw, (ctx: any) => ctx.text(`${ctx.query.a}${'abc '.repeat(100)}`));
+    app.get('/later', mw, async (ctx: any) => { await Promise.resolve(); return ctx.text(`${ctx.query.a}${'abc '.repeat(100)}`); });
+    app.compile();
+    const srv: any = serveUws({ port: 0, hostname: '127.0.0.1', reusePort: false, uwsRoutes: (app as any).buildUwsRoutes(), fetch: (req: Request, ip: any) => app.fetch(req, ip) } as any, mockModule);
+    const encoding = async (handler: Function, path: string, accept: string) => {
+      const res = makeRes();
+      handler(res, makeReq('GET', path, 'a=1', { host: 'localhost', 'accept-encoding': accept }));
+      for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+      return res._result().headers['content-encoding'];
+    };
+    for (const path of ['/text', '/later']) {
+      for (const [accept, want] of [['gzip', 'gzip'], ['gzip\nbr, gzip;q=0.5', 'br'], ['identity\ngzip', 'gzip'], ['br\nbr;q=0, gzip', undefined]] as const) {
+        const fast = await encoding(routes.get[path]!, path, accept);
+        expect(fast).toBe(await encoding(getAny()!, path, accept));
+        if (want) expect(fast).toBe(want);
+      }
+    }
+    await srv.stop(true);
   });
 
   it('reads a JSON body that uWebSockets.js has in memory with the same limits and checks as a streamed one', async () => {

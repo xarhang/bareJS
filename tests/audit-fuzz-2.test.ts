@@ -176,6 +176,21 @@ it('incr() gives a value that was stored without a TTL one', async () => {
   expect((await s.incr('n', 20)).count).toBe(1);
 });
 
+it('sendWebhook() asks DNS for a name of digits and dots that is not an address', async () => {
+  const dns = (process as any).getBuiltinModule('node:dns/promises');
+  const { lookup } = dns;
+  const asked: string[] = [];
+  dns.lookup = async (name: string) => { asked.push(name); return [{ address: '10.0.0.1', family: 4 }]; };
+  try {
+    for (const host of ['0..', '127.1..', '2130706433..']) {
+      await expect(sendWebhook(`http://${host}:9/`, { a: 1 }, { secret: 's', retries: 0 })).rejects.toThrow('Blocked');
+    }
+  } finally {
+    dns.lookup = lookup;
+  }
+  expect(asked).toEqual(['0..', '127.1..', '2130706433..']);
+});
+
 it('sendWebhook() does not fall back to localhost when DNS has no address', async () => {
   const { createServer } = await import('node:http');
   const dns = (process as any).getBuiltinModule('node:dns/promises');

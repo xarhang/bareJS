@@ -9,15 +9,13 @@ import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Fuzzing time of one area in one run. */
-export const MINUTES_PER_RUN = 45;
+/** Fuzzing time of one area: every night, after a change of `src/` on `main`, and by hand when no time is given. */
+export const MINUTES: Record<string, number> = { schedule: 10, push: 5, workflow_dispatch: 45 };
 /** Longest time that can be asked for by hand. A GitHub job ends after 360 minutes. */
 export const MAX_MINUTES = 300;
-/** Areas of one hourly run. TOTAL_AREAS divided by this is the length of one rotation in hours. */
-export const AREAS_PER_HOUR = 4;
 export const TOTAL_AREAS = 16;
-/** Fuzz jobs that run at the same time. */
-export const MAX_PARALLEL = 16;
+/** Fuzz jobs that run at the same time. Fewer when nobody waits for them, so that the CI of a pull request finds free runners. */
+export const MAX_PARALLEL: Record<string, number> = { schedule: 8, push: 8, workflow_dispatch: 16 };
 /** Time of a fuzz job for setup and upload, on top of the fuzzing time. */
 export const EXTRA_JOB_MINUTES = 15;
 /** The optional uWebSockets.js engine, installed into its own folder. */
@@ -37,38 +35,33 @@ const parseAreas = (text: string): number[] => {
   return [...new Set(ids)];
 };
 
-/** The areas of one run. A scheduled run takes its turn from the UTC hour, also when it starts late. */
-export const areasFor = (event: string, date: Date, inputs: Inputs = {}): number[] => {
-  if (event === 'schedule') {
-    const turn = date.getUTCHours() % (TOTAL_AREAS / AREAS_PER_HOUR);
-    return allAreas().slice(turn * AREAS_PER_HOUR, (turn + 1) * AREAS_PER_HOUR);
-  }
-  if (event === 'workflow_dispatch') return parseAreas((inputs.areas ?? '').trim());
-  if (event === 'push') return allAreas();
-  throw new Error(`Unknown event "${event}"`);
+export const areasFor = (event: string, inputs: Inputs = {}): number[] => {
+  if (!Object.hasOwn(MINUTES, event)) throw new Error(`Unknown event "${event}"`);
+  return event === 'workflow_dispatch' ? parseAreas((inputs.areas ?? '').trim()) : allAreas();
 };
 
 export const minutesFor = (event: string, inputs: Inputs = {}): number => {
   const text = (inputs.minutes ?? '').trim();
-  if (event !== 'workflow_dispatch' || text === '') return MINUTES_PER_RUN;
+  if (event !== 'workflow_dispatch' || text === '') return MINUTES[event]!;
   if (!/^\d{1,3}$/.test(text) || Number(text) < 1 || Number(text) > MAX_MINUTES) throw new Error(`minutes: "${text}" is not a number from 1 to ${MAX_MINUTES}`);
   return Number(text);
 };
 
-export const plan = (event: string, date: Date, inputs: Inputs = {}): Record<string, string> => {
+export const plan = (event: string, inputs: Inputs = {}): Record<string, string> => {
+  const area = areasFor(event, inputs);
   const minutes = minutesFor(event, inputs);
   return {
-    matrix: JSON.stringify({ area: areasFor(event, date, inputs) }),
+    matrix: JSON.stringify({ area }),
     seconds: String(minutes * 60),
     timeout: String(minutes + EXTRA_JOB_MINUTES),
-    max_parallel: String(MAX_PARALLEL),
+    max_parallel: String(MAX_PARALLEL[event]),
     uws: UWS_PACKAGE
   };
 };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const env = process.env;
-  const outputs = plan(env.EVENT_NAME ?? '', new Date(), { areas: env.INPUT_AREAS, minutes: env.INPUT_MINUTES });
+  const outputs = plan(env.EVENT_NAME ?? '', { areas: env.INPUT_AREAS, minutes: env.INPUT_MINUTES });
   const lines = Object.entries(outputs).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
   process.stdout.write(lines);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, lines);

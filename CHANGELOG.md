@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.3.13] - 2026-12-25
 
 ### Fixed
 - **Built-in middleware called from your own middleware** now works on `BareJS`, as in `(ctx, next) => idem(ctx, next)`. It did nothing there: `idempotency()` ran the handler again for a repeated key, `timeout()` and `circuitBreaker()` never stopped a request, a response schema did not remove undeclared fields, and `etag()`, `compress()`, `cache()` and `tracing()` had no effect or measured the wrong time. Middleware passed directly to a route or to `app.use()` was not affected.

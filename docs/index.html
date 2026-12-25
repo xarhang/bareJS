@@ -245,10 +245,13 @@
       html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
       .container { padding: 0 16px; }
       header { -webkit-backdrop-filter: blur(12px); }
-      .nav { flex-direction: column; align-items: stretch; justify-content: center; height: auto; gap: 4px; padding-top: 10px; }
-      .nav-links { justify-content: space-between; gap: 6px; font-size: 0.8rem; overflow-x: auto; }
-      .nav-links a { padding: 8px 0; white-space: nowrap; }
-      section[id] { scroll-margin-top: 56px; }
+      .nav { height: 56px; }
+      .nav-links { gap: 14px; font-size: 0.85rem; }
+      .nav-links a { padding: 10px 0; }
+      /* These sections are on this page; #docs and the outside links stay */
+      .nav-links a[href^="#"]:not([href="#docs"]) { display: none; }
+      .hero .actions .btn:nth-child(n+4) { display: none; }
+      section[id] { scroll-margin-top: 32px; }
       .hero { padding-top: 32px; }
       .hero > .badge { display: inline-block; border-radius: 14px; padding: 6px 12px; }
       .install-box { max-width: 100%; font-size: 0.85rem; }
@@ -256,6 +259,9 @@
       .copy-btn { flex-shrink: 0; }
       pre { padding: 16px; font-size: 0.8rem; }
       footer.container { margin-top: 24px; padding-top: 24px; padding-bottom: 36px; }
+    }
+    @media (max-width: 374px) {
+      .brand .badge { display: none; }
     }
   </style>
 </head>

@@ -95,6 +95,14 @@
       background: var(--surface); border: 1px solid var(--border);
       border-radius: 14px; padding: 14px;
     }
+    .menu-toggle {
+      display: none; align-items: center; justify-content: space-between;
+      width: 100%; padding: 10px 12px; border-radius: 8px; cursor: pointer;
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      font-family: var(--sans); font-size: 0.92rem; font-weight: 600;
+    }
+    .menu-toggle::after { content: "\25BE"; color: var(--muted); }
+    aside.open .menu-toggle::after { content: "\25B4"; }
     aside .side-title {
       font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em;
       color: var(--muted); padding: 6px 10px; font-weight: 700;
@@ -214,18 +222,22 @@
 
     @media (max-width: 820px) {
       aside { position: static; }
+      aside.foldable .menu-toggle { display: flex; }
+      aside.foldable:not(.open) > :not(.search-box):not(.menu-toggle) { display: none !important; }
+      aside.foldable .search-box { margin-bottom: 10px; }
     }
     @media (max-width: 720px) {
       html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
       header { -webkit-backdrop-filter: blur(12px); }
-      .nav { flex-direction: column; align-items: stretch; justify-content: center; height: auto; gap: 4px; padding: 10px 16px 0; }
-      .nav-links { justify-content: space-between; gap: 8px; font-size: 0.85rem; overflow-x: auto; }
-      .nav-links a { padding: 8px 0; white-space: nowrap; }
+      .nav { height: 56px; padding: 0 16px; }
+      .nav-links { gap: 14px; font-size: 0.85rem; }
+      .nav-links a { padding: 10px 0; }
+      /* The logo already links home */
+      .nav-links a[href="./"], .nav-links a[href*="http-arena"] { display: none; }
       .layout { padding: 20px 16px 48px; }
       /* iOS zooms the page when a focused input has text under 16px */
       .search-box input { font-size: 16px; }
       .search-kbd { display: none; }
-      article h2, article h3 { scroll-margin-top: 96px; }
       article :not(pre) > code { overflow-wrap: anywhere; }
     }
   </style>
@@ -250,6 +262,7 @@
         <span class="search-kbd">/</span>
         <div id="search-results" class="search-results"></div>
       </div>
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-expanded="false">Contents</button>
       <div class="side-title">Documentation</div>
       <a class="side-link" data-doc="guide" href="#guide">Comprehensive Guide</a>
       <a class="side-link" data-doc="reference" href="#reference">API &amp; Config Reference</a>
@@ -511,6 +524,18 @@
       const el = document.getElementById(id);
       if (el) el.scrollIntoView({ behavior: 'smooth' });
     }
+
+    // On small screens the menu is folded until it is tapped
+    const aside = document.querySelector('aside');
+    const menuToggle = document.getElementById('menu-toggle');
+    function setMenu(open) {
+      aside.classList.toggle('open', open);
+      menuToggle.setAttribute('aria-expanded', String(open));
+    }
+    aside.classList.add('foldable');
+    menuToggle.addEventListener('click', () => setMenu(!aside.classList.contains('open')));
+    // Capture: fold before the link scrolls, so it lands on the right place
+    aside.addEventListener('click', (e) => { if (e.target.closest('a')) setMenu(false); }, true);
 
     // Instant cross-doc search (Ctrl+K or /)
     const searchInput = document.getElementById('doc-search');

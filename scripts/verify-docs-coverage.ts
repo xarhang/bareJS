@@ -4,10 +4,12 @@
  * 1. Every option of every exported function is in its option table, or in inline code such as `cache({ vary? })`.
  * 2. Every public member of `BareJS`, `BareEdge`, `Context` and `EdgeContext` is named, with the options of its methods.
  *
+ * 3. `docs/errors.md` explains every error code in `src/`, and no other.
+ *
  * `verify-docs-types.ts` checks the other direction. This one needs the compiler API, which TypeScript 7 does not have,
  * so it uses TypeScript 5.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import ts from 'typescript5';
 
@@ -15,9 +17,26 @@ const root = process.cwd();
 const REFERENCE = 'docs/reference.md';
 
 /** Public in the types, but not meant for apps, and `bareTreaty`, the old name of `bareRpc`. */
-const INTERNAL = new Set(['bareTreaty', 'groupMiddleware', 'pluginName', 'pluginSeed', 'jsonBodySyncOrAsync', 'reset']);
+const INTERNAL = new Set([
+  'bareTreaty', 'createResponseFilter', 'isStatusResponseMap', 'renderDocsHTML', 'RAW_BRAND', 'JSX_BRAND', 'jsxDEV',
+  'groupMiddleware', 'pluginName', 'pluginSeed', 'jsonBodySyncOrAsync', 'reset'
+]);
+
+const ERRORS = 'docs/errors.md';
+
 
 const CLASSES: Record<string, string[]> = { '.': ['BareJS', 'Context'], './edge': ['BareEdge', 'EdgeContext'] };
+
+/** Every `code` of an error reply. */
+const errorCodes = (dir: string): Set<string> => {
+  const found = new Set<string>();
+  for (const file of readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith('.ts'))) {
+    const code = readFileSync(join(dir, file), 'utf8');
+    // `code: 'X'`, `reportErr('X', …)`, `rejectUpgrade(403, 'X', …)`, `close(1008, 'X')` and `r?.code || 'X'`
+    for (const m of code.matchAll(/(?:\bcode: ?|\breportErr\(|\b(?:rejectUpgrade|close)\(\d+, |\bcode \|\| )'([A-Z]+(?:_[A-Z]+)+)'/g)) found.add(m[1]!);
+  }
+  return found;
+};
 
 export const verifyCoverage = (documented: Map<string, Set<string>>): { errors: string[]; checked: number } => {
   const errors: string[] = [];
@@ -84,6 +103,7 @@ export const verifyCoverage = (documented: Map<string, Set<string>>): { errors: 
         checked++;
         return !documented.get(exported.name)?.has(option);
       });
+      if (!names(text, exported.name)) errors.push(`${REFERENCE}: ${exported.name} of barejs${subpath.slice(1)} is not documented`);
       if (missing.length > 0) errors.push(`${REFERENCE}: ${exported.name}() has undocumented options: ${missing.join(', ')}`);
 
       if (!CLASSES[subpath]?.includes(exported.name)) continue;
@@ -101,6 +121,12 @@ export const verifyCoverage = (documented: Map<string, Set<string>>): { errors: 
       }
     }
   }
+  const codes = errorCodes(join(root, 'src'));
+  const explained = new Set([...readFileSync(join(root, ERRORS), 'utf8').matchAll(/^### `([A-Z_]+)`$/gm)].map((m) => m[1]!));
+  for (const code of codes) if (!explained.has(code)) errors.push(`${ERRORS}: ${code} is not explained`);
+  for (const code of explained) if (!codes.has(code)) errors.push(`${ERRORS}: ${code} does not exist in src/`);
+  checked += codes.size;
+
   if (checked < 200) errors.push(`${REFERENCE}: the coverage check found only ${checked} names, so it checks nothing`);
   return { errors, checked };
 };

@@ -356,20 +356,7 @@ app.listenCluster(8443, undefined, '0.0.0.0', {
 
 ## 8. Troubleshooting & FAQ
 
-- **Why is `ctx.body` `undefined`?**
-  `ctx.body` is automatically populated when you attach a route schema (`{ body: ... }`). On schema-less routes, call `await ctx.jsonBody()` (enforces 1 MB limit) or `await ctx.req.json()`.
-- **Why did `barejs/devtools` return `404` in production?**
-  `devtools()` automatically disables itself when `NODE_ENV=production` for security. Pass `devtools({ enabled: true })` only if you explicitly protect `/__bare` behind auth/VPN.
-- **Why did `barejs/edge` fail to import `node:fs`?**
-  `barejs/edge` is intentionally zero-Node (zero `node:*` imports) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
-- **Why is my response not cached?**
-  `cache()` prints one warning that names the reason. See [what `cache()` stores](guide.md#what-cache-stores).
-- **Can a background task use `ctx` after the reply?**
-  A `Context` is never reused, so it cannot touch another request. Read what the task needs (`ctx.ip`, headers, body) before you return, because changes made after the reply have no effect and request data may be gone.
-- **How do I keep TypeScript fast with 100–300+ routes?**
-  Split domain endpoints into separate `new BareRouter()` modules (e.g. `usersRouter`, `ordersRouter`) and mount them via `app.route('/users', usersRouter)` instead of chaining 200+ `.get()` calls on a single `BareJS` instance.
-- **Does BareJS work under strict CSP / `--disallow-code-generation-from-strings`?**
-  Yes. BareJS probes dynamic code evaluation once at startup and automatically falls back to interpreted Radix routing, pipeline execution, and response projection with zero `EvalError`s when `new Function` is blocked.
+Moved to [Error Codes & Troubleshooting](errors.md#troubleshooting).
 
 ---
 

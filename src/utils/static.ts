@@ -5,7 +5,8 @@ import { runtime } from '../runtime';
 import { isProdEnv } from '../core/env';
 import { requestOf } from '../core/head-request';
 import { LazyContext, LazyReply } from '../core/lazy-request';
-import { canSendOpened, openInside, openPlain, type OpenedFile } from './open-inside';
+import { createNegotiator } from './accept-encoding';
+import { canSendOpened, isInside, openInside, openPlain, type OpenedFile } from './open-inside';
 
 /** Configuration and type contract for `StaticMetadataCacheOptions`. */
 export interface StaticMetadataCacheOptions {
@@ -25,6 +26,11 @@ export interface StaticOptions {
   spa?: boolean;
   /** Custom fallback file relative to root when spa is true (default: 'index.html') */
   spaFallback?: string;
+  /**
+   * Send `app.js.br` or `app.js.gz` in place of `app.js` to a client that accepts it (default: false). The build of the app
+   * makes these files. One that is older than its original, or not smaller, is not used.
+   */
+  precompressed?: boolean;
 }
 
 interface StaticMetaEntry {
@@ -40,6 +46,52 @@ interface StaticMetaEntry {
 const DISGUISED_ESCAPE_RE = /%(?:2[def]|3\d|4[1-9a-f]|5[0-9acf]|6[1-9a-f]|7[0-9ae])/i;
 const ODD_SEGMENT_RE = /[\\/]{2}|(?:^|[\\/])\.\.?(?:[\\/]|$)/;
 
+const PRECOMPRESSED = { br: '.br', gzip: '.gz' } as const;
+type Precompressed = keyof typeof PRECOMPRESSED;
+
+/** A compressed file next to the one that was asked for. `opened` is not there for a file that Bun sends by its name. */
+interface Variant {
+  encoding: Precompressed;
+  realFile: string;
+  st: Stats;
+  opened: OpenedFile | null;
+}
+
+/** Tools that copy the time of the original may leave out the part below a second. */
+const seconds = (ms: number): number => Math.floor(Number(ms) / 1000);
+
+const openVariant = (accepted: ReadonlyArray<Precompressed | 'identity'>, source: string, size: number, mtimeMs: number, realRoot: string): Variant | null => {
+  for (const encoding of accepted) {
+    if (encoding === 'identity') break;
+    const path = source + PRECOMPRESSED[encoding];
+    if (!existsSync(path)) continue;
+    try {
+      const plain = openPlain(path, realRoot);
+      let realFile: string;
+      let opened: OpenedFile | null = plain;
+      let st: Stats;
+      if (plain) ({ realFile, st } = plain);
+      else {
+        // The same checks as for the original
+        realFile = realpathSync.native(path);
+        if (!isInside(realFile, realRoot)) continue;
+        st = statSync(realFile);
+        if (!st.isFile()) continue;
+        if (canSendOpened(Number(st.size))) {
+          opened = openInside(realFile, realRoot);
+          if (!opened) continue;
+          st = opened.st;
+        }
+      }
+      if (st.isFile() && Number(st.size) > 0 && Number(st.size) < size && seconds(st.mtimeMs) >= seconds(mtimeMs)) {
+        return { encoding, realFile, st, opened };
+      }
+      opened?.close();
+    } catch { /* Gone, or not readable: the original is still there */ }
+  }
+  return null;
+};
+
 /** BareJS exported `staticFile`. */
 export const staticFile = (
   root: string = 'public',
@@ -52,6 +104,11 @@ export const staticFile = (
   let knownRealRoot: string | undefined;
   const maxAge = options.maxAge ?? 3600;
   const enableEtag = options.etag !== false;
+  const negotiate = options.precompressed ? createNegotiator<Precompressed>(['br', 'gzip']) : undefined;
+  const variantFor = (req: Request, source: string, size: number, mtimeMs: number, realRoot: string): Variant | null => {
+    const accept = negotiate && size > 0 ? req.headers?.get?.('accept-encoding') : undefined;
+    return accept ? openVariant(negotiate!(accept), source, size, mtimeMs, realRoot) : null;
+  };
 
   const cacheOpt = options.cacheMetadata !== undefined
     ? options.cacheMetadata
@@ -71,7 +128,7 @@ export const staticFile = (
     return realRootPromise;
   };
 
-  const serveSpaFallback = async (next: any, method: string): Promise<Response | undefined> => {
+  const serveSpaFallback = async (next: any, req: Request): Promise<Response | undefined> => {
     const downstream = await next?.();
     if (downstream instanceof Response && downstream.status !== 404) return downstream;
     if (!options.spa) return downstream;
@@ -87,17 +144,29 @@ export const staticFile = (
       if (resolvedFallback !== realRoot && !resolvedFallback.startsWith(realPrefix)) return downstream;
       const opened = openInside(resolvedFallback, realRoot);
       if (!opened) return downstream;
-      const sz = Number(opened.st.size);
-      const sendBody = method !== 'HEAD' && sz > 0;
+      let sz = Number(opened.st.size);
+      const isHead = req.method === 'HEAD';
+      const sendBody = !isHead && sz > 0;
       if (!sendBody || !opened.st.isFile()) opened.close();
       if (!opened.st.isFile()) return downstream;
       const file = runtime.openFile(resolvedFallback);
-      return new Response(sendBody ? opened.body(file, 0, sz) : (method === 'HEAD' ? null : ''), {
-        headers: {
-          'Content-Type': file.type || 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache'
+      const headers: Record<string, string> = {
+        'Content-Type': file.type || 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache'
+      };
+      if (negotiate) headers['Vary'] = 'Accept-Encoding';
+      const variant = variantFor(req, fallbackPath, sz, Number(opened.st.mtimeMs), realRoot);
+      if (variant) {
+        headers['Content-Encoding'] = variant.encoding;
+        if (!sendBody) variant.opened?.close();
+        else {
+          opened.close();
+          sz = Number(variant.st.size);
+          const compressed = runtime.openFile(variant.realFile);
+          return new Response(variant.opened ? variant.opened.body(compressed, 0, sz) : compressed.full(sz), { headers });
         }
-      });
+      }
+      return new Response(sendBody ? opened.body(file, 0, sz) : (isHead ? null : ''), { headers });
     } catch {
       return downstream;
     }
@@ -132,7 +201,7 @@ export const staticFile = (
 
     // Dotfiles (.env, .git, ...) are treated as missing; /.well-known is public by definition (RFC 8615)
     if (decodedPath.split(/[\\/]/).some((seg) => seg.charCodeAt(0) === 46 && seg !== '.well-known' && seg !== '.' && seg !== '..')) {
-      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
     }
 
     const relativePath = decodedPath.replace(/^\/+/, '');
@@ -149,10 +218,12 @@ export const staticFile = (
       DISGUISED_ESCAPE_RE.test(rawPath) || ODD_SEGMENT_RE.test(decodedPath) ||
       (!existsSync(filePath) && (filePath.endsWith('.html') || !existsSync(`${filePath}.html`)))
     ) {
-      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
     }
 
     let realFile = filePath;
+    /** The name that led to the file, such as that of the `index.html` of a folder. */
+    let source = filePath;
     let fileSize = 0;
     let mtimeMs = 0;
     let etag = '';
@@ -187,7 +258,7 @@ export const staticFile = (
           const st = statSync(liveReal);
           if (!st.isFile()) {
             metaCache!.delete(filePath);
-            return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+            return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
           }
           const liveSize = Number(st.size);
           const liveMtime = Math.floor(Number(st.mtimeMs));
@@ -212,6 +283,7 @@ export const staticFile = (
             mtimeMs = cached.mtimeMs;
             etag = cached.etag;
           }
+          source = cached.sourcePath;
           cacheValidated = true;
         }
       } catch {
@@ -252,10 +324,11 @@ export const staticFile = (
               return ctx.status(403).send('Forbidden');
             }
           } catch {}
-          return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+          return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
         }
 
         realFile = found.resolved;
+        source = found.sourcePath;
         fileSize = Number(found.st.size);
         mtimeMs = Math.floor(Number(found.st.mtimeMs));
         etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
@@ -275,7 +348,7 @@ export const staticFile = (
           });
         }
       } catch {
-        return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+        return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
       }
     }
 
@@ -285,7 +358,7 @@ export const staticFile = (
     } catch (err: any) {
       if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR' && err?.code !== 'ENXIO') throw err;
       metaCache?.delete(filePath);
-      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+      return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
     }
     if (openFirst && !opened) {
       metaCache?.delete(filePath);
@@ -296,7 +369,7 @@ export const staticFile = (
       if (opened) {
         if (!opened.st.isFile()) {
           metaCache?.delete(filePath);
-          return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, method) : next?.();
+          return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
         }
         const openedMtime = Math.floor(Number(opened.st.mtimeMs));
         if (Number(opened.st.size) !== fileSize || openedMtime !== mtimeMs) {
@@ -307,7 +380,16 @@ export const staticFile = (
           etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
         }
       }
-      const file = runtime.openFile(realFile);
+      const original = runtime.openFile(realFile);
+      let file = original;
+      const variant = negotiate ? variantFor(req, source, fileSize, mtimeMs, knownRealRoot ?? await getRealRoot()) : null;
+      if (variant) {
+        opened?.close();
+        opened = variant.opened;
+        file = runtime.openFile(variant.realFile);
+        fileSize = Number(variant.st.size);
+        if (enableEtag) etag = `W/"${fileSize.toString(16)}-${Math.floor(Number(variant.st.mtimeMs)).toString(16)}-${variant.encoding}"`;
+      }
       const takeBody = (start: number, end: number): any => {
         if (!opened) return start === 0 && end === fileSize ? file.full(end) : file.slice(start, end);
         bodyTaken = true;
@@ -318,8 +400,11 @@ export const staticFile = (
         'cache-control': `public, max-age=${maxAge}`,
         'accept-ranges': 'bytes'
       };
+      // Also when the original is sent: a cache may keep the reply for clients that accept more
+      if (negotiate) headers['vary'] = 'Accept-Encoding';
 
       const reply = (status: number, body: any, length: number): Response => {
+        if (variant) headers['content-encoding'] = variant.encoding;
         const light = ctx instanceof LazyContext && body instanceof Uint8Array ? LazyReply.withLength(body, status, headers) : undefined;
         if (light) return light;
         headers['content-length'] = String(length);
@@ -384,11 +469,11 @@ export const staticFile = (
           });
         }
         headers['content-range'] = `bytes ${start}-${end}/${fileSize}`;
-        if (file.type) headers['content-type'] = file.type;
+        if (original.type) headers['content-type'] = original.type;
         return reply(206, method === 'HEAD' ? null : takeBody(start, end + 1), end - start + 1);
       }
 
-      if (file.type) headers['content-type'] = file.type;
+      if (original.type) headers['content-type'] = original.type;
       return reply(200, method === 'HEAD' ? null : (fileSize === 0 ? '' : takeBody(0, fileSize)), fileSize);
     } finally {
       if (opened && !bodyTaken) opened.close();

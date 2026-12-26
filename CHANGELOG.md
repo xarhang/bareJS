@@ -4,6 +4,9 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`staticFile()`** has the option `precompressed: true`. A client that accepts it gets `app.js.br` or `app.js.gz` in place of `app.js`, and nothing has to be compressed for the request. It is off by default.
+
 ### Fixed
 - **uWebSockets.js**: `helper(ctx.status(201))` and `const c = ctx.status(201)` no longer answer `500` when the code that gets `ctx` uses a member such as `send()` or `setCookie()`. A handler that uses `ctx.req.signal` through a variable gets a signal that tells of a disconnect.
 - **uWebSockets.js**: a request whose `Host` makes no valid url, such as `1.2.3.999`, gets a `400` on every route, as on `node:http`. Routes on the fast path answered it.

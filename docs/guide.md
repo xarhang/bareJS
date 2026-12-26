@@ -170,7 +170,9 @@ app.use(compress({ minSize: 1024, encodings: ['zstd', 'br', 'gzip'] }));
 app.use(rateLimit({ windowMs: 60_000, max: 100, store }));
 // Do not let untrusted users create files or symlinks in a folder that you serve. The symlink checks are not complete
 // against someone who can write there: on Bun when the path leads to a file over 64 KB, on Windows, and on Deno without permission to read /proc
-app.use(staticFile('public', { maxAge: 3600, etag: true, cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 } }));
+// `precompressed: true` sends `app.js.br` or `app.js.gz` in place of `app.js` to a client that accepts it. Make these files in
+// your build. The original has to stay, and a compressed file that is older or not smaller than it is not used.
+app.use(staticFile('public', { maxAge: 3600, etag: true, precompressed: true, cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 } }));
 
 // Payment/Order Double-Charge Protection (Idempotency-Key header)
 // Stored responses are limited to 10 MB each (`maxSize`); without `store`, 64 MB in total (`maxBytes`)

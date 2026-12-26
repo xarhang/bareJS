@@ -259,6 +259,7 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - [Comprehensive Guide](https://xarhang.github.io/bareJS/docs/guide.md): Routing, validation, auth, streaming, WebSockets, MCP, agents, memory, and deployment.
 - [API & Config Reference](https://xarhang.github.io/bareJS/docs/reference.md): Complete API, options, and middleware reference.
 - [Production Cookbook](https://xarhang.github.io/bareJS/docs/cookbook.md): Real-world production recipes and patterns.
+- [Deployment](https://xarhang.github.io/bareJS/docs/deploy.md): Docker, systemd with Caddy, Docker Compose, Cloudflare Workers and AWS Lambda, with complete config files.
 - [Migration Guide](https://xarhang.github.io/bareJS/docs/migration.md): Migrating from Express, Hono, or Elysia to BareJS.
 - [Ecosystem Integrations](https://xarhang.github.io/bareJS/docs/integrations.md): Drizzle, Prisma, Kysely, Redis, Better Auth, Next.js, Astro, SvelteKit, and more.
 - [Official AI Agent Skill (`SKILL.md`)](https://github.com/xarhang/bareJS/blob/main/skills/barejs/SKILL.md): Installable via `bunx skills add xarhang/bareJS`.

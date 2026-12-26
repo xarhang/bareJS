@@ -222,3 +222,53 @@ describe('uWebSockets.js fast path', () => {
     expect(JSON.parse((await serve(app)('get /q?a=1#b')).body)).toEqual({ a: '1' });
   });
 });
+
+describe('JSON on a route with compress()', () => {
+  const big = { items: Array.from({ length: 100 }, (_, id) => ({ id, name: 'Widget é' })) };
+  const values: Array<[string, () => any]> = [
+    ['an object', () => big], ['an array', () => [1, { a: null }]], ['null', () => null], ['undefined', () => undefined],
+    ['a number', () => 5], ['a function', () => () => 1], ['a Date', () => new Date(0)],
+    ['toJSON() without a result', () => ({ toJSON() {} })], ['a small object', () => ({ a: 1 })]
+  ];
+
+  it('is the same with and without Accept-Encoding', async () => {
+    const app = new BareJS();
+    app.use(compress({ encodings: ['gzip'] }));
+    values.forEach(([, make], i) => {
+      app.get(`/return/${i}`, () => make());
+      app.get(`/json/${i}`, (ctx: any) => ctx.json(make()));
+      app.get(`/headers/${i}`, (ctx: any) => { ctx.status(201).setHeader('x-a', 'b'); ctx.setCookie('c', 'd'); return ctx.json(make()); });
+    });
+    for (const [i, [name]] of values.entries()) {
+      for (const kind of ['return', 'json', 'headers']) {
+        const ask = async (headers: Record<string, string>) => {
+          const res = await app.fetch(new Request(`http://x/${kind}/${i}`, { headers }));
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          const text = new TextDecoder().decode(res.headers.get('content-encoding') ? gunzipSync(bytes) : bytes);
+          return [name, kind, res.status, res.headers.get('content-type')?.split(';')[0], res.headers.get('x-a'), res.headers.get('set-cookie'), text];
+        };
+        expect(await ask({})).toEqual(await ask({ 'accept-encoding': 'gzip' }));
+      }
+    }
+  });
+
+  it('is made by Response.json() when the client accepts no encoding', async () => {
+    const app = new BareJS();
+    app.get('/return', compress(), () => big);
+    app.get('/json', compress(), (ctx: any) => ctx.json(big));
+    const original = Response.json;
+    let calls = 0;
+    (Response as any).json = (...args: any[]) => { calls++; return (original as any).apply(Response, args); };
+    try {
+      for (const path of ['/return', '/json']) {
+        calls = 0;
+        await app.fetch(new Request(`http://x${path}`));
+        expect(calls).toBe(1);
+        await app.fetch(new Request(`http://x${path}`, { headers: { 'accept-encoding': 'gzip' } }));
+        expect(calls).toBe(1);
+      }
+    } finally {
+      (Response as any).json = original;
+    }
+  });
+});

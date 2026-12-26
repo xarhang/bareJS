@@ -16,13 +16,13 @@ Bold values indicate a **mean** latency more than 10% faster than the runner-up;
 
 | Scenario | **BareJS** | **ElysiaJS** | **Hono** |
 | :--- | :---: | :---: | :---: |
-| **1. 100 Routes + Dynamic Params** | **`1.45 µs`**<br><sub>`p99: 8.65 µs`</sub> | `1.64 µs`<br><sub>`p99: 9.56 µs`</sub> | `3.35 µs`<br><sub>`p99: 13.07 µs`</sub> |
-| **2. 10 Middlewares + Deep Path** | **`1.21 µs`**<br><sub>`p99: 5.36 µs`</sub> | `1.63 µs`<br><sub>`p99: 7.63 µs`</sub> | `4.34 µs`<br><sub>`p99: 14.70 µs`</sub> |
-| **3. POST JSON + Schema Validation** | `8.22 µs`<br><sub>`p99: 30.96 µs`</sub> | `4.49 µs`<br><sub>`p99: 17.54 µs`</sub> | `4.56 µs`<br><sub>`p99: 17.88 µs`</sub> |
-| **4. Async Handler + Query Parsing** | `1.63 µs`<br><sub>`p99: 7.69 µs`</sub> | `1.73 µs`<br><sub>`p99: 7.39 µs`</sub> | `2.98 µs`<br><sub>`p99: 11.72 µs`</sub> |
-| **5. Response Schema Secret Stripping** | `1.02 µs`<br><sub>`p99: 5.15 µs`</sub> | `1.10 µs`<br><sub>`p99: 3.92 µs`</sub> | — |
-| **6. SQLite Report (`SUM`/`AVG`/`GROUP BY`)** | `20.51 µs`<br><sub>`p99: 20.80 µs`</sub> | `20.47 µs`<br><sub>`p99: 21.55 µs`</sub> | `24.92 µs`<br><sub>`p99: 25.48 µs`</sub> |
-| **7. SQLite Write (`POST` + Validate + `INSERT`)** | `21.87 µs`<br><sub>`p99: 51.26 µs`</sub> | `33.03 µs`<br><sub>`p99: 79.11 µs`</sub> | **`12.65 µs`**<br><sub>`p99: 12.86 µs`</sub> |
+| **1. 100 Routes + Dynamic Params** | **`1.28 µs`**<br><sub>`p99: 8.13 µs`</sub> | `1.66 µs`<br><sub>`p99: 8.43 µs`</sub> | `3.18 µs`<br><sub>`p99: 12.59 µs`</sub> |
+| **2. 10 Middlewares + Deep Path** | **`1.34 µs`**<br><sub>`p99: 7.88 µs`</sub> | `1.76 µs`<br><sub>`p99: 9.68 µs`</sub> | `4.53 µs`<br><sub>`p99: 14.69 µs`</sub> |
+| **3. POST JSON + Schema Validation** | `8.64 µs`<br><sub>`p99: 33.80 µs`</sub> | `4.56 µs`<br><sub>`p99: 19.85 µs`</sub> | `4.42 µs`<br><sub>`p99: 15.51 µs`</sub> |
+| **4. Async Handler + Query Parsing** | `1.67 µs`<br><sub>`p99: 7.04 µs`</sub> | `1.68 µs`<br><sub>`p99: 7.54 µs`</sub> | `2.96 µs`<br><sub>`p99: 11.15 µs`</sub> |
+| **5. Response Schema Secret Stripping** | `1.08 µs`<br><sub>`p99: 6.00 µs`</sub> | `1.11 µs`<br><sub>`p99: 4.60 µs`</sub> | — |
+| **6. SQLite Report (`SUM`/`AVG`/`GROUP BY`)** | `20.46 µs`<br><sub>`p99: 21.35 µs`</sub> | `20.77 µs`<br><sub>`p99: 21.70 µs`</sub> | `24.85 µs`<br><sub>`p99: 25.69 µs`</sub> |
+| **7. SQLite Write (`POST` + Validate + `INSERT`)** | `13.53 µs`<br><sub>`p99: 13.78 µs`</sub> | `33.45 µs`<br><sub>`p99: 85.65 µs`</sub> | `12.94 µs`<br><sub>`p99: 13.14 µs`</sub> |
 
 > Last Updated: 2026-12-26 (github action — `linux`, AMD EPYC 7763 64-Core Processor, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.5`)
 
@@ -45,10 +45,10 @@ Measured over real loopback HTTP/1.1 keep-alive TCP sockets using [`benchmarks/h
 
 | Endpoint | **BareJS** | **ElysiaJS** | **Hono** |
 | :--- | :---: | :---: | :---: |
-| **1. GET /ping (Plaintext)** | **`114,320 req/s`**<br><sub>`avg: 279.7 µs · p99: 528.0 µs`</sub> | `101,590 req/s`<br><sub>`avg: 315.6 µs · p99: 812.7 µs`</sub> | `96,216 req/s`<br><sub>`avg: 332.5 µs · p99: 858.9 µs`</sub> |
-| **2. GET /users/:id (Dynamic Param + JSON)** | `96,490 req/s`<br><sub>`avg: 331.7 µs · p99: 819.7 µs`</sub> | `95,994 req/s`<br><sub>`avg: 332.6 µs · p99: 807.5 µs`</sub> | `74,039 req/s`<br><sub>`avg: 432.6 µs · p99: 1.07 ms`</sub> |
-| **3. POST /users (JSON + Schema Validation)** | **`64,234 req/s`**<br><sub>`avg: 497.9 µs · p99: 1.01 ms`</sub> | `56,776 req/s`<br><sub>`avg: 564.0 µs · p99: 1.13 ms`</sub> | `41,367 req/s`<br><sub>`avg: 773.9 µs · p99: 2.10 ms`</sub> |
-| **4. GET /search (Query Parsing + JSON)** | `86,786 req/s`<br><sub>`avg: 368.6 µs · p99: 837.4 µs`</sub> | `86,694 req/s`<br><sub>`avg: 368.3 µs · p99: 860.1 µs`</sub> | `69,855 req/s`<br><sub>`avg: 458.2 µs · p99: 1.08 ms`</sub> |
+| **1. GET /ping (Plaintext)** | **`115,948 req/s`**<br><sub>`avg: 276.4 µs · p99: 517.5 µs`</sub> | `103,368 req/s`<br><sub>`avg: 309.6 µs · p99: 800.1 µs`</sub> | `94,984 req/s`<br><sub>`avg: 336.7 µs · p99: 897.0 µs`</sub> |
+| **2. GET /users/:id (Dynamic Param + JSON)** | `97,301 req/s`<br><sub>`avg: 329.2 µs · p99: 842.1 µs`</sub> | `95,434 req/s`<br><sub>`avg: 334.9 µs · p99: 799.2 µs`</sub> | `79,019 req/s`<br><sub>`avg: 405.4 µs · p99: 930.8 µs`</sub> |
+| **3. POST /users (JSON + Schema Validation)** | `61,197 req/s`<br><sub>`avg: 522.7 µs · p99: 1.20 ms`</sub> | `58,662 req/s`<br><sub>`avg: 545.5 µs · p99: 1.18 ms`</sub> | `40,617 req/s`<br><sub>`avg: 787.0 µs · p99: 1.91 ms`</sub> |
+| **4. GET /search (Query Parsing + JSON)** | `87,113 req/s`<br><sub>`avg: 367.2 µs · p99: 825.2 µs`</sub> | `87,763 req/s`<br><sub>`avg: 365.0 µs · p99: 853.5 µs`</sub> | `69,261 req/s`<br><sub>`avg: 462.1 µs · p99: 1.15 ms`</sub> |
 
 > Last Updated: 2026-12-26 (github action — `linux`, AMD EPYC 7763 64-Core Processor, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.5`)
 

@@ -1043,7 +1043,7 @@ export class BareJS<
     '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
     '_requestId', '_store', '_peerIp', '_peerIpVal', '_peerSource', '_trustProxy', '_detached', '_poolDetached',
     '_derivedKeys', '_idempotencyKey', '_idemInFlight',
-    '_rFilter', '_keepRawJson', '_rawJson', '_rawBody', '_jsonKeepingRaw', '_trustedLength', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
+    '_rFilter', '_keepRawJson', '_rawJson', '_rawBody', '_jsonKeepingRaw', '_needsRawJson', '_trustedLength', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
   ]);
   public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes, Macros> {
     this._hasDerive = true;
@@ -1382,7 +1382,7 @@ export class BareJS<
       } else if (res !== null && typeof res === 'object' && typeof res.next === 'function') {
         ctx.detach();
         outRes = genToRes(res, finalStatus, ctx._headers);
-      } else if (ctx._keepRawJson) {
+      } else if (ctx._keepRawJson && ctx._needsRawJson(res ?? null)) {
         outRes = ctx._jsonKeepingRaw(res ?? null, finalStatus);
       } else if (finalStatus === 200 && !ctx._headers) {
         outRes = Response.json(res ?? null);

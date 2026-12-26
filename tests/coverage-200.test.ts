@@ -165,17 +165,21 @@ describe("100% Line & Function Coverage + 200+ Total Tests Suite (50 Tests)", ()
     }
     expect(caughtStatus).toBe(413);
 
-    // 2. Content-Length <= maxBytes with malformed JSON -> returns null
-    const ctxBad = new Context();
-    ctxBad.req = new Request("http://localhost/", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Content-Length": "6"
-      },
-      body: "{bad!}"
-    });
-    expect(await ctxBad.jsonBody(100)).toBeNull();
+    // 2. Content-Length <= maxBytes with malformed JSON -> 400, or null when asked for
+    const bad = () => {
+      const ctx = new Context();
+      ctx.req = new Request("http://localhost/", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": "6"
+        },
+        body: "{bad!}"
+      });
+      return ctx;
+    };
+    await expect(bad().jsonBody(100)).rejects.toMatchObject({ status: 400 });
+    expect(await bad().jsonBody(100, false)).toBeNull();
   });
 
   // --- 3. BareJS RPC, Static Header Merge, Wrapper Fetch & Lifecycle (Tests 9-16) ---

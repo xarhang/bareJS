@@ -737,7 +737,7 @@ export class BareJS<
     };
 
     this.post(path, async (ctx: Context) => {
-      const payload = await ctx.jsonBody();
+      const payload = await ctx.jsonBody(undefined, false); // malformed JSON has a reply of its own in JSON-RPC
       if (!payload) {
         return ctx.status(400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null });
       }

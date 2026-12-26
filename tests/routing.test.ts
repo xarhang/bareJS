@@ -138,7 +138,7 @@ describe("Routing, HTTP Methods & Context", () => {
       headers: { "Content-Type": "application/json" },
       body: "{bad"
     }));
-    expect(await rBad.json()).toEqual({ same: true, b1: null });
+    expect(rBad.status).toBe(400);
 
     const rText = await app.fetch(new Request("http://localhost/json", {
       method: "POST",

@@ -112,22 +112,30 @@ describe('BareStore locks', () => {
   }
 
   it('d1Store reads, counts, expires and lists like the other stores', async () => {
-    const store = d1Store(fakeD1(database('d1-basic.db')), { tableName: 'app_kv' });
-    await store.set('a:1', { ok: true });
-    await store.set('a:2', 'text', 300);
-    await store.set('A:3', null);
-    expect(await store.get('a:1')).toEqual({ ok: true });
-    expect(await store.keys!('a:')).toEqual(['a:1', 'a:2']);
-    await sleep(320);
-    expect(await store.get('a:2')).toBeUndefined();
-    const counts = await Promise.all(Array.from({ length: 5 }, () => store.incr('hits', 300)));
-    expect(counts.map((c) => c.count).sort()).toEqual([1, 2, 3, 4, 5]);
-    expect(new Set(counts.map((c) => c.resetAt)).size).toBe(1);
-    await sleep(320);
-    expect((await store.incr('hits', 300)).count).toBe(1);
-    await store.del('a:1');
-    expect(await store.get('a:1')).toBeUndefined();
-    expect(() => d1Store({} as any, { tableName: 'x"; DROP' })).toThrow('tableName');
+    // A clock of its own: on a slow disk the 300 ms could be over before the first check
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+      const store = d1Store(fakeD1(database('d1-basic.db')), { tableName: 'app_kv' });
+      await store.set('a:1', { ok: true });
+      await store.set('a:2', 'text', 300);
+      await store.set('A:3', null);
+      expect(await store.get('a:1')).toEqual({ ok: true });
+      expect(await store.keys!('a:')).toEqual(['a:1', 'a:2']);
+      now += 320;
+      expect(await store.get('a:2')).toBeUndefined();
+      const counts = await Promise.all(Array.from({ length: 5 }, () => store.incr('hits', 300)));
+      expect(counts.map((c) => c.count).sort()).toEqual([1, 2, 3, 4, 5]);
+      expect(new Set(counts.map((c) => c.resetAt)).size).toBe(1);
+      now += 320;
+      expect((await store.incr('hits', 300)).count).toBe(1);
+      await store.del('a:1');
+      expect(await store.get('a:1')).toBeUndefined();
+      expect(() => d1Store({} as any, { tableName: 'x"; DROP' })).toThrow('tableName');
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   it('refuses Cloudflare KV wherever a lock is needed', async () => {

@@ -137,6 +137,20 @@ BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capa
 - **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports. Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
 - **Synthetic `app.fetch(new Request(...))` vs Live HTTP Framing:** When calling `app.fetch(new Request(...))` directly (tests, micro-benchmarks, Edge), BareJS enforces streaming byte-limit checking via `readBodyWithLimit()` to guard against forged `Content-Length` OOM DoS. Over real HTTP drivers (`Bun.serve`, `nodeDriver`, `uWebSockets.js`), BareJS enables its internal `TRUSTED_FRAMING` fast-path for `Content-Length <= maxBodySize` without `Transfer-Encoding`.
 
+### Upgrading from 0.3.16
+
+`ctx.jsonBody()` answers malformed JSON with `400 Malformed JSON payload`, as routes with a `body` schema and `barejs/edge` do. It returned `null` before. An app that checks for `null` to send a reply of its own passes `false`:
+
+```typescript
+app.post('/import', async (ctx) => {
+  const body = await ctx.jsonBody(1_048_576, false); // null when the JSON is wrong, as before
+  if (!body) return ctx.problem(422, 'Send valid JSON');
+  return { imported: body };
+});
+```
+
+An empty body, and a body that is not sent as JSON, still give `null`.
+
 ### Upgrading to 0.3.12
 
 `0.3.12` fixes security problems in most modules, so upgrade even if some of these changes affect you.

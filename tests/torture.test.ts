@@ -251,7 +251,7 @@ describe("Deep Torture & Security Stress Matrix (50 Additional Tests)", () => {
     expect((await r.json()).body).toBeNull();
   });
 
-  test("22. ctx.jsonBody() without Content-Length parses valid JSON and returns null on invalid JSON", async () => {
+  test("22. ctx.jsonBody() without Content-Length parses valid JSON and answers 400 on invalid JSON", async () => {
     const app = new BareJS();
     app.post("/chunked", async (ctx: Context) => ({ body: await ctx.jsonBody(1024) }));
     app.compile();
@@ -270,7 +270,7 @@ describe("Deep Torture & Security Stress Matrix (50 Additional Tests)", () => {
       body: "{bad"
     });
     reqBad.headers.delete("content-length");
-    expect((await (await app.fetch(reqBad)).json()).body).toBeNull();
+    expect((await app.fetch(reqBad)).status).toBe(400);
   });
 
   // --- 3. Validation & Schema Torture (23-32) ---

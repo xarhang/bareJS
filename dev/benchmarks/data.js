@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798273040791,
+  "lastUpdate": 1798274632336,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11631,6 +11631,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4273.944163001725,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eb4b5f6faeb51c79feeb178438cf23def1356b5b",
+          "message": "staticFile(): one check of the opened file on Linux (#44)\n\nA small file was resolved with realpath() and stat() before it was opened, and then checked again on the open descriptor. Now it is opened first, and /proc tells where it is. Anything that is not a plain file in the root goes the way it went before.",
+          "timestamp": "2026-12-26T08:42:10Z",
+          "tree_id": "c6262fe6d4962e55151bee47f0e87dc9ffc40ae0",
+          "url": "https://github.com/xarhang/bareJS/commit/eb4b5f6faeb51c79feeb178438cf23def1356b5b"
+        },
+        "date": 1798274632101,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1411.5556492640858,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1751.8686325576186,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5619.095475005923,
             "unit": "undefined"
           }
         ]

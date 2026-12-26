@@ -407,6 +407,12 @@ const STEPS: Record<string, Step> = {
   }
 };
 
+// With reusePort the system can take connections for some milliseconds after the last process is gone
+const staysOpen = async (port: number): Promise<boolean> => {
+  for (const end = Date.now() + 2000; await listening(port); await sleep(20)) if (Date.now() > end) return true;
+  return false;
+};
+
 const ending = async (c: Cluster, kid: Kid): Promise<string> => {
   if (!ENDS.includes(c.end) || c.end === 'none') return 'none';
   const reqs = c.reqs.slice(0, 6);
@@ -432,14 +438,14 @@ const ending = async (c: Cluster, kid: Kid): Promise<string> => {
   const info = { main: kid.pid, ended: kid.ended(), workers, left, answers, out: kid.out() };
   if (c.end === 'sigkill') {
     if (left.length > 0) fail('cluster: workers stay behind when the main process is killed', info);
-    if (await listening(kid.port)) fail('cluster: the port is not free after the main process was killed', info);
+    if (await staysOpen(kid.port)) fail('cluster: the port is not free after the main process was killed', info);
     return `sigkill:${busy > 1}`;
   }
   // Without requests on two workers, nothing is said about a cluster
   if (busy > 1 && answers.some((a) => !a.ok)) fail(`cluster: a running request is cut by ${how}`, info);
   if (kid.ended() === undefined) fail(`cluster: the main process does not end after ${how}`, info);
   if (left.length > 0) fail(`cluster: a worker stays behind after ${how}`, info);
-  if (await listening(kid.port)) fail(`cluster: the port stays open after ${how}`, info);
+  if (await staysOpen(kid.port)) fail(`cluster: the port stays open after ${how}`, info);
   return `${c.end}:${busy > 1}:${kid.ended()}`;
 };
 

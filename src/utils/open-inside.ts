@@ -1,5 +1,5 @@
 import {
-  closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, type Stats
+  closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, statSync, type Stats
 } from 'node:fs';
 import { sep } from 'node:path';
 import { runtime, type RuntimeFileHandle } from '../runtime';
@@ -10,6 +10,8 @@ import { lazyFileStream } from '../runtime/file-stream';
 const OPEN_FLAGS =
   constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) |
   (process.platform === 'darwin' ? 0x20000000 : (constants.O_NOFOLLOW ?? 0));
+
+const HAS_PROC = process.platform === 'linux' || process.platform === 'android';
 
 /** Files up to this size are read at once; a stream costs far more */
 const READ_AT_ONCE_BYTES = 64 * 1024;
@@ -24,7 +26,7 @@ const isInside = (path: string, realRoot: string): boolean =>
   path === realRoot || path.startsWith(realRoot.endsWith(sep) ? realRoot : realRoot + sep);
 
 const openedInside = (fd: number, st: Stats, realFile: string, realRoot: string): boolean => {
-  if (process.platform === 'linux' || process.platform === 'android') {
+  if (HAS_PROC) {
     try {
       return isInside(readlinkSync(`/proc/self/fd/${fd}`), realRoot);
     } catch {} // No /proc, or Deno without permission to read it
@@ -69,6 +71,46 @@ const openChecked = (realFile: string, realRoot: string): { fd: number; st: Stat
   return null;
 };
 
+/** `false` once `/proc` could not be read: not mounted, or Deno without permission. */
+let canReadProc = HAS_PROC;
+
+/**
+ * Opens a file by the path in the request. The system then tells where the opened file is, symlinks included, so the path
+ * does not have to be resolved before. `null` for all that needs a closer look, such as a file outside `realRoot` or a
+ * system that cannot tell.
+ */
+export const openPlain = (path: string, realRoot: string): (OpenedFile & { realFile: string }) | null => {
+  if (!canReadProc) return null;
+  let fd: number;
+  try {
+    // First, because opening a named pipe or a device has effects
+    const found = statSync(path);
+    if (!found.isFile() || !canSendOpened(Number(found.size))) return null;
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  let result: (OpenedFile & { realFile: string }) | null = null;
+  try {
+    const st = fstatSync(fd);
+    let realFile = '';
+    try {
+      realFile = readlinkSync(`/proc/self/fd/${fd}`);
+    } catch {
+      canReadProc = false;
+    }
+    // The name of a deleted file has a note behind it
+    if (isInside(realFile, realRoot) && st.isFile() && Number(st.nlink) > 0 && canSendOpened(Number(st.size))) {
+      result = { ...openedFile(fd, st, realFile, realRoot), realFile };
+    }
+  } catch {
+    // The usual way finds the same error, and has the answer for it
+  } finally {
+    if (!result) closeSync(fd);
+  }
+  return result;
+};
+
 /**
  * Opens a path that `realpath()` returned and checks the file that was opened, not the name: between a check
  * of the name and the opening, the file or a folder above it can be replaced with a symlink that leaves the root.
@@ -77,41 +119,42 @@ const openChecked = (realFile: string, realRoot: string): { fd: number; st: Stat
 export const openInside = (realFile: string, realRoot: string): OpenedFile | null => {
   const found = openChecked(realFile, realRoot);
   if (!found) return null;
-  const { fd, st } = found;
-  return {
-    st,
-    close: () => closeSync(fd),
-    body(handle, start, end) {
-      const length = end - start;
-      if (length <= READ_AT_ONCE_BYTES) {
-        try {
-          const data = Buffer.allocUnsafeSlow(length);
-          let filled = 0;
-          while (filled < length) {
-            const n = readSync(fd, data, filled, length - filled, start + filled);
-            if (n === 0) throw new Error('[BareJS] The file became shorter while it was read');
-            filled += n;
-          }
-          return data;
-        } finally {
-          closeSync(fd);
-        }
-      }
-      if (!canSendOpened(length)) {
-        closeSync(fd);
-        return start === 0 && end === Number(st.size) ? handle.full(end) : handle.slice(start, end);
-      }
-      // Opened again at the first read, so that a response that is never sent keeps nothing open
-      closeSync(fd);
-      return lazyFileStream(() => {
-        const again = openChecked(realFile, realRoot);
-        const now = again?.st;
-        if (now && now.ino === st.ino && now.dev === st.dev && now.size === st.size && now.mtimeMs === st.mtimeMs) {
-          return createReadStream('', { fd: again.fd, start, end: end - 1 });
-        }
-        if (again) closeSync(again.fd);
-        throw new Error('[BareJS] The file changed before it was sent');
-      });
-    }
-  };
+  return openedFile(found.fd, found.st, realFile, realRoot);
 };
+
+const openedFile = (fd: number, st: Stats, realFile: string, realRoot: string): OpenedFile => ({
+  st,
+  close: () => closeSync(fd),
+  body(handle, start, end) {
+    const length = end - start;
+    if (length <= READ_AT_ONCE_BYTES) {
+      try {
+        const data = Buffer.allocUnsafeSlow(length);
+        let filled = 0;
+        while (filled < length) {
+          const n = readSync(fd, data, filled, length - filled, start + filled);
+          if (n === 0) throw new Error('[BareJS] The file became shorter while it was read');
+          filled += n;
+        }
+        return data;
+      } finally {
+        closeSync(fd);
+      }
+    }
+    if (!canSendOpened(length)) {
+      closeSync(fd);
+      return start === 0 && end === Number(st.size) ? handle.full(end) : handle.slice(start, end);
+    }
+    // Opened again at the first read, so that a response that is never sent keeps nothing open
+    closeSync(fd);
+    return lazyFileStream(() => {
+      const again = openChecked(realFile, realRoot);
+      const now = again?.st;
+      if (now && now.ino === st.ino && now.dev === st.dev && now.size === st.size && now.mtimeMs === st.mtimeMs) {
+        return createReadStream('', { fd: again.fd, start, end: end - 1 });
+      }
+      if (again) closeSync(again.fd);
+      throw new Error('[BareJS] The file changed before it was sent');
+    });
+  }
+});

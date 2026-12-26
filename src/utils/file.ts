@@ -88,7 +88,7 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
   let bodyTaken = false;
   const takeBody = (start: number, end: number): any => {
     bodyTaken = true;
-    return opened!.body(handle, start, end);
+    return opened!.body(resolved, start, end);
   };
   let handle: RuntimeFileHandle;
   try {

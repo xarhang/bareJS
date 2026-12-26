@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -61,6 +62,9 @@ beforeAll(() => {
   put('folder.js', text('folder'));
   mkdirSync(join(root, 'folder.js.br'));
   put('orphan.js.br', brotliCompressSync(text('orphan')));
+  mkdirSync(join(root, '.well-known'));
+  putAll('.well-known/a.js');
+  for (const name of ['js', 'a.b.js', 'UP.JS', 'x.', 'none']) put(name, text(name));
   put('.secret.js', text('secret'));
   put('.secret.js.br', brotliCompressSync(text('secret')));
   writeFileSync(join(dir, 'outside', 'x.br'), brotliCompressSync(text('OUTSIDE', 100)));
@@ -70,6 +74,19 @@ beforeAll(() => {
     symlinkSync('app.js.br', join(root, 'linked.js.br'));
     put('linked.js', text('app.js'));
     symlinkSync('app.js', join(root, 'alias.txt'));
+    // The original leaves the folder, the compressed file does not, and the other way round
+    writeFileSync(join(dir, 'outside', 'secret.js'), text('OUTSIDE'));
+    writeFileSync(join(dir, 'outside', 'secret.js.br'), brotliCompressSync(text('OUTSIDE')));
+    symlinkSync('../outside/secret.js', join(root, 'leaves.js'));
+    put('leaves.js.br', brotliCompressSync(text('leaves')), Math.ceil(Date.now() / 1000) + 60);
+    symlinkSync('../outside', join(root, 'folder-out'));
+    symlinkSync('sub', join(root, 'folder-in'));
+    symlinkSync('app.js', join(root, 'other.css'));
+    put('other.css.br', brotliCompressSync(text('app.js')));
+    symlinkSync('nowhere', join(root, 'dangling.js'));
+    put('dangling.js.br', brotliCompressSync('x'));
+    put('pipe.js', text('pipe'));
+    execFileSync('mkfifo', [join(root, 'pipe.js.br')]);
   }
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -120,6 +137,36 @@ for (const cacheMetadata of [false, true]) {
       const direct = await get(mw, '/app.js.br', { 'accept-encoding': 'br' });
       const off = await get(staticFile(root, { cacheMetadata }), '/app.js.br', { 'accept-encoding': 'br' });
       expect([direct.status, direct.encoding, direct.type, direct.etag, direct.bytes.equals(off.bytes)]).toEqual([200, null, off.type, off.etag, true]);
+    }));
+
+    test.skipIf(process.platform === 'win32')('treats a symlink as it does without the option', () => twice(async (mw) => {
+      const plainMw = staticFile(root, { cacheMetadata });
+      for (const [path, status, encoding] of [
+        ['/leaves.js', 403, null], ['/folder-out/secret.js', 403, null], ['/dangling.js', 404, null], ['/folder-in/index.html', 200, 'br'], ['/other.css', 200, 'br'], ['/pipe.js', 200, null]
+      ] as const) {
+        for (const method of ['GET', 'HEAD']) {
+          const reply = await get(mw, path, { 'accept-encoding': 'br' }, method);
+          const plain = await get(plainMw, path, {}, method);
+          expect({ path, status: reply.status, encoding: reply.encoding, type: reply.type }).toEqual({ path, status, encoding, type: plain.type });
+          expect([plain.status, reply.plain]).toEqual([status, plain.plain]);
+          expect(reply.bytes.toString('latin1')).not.toContain('OUTSIDE');
+        }
+      }
+    }));
+
+    test('gives each name its own type, whatever was asked for before', () => twice(async (mw) => {
+      const js = (await get(mw, '/app.js')).type;
+      const none = (await get(mw, '/none')).type;
+      expect(js).toContain('javascript');
+      for (const name of ['js', 'x.']) expect({ name, type: (await get(mw, `/${name}`)).type }).toEqual({ name, type: none });
+      for (const name of ['a.b.js', 'UP.JS']) expect({ name, type: (await get(mw, `/${name}`)).type }).toEqual({ name, type: js });
+    }));
+
+    test('hides dotfiles at every depth, but not /.well-known', () => twice(async (mw) => {
+      for (const path of ['/.secret.js', '/sub/../.secret.js', '/%2esecret.js', '/sub/.x', '/.well-known/.x', '/..secret', '/.', '//.secret.js']) {
+        expect({ path, status: (await get(mw, path, { 'accept-encoding': 'br' })).status }).toEqual({ path, status: 404 });
+      }
+      expect((await get(mw, '/.well-known/a.js', { 'accept-encoding': 'br' })).encoding).toBe('br');
     }));
 
     test('has an ETag for each form', () => twice(async (mw) => {

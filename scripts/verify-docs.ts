@@ -19,6 +19,7 @@ const DOC_FILES = [
   'docs/guide.md',
   'docs/reference.md',
   'docs/cookbook.md',
+  'docs/deploy.md',
   'docs/errors.md',
   'docs/migration.md',
   'docs/integrations.md'

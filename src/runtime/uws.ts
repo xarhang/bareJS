@@ -115,6 +115,14 @@ const HEADER_LINE_RE = /^[a-z0-9_-]+:(?:[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])
 /** The host of an earlier request that made a valid url. */
 let knownHost = 'localhost';
 
+/** Whether a host has only valid characters and makes a valid url, which `1.2.3.999` does not. */
+const isUsableHost = (host: string): boolean => {
+  if (host === knownHost) return true;
+  if (!isValidHostHeader(host) || !URL.canParse(`http://${host}/`)) return false;
+  knownHost = host;
+  return true;
+};
+
 /**
  * `Content-Length: 0`. uWebSockets.js does not call `onData()` for it when the headers came in more than one packet, so
  * waiting for the body would never end.
@@ -144,11 +152,7 @@ function collectPlainHeaders(req: any): Record<string, string> | undefined {
   });
   if (!plain) return undefined;
   const { host } = h;
-  if (host !== undefined && host !== knownHost) {
-    if (!isValidHostHeader(host) || !URL.canParse(`http://${host}/`)) return undefined;
-    knownHost = host;
-  }
-  return h;
+  return host === undefined || isUsableHost(host) ? h : undefined;
 }
 
 /** Runs the steps around a handler in the order of the slow path: middleware, body schema, handler, response schema. */
@@ -1134,7 +1138,7 @@ export function serveUws(
     if (!req) return true;
     if (isNativeUws && typeof req.getHeader === 'function') {
       const rawHost = req.getHeader('host');
-      if (rawHost && !isValidHostHeader(rawHost.trim())) return false;
+      if (rawHost && !isUsableHost(rawHost.trim())) return false;
       return true;
     }
     if (typeof req.forEach === 'function') {
@@ -1146,7 +1150,7 @@ export function serveUws(
           host = v.trim();
         }
       });
-      if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) return false;
+      if (hostCount > 1 || (hostCount === 1 && !isUsableHost(host))) return false;
     }
     return true;
   };

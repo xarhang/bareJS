@@ -905,6 +905,48 @@ describe('a request with Content-Length: 0', () => {
   });
 });
 
+it('refuses a host that makes no valid url on every path of uWebSockets.js', async () => {
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  const { mockModule, routes, getAny, makeRes, makeReq } = createMockUws();
+  let runs = 0;
+  (globalThis as any).__hostRuns = () => { runs++; };
+  const app = new BareJS();
+  app.get('/static', () => 'static');
+  app.get('/zero', () => { (globalThis as any).__hostRuns(); return 1; });
+  app.get('/ctx', (ctx: any) => { (globalThis as any).__hostRuns(); return ctx.json(1); });
+  app.post('/post', (ctx: any) => { (globalThis as any).__hostRuns(); return ctx.json(1); });
+  app.compile();
+  const uwsRoutes = (app as any).buildUwsRoutes();
+  expect(uwsRoutes).toHaveLength(4);
+  const fetch = (req: Request, ip: any) => app.fetch(req, ip);
+  try {
+    // The real module tells itself apart by these constants, and its hosts are read in another way
+    for (const constants of [{}, { DISABLED: 0 }]) {
+      const srv: any = serveUws({ port: 0, hostname: '127.0.0.1', reusePort: false, uwsRoutes, fetch } as any, { ...mockModule, ...constants });
+      for (const { method, path } of uwsRoutes) {
+        // `Request` of Bun takes such a host, and uWebSockets.js does not run on Bun
+        for (const handler of [routes[method.toLowerCase()]![path]!, ...(ONLY_NODE ? [getAny()!] : [])]) {
+          for (const [host, status] of [['1.2.3.999', '400'], ['a.b:80', '200'], ['0x100000000', '400'], ['xn--a', '400'], ['1.2.3', '200'], ['[::1]:3000', '200'], ['a/b', '400']] as const) {
+            const res = makeRes();
+            runs = 0;
+            handler(res, makeReq(method, path, '', { host }));
+            if (method === 'POST') res._pushData(Buffer.from('x'), true);
+            for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 1));
+            expect([path, host, res._result().status.slice(0, 3)]).toEqual([path, host, status]);
+            if (status === '400') expect(runs).toBe(0);
+          }
+        }
+      }
+      await srv.stop(true);
+    }
+  } finally {
+    delete (globalThis as any).__hostRuns;
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  }
+});
+
 describe('handlers that hand ctx on', () => {
   const helper = (c: any): any => { c.setCookie?.('a', 'b'); return c.send('from helper'); };
   const db = new Map([['1', { id: 1 }]]);

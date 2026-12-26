@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798252919400,
+  "lastUpdate": 1798262541846,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11553,6 +11553,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5637.283572852919,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "13fdafd1473eb33573d031e2a1bfbe477006d79f",
+          "message": "uWebSockets.js: light slow path, and a better choice of the fast path (#39)\n\nRequests on the slow path use the LazyRequest and LazyReply of node:http, so that a web Request and Response are only made when code looks at them. A handler takes the fast path for what it does with ctx, and helper(ctx.status(201)) no longer answers 500. A Host that makes no valid url gets a 400 on the fast path too.",
+          "timestamp": "2026-12-26T05:20:22Z",
+          "tree_id": "e1f6f51b2e4efdbc339294966e0dbe8a2b485a0b",
+          "url": "https://github.com/xarhang/bareJS/commit/13fdafd1473eb33573d031e2a1bfbe477006d79f"
+        },
+        "date": 1798262541424,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 814.6915617652684,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 958.1145923091947,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4636.114189467895,
             "unit": "undefined"
           }
         ]

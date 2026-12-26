@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.3.16] - 2026-12-26
 
 ### Added
 - **`staticFile()`** has the option `precompressed: true`. A client that accepts it gets `app.js.br` or `app.js.gz` in place of `app.js`, and nothing has to be compressed for the request. It is off by default.

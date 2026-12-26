@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798285339828,
+  "lastUpdate": 1798288959689,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11826,6 +11826,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5733.200080949811,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5d170dca4354dfe3a9aa003ee37303034447e955",
+          "message": "staticFile(): open only the compressed file that is sent (#63)\n\nWith precompressed, a plain original is looked at with lstat() and no longer opened. A symlink still takes the way with all checks. The type of a file name is kept by extension.",
+          "timestamp": "2026-12-26T12:40:54Z",
+          "tree_id": "f0cba5a74bccb3271c6cf9c3bb7d4453344f180d",
+          "url": "https://github.com/xarhang/bareJS/commit/5d170dca4354dfe3a9aa003ee37303034447e955"
+        },
+        "date": 1798288959362,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 853.6716003155651,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1005.3463675111345,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5044.84693821003,
             "unit": "undefined"
           }
         ]

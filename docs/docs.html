@@ -148,16 +148,22 @@
     }
     .search-hit:hover { background: var(--surface-2); text-decoration: none; }
     .search-hit small { display: block; color: var(--muted); font-size: 0.72rem; }
+    /* The headings of the open page, below its entry in the menu. The height is limited so the entries after it stay close. */
     .toc-wrap {
-      margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
-      max-height: 46vh; overflow-y: auto;
+      position: relative; margin: 0 0 8px 12px; padding-left: 4px; border-left: 1px solid var(--border);
+      max-height: max(230px, calc(100vh - 700px)); overflow-y: auto; scrollbar-width: thin;
     }
     .toc-link {
-      display: block; padding: 4px 10px; font-size: 0.8rem; color: var(--muted);
+      display: block; padding: 5px 6px 5px 10px; font-size: 0.82rem; color: var(--muted);
       border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .toc-link.lvl3 { padding-left: 20px; font-size: 0.76rem; }
+    .toc-link.lvl3 { padding-left: 22px; font-size: 0.79rem; }
     .toc-link:hover { background: var(--surface-2); color: var(--accent); text-decoration: none; }
+    .toc-wrap[hidden], .toc-link[hidden] { display: none; }
+    .toc-link.current { color: var(--accent); }
+    @media (min-width: 821px) {
+      aside { max-height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: thin; }
+    }
 
     article {
       min-width: 0;
@@ -270,13 +276,14 @@
       }
       .sheet .row:hover { background: none; text-decoration: none; }
       .sheet .row:active { background: #242c3f; }
-      .sheet .row + .row::before {
+      .sheet .row + .row::before, .sheet .toc-wrap + .row::before {
         content: ""; position: absolute; top: 0; left: 56px; right: 0; height: 1px; background: var(--border);
       }
       .sheet .row::after {
         content: ""; width: 7px; height: 7px; margin-left: auto; flex-shrink: 0;
         border: solid #5b6885; border-width: 2px 2px 0 0; transform: rotate(45deg);
       }
+      .sheet .side-link.active::after { transform: rotate(135deg); }
       .sheet .row[target]::after { content: "\2197"; width: auto; height: auto; border: 0; transform: none; color: #5b6885; }
       .sheet .ico {
         display: block; width: 30px; height: 30px; padding: 6px; flex-shrink: 0; border-radius: 8px;
@@ -286,11 +293,9 @@
       .sheet .row[href$="llms-full.txt"]::after { content: none; }
       .sheet .row.active { color: var(--accent); background: rgba(245, 185, 66, 0.12); }
       .sheet .side-title { padding: 4px 14px 8px; }
-      .js .toc-wrap { max-height: none; margin: 0 0 16px; padding: 0; border: 0; }
-      .js #toc-list { border-radius: 14px; background: var(--surface-2); overflow: hidden; }
-      .js .toc-link { padding: 11px 14px; border-radius: 0; font-size: 0.94rem; color: var(--text); }
-      .js .toc-link + .toc-link { border-top: 1px solid var(--border); }
-      .js .toc-link.lvl3 { padding-left: 30px; font-size: 0.88rem; color: var(--muted); }
+      .js .toc-wrap { max-height: 296px; margin: 0; padding: 0 0 6px; border: 0; background: rgba(245, 185, 66, 0.05); }
+      .js .toc-link { padding: 10px 14px 10px 56px; border-radius: 0; font-size: 0.94rem; }
+      .js .toc-link.lvl3 { padding-left: 72px; font-size: 0.88rem; }
       .js .aside-links { display: block; }
       .js .search-box { margin-bottom: 16px; }
       /* iOS zooms the page when a focused input has text under 16px */
@@ -371,6 +376,7 @@
       <div class="side-title">Documentation</div>
       <div class="group">
         <a class="side-link row" data-doc="start" href="#start"><svg class="ico" style="--c:#34d399" aria-hidden="true"><use href="#i-bolt"/></svg>Getting Started</a>
+        <nav id="toc-wrap" class="toc-wrap" aria-label="On this page" hidden></nav>
         <a class="side-link row" data-doc="guide" href="#guide"><svg class="ico" style="--c:#38bdf8" aria-hidden="true"><use href="#i-book"/></svg>Comprehensive Guide</a>
         <a class="side-link row" data-doc="reference" href="#reference"><svg class="ico" style="--c:#f5b942" aria-hidden="true"><use href="#i-list"/></svg>API &amp; Config Reference</a>
         <a class="side-link row" data-doc="errors" href="#errors"><svg class="ico" style="--c:#fb7185" aria-hidden="true"><use href="#i-alert"/></svg>Error Codes</a>
@@ -380,10 +386,6 @@
         <a class="side-link row" data-doc="integrations" href="#integrations"><svg class="ico" style="--c:#c084fc" aria-hidden="true"><use href="#i-layers"/></svg>Ecosystem Integrations</a>
         <a class="side-link row" data-doc="llms" href="#llms"><svg class="ico" style="--c:#f5b942" aria-hidden="true"><use href="#i-spark"/></svg>AI / llms.txt</a>
         <a class="side-link row" href="./llms-full.txt" target="_blank" rel="noopener"><svg class="ico" style="--c:#38bdf8" aria-hidden="true"><use href="#i-file"/></svg>AI / llms-full.txt ↗</a>
-      </div>
-      <div id="toc-wrap" class="toc-wrap" style="display:none;">
-        <div class="side-title">On This Page</div>
-        <div id="toc-list"></div>
       </div>
       <div class="group aside-links">
         <a class="row" href="./"><svg class="ico" style="--c:#34d399" aria-hidden="true"><use href="#i-home"/></svg>Home</a>
@@ -453,6 +455,45 @@
         [...document.querySelectorAll('#content [data-anchor]')].find((el) => plain(el.dataset.anchor) === plain(id));
     }
 
+    const tocWrap = document.getElementById('toc-wrap');
+    let tocHeadings = [];
+    let tocTarget = null; // the heading just asked for; near the end of a page it cannot reach the top
+    let tocTimer;
+
+    /** Marks the heading being read. Only its section shows its smaller headings, which keeps the list short. */
+    function markCurrent() {
+      let current = tocHeadings.indexOf(tocTarget);
+      if (current < 0) current = tocHeadings.findLastIndex(h => h.getBoundingClientRect().top < 100);
+      const links = [...tocWrap.children];
+      const isSub = (i) => links[i].classList.contains('lvl3');
+      let start = current;
+      while (start > 0 && isSub(start)) start--;
+      let section = -1;
+      links.forEach((link, i) => {
+        if (!isSub(i)) section = i;
+        link.hidden = isSub(i) && section !== start;
+        link.classList.toggle('current', i === current);
+        if (i === current) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      });
+      if (current < 0) { tocWrap.scrollTop = 0; return; }
+      const top = links[current].offsetTop - tocWrap.scrollTop;
+      if (top < 0 || top > tocWrap.clientHeight * 0.7) tocWrap.scrollTop += top - 40;
+    }
+    // After the scroll has stopped, so a jump does not open every section on its way
+    function markCurrentSoon() { clearTimeout(tocTimer); tocTimer = setTimeout(markCurrent, 100); }
+    window.addEventListener('scroll', markCurrentSoon, { passive: true });
+    // The reader scrolls on from the heading that was asked for
+    for (const type of ['wheel', 'touchmove', 'keydown', 'pointerdown']) {
+      window.addEventListener(type, () => { tocTarget = null; }, { passive: true });
+    }
+
+    function jumpTo(el) {
+      tocTarget = el;
+      el.scrollIntoView({ behavior: 'smooth' });
+      markCurrentSoon();
+    }
+
     async function loadDoc(scrollToId) {
       const rawHash = location.hash.replace('#', '');
       const [docPart, secPart] = rawHash.split('/').map(decodeURIComponent);
@@ -463,7 +504,11 @@
       document.title = entry.title;
       document.querySelectorAll('.side-link').forEach(el => {
         el.classList.toggle('active', el.dataset.doc === key);
+        if (el.dataset.doc === key && el.nextElementSibling !== tocWrap) el.after(tocWrap);
       });
+      tocWrap.hidden = true;
+      tocWrap.innerHTML = '';
+      tocHeadings = [];
       const container = document.getElementById('content');
       container.innerHTML = '<div class="loading">Loading...</div>';
       try {
@@ -472,24 +517,21 @@
         const { html, toc } = renderMarkdown(text, key);
         container.innerHTML = html;
 
-        const tocWrap = document.getElementById('toc-wrap');
-        const tocList = document.getElementById('toc-list');
-        if (toc.length > 0) {
-          tocList.innerHTML = toc.map(t =>
-            `<a class="toc-link ${t.lvl === 3 ? 'lvl3' : ''}" href="#${key}/${t.id}" onclick="scrollToHeading('${t.id}', event)">${esc(t.title)}</a>`
-          ).join('');
-          tocWrap.style.display = 'block';
-        } else {
-          tocWrap.style.display = 'none';
-        }
+        tocWrap.innerHTML = toc.map(t =>
+          `<a class="toc-link ${t.lvl === 3 ? 'lvl3' : ''}" href="#${key}/${t.id}" onclick="scrollToHeading('${t.id}', event)">${esc(t.title)}</a>`
+        ).join('');
+        tocWrap.hidden = toc.length === 0;
+        tocHeadings = toc.map(t => document.getElementById(t.id));
+        tocTarget = null;
 
         if (targetId) {
           const targetEl = findHeading(targetId);
-          if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth' });
+          if (targetEl) jumpTo(targetEl);
           else window.scrollTo(0, 0);
         } else {
           window.scrollTo(0, 0);
         }
+        markCurrent();
       } catch (err) {
         container.innerHTML = `<p>Failed to load <code>${esc(entry.file)}</code> (${esc(String(err))}).</p>`;
       }
@@ -498,7 +540,7 @@
     function scrollToHeading(id, ev) {
       if (ev) ev.preventDefault();
       const el = document.getElementById(id);
-      if (el) el.scrollIntoView({ behavior: 'smooth' });
+      if (el) jumpTo(el);
     }
 
     // Bottom sheet menu on small screens
@@ -513,7 +555,8 @@
     }
     function closeMenu() { setMenu(false); menuToggle.focus({ preventScroll: true }); }
     menuToggle.addEventListener('click', () => {
-      menu.scrollTop = 0;
+      // On a short screen, scroll just enough to show the headings of the open page
+      menu.scrollTop = tocWrap.offsetTop + tocWrap.offsetHeight + 16 - menu.clientHeight;
       setMenu(true);
       document.getElementById('menu-close').focus({ preventScroll: true });
     });

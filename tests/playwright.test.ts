@@ -212,6 +212,46 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
         return y >= 0 && y < innerHeight;
       });
 
+      // The menu shows the headings of the open page below its entry, and smaller ones only for the section being read
+      const menu = () => page.evaluate(() => {
+        const toc = document.getElementById("toc-wrap")!;
+        return {
+          below: (toc.previousElementSibling as HTMLElement).dataset.doc,
+          current: toc.querySelector("[aria-current]")?.getAttribute("href"),
+          sections: [...toc.children].filter((a) => !a.classList.contains("lvl3") && !(a as HTMLElement).hidden).length,
+          sub: [...toc.querySelectorAll<HTMLElement>(".lvl3:not([hidden])")].map((a) => a.getAttribute("href")),
+        };
+      });
+      expect((await menu()).below).toBe("guide");
+      await page.click('.side-link[data-doc="reference"]');
+      await page.waitForSelector('#toc-wrap a[href^="#reference/"]');
+      const top = await menu();
+      expect(top).toMatchObject({ below: "reference", sub: [] });
+      expect(top.sections).toBeGreaterThan(3);
+      const section = page.locator("#toc-wrap a:not(.lvl3)").nth(1);
+      const href = await section.getAttribute("href");
+      await section.click();
+      await page.waitForFunction((h) => document.querySelector("#toc-wrap [aria-current]")?.getAttribute("href") === h, href);
+      const open = await menu();
+      expect(open.sections).toBe(top.sections);
+      expect(open.sub.length).toBeGreaterThan(0);
+
+      // The last heading cannot reach the top of the window, but it is the one asked for until the reader scrolls
+      const marked = (h: string | null) => page.waitForFunction((x) =>
+        document.querySelector("#toc-wrap [aria-current]")?.getAttribute("href") === x, h);
+      await page.click('.side-link[data-doc="start"]');
+      await page.waitForSelector('#toc-wrap a[href^="#start/"]');
+      const last = page.locator("#toc-wrap a").last();
+      const lastHref = await last.getAttribute("href");
+      await last.click();
+      await page.waitForFunction(() => scrollY + innerHeight >= document.documentElement.scrollHeight - 2);
+      await page.evaluate(() => window.dispatchEvent(new Event("scroll")));
+      await page.waitForTimeout(200);
+      await marked(lastHref);
+      await page.mouse.move(700, 400);
+      await page.mouse.wheel(0, -100_000);
+      await page.waitForFunction(() => !document.querySelector("#toc-wrap [aria-current]"));
+
       const search = async (query: string) => {
         await page.fill("#doc-search", query);
         await page.waitForSelector("#search-results a");
@@ -223,7 +263,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
       await context.close();
       await siteServer.stop?.(true);
     }
-  });
+  }, 20_000);
 });
 
 describe.skipIf(!process.env.CI && !chromiumPath)("Website front page: HttpArena figures", () => {

@@ -47,7 +47,7 @@ bun run bench
 ## 🚀 Release & Publish Workflow
 1. Run `bun test` and `bun run build`.
 2. Update `package.json` version, `CHANGELOG.md`, `README.md`, and `llms.txt`.
-3. Commit and push to `main` (use `git pull --rebase origin main` if `bench.yml` pushed a benchmark update).
+3. Commit and push to `main`.
 4. Tag and create a GitHub Release:
    ```bash
    git tag v<version> && git push origin v<version>

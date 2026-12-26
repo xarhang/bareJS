@@ -252,39 +252,26 @@ export const handler = awsLambda(new BareJS().get('/hello/:name', (ctx) => ({ hi
 
 ---
 
-## Benchmarks (Bun)
+## Independent Benchmarks
 
 <p>
 <a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/h2.json&style=flat-square" alt="HTTP Arena H/2"></a>
 <a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/ws.json&style=flat-square" alt="HTTP Arena WebSocket"></a>
 <a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/db.json&style=flat-square" alt="HTTP Arena Database"></a>
 <a href="https://web-frameworks-benchmark.netlify.app/result?l=javascript"><img src="https://img.shields.io/badge/Web_Frameworks-Benchmarked-10b981?style=flat-square&logo=netlify&logoColor=white" alt="Web Frameworks Benchmark"></a>
-<a href="https://github.com/xarhang/bareJS/actions/workflows/bench.yml"><img src="https://img.shields.io/github/actions/workflow/status/xarhang/bareJS/bench.yml?branch=main&label=CI_Benchmarks&style=flat-square&logo=github" alt="CI Benchmarks"></a>
 </p>
 
-Measured in-process on **Bun** with [`mitata`](https://github.com/evanwash/mitata) (`benchmarks/fair-suite.ts`, `NODE_ENV=production`). Bold values indicate a **mean** latency more than 10% faster than the runner-up; differences under ~10% are treated as ties.
+- **HttpArena:** [`barejs`](https://http-arena.com/frameworks/barejs/) (Bun) · [`barejs-uws`](https://http-arena.com/frameworks/barejs-uws/) (Node.js + `uWebSockets.js`)
+- **Web Frameworks Benchmark:** [results](https://web-frameworks-benchmark.netlify.app/result?l=javascript) · [`the-benchmarker/web-frameworks`](https://github.com/the-benchmarker/web-frameworks)
 
-<!-- MARKER: MULTI_BENCH_SUMMARY_START -->
-
-| Scenario | **BareJS** | **ElysiaJS** | **Hono** |
-| :--- | :---: | :---: | :---: |
-| **1. 100 Routes + Dynamic Params** | **`896 ns`**<br><sub>`p99: 3.86 µs`</sub> | `1.07 µs`<br><sub>`p99: 4.91 µs`</sub> | `2.48 µs`<br><sub>`p99: 9.62 µs`</sub> |
-| **2. 10 Middlewares + Deep Path** | **`856 ns`**<br><sub>`p99: 3.44 µs`</sub> | `1.05 µs`<br><sub>`p99: 4.59 µs`</sub> | `3.82 µs`<br><sub>`p99: 11.02 µs`</sub> |
-| **3. POST JSON + Schema Validation** | `5.06 µs`<br><sub>`p99: 24.37 µs`</sub> | `2.82 µs`<br><sub>`p99: 15.82 µs`</sub> | `2.87 µs`<br><sub>`p99: 13.07 µs`</sub> |
-| **4. Async Handler + Query Parsing** | `1.19 µs`<br><sub>`p99: 4.47 µs`</sub> | `1.18 µs`<br><sub>`p99: 4.14 µs`</sub> | `1.99 µs`<br><sub>`p99: 8.29 µs`</sub> |
-
-> Last Updated: 2026-12-26 (github action — `linux`, INTEL(R) XEON(R) PLATINUM 8573C, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.6`)
-
-<!-- MARKER: MULTI_BENCH_SUMMARY_END -->
-
-See **[BENCHMARKS.md](./BENCHMARKS.md)** for all 7 scenarios & reproduction steps, or view the [Continuous Benchmark Dashboard](https://xarhang.github.io/bareJS/dev/benchmarks/).
+To measure it yourself, use the scripts in [`benchmarks/`](./benchmarks/).
 
 ---
 
 ## Documentation & Status
 
-- **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search, sticky TOC, and live benchmark dashboard.
-- **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Benchmarks](./BENCHMARKS.md)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
+- **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search and sticky TOC.
+- **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
 - **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->124<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
 - **License:** [MIT](./LICENSE) — Maintained by [xarhang](https://github.com/xarhang).
 

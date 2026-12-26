@@ -5,6 +5,7 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **`idempotency()`** with a `store`, or in a cluster: when a handler returned an object that the app changed while the store was still saving it, the first reply or its replay had the later state. That could be the data of another request. Both are now what the handler returned.
 - **uWebSockets.js**: `helper(ctx.status(201))` and `const c = ctx.status(201)` no longer answer `500` when the code that gets `ctx` uses a member such as `send()` or `setCookie()`. A handler that uses `ctx.req.signal` through a variable gets a signal that tells of a disconnect.
 - **uWebSockets.js**: a request whose `Host` makes no valid url, such as `1.2.3.999`, gets a `400` on every route, as on `node:http`. Routes on the fast path answered it.
 - **`compress()`**: JSON replies on Bun are faster again for clients that send no `Accept-Encoding`. They became slower in 0.3.11.

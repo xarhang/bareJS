@@ -3,6 +3,7 @@ import net from 'node:net';
 import { BareJS } from '../src/core/bare';
 import { Type } from '@sinclair/typebox';
 import { z } from 'zod';
+import { cors } from '../src/security/cors';
 import { securityHeaders } from '../src/security/headers';
 import { ON_NODE as ONLY_NODE } from '../src/core/lazy-request';
 import { compress } from '../src/utils/compress';
@@ -901,5 +902,204 @@ describe('a request with Content-Length: 0', () => {
     } finally {
       await app.stop();
     }
+  });
+});
+
+describe('handlers that hand ctx on', () => {
+  const helper = (c: any): any => { c.setCookie?.('a', 'b'); return c.send('from helper'); };
+  const db = new Map([['1', { id: 1 }]]);
+  // As source, so that no compiler changes the line breaks and comments
+  const make = (src: string): any => new Function('helper', 'db', `return (${src})`)(helper, db);
+  const fast: Record<string, string> = {
+    'a Map': `(ctx) => ctx.json(db.get('1'))`,
+    'names of other members': `(ctx) => { const user = { store: 1, signal: 2 }; /* send */ return ctx.json({ user }); }`,
+    'headers of the request': `(ctx) => ctx.json(ctx.req.headers.get('x-a'))`,
+    'a status first': `(ctx) => { ctx.status(201); return ctx.json(1); }`,
+    'a chain': `(ctx) => ctx.status(201).setHeader('x-a', \`\${[1, 2].map((n) => (n + ')'))}\`).json(1)`,
+    'no semicolons': `(ctx) => {\n  // created\n  ctx.status(201)\n  // now\n  ctx.setHeader('x-a', ')')\n  return ctx.json(1)\n}`,
+    'if and else': `(ctx) => { if (db.size) ctx.status(201); else ctx.status(404); return ctx.json(1); }`,
+    'minified': `a=>(a.status(201),a.setHeader("x-b","1"),a.json(1))`,
+    'minified return': `a=>{return a.setHeader("x-b","1"),a.status(201),a.json(1)}`,
+    'an escape in a string': `(ctx) => { ctx.setHeader('x-a', '\\u00e9'); return ctx.json(1); }`
+  };
+  const slow: Record<string, string> = {
+    'a chain': `(ctx) => ctx.status(201).send('ok')`,
+    'a longer chain': `(ctx) => ctx.status(201).setHeader('x-a', '1')\n  .send('ok')`,
+    'a chain after a comment': `(ctx) => ctx.status(201) // created\n  .send('ok')`,
+    'a chain after a line with a comment': `(ctx) => { return ctx.status(201)\n  // created\n  .send('ok') }`,
+    'an argument': `(ctx) => helper(ctx.status(201))`,
+    'one of two arguments': `(ctx) => helper(ctx.status(201), 1)`,
+    'a variable': `(ctx) => { const c = ctx.status(201); return helper(c); }`,
+    'a variable on the next line': `(ctx) => { const c =\n ctx.status(201)\n return helper(c) }`,
+    'a variable after a comment': `(ctx) => { const c = // text;\n ctx.status(201)\n return helper(c) }`,
+    'a variable after a line with a comment': `(ctx) => { const c =\n // text;\n ctx.status(201)\n return helper(c) }`,
+    'an arrow function': `(ctx) => { const f = () => ctx.status(201); return helper(f()); }`,
+    'a sequence': `(ctx) => { const c = (1, ctx.status(201)); return helper(c); }`,
+    'a condition': `(ctx) => helper(db.size ? ctx.status(201) : ctx.status(400))`,
+    'an element': `(ctx) => { const [c] = [ctx.status(201)]; return helper(c); }`,
+    'brackets': `(ctx) => { return ctx.status(201)['send']('ok'); }`,
+    'an escaped name': `(ctx) => { return ct\\u0078.send('ok'); }`,
+    'the method itself': `(ctx) => { const { status } = { status: ctx.status }; return helper(status.call(ctx, 201)); }`,
+    'the signal of the request': `(ctx) => ctx.json(ctx.req.signal.aborted)`,
+    'the request': `(ctx) => { const r = ctx.req; return ctx.json(r.signal.aborted); }`
+  };
+  const routesOf = (handler: any): any[] | undefined => {
+    const app = new BareJS();
+    app.get('/x', handler);
+    return (app as any).buildUwsRoutes();
+  };
+
+  it('stay on the slow path when the fast one could lack what they use', () => {
+    for (const [name, src] of Object.entries(slow)) expect([name, routesOf(make(src))]).toEqual([name, undefined]);
+    for (const [name, src] of Object.entries(fast)) expect([name, routesOf(make(src))?.length]).toEqual([name, 1]);
+  });
+
+  it('get the same reply on both paths', async () => {
+    const { mockModule, routes, getAny, makeRes, makeReq } = createMockUws();
+    const app = new BareJS();
+    const all = [...Object.values(fast), ...Object.values(slow)];
+    all.forEach((src, i) => app.get(`/h${i}`, make(src)));
+    app.compile();
+    const srv: any = serveUws({
+      port: 0, hostname: '127.0.0.1', reusePort: false, uwsRoutes: (app as any).buildUwsRoutes(), fetch: (req: Request, ip: any) => app.fetch(req, ip)
+    } as any, mockModule);
+    const send = async (handler: Function, path: string) => {
+      const res = makeRes();
+      handler(res, makeReq('GET', path, '', { host: 'localhost', 'x-a': 'v' }));
+      for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+      const { status, body } = res._result();
+      return { path, status, body };
+    };
+    for (let i = 0; i < all.length; i++) {
+      const path = `/h${i}`;
+      const reply = await send(routes.get![path] ?? getAny()!, path);
+      expect(reply).toEqual(await send(getAny()!, path));
+      expect([all[i], reply.status.slice(0, 1)]).toEqual([all[i], '2']);
+    }
+    await srv.stop(true);
+  });
+});
+
+describe.skipIf(!ONLY_NODE)('the slow path of uWebSockets.js without a web Request', () => {
+  const serve = (app: BareJS, isLight: boolean) => {
+    const mock = createMockUws();
+    app.compile();
+    const srv: any = serveUws({
+      port: 0, hostname: '127.0.0.1', reusePort: false, maxRequestBodySize: 200,
+      lazyFetch: () => (isLight ? (app as any).lazyFetch : null),
+      fetch: (req: Request, ip: any) => app.fetch(req, ip)
+    } as any, mock.mockModule);
+    const start = (method: string, path: string, query: string, headers: Record<string, string>) => {
+      const res = mock.makeRes();
+      mock.getAny()!(res, mock.makeReq(method, path, query, headers));
+      return res;
+    };
+    return { srv, start };
+  };
+  const settle = async (res: any) => {
+    for (let i = 0; i < 200 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
+    return res._result();
+  };
+
+  it('gives the same replies', async () => {
+    const app = new BareJS();
+    app.use(cors({ origin: 'https://e.com', credentials: true }));
+    app.use(async (ctx: any, next: any) => { ctx.setHeader('x-mw', '1'); return next(); });
+    app.onError((err: any, ctx: any) => ctx.status(err.status ?? 500).json({ failed: err.status ?? 500 }));
+    const twice = (read: (ctx: any) => any, again: (ctx: any) => any) => async (ctx: any) => {
+      const tried = async (f: (ctx: any) => any) => { try { return await f(ctx); } catch { return 'failed'; } };
+      return ctx.json([await tried(read), ctx.req.bodyUsed, await tried(again)]);
+    };
+    const reads: Record<string, (ctx: any) => any> = {
+      json: (ctx) => ctx.jsonBody(), text: (ctx) => ctx.rawText(), bytes: async (ctx) => [...await ctx.rawBytes()],
+      reqText: (ctx) => ctx.req.text(), clone: (ctx) => ctx.req.clone().text(), small: (ctx) => ctx.jsonBody(5),
+      form: async (ctx) => [...(await ctx.req.formData()).keys()]
+    };
+    for (const a in reads) for (const b in reads) app.post(`/${a}/${b}`, twice(reads[a]!, reads[b]!));
+    app.post('/strict', (ctx: any) => ctx.jsonBody(100, true));
+    app.get('/all/:id', (ctx: any) => ctx.json([ctx.params, ctx.query, ctx.ip, ctx.cookies, ctx.requestId, ctx.getHeader('x-a'), ctx.req.url, [...ctx.req.headers]]));
+    app.get('/text', (ctx: any) => ctx.text('t\ud800'));
+    app.get('/problem', (ctx: any) => ctx.problem(404, 'none'));
+    app.get('/cookie', (ctx: any) => ctx.setCookie('a', 'b').send('ok'));
+    app.get('/empty', (ctx: any) => ctx.status(204).json({}));
+    app.get('/stream', () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(3)); c.close(); } })));
+    app.get('/throw', () => { throw Object.assign(new Error('busy'), { status: 429 }); });
+    app.get('/return', () => ({ a: 1 }));
+    const [light, full] = [serve(app, true), serve(app, false)];
+    const host = { host: 'localhost:3000', 'x-request-id': 'r1' };
+    const gets: Array<[string, string, Record<string, string>]> = [
+      ['/all/7', 'a=1&a=2&b=%20+', { ...host, cookie: 'a=1\nb=2', 'x-a': ' 1 \n2', origin: 'https://e.com' }],
+      ['/all/%zz', '', host], ['/all/a:b', '%', host], ['/all/../text', '', host], ['//text', '', host], ['/text/', '', host],
+      ['/text', '', { host: 'a\nb' }], ['/text', '', {}], ['/text', '', { host: '1.2.3.999' }], ['/text', '', { host: 'a/b' }],
+      ['/text', '', { host: 'a:443' }], ['/text', '', { ...host, 'x-a': '\u0100' }], ['/text', '', { ...host, 'x-a': 'é' }],
+      ['/text', '', { ...host, 'x(a': '1' }], ['/all/1', '', { ...host, 'x-a': '' }],
+      ...['/text', '/problem', '/cookie', '/empty', '/stream', '/throw', '/return', '/none'].map((p): any => [p, '', { ...host, origin: 'https://e.com' }])
+    ];
+    for (const [path, query, headers] of gets) {
+      const [a, b] = [await settle(light.start('GET', path, query, headers)), await settle(full.start('GET', path, query, headers))];
+      expect({ path, headers, a }).toEqual({ path, headers, a: b });
+    }
+    const types = ['application/json', 'application/problem+json; charset=utf-8', 'application/x-www-form-urlencoded', ''];
+    const bodies = ['{"a":1}', '{"a":', '', '\ufeff{"a":2}', '{"__proto__":{"x":1},"a":3}', 'a=1&b', 'x'.repeat(201)];
+    const paths = Object.keys(reads).flatMap((a) => Object.keys(reads).map((b) => `/${a}/${b}`));
+    for (const path of ['/strict', ...paths]) for (const type of types) for (const text of bodies) {
+      const post = (to: typeof light) => {
+        const body = Buffer.from(text);
+        const res = to.start('POST', path, '', { ...host, 'content-length': String(body.length), ...(type ? { 'content-type': type } : {}) });
+        if (body.length > 0) { res._pushData(body.subarray(0, 3), false); res._pushData(body.subarray(3), true); }
+        return settle(res);
+      };
+      const [a, b] = [await post(light), await post(full)];
+      expect({ path, type, text, a }).toEqual({ path, type, text, a: b });
+    }
+    await light.srv.stop(true);
+    await full.srv.stop(true);
+  });
+
+  it('makes a Request only for code that looks at ctx.req', async () => {
+    const app = new BareJS();
+    app.use(cors());
+    app.onError((_e: any, ctx: any) => ctx.status(500).json({}));
+    app.post('/light', async (ctx: any) => ctx.json({ got: await ctx.jsonBody(), id: ctx.getHeader('x-a'), q: ctx.query.q }));
+    app.post('/real', async (ctx: any) => ctx.json(await ctx.req.json()));
+    const { srv, start } = serve(app, true);
+    let made = 0;
+    const { Headers: RealHeaders } = globalThis;
+    globalThis.Headers = class extends RealHeaders { constructor(...args: any[]) { super(...args); made++; } } as any;
+    try {
+      const post = async (path: string) => {
+        const res = start('POST', path, 'q=1', { host: 'localhost', 'x-a': 'v', 'content-type': 'application/json', 'content-length': '7' });
+        res._pushData(Buffer.from('{"a":1}'), true);
+        return settle(res);
+      };
+      expect(JSON.parse((await post('/light')).body)).toEqual({ got: { a: 1 }, id: 'v', q: '1' });
+      expect(made).toBe(0);
+      expect(JSON.parse((await post('/real')).body)).toEqual({ a: 1 });
+      expect(made).toBe(1);
+    } finally {
+      globalThis.Headers = RealHeaders;
+      await srv.stop(true);
+    }
+  });
+
+  it('tells the handler that the client has left, and writes nothing then', async () => {
+    const app = new BareJS();
+    const seen: string[] = [];
+    const wait = (name: string, signalOf: (ctx: any) => AbortSignal) => app.get(`/${name}`, (ctx: any) => new Promise((resolve) => {
+      signalOf(ctx).addEventListener('abort', () => { seen.push(name); resolve(ctx.json(1)); });
+    }));
+    wait('ctx', (ctx) => ctx.signal);
+    wait('req', (ctx) => ctx.req.signal);
+    const { srv, start } = serve(app, true);
+    for (const name of ['ctx', 'req']) {
+      const res = start('GET', `/${name}`, '', { host: 'localhost' });
+      await new Promise((r) => setTimeout(r, 5));
+      for (const write of ['cork', 'end', 'writeStatus', 'writeHeader', 'close']) res[write] = () => { throw new Error('used after the client left'); };
+      res._triggerAbort();
+      await new Promise((r) => setTimeout(r, 5));
+      expect(res._result().ended).toBe(false);
+    }
+    expect(seen).toEqual(['ctx', 'req']);
+    await srv.drain(1000);
   });
 });

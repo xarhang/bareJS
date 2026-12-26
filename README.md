@@ -85,8 +85,8 @@ Import only what you need — every optional module ships as a standalone tree-s
 | :--- | :---: | :--- |
 | `barejs` | Bun · Deno · Node | Core engine + built-in security, resilience, OpenAPI, WebSockets, SSE, RPC, Cron |
 | `barejs/node` | Node.js `>= 20` | Node.js driver (`node:http`, native RFC 6455 WS, `scrypt`, optional `uWebSockets.js` + `uWS.SSLApp`) |
-| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->38.1 KB gz<!-- /AUTO:EDGE_SIZE -->`) | Zero-`node:*`, zero-external-dep Edge runtime with full Web Crypto auth/cookies/CSRF/idempotency |
-| `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->6.0 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code |
+| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->38.1 KB gz<!-- /AUTO:EDGE_SIZE -->) | Zero-`node:*`, zero-external-dep Edge runtime with full Web Crypto auth/cookies/CSRF/idempotency |
+| `barejs/client` | Browser (<!-- AUTO:CLIENT_SIZE -->6.0 KB gz<!-- /AUTO:CLIENT_SIZE -->) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code |
 | `barejs/mcp` | Edge-safe · 0 deps | 1-line **MCP (Model Context Protocol 2025-03-26)** Streamable HTTP server (Tools, Resources & Prompts) with opt-in **OAuth 2.1 / RFC 9728**, `expose: 'annotated'`, and `maxDepth` recursion guard |
 | `barejs/devtools` | Server · 0 deps | Live dark-mode **DevTools UI** (`/__bare`), SSE waterfall, per-route p50/p95/p99 latency, redacted headers, SSRF-safe replay |
 | `barejs/workflow` | Edge-safe · 0 deps | **Durable multi-step workflows** (`defineWorkflow`, `step.run`, `step.sleep`, `step.waitForEvent`, `resumeDue()`) with distributed per-run locks & dedicated event keys |

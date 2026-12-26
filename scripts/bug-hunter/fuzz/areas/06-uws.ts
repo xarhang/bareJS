@@ -92,6 +92,31 @@ const ENDS: Record<string, (v: string) => string> = {
   ctxbody: () => `return ctx.json({ b: ctx.body === undefined ? 'undef' : ctx.body, polluted: ({}).admin ?? null });`,
   echo: () => `return ctx.json({ b: ctx.body, p: ctx.params, q: ctx.query, a: ctx.getHeader('x-a'), h: ctx.getHeader('host') });`
 };
+/** What `status()` and `setHeader()` return is `ctx` itself. The check for the fast path must see where it goes. `~` is a gap. */
+const SELVES: Record<string, string> = {
+  status: `ctx.status(201)`, header: `ctx.setHeader('x-h', ')')`, both: `ctx.status(202)~.setHeader('x-h', \`${'${[1, 2].map((n) => (n + ")"))}'}\`)`,
+  gap: `ctx~.~status(201)`, optional: `ctx?.status(201)`
+};
+const USES: Record<string, string> = {
+  send: `return @~.send('ok');`, json: `return @~.json({ a: 1 });`, statement: `@;~return ctx.json(1);`, lines: `@\nreturn ctx.json(1)`, comma: `return @,~ctx.json(1);`,
+  helper: `return helper(@);`, second: `return helper(@, 1);`, variable: `const c =~@; return helper(c);`, assigned: `let c; c =~@\nreturn helper(c)`, arrow: `const f = () => @; return helper(f());`,
+  sequence: `const c = (1,~@); return helper(c);`, condition: `return helper(db.size ?~@ : ctx.status(400));`, logic: `return helper(db.size &&~@);`, element: `const [c] = [@]; return helper(c);`,
+  object: `const { c } = { c: @ }; return helper(c);`, brackets: `return @['send']('ok');`, returned: `const f = () => { return @~}; return helper(f());`, template: 'const o = []; `${o.push(@)}`; return helper(o[0]);',
+  spread: `return helper(...[@]);`, branch: `if (db.size) @; else ctx.status(400); return ctx.json(1);`, awaited: `const c = await @; return helper(c);`, map: `return [@].map((c) => helper(c))[0];`
+};
+const GAPS: Record<string, string> = { none: '', space: ' ', line: '\n  ', comment: ' // text;\n  ', block: ' /* ; */ ', lines: '\n  // text;\n  ' };
+/** Names of members that the fast path lacks, but that are not used of `ctx`, and the request itself */
+const NAMES: Record<string, string> = {
+  mapget: `return ctx.json(db.get(ctx.params.id) ?? null);`, mapset: `db.set('2', 1); return ctx.json(db.get('2'));`, user: `const user = { store: 1, signal: 2 }; /* send */ return ctx.json({ user, v: ctx.query.v });`,
+  word: `return ctx.text('ctx.send(cookies) ' + ctx.query.v);`, signal: `return ctx.json(ctx.req.signal.aborted);`, request: `const r = ctx.req; return ctx.json([r.signal.aborted, r.method]);`,
+  readheader: `return ctx.json(ctx.req.headers.get('x-role'));`, escaped: `return ct\\u0078.send('ok');`, method: `const { status } = ctx; return helper(status.call(ctx, 201));`
+};
+const HANDS = Object.keys(SELVES).flatMap((s) => Object.keys(USES).flatMap((u) => Object.keys(GAPS).map((g) => `hand-${s}-${u}-${g}`)));
+const endOf = (x: Route): string => {
+  const [kind, s, u, g] = x.end.split('-');
+  if (kind === 'hand') return (USES[u!] ?? USES.send!).replace('@', () => SELVES[s!] ?? SELVES.status!).replaceAll('~', () => GAPS[g!] ?? '');
+  return kind === 'name' ? NAMES[s!] ?? NAMES.user! : (ENDS[x.end] ?? ENDS.text)!(x.v);
+};
 /** Input the developer got wrong: the wire answers with an error, `app.fetch()` may throw, so only safety is checked. */
 const invalid = (x: Route, query: URLSearchParams): boolean => {
   const v = query.getAll('v').pop() ?? '';
@@ -106,7 +131,9 @@ const invalid = (x: Route, query: URLSearchParams): boolean => {
 /** The optional fields are not in old corpus cases. `schema` is the body schema, `res`, `ps` and `qs` the other schemas. */
 interface Route { method: string; steps: string[]; end: string; v: string; compress: boolean; zero: boolean; schema?: string; res?: boolean; ps?: boolean; qs?: boolean; max?: number; mw?: string }
 interface Req { route: number; method: string; query: string; body: string; headers: string[]; abort: boolean; shape?: string; chunk?: number; host?: string; ct?: string; extra?: string[]; seg?: string; pipe?: boolean; burst?: boolean }
-interface Case { routes: Route[]; reqs: Req[] }
+/** `app`: what the whole app uses. With any of it uWebSockets.js has no fast path. */
+interface Case { routes: Route[]; reqs: Req[]; app?: string }
+const APPS = ['onerror', 'cors', 'onerror+cors', 'hook'];
 const HEADERS: Record<string, [string, string]> = { role: ['x-role', 'a'], role2: ['x-role', 'b'], cookie: ['cookie', 'a=1'], cookie2: ['cookie', 'b=2'], gzip: ['accept-encoding', 'gzip'], br: ['accept-encoding', 'br, gzip;q=0.5'], json: ['content-type', 'application/json'], origin: ['origin', 'http://x'] };
 const HOSTS: Record<string, string[]> = { local: ['localhost'], none: [], two: ['localhost', 'evil'], same: ['a', 'a'], port: ['a:80'], upper: ['A.b'], v6: ['[::1]'], badip: ['1.2.3.999'], slash: ['a/b'], at: ['u@a'], empty: [''], space: ['a b'], xn: ['xn--'], under: ['a_b'], bigport: ['a:99999'], pct: ['%61'] };
 const TYPES: Record<string, string> = { json: 'application/json', charset: 'application/json; charset=utf-8', upper: 'APPLICATION/JSON', problem: 'application/problem+json', utf16: 'application/json;charset=utf-16', plain: 'text/plain', form: 'application/x-www-form-urlencoded', multi: 'multipart/form-data; boundary=x', list: 'application/json, x', suffix: '+json', empty: '' };
@@ -167,11 +194,11 @@ const answer = (a: RawResponse | undefined) => {
   return { status: a.status, headers, body };
 };
 
-const compare = (x: Route, sent: Buffer, fast: RawResponse | undefined, slow: RawResponse | undefined) => {
+const compare = (engine: string, x: Route, sent: Buffer, fast: RawResponse | undefined, slow: RawResponse | undefined) => {
   const head = sent.toString('latin1');
-  // Excluded: a host that is well-formed but makes no url (only the slow path makes one), and Bun's own decoding of a broken escape in a path
+  // Excluded on Bun: a host that is well-formed but makes no url (only the slow path makes one), and its own decoding of a broken escape in a path
   const host = /^host: ?(.*)\r$/im.exec(head)?.[1];
-  if ((host !== undefined && (/[@?#/\\]/.test(host) || !URL.canParse(`http://${host}/`))) || (/%(?![0-9a-f]{2})|%[89a-f]/i.test(head.split('\r\n', 1)[0]!) && typeof (globalThis as any).Bun !== 'undefined')) return;
+  if ((engine === 'bun' && host !== undefined && (/[@?#/\\]/.test(host) || !URL.canParse(`http://${host}/`))) || (/%(?![0-9a-f]{2})|%[89a-f]/i.test(head.split('\r\n', 1)[0]!) && typeof (globalThis as any).Bun !== 'undefined')) return;
   const one = answer(fast);
   const two = answer(slow);
   // Excluded: a DELETE that never reads its body, so only the slow path counts the bytes
@@ -203,6 +230,11 @@ const area: Area<Case> = {
         { route: 1, method: 'PUT', query: '', body: '', headers: [], abort: false, ct: 'json', burst: true }
       ]
     })),
+    ...[...Object.keys(USES).flatMap((u) => ['none', 'lines'].map((g) => `hand-status-${u}-${g}`)), ...Object.keys(NAMES).map((n) => `name-${n}`)].map((end): Case => ({ routes: [{ method: 'GET', steps: [], end, v: 'x', compress: false, zero: false }], reqs: [{ route: 0, method: 'GET', query: 'v=1', body: '', headers: ['role'], abort: false, seg: '1' }] })),
+    ...APPS.map((app): Case => ({
+      app, routes: [{ method: 'POST', steps: [], end: 'jsonbody', v: 'x', compress: false, zero: false }, { method: 'GET', steps: ['cookie'], end: 'headers', v: 'x', compress: false, zero: false }, { method: 'POST', steps: [], end: 'throwstatus', v: 'x', compress: false, zero: false, schema: 'tb' }],
+      reqs: [...['{"a":1}', '{', ''].map((body) => ({ route: 0, method: 'POST', query: '', body, headers: ['origin'], abort: false, ct: 'json' })), { route: 1, method: 'GET', query: 'v=1', body: '', headers: ['origin', 'role'], abort: false }, { route: 1, method: 'OPTIONS', query: '', body: '', headers: ['origin'], abort: false }, { route: 2, method: 'POST', query: '', body: '{"a":1}', headers: ['origin'], abort: false, ct: 'json' }]
+    })),
     ...[{ res: true }, { ps: true }, { qs: true }, { compress: true }, { mw: 'pass' }, { mw: 'after' }].map((more): Case => ({
       routes: [{ method: 'POST', steps: [], end: 'echo', v: 'x', compress: false, zero: false, schema: 'tb', ...more }],
       reqs: [{ route: 0, method: 'POST', query: 'v=123456', body: '{"a":1,"v":"x"}', headers: ['gzip'], abort: false, ct: 'json', seg: 'abcdef' }, { route: 0, method: 'POST', query: 'v=1', body: '{"a":1}', headers: [], abort: false, ct: 'json' }]
@@ -219,13 +251,14 @@ const area: Area<Case> = {
         if (r.bool(0.3)) x.max = r.pick([0, 7, 16, 40, 100]);
       }
       if (r.bool(0.1)) x.end = r.pick(Object.keys(ENDS).filter((e) => /^(odd|nan|throw)/.test(e)));
+      if (r.bool(0.15)) x.end = r.bool(0.75) ? r.pick(HANDS) : `name-${r.pick(Object.keys(NAMES))}`;
       if (r.bool(0.08)) x.res = true;
       if (r.bool(0.08)) x.ps = true;
       if (r.bool(0.08)) x.qs = true;
       if (r.bool(0.15)) x.mw = r.pick(['pass', 'after']);
       return x;
     });
-    return { routes, reqs: Array.from({ length: r.int(1, 8) }, () => {
+    return { ...(r.bool(0.2) ? { app: r.pick(APPS) } : {}), routes, reqs: Array.from({ length: r.int(1, 8) }, () => {
       const route = r.int(0, routes.length - 1);
       const x = routes[route]!;
       const q: Req = { route, method: r.bool(0.88) ? x.method : r.pick(['HEAD', 'OPTIONS', 'GET', 'POST', 'PUT', 'TRACE']), query: r.bool(x.schema ? 0.6 : 0.1) ? '' : r.pick(['', 'v=', 'v=%0d%0aX-Evil:1', 'v=a:%20b', 'v=200%20OK%0d%0aX-Evil:1', 'v=99', 'v=1000', 's=204', 's=304', 's=999', 's=100', 'v&v=2', '__proto__=1&v=%zz', 'v=+%2B', 'v=1&v&v=a+b&v=%41', '?v=1&v=%ff&&=2', 'a+b=1&a%20b=2&v=%zz&%76=3', `v=${encodeURIComponent(text(r).toWellFormed())}`, text(r)]), body: r.bool(x.schema ? 0.85 : 0.5) ? r.pick(BODIES) : text(r), headers: Object.keys(HEADERS).filter((h) => r.bool(x.schema && h === 'json' ? 0.03 : 0.15)), abort: r.bool(0.05) };
@@ -242,7 +275,10 @@ const area: Area<Case> = {
   },
   async run(c, t) {
     const lib = await t.lib();
-    const { BareJS, compress, Type } = lib;
+    const { BareJS, compress, cors, Type } = lib;
+    const db = new Map<string, unknown>([['1', { id: 1 }], ['7', 'seven']]);
+    // Uses members that the fast path lacks
+    const helper = (h: any) => { h.setCookie('hc', '1'); return h.send('from helper'); };
     let z: any;
     try { z = createRequire(join(t.root, 'package.json'))('zod'); z = z.z ?? z; } catch { z = undefined; }
     const shape = () => ({ a: Type.Optional(Type.Number()), v: Type.Optional(Type.String()) });
@@ -263,11 +299,14 @@ const area: Area<Case> = {
     const MW: Record<string, (ctx: any, next: any) => unknown> = { pass: (_, next) => next(), after: async (ctx, next) => { const out = await next(); ctx.setHeader('x-after', '1'); return out; } };
     const build = (twins: boolean) => {
       const app = new BareJS();
+      if (c.app?.includes('onerror')) app.onError((e: any, ctx: any) => ctx.status(e?.status ?? 500).json({ failed: e?.status ?? 500 }));
+      if (c.app?.includes('cors')) app.use(cors({ origin: 'http://x', credentials: true }));
+      if (c.app === 'hook') app.onRequest(() => {});
       const used = new Response('once');
       used.body!.getReader();
       c.routes.forEach((x, i) => {
-        const src = `${x.steps.map((s) => (STEPS[s] ?? STEPS.tick)!(x.v)).join(' ')} ${(ENDS[x.end] ?? ENDS.text)!(x.v)}`;
-        const handler = () => new Function('sleep', 'USED', 'DONE', `return ${/\bawait\b/.test(src) ? 'async ' : ''}(ctx) => { ${src} };`)(sleep, used, []);
+        const src = `${x.steps.map((s) => (STEPS[s] ?? STEPS.tick)!(x.v)).join(' ')} ${endOf(x)}`;
+        const handler = () => new Function('sleep', 'USED', 'DONE', 'helper', 'db', `return ${/\bawait\b/.test(src) ? 'async ' : ''}(ctx) => { ${src} };`)(sleep, used, [], helper, db);
         const add = (prefix: string, h: unknown, more: unknown[]) => (app[x.method.toLowerCase()] ? app[x.method.toLowerCase()].bind(app) : app.get.bind(app))(`/${prefix}${i}/:id`, ...(x.compress ? [compress({ minSize: 100 })] : []), ...schemasOf(x), ...(x.mw && MW[x.mw] ? [MW[x.mw]] : []), ...more, h);
         add('r', handler(), []);
         if (!twins) return;
@@ -285,7 +324,7 @@ const area: Area<Case> = {
     // Which copies are on the fast path. node:http has no list to ask.
     const table: any = t.engine === 'uws' ? real.buildUwsRoutes() : t.engine === 'bun' ? real.buildBunRoutes() : undefined;
     const isFast = (x: Route, path: string) => t.engine === 'uws' ? Boolean(table?.some((e: any) => e.method === x.method && e.path === path)) : Boolean(table?.[path]?.[x.method]);
-    c.routes.forEach((x, i) => { if (table || t.engine !== 'http') seen.push(`pair:${t.engine}:${x.schema ?? 'none'}:${isFast(x, `/r${i}/:id`) ? 'fast' : 'slow'}/${isFast(x, `/s${i}/:id`) ? 'fast' : 'slow'}`); });
+    c.routes.forEach((x, i) => { if (table || t.engine !== 'http') seen.push(`pair:${t.engine}:${c.app ?? ''}:${x.schema ?? 'none'}:${isFast(x, `/r${i}/:id`) ? 'fast' : 'slow'}/${isFast(x, `/s${i}/:id`) ? 'fast' : 'slow'}`); });
     const port = await t.serve(real, { maxRequestBodySize: SERVER_MAX });
     for (let n = 0; n < c.reqs.length; n++) {
       const q = c.reqs[n]!;
@@ -304,7 +343,7 @@ const area: Area<Case> = {
       if (q.burst) {
         // At once, each with its own id
         const all = await Promise.all(Array.from({ length: 20 }, (_, id) => Promise.all((['r', 's'] as const).map((p) => send([wire(x, q, p, id).bytes], [q.method])))));
-        if (!developer(x, wire(x, q, 'r', 0).path)) all.forEach(([a, b], id) => compare(x, wire(x, q, 'r', id).bytes, a!.list[0], b!.list[0]));
+        if (!developer(x, wire(x, q, 'r', 0).path)) all.forEach(([a, b], id) => compare(t.engine, x, wire(x, q, 'r', id).bytes, a!.list[0], b!.list[0]));
         continue;
       }
       // Two requests in one packet, this one and the next
@@ -313,7 +352,7 @@ const area: Area<Case> = {
       if (next && y) {
         const [a, b] = [await send([bytes, wire(y, next, 'r').bytes], [q.method, next.method]), await send([wire(x, q, 's').bytes, wire(y, next, 's').bytes], [q.method, next.method])];
         const bad = developer(x, path) || developer(y, wire(y, next, 'r').path);
-        if (!bad) { compare(x, bytes, a.list[0], b.list[0]); compare(y, wire(y, next, 'r').bytes, a.list[1], b.list[1]); }
+        if (!bad) { compare(t.engine, x, bytes, a.list[0], b.list[0]); compare(t.engine, y, wire(y, next, 'r').bytes, a.list[1], b.list[1]); }
         n++;
         continue;
       }
@@ -332,7 +371,7 @@ const area: Area<Case> = {
       if (raw.includes('SECRET') && x.steps.some((s) => s.startsWith('other')) && a!.status < 300) fail('handler: an unused reply is sent', { route: x, path, raw: raw.slice(0, 200) });
       if (developer(x, path)) continue;
       const twin = wire(x, q, 's');
-      compare(x, bytes, a, (await send([twin.bytes], [q.method])).list[0]);
+      compare(t.engine, x, bytes, a, (await send([twin.bytes], [q.method])).list[0]);
       seen.push(`${x.schema ?? 'none'}:${q.shape ?? ''}:${a!.status}`);
       // `app.fetch()` gets no odd wire form: the address belongs to the connection, and the server reads the framing
       // Bun decodes a broken %-escape in its own way

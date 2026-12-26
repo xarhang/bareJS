@@ -250,5 +250,5 @@ There is no build step. `Ctrl+C` or a `SIGTERM` lets running requests finish bef
 | Copy a complete recipe | [Cookbook](cookbook.md) |
 | Use a database, an auth provider or Next.js | [Integrations](integrations.md) |
 | Come from Express, Hono or Elysia | [Migration](migration.md) |
-| Deploy with Docker, on a VPS, on Workers or on Lambda | [Deploy](deploy.md) |
+| Run on Cloudflare Workers | [Edge](guide.md#8-zero-node-edge-runtime-barejs-edge) |
 | Use all CPU cores | [Clustering](guide.md#7-multi-core-clustering-listencluster--nodejs-uwebsocketsjs-driver) |

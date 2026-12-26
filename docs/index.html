@@ -225,12 +225,11 @@
     .panel { display: none; }
     .panel.active { display: block; }
 
-    .grid {
-      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-    }
-    @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    @media (max-width: 560px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+    /* Columns, not rows: a card starts right under the one above it, whatever their heights are. */
+    .grid { columns: 3; column-gap: 16px; margin-bottom: -16px; }
+    .grid .card { break-inside: avoid; margin-bottom: 16px; }
+    @media (max-width: 900px) { .grid { columns: 2; } }
+    @media (max-width: 560px) { .grid { columns: 1; } }
     .card {
       background: var(--surface); border: 1px solid var(--border);
       border-radius: 14px; padding: 20px;
@@ -607,7 +606,7 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
         </div>
         <div class="card">
           <h3>uWebSockets.js, Edge &amp; Modular Subpaths</h3>
-          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus <!-- AUTO:SUBPATHS -->21<!-- /AUTO:SUBPATHS --> zero-dependency <a href="./docs.html#reference">subpaths</a>, such as <code>barejs/edge</code>, <code>barejs/mcp</code>, <code>barejs/otel</code> and <code>barejs/queue</code>, and serverless adapters.</p>
+          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus <!-- AUTO:SUBPATHS -->21<!-- /AUTO:SUBPATHS --> zero-dependency <a href="./docs.html#reference">subpaths</a>: <code>barejs/edge</code>, <code>barejs/mcp</code>, <code>barejs/devtools</code>, <code>barejs/otel</code>, <code>barejs/store</code>, <code>barejs/workflow</code>, <code>barejs/queue</code>, <code>barejs/metrics</code>, <code>barejs/ai</code> and more, &amp; serverless adapters.</p>
         </div>
         <div class="card">
           <h3>Zero-Trust Security Suite</h3>

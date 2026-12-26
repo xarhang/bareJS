@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798276975903,
+  "lastUpdate": 1798278963116,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11709,6 +11709,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4214.520714385725,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b0b53a6d7abd1f79c9ea0653aaedb84bfa556fe7",
+          "message": "Fix WebSocket route matching, dot segments and idempotency() replies (#45)\n\nWebSocket routes match the path of the url that middleware sees, so a check by path cannot miss an upgrade. Routes with a parameter on Bun and uWebSockets.js no longer take dot segments as a value. idempotency() stores and sends what the handler returned. The fuzzer covers these, and staticFile() with precompressed files.\n\nFixes #42, fixes #43, fixes #47, fixes #48, fixes #49, fixes #50, fixes #51, fixes #52.",
+          "timestamp": "2026-12-26T09:53:54Z",
+          "tree_id": "d9cb757e9620de798c2b4a106fa5ae31dcd722f1",
+          "url": "https://github.com/xarhang/bareJS/commit/b0b53a6d7abd1f79c9ea0653aaedb84bfa556fe7"
+        },
+        "date": 1798278962656,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 571.6956428322702,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 716.9565735408679,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 3450.231317111971,
             "unit": "undefined"
           }
         ]

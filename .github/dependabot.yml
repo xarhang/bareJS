@@ -3,7 +3,17 @@ updates:
   - package-ecosystem: "bun"
     directory: "/"
     schedule:
-      interval: "weekly"
+      # Every third day at 09:00 in Laos
+      interval: "cron"
+      cronjob: "0 9 */3 * *"
+      timezone: "Asia/Vientiane"
+    # Other packages wait three days after a release, the default of Dependabot.
+    # The benchmarks always run with the newest of these two, so waiting gains nothing.
+    cooldown:
+      default-days: 3
+      exclude:
+        - "elysia"
+        - "hono"
     open-pull-requests-limit: 5
     groups:
       dev-dependencies:

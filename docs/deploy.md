@@ -108,7 +108,7 @@ curl http://localhost:3000/health
 
 - **Start the program itself**, as in `CMD ["bun", "server.ts"]`. Behind `npm start` or a shell script, `SIGTERM` may not reach the app.
 - **`-p 3000:3000` opens the port to the whole internet**, also past `ufw`. Keep `127.0.0.1:` in front when a proxy on the same machine serves the visitors.
-- **Several CPU cores:** use [`listenCluster()`](guide.md#7-multi-core-clustering-listencluster--nodejs-uwebsocketsjs-driver) and give it the number of workers. A container with `--cpus=1` still sees all cores of the machine, so the default starts too many.
+- **Several CPU cores:** use [`listenCluster()`](guide.md#several-cpu-cores) and give it the number of workers. A container with `--cpus=1` still sees all cores of the machine, so the default starts too many.
 - **uWebSockets.js** needs glibc 2.38 or later, so it does not run on `node:24-alpine` or `node:24-slim`. Use `node:24-trixie`, which also has the `git` that npm needs to install it.
 
 ---
@@ -299,7 +299,7 @@ For your own domain, add `"routes": [{ "pattern": "api.example.com", "custom_dom
 - **Memory is not shared.** Cloudflare runs many copies of a Worker and ends them at any time. Give `rateLimit()` and `idempotency()` a [`store`](guide.md#what-the-workers-share).
 - **`ctx.ip` works without `trustProxy`.**
 
-More about this build is in the [guide](guide.md#8-zero-node-edge-runtime-barejs-edge). For Cloudflare Pages and Netlify, see the [adapters](guide.md#aws-lambda-cloudflare-pages--netlify-adapters).
+More about this build is in the [guide](guide.md#edge-and-serverless). For Cloudflare Pages and Netlify, see the [adapters](guide.md#aws-lambda-cloudflare-pages--netlify-adapters).
 
 ---
 

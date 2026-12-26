@@ -496,7 +496,7 @@ app.post('/orders', (ctx) => ctx.problem(409, { code: 'SOLD_OUT', detail: 'The l
 // 409 { "type": "about:blank", "title": "Conflict", "status": 409, "detail": "The last one was just sold", "instance": "/orders", "code": "SOLD_OUT" }
 ```
 
-`app.onError()` sees every error that a handler throws, for the log and for one format of all replies. Replies that middleware and validation return, as in the lists above, do not pass through it:
+`app.onError()` sees every error that a handler throws, for the log and for one format of all replies. Replies that middleware and validation return, as in the lists above, do not pass through it. A file that is too large or of a wrong type in `ctx.upload()` does (`413`, `415`):
 
 ```typescript
 app.onError((err, ctx) => {
@@ -504,6 +504,23 @@ app.onError((err, ctx) => {
   const status = err.status >= 400 && err.status < 500 ? err.status : 500;
   return ctx.status(status).json({ status: 'error', message: status < 500 ? err.message : 'Internal Server Error' });
 });
+```
+
+To give a refusal of built-in middleware your own form, wrap it. It returns the reply when it refuses, and what `next()` returns when it lets the request pass:
+
+```typescript
+import { BareJS, rateLimit, type Context, type Next } from 'barejs';
+
+const app = new BareJS();
+const limit = rateLimit({ max: 5, windowMs: 60_000 });
+
+const loginLimit = async (ctx: Context, next: Next) => {
+  const refused = await limit(ctx, next);
+  if (refused instanceof Response && refused.status === 429) return ctx.problem(429, { code: 'SLOW_DOWN', detail: 'Try again in a minute' });
+  return refused;
+};
+
+app.post('/login', loginLimit, () => ({ ok: true }));
 ```
 
 ## Troubleshooting

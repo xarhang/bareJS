@@ -135,7 +135,7 @@ curl http://localhost:3000/notes -H "content-type: application/json" -d '{"text"
 # {"status":"error","code":"VALIDATION_FAILED","error":{"message":"Expected string length greater or equal to 1","path":"/text"}}
 ```
 
-The schemas also make the API docs: open http://localhost:3000/docs in the browser. `Type` comes with BareJS. You can use [Zod, Valibot or ArkType](guide.md#1-unified-route-validation--auto-coercion-body-query-params-headers) instead.
+The schemas also make the API docs: open http://localhost:3000/docs in the browser. `Type` comes with BareJS. You can use [Zod, Valibot or ArkType](guide.md#validation) instead.
 
 > The notes are in memory, so they are gone after a restart. For a database, see [integrations](integrations.md#8-orms-prisma-drizzle-kysely-typeorm).
 
@@ -176,7 +176,7 @@ app.use((ctx, next) => {
 });
 ```
 
-For logins there is [`bareAuth()`](guide.md#3-production-security-suite-idempotency--singleflight).
+For logins there is [`bareAuth()`](guide.md#logins-and-security).
 
 ## 7. Test it
 
@@ -251,4 +251,4 @@ There is no build step. `Ctrl+C` or a `SIGTERM` lets running requests finish bef
 | Use a database, an auth provider or Next.js | [Integrations](integrations.md) |
 | Come from Express, Hono or Elysia | [Migration](migration.md) |
 | Deploy with Docker, on a VPS, on Workers or on Lambda | [Deploy](deploy.md) |
-| Use all CPU cores | [Clustering](guide.md#7-multi-core-clustering-listencluster--nodejs-uwebsocketsjs-driver) |
+| Use all CPU cores | [Clustering](guide.md#several-cpu-cores) |

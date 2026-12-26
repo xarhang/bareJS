@@ -6,6 +6,8 @@
  *
  * 3. `docs/errors.md` explains every error code in `src/`, and no other.
  *
+ * `llms.txt` takes its options and error codes from these two files, so it is complete when they are.
+ *
  * `verify-docs-types.ts` checks the other direction. This one needs the compiler API, which TypeScript 7 does not have,
  * so it uses TypeScript 5.
  */
@@ -23,7 +25,7 @@ const INTERNAL = new Set([
 ]);
 
 const ERRORS = 'docs/errors.md';
-
+const SKILL = 'skills/barejs/SKILL.md';
 
 const CLASSES: Record<string, string[]> = { '.': ['BareJS', 'Context'], './edge': ['BareEdge', 'EdgeContext'] };
 
@@ -43,6 +45,7 @@ export const verifyCoverage = (documented: Map<string, Set<string>>): { errors: 
   let checked = 0;
   const text = readFileSync(join(root, REFERENCE), 'utf8');
   const lines = text.split('\n');
+  const skill = readFileSync(join(root, SKILL), 'utf8');
   const names = (part: string, name: string): boolean => new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(part);
 
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -91,6 +94,7 @@ export const verifyCoverage = (documented: Map<string, Set<string>>): { errors: 
     if (subpath === '.' || subpath === './node' || subpath.startsWith('./jsx-')) continue;
     checked++;
     if (!lines.some((line) => line.startsWith(`| \`barejs${subpath.slice(1)}\` |`))) errors.push(`${REFERENCE}: barejs${subpath.slice(1)} has no row in the table of subpaths`);
+    if (!skill.includes(`| \`barejs${subpath.slice(1)}\` |`)) errors.push(`${SKILL}: barejs${subpath.slice(1)} has no row in the table of subpaths`);
   }
 
   const seen = new Set<ts.Symbol>();

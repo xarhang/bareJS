@@ -51,7 +51,9 @@ jobs:
             printf "> 10. Runnable Examples (\`examples/*.ts\`)\n"
             printf ">\n"
             printf "> *Tip: Install the official AI Agent Skill directly via \`bunx skills add xarhang/bareJS\` (\`skills/barejs/SKILL.md\`, omitted here to avoid duplicating \`llms.txt\`).*\n\n---\n\n"
-            cat llms.txt
+            # Part 3 is made from reference.md and errors.md, which follow in full
+            sed '/^# Part 3/,/^# More/{/^# More/!d}' llms.txt
+            printf "\n*Part 3 of the quick reference, every option and every error code, is the API reference and the page of error codes below.*\n"
             printf "\n\n---\n\n"
             cat docs/start.md
             printf "\n\n---\n\n"

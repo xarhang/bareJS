@@ -12,6 +12,7 @@
  * Updates all `<!-- AUTO:<KEY> -->...<!-- /AUTO:<KEY> -->` markers across `README.md`,
  * `docs/reference.md`, and `docs/index.html`, plus JSON-LD `"softwareVersion"`,
  * the header version badge in `docs/index.html`, and `"version"` in `jsr.json`.
+ * It also fills the options and error codes of `llms.txt` (see `llms-reference.ts`).
  *
  * Run with `--check` (invoked automatically by `bun run test:docs`) to verify zero drift in CI.
  */
@@ -19,6 +20,7 @@
 import { gzipSync } from 'bun';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { syncLlms } from './llms-reference';
 
 export interface SyncMetrics {
   version: string;
@@ -160,6 +162,14 @@ export function syncDocs(options: { root?: string; checkOnly?: boolean; sizeTole
       details.push(`jsr.json [version]: expected "${metrics.version}"`);
       if (!checkOnly) writeFileSync(jsrAbs, after, 'utf8');
     }
+  }
+
+  // 3. Options, error codes and common mistakes for AI assistants
+  for (const [rel, after] of Object.entries(syncLlms(root))) {
+    if (after === readFileSync(join(root, rel), 'utf8')) continue;
+    changed.push(rel);
+    details.push(`${rel}: differs from docs/reference.md, docs/errors.md or the mistakes in llms.txt`);
+    if (!checkOnly) writeFileSync(join(root, rel), after, 'utf8');
   }
 
   return { changed, details, metrics };

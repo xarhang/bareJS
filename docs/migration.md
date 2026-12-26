@@ -145,7 +145,7 @@ BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capa
 app.post('/import', async (ctx) => {
   const body = await ctx.jsonBody(1_048_576, false); // null when the JSON is wrong, as before
   if (!body) return ctx.problem(422, 'Send valid JSON');
-  return { rows: body.rows.length };
+  return { imported: body };
 });
 ```
 

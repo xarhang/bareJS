@@ -23,9 +23,11 @@ export const healthcheck = (options: HealthcheckOptions = {}): BarePlugin => {
   const path = options.path ?? '/health';
   const readyPath = options.readyPath;
   const checks = options.checks;
-  const startedAt = Date.now();
+  // Cloudflare Workers have no clock while the module loads: `Date.now()` is 0 there until the first request
+  let startedAt = Date.now();
 
   const evaluate = async () => {
+    startedAt ||= Date.now();
     const checkResults: Record<string, 'ok' | 'fail'> = {};
     let healthy = true;
 

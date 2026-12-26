@@ -493,7 +493,7 @@ export class Context {
     return this.body = parseSafeJson(text);
   }
 
-  public jsonBodySyncOrAsync(maxBytes: number = 1048576, throwOnSyntaxError: boolean = false): any {
+  public jsonBodySyncOrAsync(maxBytes: number = 1048576, throwOnSyntaxError: boolean = true): any {
     if (this.body !== undefined) return this.body;
 
     const headers = this._src.headers;
@@ -579,7 +579,11 @@ export class Context {
     return (this.body = null);
   }
 
-  public async jsonBody(maxBytes: number = 1048576, throwOnSyntaxError: boolean = false): Promise<any> {
+  /**
+   * The JSON body, or `null` when it is empty or the `Content-Type` is not JSON.
+   * Malformed JSON throws `400`; with `throwOnSyntaxError: false` it gives `null`.
+   */
+  public async jsonBody(maxBytes: number = 1048576, throwOnSyntaxError: boolean = true): Promise<any> {
     return this.jsonBodySyncOrAsync(maxBytes, throwOnSyntaxError);
   }
 

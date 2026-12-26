@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798274632336,
+  "lastUpdate": 1798276975903,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11670,6 +11670,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 5619.095475005923,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9b704f18703f835a07a610061fcda695fc1962ef",
+          "message": "staticFile(): option precompressed (#46)\n\nSends app.js.br or app.js.gz in place of app.js to a client that accepts it. Off by default. The reading of Accept-Encoding moves out of compress(), so that both use the same.",
+          "timestamp": "2026-12-26T09:21:07Z",
+          "tree_id": "61c4d023bca21e618ab4021875c8e0bdf408522d",
+          "url": "https://github.com/xarhang/bareJS/commit/9b704f18703f835a07a610061fcda695fc1962ef"
+        },
+        "date": 1798276975721,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 713.9234342431762,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 857.1253034413822,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4214.520714385725,
             "unit": "undefined"
           }
         ]

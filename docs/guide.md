@@ -197,8 +197,8 @@ app.get('/reports/daily', async () => {
 // Argon2id Password Hashing & JWT Creation
 app.post('/login', async (ctx) => {
   const { password } = await ctx.jsonBody();
-  const hash = await Hash.make(password);
-  const valid = await Hash.verify(password, hash);
+  // Made with `await Hash.make(password)` when the user signed up, and read from your database here
+  const valid = await Hash.verify(password, storedPasswordHash);
   if (!valid) return ctx.status(401).send('Invalid credentials');
 
   const token = await createToken({ id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET);
@@ -590,7 +590,7 @@ const app = new BareJS().use(mcp({
 import { BareJS } from 'barejs';
 import type { Context } from 'barejs';
 import { mcp, getMcpAuth } from 'barejs/mcp';
-import { createMemory, storeMemoryDriver, toMcpTools, toAgentTools } from 'barejs/memory';
+import { createMemory, storeMemoryDriver, toMcpTools } from 'barejs/memory';
 import { createAgent, openaiModel, toolsFromApp, tokenBudgetInterceptor, toolApprovalInterceptor } from 'barejs/agent';
 import { sqliteStore } from 'barejs/store';
 
@@ -604,7 +604,8 @@ const app = new BareJS()
 
 const agent = createAgent({
   model: openaiModel({ apiKey: process.env.OPENAI_API_KEY!, model: 'gpt-4.1-mini' }), // or anthropicModel(...)
-  tools: [...await toolsFromApp(app), ...toAgentTools(memory, { tenantId: 't1', userId: 'u1' })],
+  // The routes and the memory tools of `app`. Without MCP: tools: toAgentTools(memory, { tenantId: 't1', userId: 'u1' })
+  tools: await toolsFromApp(app, { headers: { authorization: `Bearer ${userToken}` } }),
   interceptors: [
     tokenBudgetInterceptor({ maxTotalTokens: 20_000 }),
     toolApprovalInterceptor({ requireApprovalFor: ['delete_order'], approve: (call) => askHuman(call) })
@@ -698,7 +699,7 @@ const orderFlow = defineWorkflow('order-flow', async (input: { id: string }, ste
   await step.sleep('wait', 5000);
   const approval = await step.waitForEvent<{ approvedBy: string }>('approval', 'order.approved');
   return { charge, approval };
-}, { store });
+}, { store, suspendOnSleep: true }); // start() returns at the sleep; call orderFlow.resumeDue() in a cron job
 
 const app = new BareJS()
   .use(otel({ url: 'https://otlp.example.com/v1/traces', serviceName: 'orders-api' }))

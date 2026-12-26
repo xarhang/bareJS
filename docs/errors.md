@@ -79,7 +79,7 @@ if (!res.ok) {
 }
 ```
 
-**What to do:** Leave the field out, or add it to the schema. Without `additionalProperties: false`, the request is accepted and the field stays in `ctx.body`, so do not write `ctx.body` to a database as it is. TypeBox names an unknown field without this inner code: `Unexpected property`.
+**What to do:** Leave the field out, or add it to the schema. Without `additionalProperties: false`, the request is accepted. With TypeBox and JSON Schema the field then stays in `ctx.body`, unless the route has `stripUnknown: true`; Zod removes it. TypeBox names an unknown field without this inner code: `Unexpected property`.
 
 ### `ZOD_ERROR`
 **Status:** 400. Only with the older middleware `zod(schema)`: the body does not match.
@@ -171,7 +171,7 @@ if (!res.ok) {
 }
 ```
 
-**What to do:** Send less, or read the body yourself with a higher limit: `await ctx.jsonBody(5 * 1024 * 1024)`. For files, use `ctx.upload()` or `ctx.uploadStream()`. `listen({ maxRequestBodySize })` is a limit for all routes, 10 MB by default.
+**What to do:** Send less, or raise the limit: `maxBodySize` next to the schema of the route, or `await ctx.jsonBody(5 * 1024 * 1024)` without a schema. For files, use `ctx.upload()` or `ctx.uploadStream()`. `listen({ maxRequestBodySize })` is a limit for all routes, 10 MB by default.
 
 ## Reply
 

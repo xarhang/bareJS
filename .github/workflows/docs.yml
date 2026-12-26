@@ -71,7 +71,7 @@ jobs:
             done
           } > /tmp/site/llms-full.txt
 
-      - name: Publish to gh-pages (preserving dev/benchmarks)
+      - name: Publish to gh-pages
         run: |
           git fetch origin gh-pages
           git worktree add --detach /tmp/gh-pages FETCH_HEAD
@@ -87,6 +87,8 @@ jobs:
           cd /tmp/gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The benchmark dashboard is no longer published.
+          git rm -r -q --ignore-unmatch dev/benchmarks
           git add index.html docs.html robots.txt sitemap.xml og-image.png llms.txt llms-full.txt docs/
           if git diff --cached --quiet; then
             echo "No documentation changes to deploy."

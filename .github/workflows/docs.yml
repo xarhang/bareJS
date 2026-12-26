@@ -43,10 +43,11 @@ jobs:
             printf "> 2. Getting Started (\`docs/start.md\`)\n"
             printf "> 3. Comprehensive Guide (\`docs/guide.md\`)\n"
             printf "> 4. API & Config Reference (\`docs/reference.md\`)\n"
-            printf "> 5. Production Cookbook (\`docs/cookbook.md\`)\n"
-            printf "> 6. Migration Guide (\`docs/migration.md\`)\n"
-            printf "> 7. Ecosystem Integrations (\`docs/integrations.md\`)\n"
-            printf "> 8. Runnable Examples (\`examples/*.ts\`)\n"
+            printf "> 5. Error Codes & Troubleshooting (\`docs/errors.md\`)\n"
+            printf "> 6. Production Cookbook (\`docs/cookbook.md\`)\n"
+            printf "> 7. Migration Guide (\`docs/migration.md\`)\n"
+            printf "> 8. Ecosystem Integrations (\`docs/integrations.md\`)\n"
+            printf "> 9. Runnable Examples (\`examples/*.ts\`)\n"
             printf ">\n"
             printf "> *Tip: Install the official AI Agent Skill directly via \`bunx skills add xarhang/bareJS\` (\`skills/barejs/SKILL.md\`, omitted here to avoid duplicating \`llms.txt\`).*\n\n---\n\n"
             cat llms.txt
@@ -56,6 +57,8 @@ jobs:
             cat docs/guide.md
             printf "\n\n---\n\n"
             cat docs/reference.md
+            printf "\n\n---\n\n"
+            cat docs/errors.md
             printf "\n\n---\n\n"
             cat docs/cookbook.md
             printf "\n\n---\n\n"

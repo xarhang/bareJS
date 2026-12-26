@@ -258,6 +258,7 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 - [Getting Started](https://xarhang.github.io/bareJS/docs/start.md): A small API step by step, from an empty folder to tests and production.
 - [Comprehensive Guide](https://xarhang.github.io/bareJS/docs/guide.md): Routing, validation, auth, streaming, WebSockets, MCP, agents, memory, and deployment.
 - [API & Config Reference](https://xarhang.github.io/bareJS/docs/reference.md): Complete API, options, and middleware reference.
+- [Error Codes & Troubleshooting](https://xarhang.github.io/bareJS/docs/errors.md): Every error code with status, cause, example reply and fix.
 - [Production Cookbook](https://xarhang.github.io/bareJS/docs/cookbook.md): Real-world production recipes and patterns.
 - [Migration Guide](https://xarhang.github.io/bareJS/docs/migration.md): Migrating from Express, Hono, or Elysia to BareJS.
 - [Ecosystem Integrations](https://xarhang.github.io/bareJS/docs/integrations.md): Drizzle, Prisma, Kysely, Redis, Better Auth, Next.js, Astro, SvelteKit, and more.

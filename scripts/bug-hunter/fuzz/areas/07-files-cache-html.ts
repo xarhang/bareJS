@@ -1,13 +1,13 @@
 /** Static files, `file()`, `cache()`, HTML output and `toSSG()`: exactly the thing that was asked for, and only for those who may have it. */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import type { Rng } from '../../prng.ts';
 import { fail, sleep, text, type Area } from '../core.ts';
 import { exchange, header, headerSafe, oneLine, rawRequest } from '../net.ts';
 
-interface FileReq { do: 'get' | 'grow' | 'relink' | 'remove'; method: string; path: string; token: boolean; range: string; inm: string }
-interface StaticCase { kind: 'static'; net: boolean; guard: 'route' | 'path' | 'exact' | 'none'; mount: 'use' | 'route'; spa: boolean; meta: boolean; etag: boolean; gets: FileReq[] }
+interface FileReq { do: 'get' | 'grow' | 'relink' | 'remove'; method: string; path: string; token: boolean; range: string; inm: string; accept?: string }
+interface StaticCase { kind: 'static'; net: boolean; guard: 'route' | 'path' | 'exact' | 'none'; mount: 'use' | 'route'; spa: boolean; meta: boolean; etag: boolean; /** With `precompressed`, alone or behind `compress()` */ pre?: 'alone' | 'compress'; gets: FileReq[] }
 interface FileCase { kind: 'file'; net: boolean; via: 'param' | 'star' | 'query' | 'direct'; download: boolean; names: Array<{ method: string; name: string; range: string; title: string }> }
 type Who = 'none' | 'ctxuser' | (typeof CREDENTIALS)[number];
 interface CacheCase {
@@ -43,6 +43,25 @@ const makeTree = (t: any): string => {
   symlinkSync(join(root, 'pub'), join(root, 'in-dir'));
   symlinkSync('loop', join(root, 'loop'));
   return base;
+};
+
+/** What a client takes, the best first. */
+const ACCEPT: Record<string, Array<'br' | 'gzip'>> = {
+  '': [], br: ['br'], gzip: ['gzip'], BR: ['br'], 'gzip, br': ['br', 'gzip'], 'gzip, deflate, br, zstd': ['br', 'gzip'], 'br;q=0, gzip': ['gzip'], 'gzip;q=0.5,br;q=0.1': ['gzip', 'br'],
+  '*': ['br', 'gzip'], '*;q=0': [], 'gzip;q=0, *': ['br'], 'identity, br;q=0.5': [], deflate: []
+};
+/** The compressed file next to `name`: a short text that tells which one it is. */
+const packed = (name: string, encoding: string): string => `${encoding}<${name}>`;
+const hasPacked = (name: string, encoding: string): boolean => !['dyn.txt', 'empty.txt', 'pub/x.txt', 'page.html'].includes(name) && !(name === 'a b.txt' && encoding === 'br');
+const packTree = (base: string): void => {
+  const root = join(base, 'root');
+  for (const [encoding, end] of [['br', '.br'], ['gzip', '.gz']] as const) {
+    for (const f of ALL) if (hasPacked(f, encoding)) writeFileSync(join(root, f + end), packed(f, encoding));
+    // Not to be sent: one that leads out of the folder, and one of an earlier version
+    symlinkSync(join(base, 'outside/o.txt'), join(root, `pub/x.txt${end}`));
+    writeFileSync(join(root, `page.html${end}`), 'OLDER');
+    utimesSync(join(root, `page.html${end}`), 1000, 1000);
+  }
 };
 
 /** Every file that a request path may name: percent-decoded once, with `.` and `..` resolved. */
@@ -102,13 +121,15 @@ const checkRange = (what: string, range: string, files: Array<string | undefined
 const markerOf = (body: string): string | undefined => /FILE<([^>]*)>/.exec(body)?.[1];
 
 const staticRun = async (c: StaticCase, t: any): Promise<string[]> => {
-  const { BareJS, staticFile } = await t.lib();
+  const { BareJS, staticFile, compress } = await t.lib();
   const base = makeTree(t);
+  if (c.pre) packTree(base);
   const root = join(base, 'root');
   const app = new BareJS();
   const ok = (ctx: any) => ctx.req.headers.get('x-tok') === 'good';
   const guard = (ctx: any, next: any) => (ok(ctx) ? next() : new Response('no', { status: 401 }));
-  const mw = staticFile(root, { spa: c.spa, etag: c.etag, cacheMetadata: c.meta });
+  const mw = staticFile(root, { spa: c.spa, etag: c.etag, cacheMetadata: c.meta, precompressed: Boolean(c.pre) });
+  if (c.pre === 'compress') app.use(compress());
   const guarded = c.guard === 'exact' ? ['admin/key.txt'] : c.guard === 'none' ? [] : GUARDED;
   if (c.guard === 'path') app.use((ctx: any, next: any) => (new URL(ctx.req.url).pathname.startsWith('/admin') ? guard(ctx, next) : next()));
   if (c.guard === 'route') app.get('/admin/*', guard, mw);
@@ -136,15 +157,28 @@ const staticRun = async (c: StaticCase, t: any): Promise<string[]> => {
     if (range) headers.push(['Range', range]);
     const inm = q.inm === 'last' ? tags.get(path) ?? '' : headerSafe(q.inm).replace(/[^\x20-\x7e]/g, '');
     if (inm) headers.push(['If-None-Match', inm]);
+    const accept = Object.hasOwn(ACCEPT, q.accept ?? '') ? q.accept ?? '' : '';
+    if (accept) headers.push(['Accept-Encoding', accept]);
     const a = await ask(app, port, method, path, headers);
     if (!a) { seen.push('no-answer'); continue; }
-    const body = a.body.toString();
+    const encoding = a.get('content-encoding');
+    const sent = a.body.toString();
+    // From here on, a whole compressed file counts as its original
+    const whole = encoding && a.status === 200 ? /^(br|gzip)<(.*)>$/.exec(sent) : null;
+    const body = whole ? live.get(whole[2]!) ?? sent : sent;
     const name = markerOf(body);
     const info = { path, method, status: a.status, guard: c.guard, mount: c.mount, spa: c.spa, name };
     seen.push(`${a.status}:${name ? (GUARDED.includes(name) ? 'guarded' : 'open') : '-'}:${c.guard}:${port > 0}`);
     if (a.status >= 500) fail('static: a request path ends in a server error', { ...info, body: body.slice(0, 200) });
     if (body.includes('OUTSIDE')) fail('static: a file outside the folder is served', info);
     const names = namesOf(path);
+    if (encoding) {
+      if (!c.pre || !ACCEPT[accept]!.includes(encoding as 'br')) fail('static: a compressed file for a client that does not take it', { ...info, accept, encoding });
+      if (whole && whole[1] !== encoding) fail('static: Content-Encoding is not that of the file', { ...info, encoding, sent: sent.slice(0, 80) });
+      if (method === 'GET' && a.status === 200 && !whole) fail('static: body is not the compressed file', { ...info, encoding, sent: sent.slice(0, 80) });
+    }
+    if (sent.includes('OLDER') && encoding) fail('static: a compressed file of an earlier version is served', info);
+    if (c.pre && live.has(name ?? '') && [200, 206].includes(a.status) && !/accept-encoding/i.test(a.get('vary') ?? '')) fail('static: no Vary with precompressed', info);
     const simple = (decodeSafe(path) ?? '').slice(1);
     // HEAD has no body, so its length tells which file was found
     if (method === 'HEAD') {
@@ -160,7 +194,7 @@ const staticRun = async (c: StaticCase, t: any): Promise<string[]> => {
     }
     const target = live.has(simple) && !HIDDEN.includes(simple) && !/[?#]/.test(path) && path === '/' + simple.split('/').map(encodeURIComponent).join('/') ? simple : undefined;
     if (a.status === 206) {
-      checkRange('static', range, [...names, ...(c.spa ? ['index.html'] : [])].map((n) => live.get(n)), a, method, info);
+      checkRange('static', range, [...names, ...(c.spa ? ['index.html'] : [])].map((n) => (encoding && live.has(n) ? packed(n, encoding) : live.get(n))), a, method, info);
     }
     if (a.status === 304) {
       const tag = a.get('etag') ?? '';
@@ -174,7 +208,10 @@ const staticRun = async (c: StaticCase, t: any): Promise<string[]> => {
       if (![200, 206, 304, 416].includes(a.status)) fail('static: an existing file is not served', { ...info, target });
       if (a.status === 416 && !range) fail('static: 416 without a Range', info);
       if (a.status === 200 && method === 'GET' && body !== live.get(target)) fail('static: an existing file is not served', { ...info, target, body: body.slice(0, 80) });
-      if (a.status === 200 && Number(a.get('content-length') ?? Buffer.byteLength(live.get(target)!)) !== Buffer.byteLength(live.get(target)!)) fail('static: Content-Length of HEAD is not the size of the file', { ...info, length: a.get('content-length') });
+      const best = c.pre && target ? ACCEPT[accept]!.find((e) => hasPacked(target, e)) : undefined;
+      if ([200, 206].includes(a.status) && encoding !== best) fail('static: not the file that the client takes best', { ...info, target, accept, encoding, best });
+      const size = Buffer.byteLength(encoding ? packed(target, encoding) : live.get(target)!);
+      if (a.status === 200 && Number(a.get('content-length') ?? size) !== size) fail('static: Content-Length of HEAD is not the size of the file', { ...info, length: a.get('content-length') });
     }
   }
   return seen;
@@ -591,6 +628,8 @@ const area: Area<Case> = {
     { kind: 'static', net: true, guard: 'none', mount: 'use', spa: true, meta: true, etag: true, gets: [...ALL.map((f) => get(plainPath(f))), ...ALL.slice(0, 6).map((f) => get(plainPath(f), false, { method: 'HEAD' }))] },
     { kind: 'static', net: true, guard: 'path', mount: 'use', spa: false, meta: true, etag: true, gets: [get('dyn.txt'), get('dyn.txt', false, { inm: 'last' }), get('dyn.txt', false, { do: 'grow', inm: 'last' }), get('dyn.txt', false, { do: 'relink' }), get('dyn.txt', false, { do: 'remove' })] },
     { kind: 'static', net: true, guard: 'none', mount: 'route', spa: false, meta: false, etag: true, gets: RANGES.map((range) => get('big.bin', false, { range })) },
+    ...(['alone', 'compress'] as const).map((pre): Case => ({ kind: 'static', net: true, guard: 'path', mount: 'use', spa: false, meta: pre === 'alone', etag: true, pre, gets: Object.keys(ACCEPT).flatMap((accept) => ['a.txt', 'a b.txt', 'pub/x.txt', 'page.html', 'big.bin', 'admin/key.txt', '.env'].map((f) => get(plainPath(f), false, { accept }))) })),
+    { kind: 'static', net: true, guard: 'none', mount: 'route', spa: true, meta: true, etag: true, pre: 'alone', gets: RANGES.flatMap((range) => ['', 'last'].map((inm) => get('big.bin', false, { range, inm, accept: 'br' }))) },
     { kind: 'file', net: false, via: 'param', download: true, names: ['.env', '%2eenv', '%252eenv', '../o.txt', '../root-evil/o.txt', 'out-link.txt', '/a.txt', 'pub', '', 'ລາວ.txt', 'a.txt\0', '\\.env', 'pub/.hidden'].map((name) => ({ method: 'GET', name, range: '', title: 'ລາຍງານ".txt' })) },
     { kind: 'file', net: true, via: 'star', download: false, names: [...RANGES.map((range) => ({ method: 'GET', name: 'big.bin', range, title: '' })), ...ALL.map((f) => ({ method: 'GET', name: plainPath(f), range: '', title: '' }))] },
     { kind: 'cache', store: 'map', at: 'route', userAt: 'before', vary: [], key: 'none', wait: true, answer: 'json', calls: (['authorization', 'cookie', 'x-api-key', 'none'] as const).flatMap((who) => [1, 2].map((user) => ({ method: 'GET', path: 'me', who, user, lang: '' }))), flood: 0 },
@@ -604,13 +643,14 @@ const area: Area<Case> = {
   gen(r) {
     const k = r.int(0, 11);
     if (k <= 4) {
+      const pre = r.bool(0.4) ? r.pick(['alone', 'compress'] as const) : undefined;
       const gets = Array.from({ length: r.int(1, 14) }, () => {
         const f = r.bool(0.45) ? r.pick(GUARDED) : r.bool(0.2) ? r.pick(HIDDEN) : r.bool(0.3) ? 'dyn.txt' : r.pick(OPEN);
         return get(r.bool(0.25) ? plainPath(f) : encode(r, r.bool(0.15) ? f.replace(/\.html$/, '') : f), r.bool(0.2), {
-          do: r.bool(0.85) ? 'get' : r.pick(['grow', 'relink', 'remove'] as const), method: r.bool(0.85) ? 'GET' : 'HEAD', range: r.pick(RANGES), inm: r.bool(0.75) ? '' : r.pick(['last', '*', 'W/"x"', '"a", last', text(r)])
+          do: r.bool(0.85) ? 'get' : r.pick(['grow', 'relink', 'remove'] as const), method: r.bool(0.85) ? 'GET' : 'HEAD', range: r.pick(RANGES), inm: r.bool(0.75) ? '' : r.pick(['last', '*', 'W/"x"', '"a", last', text(r)]), ...(pre ? { accept: r.pick(Object.keys(ACCEPT)) } : {})
         });
       });
-      return { kind: 'static', net: r.bool(0.6), guard: r.pick(['route', 'path', 'exact', 'none'] as const), mount: r.pick(['use', 'route'] as const), spa: r.bool(0.3), meta: r.bool(), etag: r.bool(0.8), gets };
+      return { kind: 'static', net: r.bool(0.6), guard: r.pick(['route', 'path', 'exact', 'none'] as const), mount: r.pick(['use', 'route'] as const), spa: r.bool(0.3), meta: r.bool(), etag: r.bool(0.8), ...(pre ? { pre } : {}), gets };
     }
     if (k === 5) {
       const via = r.pick(['param', 'star', 'query', 'direct'] as const);

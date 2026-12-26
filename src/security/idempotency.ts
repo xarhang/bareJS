@@ -392,6 +392,11 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
       const respHdrs = isResp && nullBody ? mergeReplayHeaders(ctx, resVal) : undefined;
       const ctxHdrs = !isResp ? pickReplayHeadersFromCtx(ctx) : undefined;
       const ctxCt = !isResp ? ctx._headers?.['content-type'] : undefined;
+      // The app could change its object while the store works, so the store and the reply get a copy from now
+      let copy: any;
+      if (!isStream && !nullBody && !isResp && status >= 200 && status < 300 && resVal !== null && typeof resVal === 'object') {
+        try { copy = JSON.parse(JSON.stringify(resVal)); } catch { /* not plain JSON */ }
+      }
       // The handler has run. If its result cannot be stored, the lock stays until it expires, so a retry gets 409
       // instead of running the handler again.
       let keepLock = false;
@@ -424,7 +429,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
               const rawBuf = _idemEncoder.encode(resVal).buffer;
               await save({ ...tags, status, rawBody: rawBuf, contentType: ctxCt || 'text/plain; charset=utf-8', headers: ctxHdrs, expiresAt: Date.now() + ttlMs });
             } else {
-              await save({ ...tags, status, body: resVal ?? null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs });
+              await save({ ...tags, status, body: copy ?? resVal ?? null, headers: ctxHdrs, expiresAt: Date.now() + ttlMs });
             }
           }
         } catch {
@@ -442,6 +447,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
             await release(ctx, key, extToken).catch(() => {});
           }
         }
+        return copy;
       })();
     };
 

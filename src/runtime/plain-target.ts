@@ -3,6 +3,11 @@ import { isValidHostHeader } from '../core/proxy-ip';
 
 /** Paths that a `Request` keeps as they are. Others, such as `/a/../b`, `//a` or `/%2e`, need its URL parser. */
 export const PLAIN_TARGET_RE = /^(?:\/(?!\/|\.|%2)[\w\-.~!$&()*+,;=:@%]*)+(?:\?[\w\-.~!$&()*+,;=:@%/?]*)?$/;
+/**
+ * Whether a url parser reads this value of a path parameter as another path. It drops the segments `.` and `..`, also as
+ * `%2e`, and turns `\` into `/`. The routes that a server matches itself get the path as it was sent.
+ */
+export const isOtherPath = (param: string | undefined): boolean => param === '.' || param === '..' || (param !== undefined && param.includes('\\'));
 /** Whether a method can have a body. `HEAD` and the rest need a real `Request`. */
 export const LAZY_METHODS: Record<string, boolean | undefined> = Object.assign(Object.create(null), { GET: false, POST: true, PUT: true, PATCH: true, DELETE: true });
 

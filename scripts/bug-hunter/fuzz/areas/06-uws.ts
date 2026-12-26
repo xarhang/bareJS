@@ -231,6 +231,11 @@ const area: Area<Case> = {
       ]
     })),
     ...[...Object.keys(USES).flatMap((u) => ['none', 'lines'].map((g) => `hand-status-${u}-${g}`)), ...Object.keys(NAMES).map((n) => `name-${n}`)].map((end): Case => ({ routes: [{ method: 'GET', steps: [], end, v: 'x', compress: false, zero: false }], reqs: [{ route: 0, method: 'GET', query: 'v=1', body: '', headers: ['role'], abort: false, seg: '1' }] })),
+    // A url parser reads these as another path
+    ...(['query', 'throwstatus', 'url'] as const).map((end): Case => ({
+      routes: ['GET', 'DELETE', 'POST'].map((method) => ({ method, steps: [], end, v: 'x', compress: false, zero: false })),
+      reqs: ['.', '..', '%2E', '.%2e', '%2e%2E', '...', '.a', '%2e%2e%2f'].flatMap((seg) => ['GET', 'HEAD', 'DELETE', 'POST', 'OPTIONS'].map((method) => ({ route: ['GET', 'DELETE', 'POST'].indexOf(method) + (method === 'HEAD' || method === 'OPTIONS' ? 1 : 0), method, query: 'v=1', body: '', headers: [], abort: false, seg })))
+    })),
     ...APPS.map((app): Case => ({
       app, routes: [{ method: 'POST', steps: [], end: 'jsonbody', v: 'x', compress: false, zero: false }, { method: 'GET', steps: ['cookie'], end: 'headers', v: 'x', compress: false, zero: false }, { method: 'POST', steps: [], end: 'throwstatus', v: 'x', compress: false, zero: false, schema: 'tb' }],
       reqs: [...['{"a":1}', '{', ''].map((body) => ({ route: 0, method: 'POST', query: '', body, headers: ['origin'], abort: false, ct: 'json' })), { route: 1, method: 'GET', query: 'v=1', body: '', headers: ['origin', 'role'], abort: false }, { route: 1, method: 'OPTIONS', query: '', body: '', headers: ['origin'], abort: false }, { route: 2, method: 'POST', query: '', body: '{"a":1}', headers: ['origin'], abort: false, ct: 'json' }]
@@ -267,7 +272,7 @@ const area: Area<Case> = {
       if (r.bool(0.15)) q.chunk = r.pick([1, 2, 7, 1000]);
       if (r.bool(0.1)) q.host = r.pick(Object.keys(HOSTS));
       if (r.bool(0.12)) q.extra = Array.from({ length: r.int(1, 2) }, () => r.pick(Object.keys(EXTRA)));
-      if (r.bool(0.12)) q.seg = r.pick(['%41', '%2F', '%zz', '%00', '%E0%A4', '%', 'a+b', '__proto__', 'abcdefgh', text(r)]);
+      if (r.bool(0.12)) q.seg = r.pick(['..', '%2e', '.%2E', '%41', '%2F', '%zz', '%00', '%E0%A4', '%', 'a+b', '__proto__', 'abcdefgh', text(r)]);
       if (r.bool(0.12)) q.pipe = true;
       if (r.bool(0.03)) q.burst = true;
       return q;
@@ -352,7 +357,12 @@ const area: Area<Case> = {
       if (next && y) {
         const [a, b] = [await send([bytes, wire(y, next, 'r').bytes], [q.method, next.method]), await send([wire(x, q, 's').bytes, wire(y, next, 's').bytes], [q.method, next.method])];
         const bad = developer(x, path) || developer(y, wire(y, next, 'r').path);
-        if (!bad) { compare(t.engine, x, bytes, a.list[0], b.list[0]); compare(t.engine, y, wire(y, next, 'r').bytes, a.list[1], b.list[1]); }
+        if (!bad) {
+          compare(t.engine, x, bytes, a.list[0], b.list[0]);
+          // uWebSockets.js itself closes the connection when a request comes before the late reply to the one ahead of it.
+          // The 413 for the body of a DELETE, which only the slow path counts, is not late.
+          if (x.method !== 'DELETE' || b.list[0]?.status !== 413) compare(t.engine, y, wire(y, next, 'r').bytes, a.list[1], b.list[1]);
+        }
         n++;
         continue;
       }

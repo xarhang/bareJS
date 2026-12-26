@@ -120,16 +120,10 @@ const steps = (p: Problem, run: RunInfo): string => {
   ].join('\n'), 'sh');
 };
 
-export const issueBody = (p: Problem, run: RunInfo): string => {
+/** The case and how to run it again, cut so that the text with `head` stays short enough. */
+const withCase = (head: string, p: Problem, run: RunInfo): string => {
   const known = Number.isInteger(p.area) && p.area >= 1 && p.area <= TOTAL_AREAS && ENGINES.includes(p.engine);
   const replay = known ? safeJson({ area: p.area, engine: p.engine, case: p.case }) : '';
-  const head = [
-    marker(p.fingerprint),
-    isFuzzerProblem(p) ? 'The fuzzer itself failed while it ran a case. This is not known to be a problem of the framework.' : 'The area fuzzer found a problem that breaks again in a new process.',
-    '', '### What is wrong', fenced(safe(p.rule.slice(0, 2000))),
-    '', '### Where', sighting(p, run),
-    '', '### Expected and actual', fenced(safe(p.detail.slice(0, MAX_DETAIL)))
-  ].join('\n');
   const how = !known ? '' : ['', '', '### Steps to reproduce', 'Needs Bun, Node.js 24 for the engines `http` and `uws`, and Deno for `deno`.', steps(p, run)].join('\n');
   const block = replay ? `\n\n### Case\n${fenced(replay, 'json')}` : '';
   let body = head + block + how;
@@ -138,8 +132,19 @@ export const issueBody = (p: Problem, run: RunInfo): string => {
   return body.slice(0, MAX_BODY);
 };
 
-export const commentBody = (p: Problem, run: RunInfo, reopened: boolean): string =>
-  [marker(p.fingerprint), reopened ? 'This problem came back, so the issue is open again.' : 'Seen again.', '', sighting(p, run)].join('\n');
+const expected = (p: Problem): string => ['### Expected and actual', fenced(safe(p.detail.slice(0, MAX_DETAIL)))].join('\n');
+
+export const issueBody = (p: Problem, run: RunInfo): string => withCase([
+  marker(p.fingerprint),
+  isFuzzerProblem(p) ? 'The fuzzer itself failed while it ran a case. This is not known to be a problem of the framework.' : 'The area fuzzer found a problem that breaks again in a new process.',
+  '', '### What is wrong', fenced(safe(p.rule.slice(0, 2000))),
+  '', '### Where', sighting(p, run),
+  '', expected(p)
+].join('\n'), p, run);
+
+/** With its own case, because another fault can break the same rule. */
+export const commentBody = (p: Problem, run: RunInfo, reopened: boolean): string => withCase(
+  [marker(p.fingerprint), reopened ? 'This problem came back, so the issue is open again.' : 'Seen again.', '', sighting(p, run), '', expected(p)].join('\n'), p, run);
 
 export interface Options {
   env?: Record<string, string | undefined>;

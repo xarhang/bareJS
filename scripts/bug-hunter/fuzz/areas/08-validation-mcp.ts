@@ -61,6 +61,21 @@ const tidy = (s: any, engine: Engine, defs: number, depth = 0, inPlain = false):
     default: return s;
   }
 };
+/**
+ * The libraries check a value once for each member of a union. With two members that lead back to the union, the time
+ * doubles with each level of the value, also without BareJS. So only one member may have a reference.
+ */
+const oneWay = (s: S): S => {
+  const list = s.list?.map(oneWay);
+  const from = list && (s.t === 'union' || s.t === 'inter') ? list.findIndex(hasRef) : -1;
+  return {
+    ...s,
+    ...(s.s ? { s: oneWay(s.s) } : {}),
+    ...(s.props ? { props: s.props.map((p) => ({ ...p, s: oneWay(p.s) })) } : {}),
+    ...(list ? { list: from === -1 ? list : list.filter((x, i) => i <= from || !hasRef(x)) } : {})
+  };
+};
+const tidyDefs = (defs: any[], engine: Engine, count = defs.length): S[] => defs.map((d) => { const s = tidy(d, engine, count); return isLib(engine) ? oneWay(s) : s; });
 /** Without a `type`, a schema for a whole body means an object, so such a schema goes into a field. */
 const tidyRoot = (s: any, engine: Engine, defs: number): S => { const x = tidy(s, engine, defs); return ['any', 'not', 'if'].includes(x.t) ? { t: 'obj', props: [{ name: 'a', opt: true, s: x }] } : x; };
 /** A definition that reaches itself without an object or array in between describes nothing. */
@@ -420,7 +435,7 @@ const sure = <X>(fn: () => X): X | typeof UNSURE => { try { return fn(); } catch
 /** Request bodies: accepted exactly when the reference accepts them, and the handler gets that value. */
 const runCheck = async (c: Case, t: Target): Promise<string[]> => {
   const engine: Engine = c.engine;
-  const defs = c.defs.map((d: any) => tidy(d, engine, c.defs.length));
+  const defs = tidyDefs(c.defs, engine);
   const s = tidyRoot(c.schema, engine, defs.length);
   if (endless(defs)) return ['endless'];
   const ref: Ref = { engine, defs };
@@ -471,7 +486,7 @@ const runCheck = async (c: Case, t: Target): Promise<string[]> => {
 /** Undeclared fields: planted at every level, they must not leave through `response` or pass `stripUnknown`. */
 const runStrip = async (c: Case, t: Target): Promise<string[]> => {
   const engine: Engine = c.engine;
-  const defs = c.defs.map((d: any) => tidy(d, engine, c.defs.length));
+  const defs = tidyDefs(c.defs, engine);
   const s = tidyRoot(c.schema, engine, defs.length);
   if (endless(defs)) return ['endless'];
   const ref: Ref = { engine, defs };
@@ -796,7 +811,7 @@ const runJrpc = async (c: Case, t: Target): Promise<string[]> => {
 const runOpenapi = async (c: Case, t: Target): Promise<string[]> => {
   const M = await t.lib();
   const app = new M.BareJS();
-  const defs = c.defs.map((d: any) => tidy(d, c.engine, c.defs.length));
+  const defs = tidyDefs(c.defs, c.engine);
   if (endless(defs)) return ['endless'];
   const taken = new Set<string>();
   for (const [i, r] of (c.pages ?? []).entries()) {
@@ -990,7 +1005,7 @@ const area: Area<Case> = {
       const count = r.int(0, 3);
       const defs = Array.from({ length: count }, () => genSchema(r, count));
       const schema = genSchema(r, count);
-      const tidied = defs.map((d) => tidy(d, engine, count));
+      const tidied = tidyDefs(defs, engine, count);
       if (endless(tidied)) defs.length = 0;
       const far = defs.length > 0 && r.bool(0.5) ? r.int(5, 80) : 0;
       const docs = Array.from({ length: r.int(1, 5) }, () => ({ json: JSON.stringify(genValue(r, tidyRoot(schema, engine, defs.length), defs.length ? tidied : [], far)) ?? 'null' })).filter((d) => d.json.length < 6000);

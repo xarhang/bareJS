@@ -1,3 +1,4 @@
+import { encodeText } from './encode';
 import type { WsRelay } from './ws-relay';
 
 /** Configuration and type contract for `WebSocketRouteHandler`. */
@@ -56,14 +57,15 @@ const safeDecodeWs = (s: string): string => {
   }
 };
 
-const safeDecodeWsNoSlash = (s: string): string => {
-  if (s.indexOf('%') === -1) return s;
-  if (!/%2f/i.test(s)) return safeDecodeWs(s);
-  return s
-    .split(/(%2f)/i)
-    .map((part) => (/^%2f$/i.test(part) ? part : safeDecodeWs(part)))
-    .join('');
-};
+/**
+ * The fixed part of a route as a url has it: `/ລາວ` arrives percent-encoded. Other spellings, such as `/%61dmin` for
+ * `/admin`, are another path, as for HTTP routes. Middleware that looks for `/admin` in the url would not see it.
+ */
+const isSentAs = (part: string, sent: string): boolean =>
+  part === sent || (/[^\x21-\x7e]|["<>`{}^]/.test(part) && part.replace(/[^\x21-\x7e]+|["<>`{}^]/g, (text) => encodeText(text)) === sent);
+
+/** A segment that a url parser takes out: `.` or `..`, also as `%2e`. */
+const DOT_SEGMENT_RE = /\/(?:\.|%2e){1,2}(?:\/|$)/i;
 
 /**
  * Matches a request URL (or path) against registered WebSocket route patterns
@@ -90,19 +92,23 @@ export function matchWsRoute(
     const q = withoutHash.indexOf('?');
     if (q !== -1) path = withoutHash.slice(0, q);
   }
+  // Node.js and uWebSockets.js give the path as it was sent. Middleware sees the one of the url, so the route must too.
+  if (path.includes('\\') || DOT_SEGMENT_RE.test(path)) {
+    try {
+      path = new URL(`http://a${path}`).pathname;
+    } catch {
+      return undefined;
+    }
+  }
   const collapsed = path.replace(/\/+/g, '/');
   const normalized = collapsed.length > 1 && collapsed.endsWith('/') ? collapsed.slice(0, -1) : collapsed;
 
   const isLiteralPath = (p: string) => p.indexOf(':') === -1 && p.indexOf('*') === -1;
   const exact = isLiteralPath(normalized) ? wsRoutes.get(normalized) : undefined;
-  const exactDecoded =
-    !exact && normalized.indexOf('%') !== -1
-      ? (() => {
-          const decoded = safeDecodeWsNoSlash(normalized);
-          return isLiteralPath(decoded) ? wsRoutes.get(decoded) : undefined;
-        })()
-      : undefined;
-  if (exact || exactDecoded) return { handler: (exact ?? exactDecoded)! };
+  if (exact) return { handler: exact };
+  if (normalized.includes('%')) {
+    for (const [pattern, handler] of wsRoutes) if (isLiteralPath(pattern) && isSentAs(pattern, normalized)) return { handler };
+  }
 
   const reqParts = normalized.split('/').filter(Boolean);
   for (const [pattern, h] of wsRoutes) {
@@ -120,7 +126,7 @@ export function matchWsRoute(
       if (pp.startsWith(':')) {
         const key = pp.slice(1);
         if (!WS_FORBIDDEN_KEYS.has(key)) matched[key] = safeDecodeWs(reqParts[i]!);
-      } else if (pp !== reqParts[i] && pp !== safeDecodeWs(reqParts[i]!)) {
+      } else if (!isSentAs(pp, reqParts[i]!)) {
         ok = false; break;
       }
     }

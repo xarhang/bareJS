@@ -1415,7 +1415,7 @@ export class BareJS<
       }
       
       const finalStatus = ctx._status || 200;
-      ${idemCommit ? 'const ic = idemCommit(ctx, res, finalStatus); if (ic && ic.then) return ic.then(() => { ' + buildNonResFinalize + ' });' : ''}
+      ${idemCommit ? 'const ic = idemCommit(ctx, res, finalStatus); if (ic && ic.then) return ic.then((copy) => { if (copy !== undefined) res = copy; ' + buildNonResFinalize + ' });' : ''}
       ${buildNonResFinalize}
     `;
     const finalizeCode = rFilter || app
@@ -1499,7 +1499,7 @@ export class BareJS<
           return res;
         }
         const finalStatus = ctx._status || 200;
-        if (idemCommit) await idemCommit(ctx, res, finalStatus);
+        if (idemCommit) res = (await idemCommit(ctx, res, finalStatus)) ?? res;
         const savedFilter = ctx._rFilter;
         ctx._rFilter = undefined;
         let outRes: Response;

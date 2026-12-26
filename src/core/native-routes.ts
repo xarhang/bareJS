@@ -5,6 +5,7 @@ import { Context, TRUSTED_FRAMING } from "./context";
 import { isDevEnv } from "./env";
 import { fixRequestUrl, isValidUrl } from "./route-path";
 import { keepsContext } from "./keeps-context";
+import { isOtherPath } from "../runtime/plain-target";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
 
 const isStaticSegment = (seg: string): boolean =>
@@ -355,8 +356,24 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         routes[normPath] = methodMap;
       }
 
+      const paramNames = normPath.split('/').filter((part) => part.startsWith(':')).map((part) => part.slice(1));
+      /** Whether the url of the request is not for this route: Bun matches the path as it was sent. */
+      const hasOtherPath = (req: any): boolean => {
+        const { params } = req;
+        for (let i = 0; i < paramNames.length; i++) {
+          if (isOtherPath(params[paramNames[i]!])) return true;
+        }
+        return false;
+      };
+      const viaFetch = (req: any, server?: any) => {
+        req[TRUSTED_FRAMING] = true;
+        return host.fetch(req, server);
+      };
+      const checked = (handle: () => any) => paramNames.length === 0 ? handle : (req: any, server?: any) => (hasOtherPath(req) ? viaFetch(req, server) : handle());
+
       if (isSingle && isPureStaticStringFn(rawHandler)) {
-        methodMap[route.method] = new Response(rawHandler());
+        const fixed = new Response(rawHandler());
+        methodMap[route.method] = paramNames.length === 0 ? fixed : checked(() => fixed.clone());
         continue;
       }
 
@@ -370,7 +387,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
             return zeroArgErrorRes(e); // Not JSON, such as a BigInt
           }
         };
-        methodMap[route.method] = isAsync
+        methodMap[route.method] = checked(isAsync
           ? () => {
               try {
                 const out = rawHandler();
@@ -394,12 +411,12 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
               } catch (e) {
                 return zeroArgErrorRes(e);
               }
-            };
+            });
         continue;
       }
 
       const compiledFn = host.compileHandler(route.handlers, false);
-      const hasParams = normPath.includes(':');
+      const hasParams = paramNames.length > 0;
       const mayReadUrl = route.handlers.some((h: Function) => readsRequest(h));
       const errorRes = (e: any, ctx: Context) => {
         // The url was not looked at yet, and an invalid one would make this a 400 whatever `e` is
@@ -408,6 +425,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       };
       let knownOrigin = '\n';
       const run = (req: any, server?: any) => {
+        if (hasParams && hasOtherPath(req)) return viaFetch(req, server);
         // Bun accepts a `Host` that leaves no valid url, such as an empty one or `%`
         if (mayReadUrl && !req.url.startsWith(knownOrigin)) knownOrigin = fixRequestUrl(req) ?? knownOrigin;
         (req as any)[TRUSTED_FRAMING] = true;
@@ -435,6 +453,7 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
         const { maxBodySize, onBody, onUnreadable } = steps;
         const handle = host.compileHandler(route.handlers.slice(1), false);
         methodMap[route.method] = (req: any, server?: any) => {
+          if (hasParams && hasOtherPath(req)) return viaFetch(req, server);
           const { headers } = req;
           const length = headers.get('content-length');
           // Only a plain JSON body whose length Bun enforces and the route allows. `run` knows what to do with all others.

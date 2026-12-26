@@ -6,7 +6,7 @@ import { libWithoutWs } from './13-slow-input.ts';
 import { exchange, rawRequest, wsFrame, wsHandshake, wsParse } from '../net.ts';
 
 interface Frame { op: number; data: string; big: number; fin: boolean; mask: boolean; rsv: number }
-interface Case { /** BareJS's own WebSocket parser, which Node.js uses when `ws` is not installed */ own?: boolean; guard: 'none' | 'use' | 'hook' | 'mw'; handler: string; token: boolean; origin: string; path: string; frames: Frame[]; chunk: number; end: 'close' | 'destroy' | 'wait' }
+interface Case { /** BareJS's own WebSocket parser, which Node.js uses when `ws` is not installed */ own?: boolean; guard: 'none' | 'use' | 'hook' | 'mw' | /** decides by the path of the url */ 'path'; handler: string; token: boolean; origin: string; path: string; frames: Frame[]; chunk: number; end: 'close' | 'destroy' | 'wait' }
 
 const HANDLERS: Record<string, any> = {
   echo: { message(ws: any, m: any) { ws.send(m); } },
@@ -25,6 +25,7 @@ const area: Area<Case> = {
   seeds: [
     ...Object.keys(HANDLERS).map((handler): Case => ({ guard: 'none', handler, token: true, origin: '', path: '/ws', frames: [{ op: 1, data: '{bad', big: 0, fin: true, mask: true, rsv: 0 }], chunk: 0, end: handler === 'late' ? 'destroy' : 'wait' })),
     ...(['use', 'hook', 'mw'] as const).map((guard): Case => ({ guard, handler: 'echo', token: false, origin: 'http://evil.test', path: '/ws', frames: [], chunk: 0, end: 'close' })),
+    ...['/ws/..', '/ws/a/%2e%2e/..', '/%77s/a'].map((path): Case => ({ guard: 'path', handler: 'echo', token: false, origin: '', path, frames: [], chunk: 0, end: 'close' })),
     { guard: 'none', handler: 'echo', token: true, origin: '', path: '/ws', frames: [{ op: 1, data: 'a', big: 0, fin: false, mask: true, rsv: 0 }, { op: 9, data: 'p', big: 0, fin: true, mask: true, rsv: 0 }, { op: 0, data: 'b', big: 0, fin: true, mask: true, rsv: 0 }, { op: 2, data: 'x', big: 70_000, fin: true, mask: true, rsv: 0 }], chunk: 7, end: 'close' }
   ],
   gen(r: Rng) {
@@ -40,7 +41,7 @@ const area: Area<Case> = {
         if (!control) open = !fin;
       }
     }
-    return { own: r.bool(0.6), guard: r.pick(['none', 'none', 'use', 'hook', 'mw'] as const), handler: r.bool(0.4) ? 'echo' : r.pick(Object.keys(HANDLERS)), token: r.bool(0.7), origin: r.pick(['', '', 'http://localhost', 'http://evil.test', 'null']), path: r.pick(['/ws', '/ws', '/ws', '/%77s', '//ws', '/ws/', '/ws?x=1']), frames, chunk: r.pick([0, 0, 1, 2, 7, 1000]), end: r.pick(['close', 'destroy', 'wait'] as const) };
+    return { own: r.bool(0.6), guard: r.pick(['none', 'none', 'use', 'hook', 'mw', 'path', 'path'] as const), handler: r.bool(0.4) ? 'echo' : r.pick(Object.keys(HANDLERS)), token: r.bool(0.7), origin: r.pick(['', '', 'http://localhost', 'http://evil.test', 'null']), path: r.pick(['/ws', '/ws', '/ws', '/%77s', '//ws', '/ws/', '/ws?x=1', Array.from({ length: r.int(1, 5) }, () => r.pick(['/ws', '/ws', '/a', '/..', '/.', '/%2e%2E', '/%77s', '/', '\\', '\\ws', '%2f..', '?/..', '#/..'])).join('')]), frames, chunk: r.pick([0, 0, 1, 2, 7, 1000]), end: r.pick(['close', 'destroy', 'wait'] as const) };
   },
   async run(c, t) {
     const { BareJS } = await (c.own ? libWithoutWs(t) : t.lib());
@@ -48,10 +49,12 @@ const area: Area<Case> = {
     const deny = new Response('no', { status: 401 });
     const good = (req: Request) => req.headers.get('x-tok') === 'good';
     if (c.guard === 'use') app.use((ctx: any, next: any) => (good(ctx.req) ? next() : ctx.status(401).text('no')));
+    if (c.guard === 'path') app.use((ctx: any, next: any) => (good(ctx.req) || !new URL(ctx.req.url).pathname.startsWith('/ws') ? next() : ctx.status(401).text('no')));
     if (c.guard === 'hook') app.onRequest((req: Request) => (good(req) ? undefined : deny.clone()));
     const entered: string[] = [];
     const h = HANDLERS[c.handler] ?? HANDLERS.echo;
     app.ws('/ws', { ...h, message(ws: any, m: any) { entered.push('m'); return h.message(ws, m); } });
+    app.ws('/ws/*', { ...h });
     app.ws('/other', HANDLERS.echo);
     app.get('/ok', () => 'ok');
     const port = await t.serve(app);
@@ -79,7 +82,7 @@ const area: Area<Case> = {
     const me = await connect(c.path, [...(c.token ? tok : []), ...(c.origin ? [['Origin', c.origin] as [string, string]] : [])]);
     const seen = [`${me.status}:${c.guard}:${c.handler}`];
     if (me.status === 101) {
-      if (!c.token && (c.guard === 'use' || c.guard === 'hook')) fail(`websocket: ${c.guard} guard is skipped on upgrade`, { path: c.path });
+      if (!c.token && (c.guard === 'use' || c.guard === 'hook' || c.guard === 'path')) fail(`websocket: ${c.guard} guard is skipped on upgrade`, { path: c.path });
       if (c.origin && c.origin !== 'http://localhost') fail('websocket: page of another site can connect', { origin: c.origin });
       const bytes = Buffer.concat(c.frames.map((f) => wsFrame(f.op & 15, Buffer.from(f.data.toWellFormed() + 'z'.repeat(Math.min(f.big, 400_000))), { fin: f.fin, mask: f.mask, rsv: f.rsv & 7 })));
       const step = c.chunk > 0 ? Math.max(c.chunk, Math.ceil(bytes.length / 300)) : Math.max(1, bytes.length);

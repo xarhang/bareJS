@@ -2,6 +2,11 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **`compress()`**: JSON replies on Bun are faster again for clients that send no `Accept-Encoding`. They became slower in 0.3.11.
+
 ## [0.3.15] - 2026-12-25
 
 ### Fixed

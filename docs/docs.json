@@ -9,6 +9,7 @@
       {
         "group": "Documentation",
         "pages": [
+          "start",
           "guide",
           "reference",
           "cookbook",

@@ -48,12 +48,14 @@ app.listen(3000);
 ## Quick Start
 
 ```bash
-# Official multi-runtime starter CLI (Bun, Node.js, Node.js + uWebSockets.js, Deno, Edge, Lambda, CF Pages, Netlify)
-bun create barejs my-app
-
-# Optional: Install the official BareJS AI Agent Skill (Claude Code, Cursor, Codex, OpenCode)
-bunx skills add xarhang/bareJS
+bun create barejs@latest my-app   # asks for the runtime: Bun, Node.js, Deno, Workers, Lambda and more
+cd my-app
+bun dev                           # http://localhost:3000, API docs at /docs
 ```
+
+**New here?** [Getting Started](./docs/start.md) builds a small API step by step in about ten minutes.
+
+For AI coding agents (Claude Code, Cursor, Codex, OpenCode): `bunx skills add xarhang/bareJS`
 
 <details>
 <summary><strong>Manual Install (npm &amp; JSR · Bun · Node.js &gt;= 20 · Deno 2 · Edge · AWS Lambda)</strong></summary>
@@ -271,7 +273,7 @@ To measure it yourself, use the scripts in [`benchmarks/`](./benchmarks/).
 ## Documentation & Status
 
 - **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search and sticky TOC.
-- **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
+- **[Getting Started](./docs/start.md)** · **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
 - **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->124<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
 - **License:** [MIT](./LICENSE) — Maintained by [xarhang](https://github.com/xarhang).
 

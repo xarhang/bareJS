@@ -23,8 +23,8 @@ BareJS is built for speed. When submitting a pull request, please ensure that:
 1. **Fork** the repository and create your branch from `main`.
 2. **Install** dependencies: `bun install`.
 3. **Write tests** for your new functionality.
-4. **Ensure linting passes**: `bun run lint` (if applicable).
-5. **Update Documentation**: If you change an API, update the `README.md`.
+4. **Check types and docs**: `bun run typecheck`, `bun run build` and `bun run test:docs`.
+5. **Update Documentation**: If you change an API, update `README.md`, `docs/`, `llms.txt` and `CHANGELOG.md`.
 
 ## 🏗️ Development Setup
 ```bash
@@ -45,13 +45,7 @@ bun run bench
 ```
 
 ## 🚀 Release & Publish Workflow
-1. Run `bun test` and `bun run build`.
-2. Update `package.json` version, `CHANGELOG.md`, `README.md`, and `llms.txt`.
-3. Commit and push to `main`.
-4. Tag and create a GitHub Release:
-   ```bash
-   git tag v<version> && git push origin v<version>
-   gh release create v<version> --title "BareJS v<version>" --notes "..."
-   ```
-5. Publish to npm using `bun publish --access public` (if not logged in, run `npm login` first to authenticate via `npmjs.com/login/cli/...`). Note: `bun publish` handles web-based 2FA cleanly without `npm publish`'s non-TTY `EOTP` exit.
-
+1. Set the version in `package.json`, and date its section in `CHANGELOG.md`.
+2. Run `bun run build` and `bun run docs:sync`, which writes the version to `jsr.json` and the website.
+3. Merge to `main`.
+4. Start the workflow [`publish.yml`](./.github/workflows/publish.yml) on `main`. It runs the tests, publishes to npm and JSR, and creates the tag and the release page. The page gets the text of the input `notes`, or the section of `CHANGELOG.md`.

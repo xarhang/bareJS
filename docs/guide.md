@@ -6,7 +6,7 @@ Complete examples covering project scaffolding (`create-barejs`), validation, co
 
 ## 0. Project Scaffolding ([`create-barejs`](https://github.com/xarhang/create-barejs))
 
-Create a production-ready BareJS app (pre-configured with JSON logging, `securityHeaders()`, `healthcheck()`, and OpenAPI 3.1 `/docs`) for **Bun**, **Node.js**, **Node.js + `uWebSockets.js`**, or **Deno**:
+Create a production-ready BareJS app (pre-configured with JSON logging, `securityHeaders()`, `healthcheck()`, and OpenAPI 3.1 `/docs`) for **Bun**, **Node.js**, **Node.js + `uWebSockets.js`**, **Deno**, **Cloudflare Workers**, **Cloudflare Pages**, **Netlify**, or **AWS Lambda**:
 
 ```bash
 # Interactive prompt
@@ -17,6 +17,10 @@ bun create barejs my-bun-app --bun
 bun create barejs my-node-app --node
 bun create barejs my-uws-app --node-uws
 bun create barejs my-deno-app --deno
+bun create barejs my-edge-app --edge
+bun create barejs my-pages-app --cloudflare-pages
+bun create barejs my-netlify-app --netlify
+bun create barejs my-lambda-app --aws-lambda
 ```
 
 ### AI Agent Skill (Claude Code, Cursor, Codex, OpenCode)

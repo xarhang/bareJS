@@ -7,6 +7,7 @@
  *   - `VERSION`:    exact version from `package.json`
  *   - `MINOR`:      major.minor.x from `package.json` (e.g. `0.3.x`)
  *   - `TEST_FILES`: count of `tests/*.test.ts` suites
+ *   - `SUBPATHS`:   count of optional subpaths in the `exports` of `package.json`
  *
  * Updates all `<!-- AUTO:<KEY> -->...<!-- /AUTO:<KEY> -->` markers across `README.md`,
  * `docs/reference.md`, and `docs/index.html`, plus JSON-LD `"softwareVersion"`,
@@ -25,6 +26,7 @@ export interface SyncMetrics {
   edgeSize: string;
   clientSize: string;
   testFiles: string;
+  subpaths: string;
 }
 
 export function computeMetrics(root = process.cwd()): SyncMetrics {
@@ -46,12 +48,17 @@ export function computeMetrics(root = process.cwd()): SyncMetrics {
     readdirSync(join(root, 'tests')).filter((f) => f.endsWith('.test.ts')).length
   );
 
+  // Not the core and its Node.js build, and `barejs/jsx` once
+  const notOptional = new Set(['.', './node', './jsx-runtime', './jsx-dev-runtime']);
+  const subpaths = String(Object.keys(pkg.exports).filter((key) => !notOptional.has(key)).length);
+
   return {
     version,
     minor,
     edgeSize: measureGz('dist/edge.js'),
     clientSize: measureGz('dist/client.js'),
-    testFiles
+    testFiles,
+    subpaths
   };
 }
 
@@ -84,7 +91,8 @@ export function syncDocs(options: { root?: string; checkOnly?: boolean; sizeTole
     CLIENT_SIZE: metrics.clientSize,
     VERSION: metrics.version,
     MINOR: metrics.minor,
-    TEST_FILES: metrics.testFiles
+    TEST_FILES: metrics.testFiles,
+    SUBPATHS: metrics.subpaths
   };
   const sizeKeys = new Set(['EDGE_SIZE', 'CLIENT_SIZE']);
 

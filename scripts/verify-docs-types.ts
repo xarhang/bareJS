@@ -1,7 +1,8 @@
 /**
  * Type-checks the documentation against `src/` (part of `bun run test:docs`).
  *
- * 1. Every `ts` / `typescript` / `tsx` block in the Markdown files, and every file in `examples/`.
+ * 1. Every `ts` / `typescript` / `tsx` block in the Markdown files, every `<pre>` of the website, and every file
+ *    in `examples/`.
  * 2. Every option named in inline code such as `cache({ vary?, wait? })` and in the option tables of
  *    `docs/reference.md`.
  *
@@ -93,6 +94,18 @@ const collectBlocks = (file: string, text: string, units: Map<string, Unit>, res
       }
     }
     i = end;
+  }
+};
+
+const ENTITIES: Record<string, string> = { lt: '<', gt: '>', quot: '"', '#39': "'", amp: '&' };
+
+/** The code examples of the website. */
+const collectHtmlBlocks = (file: string, text: string, units: Map<string, Unit>, result: Result): void => {
+  for (const pre of text.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/g)) {
+    const code = pre[1]!.replace(/<[^>]+>/g, '').replace(/&(lt|gt|quot|#39|amp);/g, (_, name) => ENTITIES[name]!);
+    const line = text.slice(0, pre.index).split('\n').length;
+    units.set(`${file.replace(/[^a-z0-9]/gi, '_')}_${line}.ts`, { code, file, line });
+    result.blocks++;
   }
 };
 
@@ -251,12 +264,17 @@ const typeCheck = (dir: string, files: string[]): Diagnostic[] => {
   return diagnostics;
 };
 
-export const verifyDocTypes = async (docFiles: string[]): Promise<Result> => {
+export const verifyDocTypes = async (docFiles: string[], htmlFiles: string[] = []): Promise<Result> => {
   const result: Result = { errors: [], blocks: 0, skipped: 0, options: 0 };
   // By file name in the temporary folder
   const units = new Map<string, Unit>();
   const texts = docFiles.map((file) => [file, readFileSync(join(root, file), 'utf8')] as const);
   for (const [file, text] of texts) collectBlocks(file, text, units, result);
+  for (const file of htmlFiles) {
+    const before = result.blocks;
+    collectHtmlBlocks(file, readFileSync(join(root, file), 'utf8'), units, result);
+    if (result.blocks === before) result.errors.push(`${file}: the type check found no code examples`);
+  }
 
   const examples = readdirSync(join(root, 'examples'), { recursive: true })
     .map(String)

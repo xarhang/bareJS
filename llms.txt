@@ -62,8 +62,8 @@ These throw at startup or behave differently from `0.3.11` and earlier. Full lis
 
 ## 1. Scaffolding (`create-barejs`) & Minimal App (Bun, Node.js, Deno, Edge)
 ```bash
-bun create barejs my-app            # Interactive (Bun, Node.js, Node.js + uWebSockets.js, Deno)
-bun create barejs my-app --bun      # --bun | --node | --node-uws | --deno
+bun create barejs my-app            # Interactive (8 targets)
+bun create barejs my-app --bun      # --bun | --node | --node-uws | --deno | --edge | --cloudflare-pages | --netlify | --aws-lambda
 ```
 ```ts
 import { BareJS, Context, Type, file } from 'barejs'; // Use 'barejs/node' on Node.js (>= 20) or 'barejs/edge' on Cloudflare/Vercel/Deno Deploy

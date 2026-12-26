@@ -198,7 +198,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock*') }}
@@ -212,7 +212,7 @@ jobs:
       - name: Install Deno
         run: npm install --prefix "$RUNNER_TEMP/deno" --no-audit --no-fund deno
       # Inputs that reached new code in earlier runs
-      - uses: actions/cache/restore@v5
+      - uses: actions/cache/restore@v6
         with:
           path: fuzz-out/corpus-*.json
           key: fuzz-corpus-${{ matrix.area }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -235,7 +235,7 @@ jobs:
           fi
           echo "::error::The fuzzer itself failed (exit code $status)"
           exit 1
-      - uses: actions/cache/save@v5
+      - uses: actions/cache/save@v6
         if: always() && hashFiles('fuzz-out/corpus-*.json') != ''
         with:
           path: fuzz-out/corpus-*.json

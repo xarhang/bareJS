@@ -7,7 +7,7 @@
  * - Strict server-resolved tenant/user isolation (never trusts client/LLM scope args)
  * - Vercel AI SDK Data Stream Protocol v1 (`barejs/ai` `aiDataStream` & `barejs/agent` `stream`)
  * - OAuth 2.1 / RFC 9728 Streamable HTTP MCP server (`/mcp` + `/.well-known/oauth-protected-resource`)
- * - Browser-only typed RPC client (`barejs/client`, 3.5 KB gz) served at `/client.js`
+ * - Browser-only typed RPC client (`barejs/client`) served at `/client.js`
  *
  * Run:
  *   bun run examples/ai-fullstack-app/server.ts

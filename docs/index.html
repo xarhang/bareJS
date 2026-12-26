@@ -530,7 +530,7 @@ const app = new BareJS()
     internalCost: 999 // automatically stripped by response schema
   }))
   .get('/events', (ctx) =&gt; ctx.sse&lt;{ step: number; at: Date }&gt;((async function* () {
-    yield { data: bareTransformer.serialize({ step: 1, at: new Date() }) };
+    yield bareTransformer.serialize({ step: 1, at: new Date() });
   })()))
   .docs({ title: 'Orders API', version: '1.0.0' }); // OpenAPI 3.1 + Scalar UI
 
@@ -549,8 +549,8 @@ if (res.ok) for await (const chunk of res.data) console.log(chunk.step, chunk.at
 const app = new BareJS()
   .trustProxy(['10.0.0.0/8', '127.0.0.1'])
   .useLog({ format: 'json' })
-  .onRequest((ctx) =&gt; ctx.set('t0', performance.now()))
-  .onResponse((ctx, res) =&gt; console.log(ctx.requestId, res.status))
+  .onRequest((req) =&gt; console.log('--&gt;', req.method, req.url))
+  .onResponse((req, res, durationMs) =&gt; console.log('&lt;--', res.status, durationMs))
   .use(securityHeaders())
   .use(cors({ origin: ['https://app.example.com'], credentials: true }))
   .use(csrf({ allowedOrigins: ['https://app.example.com'] }))
@@ -608,7 +608,7 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
         </div>
         <div class="card">
           <h3>uWebSockets.js, Edge &amp; Modular Subpaths</h3>
-          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus 21 zero-dependency subpaths: <code>barejs/edge</code>, <code>barejs/mcp</code>, <code>barejs/devtools</code>, <code>barejs/otel</code>, <code>barejs/store</code>, <code>barejs/workflow</code>, <code>barejs/agent</code>, <code>barejs/memory</code>, <code>barejs/queue</code>, <code>barejs/webhooks</code>, <code>barejs/metrics</code>, <code>barejs/ai</code>, <code>barejs/html</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code> &amp; serverless adapters.</p>
+          <p>Optional Node.js <code>uWebSockets.js</code> acceleration plus <!-- AUTO:SUBPATHS -->21<!-- /AUTO:SUBPATHS --> zero-dependency subpaths: <code>barejs/edge</code>, <code>barejs/mcp</code>, <code>barejs/devtools</code>, <code>barejs/otel</code>, <code>barejs/store</code>, <code>barejs/workflow</code>, <code>barejs/agent</code>, <code>barejs/memory</code>, <code>barejs/queue</code>, <code>barejs/webhooks</code>, <code>barejs/metrics</code>, <code>barejs/ai</code>, <code>barejs/html</code>, <code>barejs/jsx</code>, <code>barejs/ssg</code> &amp; serverless adapters.</p>
         </div>
         <div class="card">
           <h3>Zero-Trust Security Suite</h3>
@@ -619,7 +619,7 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
           <p><code>ctx.defer()</code> + <code>Symbol.asyncDispose</code>, <code>ctx.signal</code>, RFC 9457 <code>ctx.problem()</code>, live DevTools (<code>/__bare</code>), OTLP traces, Prometheus <code>/metrics</code>, durable workflows, and job queues.</p>
         </div>
         <div class="card">
-          <h3>Standard Schema, OpenAPI, Treaty &amp; MCP</h3>
+          <h3>Standard Schema, OpenAPI, RPC &amp; MCP</h3>
           <p>Fail-closed Standard Schema v1 (Valibot, ArkType, Zod 4), TypeBox &amp; JSON Schema validation, Scalar UI docs, typed SSE + <code>bareTransformer</code> RPC, and 1-line MCP AI tool server.</p>
         </div>
         <div class="card">
@@ -652,7 +652,7 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
         </a>
         <a class="doc-card" href="./docs.html#reference">
           <strong>API &amp; Config Reference &rarr;</strong>
-          <span>Complete Context methods, middleware options, defaults, bareRpc RPC &amp; all 19 subpaths.</span>
+          <span>Complete Context methods, middleware options, defaults, bareRpc RPC &amp; all <!-- AUTO:SUBPATHS -->21<!-- /AUTO:SUBPATHS --> subpaths.</span>
         </a>
         <a class="doc-card" href="./docs.html#cookbook">
           <strong>Production Cookbook &rarr;</strong>

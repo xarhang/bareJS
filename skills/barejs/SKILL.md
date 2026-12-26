@@ -41,8 +41,8 @@ Never install redundant third-party packages for features BareJS already ships:
 ## 2. Scaffolding & Setup
 
 ```bash
-bun create barejs my-app              # Interactive (Bun, Node.js, Node.js + uWS, Deno)
-bun create barejs my-app --bun        # --bun | --node | --node-uws | --deno
+bun create barejs my-app              # Interactive (8 targets)
+bun create barejs my-app --bun        # --bun | --node | --node-uws | --deno | --edge | --cloudflare-pages | --netlify | --aws-lambda
 ```
 
 ## 3. Routing, Validation & Secret Stripping

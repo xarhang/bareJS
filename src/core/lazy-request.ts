@@ -1,5 +1,5 @@
 /**
- * Request, reply and context of the `node:http` engine. A web `Request` and `Response` cost more on Node.js than the rest
+ * Request, reply and context of the engines on Node.js. A web `Request` and `Response` cost more on Node.js than the rest
  * of a small request together, so the real ones are made only when code looks at them.
  */
 import type { IncomingMessage } from 'node:http';
@@ -42,16 +42,17 @@ export type BodyOpener = (lazy: LazyRequest) => ReadableStream<Uint8Array>;
  */
 export class LazyRequest {
   public readonly [TRUSTED_FRAMING]: true = true;
-  private _real: Request | undefined = undefined;
+  protected _real: Request | undefined = undefined;
   private _stream: ReadableStream<Uint8Array> | undefined = undefined;
-  private _held: Uint8Array | undefined = undefined;
-  private _taken: boolean = false;
+  protected _held: Uint8Array | undefined = undefined;
+  protected _taken: boolean = false;
   private _gone: boolean = false;
   private _controller: AbortController | undefined = undefined;
 
   constructor(
     public readonly url: string,
     public readonly method: string,
+    /** On uWebSockets.js only the `rawHeaders` are there. */
     public readonly incoming: IncomingMessage,
     /** The method can have a body. */
     private readonly _allowsBody: boolean,

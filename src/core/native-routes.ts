@@ -4,6 +4,7 @@ import { openHeadRequest } from './head-request';
 import { Context, TRUSTED_FRAMING } from "./context";
 import { isDevEnv } from "./env";
 import { fixRequestUrl, isValidUrl } from "./route-path";
+import { keepsContext } from "./keeps-context";
 import { matchWsRoute, type WebSocketRouteHandler } from "./ws-match";
 
 const isStaticSegment = (seg: string): boolean =>
@@ -202,7 +203,7 @@ const usesOnlyUwsContextApi = (src: string, params = /^(?:async\s*)?(?:function\
   for (const u of uses) {
     if (u[1] === undefined || !members.has(u[1])) return false;
   }
-  return true;
+  return keepsContext(src.slice(m[0].length), m[1]!, members);
 };
 
 const CTX_AND_NEXT_RE = /^(?:async\s*)?(?:function\s*[\w$]*\s*)?\(\s*([a-zA-Z_$][\w$]*)\s*(?:,\s*[a-zA-Z_$][\w$]*\s*)?\)/;
@@ -589,7 +590,6 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       return false;
     };
 
-    const UNSUPPORTED_UWS_CTX_RE = /\b(?:cookies|setCookie|getSignedCookie|deleteCookie|send|problem|sse|defer|signal|onAbort|detach|requestId|getQuery|user|jsonBody|upload|uploadStream|store)\b|\.(?:get|set)\s*\(/;
     const isUwsMethodEligible = (method: string): boolean =>
       method === 'GET' ||
       method === 'HEAD' ||
@@ -626,7 +626,6 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       if (isPureStaticStringFn(rawH) || isTrulyZeroArg(rawH)) return true;
       try {
         const src = Function.prototype.toString.call(rawH);
-        if (UNSUPPORTED_UWS_CTX_RE.test(src)) return false;
         // A helper that receives ctx may use any Context API, and Tier 1 only implements some of them
         if (!usesOnlyUwsContextApi(src, undefined, validate ? UWS_CTX_MEMBERS_WITH_BODY : UWS_CTX_MEMBERS)) return false;
         // Body methods using ctx.req directly stay on Tier 2

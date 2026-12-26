@@ -24,7 +24,7 @@ export interface ServeOptions {
   reusePort: boolean;
   maxRequestBodySize: number;
   fetch: (req: Request, peerIp?: string) => Response | Promise<Response>;
-  /** Gives the app's `fetch` while it also takes a `LazyRequest`, otherwise `null`. Used by the `node:http` engine. */
+  /** Gives the app's `fetch` while it also takes a `LazyRequest`, otherwise `null`. Used on Node.js. */
   lazyFetch?: () => ((req: LazyRequest, peerIp?: string) => Response | Promise<Response>) | null;
   routes?: Record<string, any>;
   engine?: 'auto' | 'http' | 'uws';

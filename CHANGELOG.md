@@ -5,7 +5,13 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **uWebSockets.js**: `helper(ctx.status(201))` and `const c = ctx.status(201)` no longer answer `500` when the code that gets `ctx` uses a member such as `send()` or `setCookie()`. A handler that uses `ctx.req.signal` through a variable gets a signal that tells of a disconnect.
+- **uWebSockets.js**: a request whose `Host` makes no valid url, such as `1.2.3.999`, gets a `400` on every route, as on `node:http`. Routes on the fast path answered it.
 - **`compress()`**: JSON replies on Bun are faster again for clients that send no `Accept-Encoding`. They became slower in 0.3.11.
+
+### Changed
+- **uWebSockets.js**: requests that do not take the fast path, for example in an app with `onError()` or `cors()`, only make a web `Request` and `Response` when code needs one, as on `node:http`. Apps with `onRequest()` or `onResponse()` hooks run as before.
+- **uWebSockets.js**: a handler takes the slow path for what it uses of `ctx`, and no longer because of a name such as `user` or a call such as `db.get(id)`.
 
 ## [0.3.15] - 2026-12-25
 

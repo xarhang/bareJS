@@ -13,6 +13,8 @@ import { finishFetched, keepFetched } from '../core/fetched';
 import { isValidHostHeader } from '../core/proxy-ip';
 import { readBodyStart, type BodyStart } from './body-start';
 import { readyOf } from './ready';
+import { LAZY_METHODS, originOf, PLAIN_TARGET_RE } from './plain-target';
+import { LazyReply, LazyRequest } from '../core/lazy-request';
 import { MAX_WS_BUFFERED } from './node-ws';
 import { formParams } from '../utils/form-params';
 
@@ -113,6 +115,14 @@ const HEADER_LINE_RE = /^[a-z0-9_-]+:(?:[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])
 /** The host of an earlier request that made a valid url. */
 let knownHost = 'localhost';
 
+/** Whether a host has only valid characters and makes a valid url, which `1.2.3.999` does not. */
+const isUsableHost = (host: string): boolean => {
+  if (host === knownHost) return true;
+  if (!isValidHostHeader(host) || !URL.canParse(`http://${host}/`)) return false;
+  knownHost = host;
+  return true;
+};
+
 /**
  * `Content-Length: 0`. uWebSockets.js does not call `onData()` for it when the headers came in more than one packet, so
  * waiting for the body would never end.
@@ -142,11 +152,7 @@ function collectPlainHeaders(req: any): Record<string, string> | undefined {
   });
   if (!plain) return undefined;
   const { host } = h;
-  if (host !== undefined && host !== knownHost) {
-    if (!isValidHostHeader(host) || !URL.canParse(`http://${host}/`)) return undefined;
-    knownHost = host;
-  }
-  return h;
+  return host === undefined || isUsableHost(host) ? h : undefined;
 }
 
 /** Runs the steps around a handler in the order of the slow path: middleware, body schema, handler, response schema. */
@@ -209,6 +215,59 @@ Object.defineProperty(UwsRequest.prototype, 'signal', {
   get(this: UwsRequest) { return this._watch.signal; },
   configurable: true
 });
+
+const notUsed = (): never => { throw new Error('[BareJS] The body of this request is in memory'); };
+
+/** A request that becomes a real one only when code looks at `ctx.req`. The body is in memory already. */
+class UwsLazyRequest extends LazyRequest {
+  constructor(url: string, method: string, rawHeaders: string[], body: Uint8Array, maxBody: number, private readonly _watch: AbortWatch) {
+    super(url, method, { rawHeaders } as any, LAZY_METHODS[method]!, body.byteLength > 0, maxBody, notUsed, notUsed);
+    if (body.byteLength > 0) this.hold(body);
+  }
+
+  public override get signal(): AbortSignal {
+    return this._watch.signal;
+  }
+
+  public override real(): Request {
+    if (this._real) return this._real;
+    const raw = this.incoming.rawHeaders;
+    const headers = new Headers();
+    for (let i = 0; i < raw.length; i += 2) headers.append(raw[i]!, raw[i + 1]!);
+    const body = this._held;
+    const real = new UwsRequest(this.url, { method: this.method, headers, body: body as any });
+    real._watch = this._watch;
+    (real as any)[TRUSTED_FRAMING] = true;
+    if (body) {
+      // Read already: locked too, because a body that is only cancelled would read as empty
+      if (this._taken) real.body!.getReader().cancel().catch(noop);
+      else (real as any)[BODY_BYTES] = body;
+    }
+    return (this._real = real);
+  }
+}
+
+const PLAIN_NAME_RE = /^[a-z0-9_-]+$/;
+const ODD_VALUE_RE = /[^\t\x20-\x7e]/;
+
+/** The url and headers of a request that needs no more checks. `undefined`: anything unusual, which `dispatchWeb` checks and answers. */
+function plainRequest(req: any, method: string, path: string, query: string, isTls: boolean): { url: string; rawHeaders: string[] } | undefined {
+  const target = query ? `${path}?${query}` : path;
+  if (LAZY_METHODS[method] === undefined || !PLAIN_TARGET_RE.test(target)) return undefined;
+  const rawHeaders: string[] = [];
+  let host: string | undefined;
+  let isPlain = true;
+  req.forEach((name: string, value: string) => {
+    if (name === 'host') {
+      if (host !== undefined) isPlain = false;
+      host = value;
+    } else if (ODD_VALUE_RE.test(value) || !PLAIN_NAME_RE.test(name)) isPlain = false;
+    rawHeaders.push(name, value);
+  });
+  if (!isPlain || host === undefined) return undefined;
+  const origin = originOf(host);
+  return origin === undefined ? undefined : { url: `${isTls ? 'https' : 'http'}${origin}${target}`, rawHeaders };
+}
 
 const isGenerator = (out: any): boolean => out !== null && typeof out === 'object' && typeof out.next === 'function';
 
@@ -635,6 +694,14 @@ class UwsContext {
     return new UwsReply(status, '', '', { ...this._headers, location: String(url) });
   }
 }
+
+const peerIpOf = (res: any): string => {
+  try {
+    return Buffer.from(res.getRemoteAddressAsText()).toString() || '0.0.0.0';
+  } catch {
+    return '0.0.0.0';
+  }
+};
 
 /** Ends a `HEAD` response. Without a known length no `Content-Length` is sent. */
 function endHead(res: any, byteLength?: number): void {
@@ -1071,7 +1138,7 @@ export function serveUws(
     if (!req) return true;
     if (isNativeUws && typeof req.getHeader === 'function') {
       const rawHost = req.getHeader('host');
-      if (rawHost && !isValidHostHeader(rawHost.trim())) return false;
+      if (rawHost && !isUsableHost(rawHost.trim())) return false;
       return true;
     }
     if (typeof req.forEach === 'function') {
@@ -1083,7 +1150,7 @@ export function serveUws(
           host = v.trim();
         }
       });
-      if (hostCount > 1 || (hostCount === 1 && !isValidHostHeader(host))) return false;
+      if (hostCount > 1 || (hostCount === 1 && !isUsableHost(host))) return false;
     }
     return true;
   };
@@ -1317,6 +1384,51 @@ export function serveUws(
     }
   }
 
+  /** Calls `run` with the whole body, at once when there is none. */
+  const withBody = (res: any, req: any, method: string, watch: AbortWatch, run: (body: Uint8Array) => void): void => {
+    if (method === 'GET' || method === 'HEAD' || hasEmptyBody(req)) return run(EMPTY_U8);
+    let body: Uint8Array = EMPTY_U8;
+    let totalLen = 0;
+    let rejected = false;
+    res.onData((ab: ArrayBuffer, isLast: boolean) => {
+      if (watch.aborted || rejected) return;
+      totalLen += ab.byteLength;
+      if (totalLen > maxBody) {
+        rejected = true;
+        res.cork(() => {
+          sendJson(res, '413 Payload Too Large', JSON.stringify({ status: 413, message: 'Payload Too Large' }));
+        });
+        return;
+      }
+      if (ab.byteLength > 0) body = appendChunk(body, totalLen - ab.byteLength, ab);
+      if (isLast) run(totalLen === body.byteLength ? body : body.slice(0, totalLen));
+    });
+  };
+
+  /** Runs the app without a web `Request`, and without a `Response` when nothing needed one. */
+  const dispatchLazy = (res: any, lazy: LazyRequest, fetch: (req: LazyRequest, peerIp?: string) => any, peerIp: string, watch: AbortWatch): void => {
+    const done = track();
+    const fail = (e: any) => sendOrFail(res, watch, done, () => { throw e; });
+    const send = (out: any) => sendOrFail(res, watch, done, () => {
+      const light = watch.aborted ? undefined : LazyReply.send(out);
+      if (!light) return writeOutToUws(res, null, LazyReply.real(out), watch, done, lazy.method);
+      res.cork(() => {
+        if (light.status !== 200) res.writeStatus(statusLine(light.status));
+        for (const name in light.headers) res.writeHeader(name, light.headers[name]);
+        res.end(wellFormed(light.text));
+      });
+      done();
+    });
+    let out: any;
+    try {
+      out = fetch(lazy, peerIp);
+    } catch (e) {
+      return fail(e);
+    }
+    if (typeof out?.then === 'function') out.then(send, fail);
+    else send(out);
+  };
+
   // Tier 2: Full Web-Standard Request/Response fallback for complex middlewares, 404, absolute-form URIs, etc.
   const dispatchWeb = (res: any, req: any): void => {
     // On a connection that was idle when the server stopped
@@ -1368,6 +1480,15 @@ export function serveUws(
       return;
     }
 
+    const lazyFetch = opts.lazyFetch?.();
+    const plain = lazyFetch ? plainRequest(req, method, rawUrlPath, queryStr, isTls) : undefined;
+    if (plain) {
+      const peerIp = peerIpOf(res);
+      const { url, rawHeaders } = plain;
+      withBody(res, req, method, watch, (body) => dispatchLazy(res, new UwsLazyRequest(url, method, rawHeaders, body, maxBody, watch), lazyFetch!, peerIp, watch));
+      return;
+    }
+
     const headers = new Headers();
     let host = fallbackHost || 'localhost';
     let hostCount = 0;
@@ -1392,22 +1513,19 @@ export function serveUws(
       return;
     }
     const fullUrl = `${isTls ? 'https' : 'http'}://${host}${urlPath}${queryStr ? `?${queryStr}` : ''}`;
-    let peerIp = '0.0.0.0';
-    try {
-      peerIp = Buffer.from(res.getRemoteAddressAsText()).toString() || '0.0.0.0';
-    } catch {}
+    const peerIp = peerIpOf(res);
 
-    const dispatchFetch = (bodyBuf?: Uint8Array) => {
+    withBody(res, req, method, watch, (bodyBuf) => {
       if (watch.aborted) return;
       let webReq: UwsRequest;
       try {
         webReq = new UwsRequest(fullUrl, {
           method,
           headers,
-          body: bodyBuf && bodyBuf.length > 0 ? (bodyBuf as any) : undefined
+          body: bodyBuf.length > 0 ? (bodyBuf as any) : undefined
         });
         (webReq as any)[TRUSTED_FRAMING] = true;
-        if (bodyBuf && bodyBuf.length > 0) (webReq as any)[BODY_BYTES] = bodyBuf;
+        if (bodyBuf.length > 0) (webReq as any)[BODY_BYTES] = bodyBuf;
         webReq._watch = watch;
       } catch {
         if (!watch.aborted) {
@@ -1422,31 +1540,6 @@ export function serveUws(
         (webRes) => sendOrFail(res, watch, done, () => writeOutToUws(res, null, webRes, watch, done, method)),
         (e) => sendOrFail(res, watch, done, () => { throw e; })
       );
-    };
-
-    if (method === 'GET' || method === 'HEAD') {
-      dispatchFetch();
-      return;
-    }
-
-    if (hasEmptyBody(req)) return dispatchFetch(EMPTY_U8);
-
-    let body: Uint8Array = EMPTY_U8;
-    let totalLen = 0;
-    let rejected = false;
-
-    res.onData((ab: ArrayBuffer, isLast: boolean) => {
-      if (watch.aborted || rejected) return;
-      totalLen += ab.byteLength;
-      if (totalLen > maxBody) {
-        rejected = true;
-        res.cork(() => {
-          sendJson(res, '413 Payload Too Large', JSON.stringify({ status: 413, message: 'Payload Too Large' }));
-        });
-        return;
-      }
-      if (ab.byteLength > 0) body = appendChunk(body, totalLen - ab.byteLength, ab);
-      if (isLast) dispatchFetch(totalLen === body.byteLength ? body : body.slice(0, totalLen));
     });
   };
   app.any('/*', dispatchWeb);

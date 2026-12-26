@@ -6,6 +6,8 @@ description: Build fast, type-safe backend APIs, WebSockets, SSR, Edge Workers, 
 # BareJS Agent Skill
 
 Use this skill whenever working on a project that uses **BareJS** (`barejs`).
+**Every option, default and error code, with an example for each task:** read `node_modules/barejs/llms.txt`, which fits the installed version, or https://xarhang.github.io/bareJS/llms.txt. Do not guess an option that is not there.
+
 Verified Context7 MCP library ID: `/xarhang/barejs` (https://context7.com/xarhang/barejs).
 
 ## 1. Entrypoints & Modular Subpaths (Check Exports First)
@@ -16,7 +18,7 @@ Never install redundant third-party packages for features BareJS already ships:
 | :--- | :--- | :--- |
 | `barejs` | Bun (`>= 1.4.4`), Node.js & Deno core | `BareJS`, `BareRouter`, `Context`, `Type`/`T` & `Z`/`Zod` (builders), `native`, `bareClient`, `bareRpc`, `bareTransformer`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `Hash`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `createSingleflight`, `circuitBreaker`, `redisStore`, `compress`, `staticFile`, `file`, `etag`, `html`, `raw`, `escapeHtml`, `tracing`, `serverTiming`, `logger`, `healthcheck` |
 | `barejs/node` | Node.js `>= 20` (auto-selected on Node) | Same exports + `node:http`, native RFC 6455 WS with pub/sub, `scrypt`, auto-detected `uWebSockets.js` (`engine: 'uws'`) |
-| `barejs/edge` | Edge Workers (zero `node:*`, zero external deps) | `BareJS`, `BareEdge`, `EdgeContext` (Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML` |
+| `barejs/edge` | Edge Workers (zero `node:*`, zero external deps). No schemas on routes, `docs()`, `rpc()`, `ws()`, `derive()` or `macro()` | `BareJS`, `BareEdge`, `EdgeContext` (Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `tracing`, `serverTiming`, `html`, `raw`, `escapeHtml`, `etag`, `bareClient`, `bareRpc`, `bareTransformer`, `healthcheck`, `logger`, `generateOpenAPISpec`, `renderDocsHTML` |
 | `barejs/client` | Browser-only RPC client (zero `node:*`, zero server code) | `bareRpc`, `bareClient`, `bareTransformer` |
 | `barejs/mcp` | Streamable HTTP MCP server (`2025-03-26`) | `mcp({ path?, name?, version?, include?, exclude?, forwardHeaders?, allowedOrigins?, tools?, resources?, prompts? })` |
 | `barejs/devtools` | Live profiler & replay UI (`/__bare`) | `devtools({ path?, maxEntries?, redactHeaders?, showHeaders?, enabled? })` |
@@ -215,30 +217,34 @@ const app = new BareJS()
 
 ## 9. Testing, Common Mistakes (Do / Don't) & Production Rules
 
-| Don't (Express / Hono / Elysia habit) | Do (Correct BareJS) |
+<!-- mistakes:start (from llms.txt, by `bun run docs:sync`) -->
+| Wrong | Right |
 | :--- | :--- |
-| `import { z } from 'barejs'; z.object(...)` | `import { Z } from 'barejs'; Z.object(...)` or `import { z } from 'zod'` (lowercase `z`/`t` from `'barejs'` are validator middlewares!) |
-| `app.macro('auth', { beforeHandle })` (2 args) | `app.macro({ auth: { beforeHandle } })` (single object map) |
-| `basicAuth({ username, password })` | `basicAuth({ user, pass })` |
-| `app.get('/health', healthcheck())` | `app.use(healthcheck())` (`healthcheck()` is a `BarePlugin`) |
-| `app.get('/x', [mw1, mw2], handler)` | `app.get('/x', mw1, mw2, handler)` (an array, `undefined` or a missing handler throws) |
-| `app.post('/x', Z.object({...}), handler)` | `app.post('/x', { body: Z.object({...}) }, handler)` (a bare schema throws) |
-| `cors({ origin: async (o) => ... })` | Return a boolean (an async function throws) |
-| `rateLimit({ max: Number(process.env.MAX) })` | `Number(process.env.MAX ?? 100)` (`NaN` throws) |
-| `new BareJS({ poolSize })`, `normalizePoolSize()` | Leave them out: every request has its own `Context` |
-| `ctx.json(data, 201)` | `ctx.status(201).json(data)` (`ctx.json` takes 1 arg) |
-| `return new Response(JSON.stringify(obj))` on response-schema routes | `ctx.status(201); return obj;` or `return ctx.status(201).json(obj)` (both run response-schema secret stripping) |
-| `app.use('/api', authMw)` (Express prefix mw) | `app.group('/api', authMw, (g) => { ... })` or `app.route('/api', subRouter)` |
-| `app.use(bareAuth(...))` globally when `/docs` is public | Mount `bareAuth(...)` on protected groups/routes so `/docs` & public routes stay open |
-| `await ctx.req.json()` when `body` schema is set | Read `ctx.body` directly (already validated, coerced & stripped) |
-| `app.get('/a', h1); app.get('/b', h2);` (unchained) | Chain `const app = new BareJS().get('/a', h1).get('/b', h2)` for `bareRpc` types |
-| `import { BareJS } from 'barejs'` on Cloudflare Workers / Edge | Use `'barejs/edge'` on Workers/Edge (on Node.js `>= 20`, `'barejs'` auto-resolves to `'barejs/node'`) |
-| `setTimeout(() => console.log(ctx.ip), 100)` | Copy `const ip = ctx.ip` before returning (request data may be gone after the reply) |
-| `npm install helmet cors express-rate-limit` | Use built-in `securityHeaders()`, `cors()`, `rateLimit()`, `timeout(ms)` from `'barejs'` |
+| `import { z } from 'barejs'; z.object(…)` | `import { Z } from 'barejs'; Z.object(…)`, or `z` from `'zod'`. In `barejs`, the small `z` and `t` are middleware. |
+| `app.post('/x', schema, handler)` | `app.post('/x', { body: schema }, handler)`. A bare schema throws. |
+| `app.get('/x', [mw1, mw2], handler)` | `app.get('/x', mw1, mw2, handler)`. An array or `undefined` throws. |
+| `ctx.json(data, 201)` | `ctx.status(201).json(data)` |
+| `await ctx.req.json()` on a route with a `body` schema | `ctx.body`, which is already checked |
+| `ctx.req.param('id')`, `ctx.req.query('q')`, `c.get('user')` | `ctx.params.id`, `ctx.query.q`, `ctx.user` |
+| `const start = Date.now(); await next(); log(Date.now() - start)` | `app.onResponse((req, res, durationMs) => …)` |
+| `app.use('/api', middleware)` | `app.group('/api', middleware, (api) => { api.get(…) })` |
+| `app.use(bareAuth(…))` before `/login` and `/docs` | `app.group('/api', bareAuth(…), (api) => { … })`, so that public routes stay open |
+| `app.get('/health', healthcheck())` | `app.use(healthcheck())`. The same for `metrics()`, `devtools()` and `mcp()`: they are plugins. |
+| `username` and `password` for `basicAuth()` | `basicAuth({ user, pass })` |
+| `app.macro('auth', { … })` | `app.macro({ auth: { beforeHandle, resolve } })` |
+| `cors({ origin: async (o) => … })` | Return a boolean. An async function throws. |
+| `rateLimit({ max: Number(process.env.MAX) })` | `Number(process.env.MAX ?? 100)`. `NaN` throws. |
+| `return new Response(JSON.stringify(row))` on a route with a `response` schema | `return row` or `ctx.status(201).json(row)`, which remove secret fields |
+| `import { BareJS } from 'barejs'` on Cloudflare Workers | `from 'barejs/edge'` |
+| `import { BareJS } from 'barejs/edge'` and then `{ body: schema }`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `derive()` or `macro()` | These are only in `'barejs'`. On the edge, check the body in the handler. |
+| `setTimeout(() => log(ctx.ip), 100)` | `const ip = ctx.ip` before you return |
+| `new BareJS({ poolSize })`, `normalizePoolSize()`, `bareTreaty()` | Leave the first two out; use `bareRpc()` |
+| `npm install cors helmet express-rate-limit jsonwebtoken bcrypt multer ws` | `cors()`, `securityHeaders()`, `rateLimit()`, `createToken()`, `Hash`, `ctx.upload()`, `app.ws()` |
+<!-- mistakes:end -->
 
 - **TSX with `barejs/jsx`:** Set `"jsx": "react-jsx", "jsxImportSource": "barejs"` in `tsconfig.json` for `.tsx` files (`<Suspense>` and `async` components are supported).
 
 - **ORMs & Databases (Prisma, Drizzle, Kysely, TypeORM, PostgreSQL, MySQL, Oracle `oracledb`, SQLite, MongoDB):** Inject via module scope or `app.derive()`, declare `response` schemas to strip secret columns, and always close pools in `app.onStop(async () => ...)` — see `docs/integrations.md`.
 - **In-memory testing:** Use `await app.request('/path', { method: 'POST', body: JSON.stringify(...) })` or `bareRpc(app)` — no port binding needed.
 - **Production mode:** Always set `NODE_ENV=production` to enable static route fast-paths, mask 500 stack traces, and enable `staticFile` metadata caching.
-- **Full reference:** See `https://xarhang.github.io/bareJS/llms.txt` or `https://xarhang.github.io/bareJS/llms-full.txt`.
+- **Full reference:** See `node_modules/barejs/llms.txt`, `https://xarhang.github.io/bareJS/llms.txt` or `https://xarhang.github.io/bareJS/llms-full.txt`.

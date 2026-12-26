@@ -817,7 +817,7 @@ Everyone who can reach `/metrics` can read it, so do not make it public. Traces 
 <a id="7-multi-core-clustering-listencluster--nodejs-uwebsocketsjs-driver"></a>
 ## Several CPU cores
 
-`app.listenCluster()` starts several processes on one port, on Bun, Node.js and Deno:
+`app.listenCluster()` starts several processes on one port, on Bun, Node.js and Deno. Docker and systemd files are on the [Deploy](deploy.md) page.
 
 ```typescript
 import { BareJS } from 'barejs';
@@ -867,7 +867,7 @@ The state is kept in the main process, which serves no requests. It survives a w
 <a id="8-zero-node-edge-runtime-barejs-edge"></a>
 ## Edge and serverless
 
-`barejs/edge` has no `node:*` imports. It runs on Cloudflare Workers, Vercel Edge, Deno Deploy and Fastly Compute:
+For complete config files, see [Deploy](deploy.md). `barejs/edge` has no `node:*` imports. It runs on Cloudflare Workers, Vercel Edge, Deno Deploy and Fastly Compute:
 
 ```typescript
 import { BareJS, cors, securityHeaders, createSingleflight } from 'barejs/edge';
@@ -910,6 +910,8 @@ export default netlify(app);             // Netlify Functions v2
 ### What `barejs/edge` leaves out
 
 - `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
+- A route on `BareEdge` takes no schemas: `app.post('/x', { body: schema }, handler)` is a type error there. Check the body in the handler, for example with Zod: `const order = Order.safeParse(await ctx.jsonBody())`.
+- `app.docs()`, `app.rpc()`, `app.useLog()`, `app.onStart()` and `app.onStop()` are only in `barejs`.
 - API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
 
 | Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |

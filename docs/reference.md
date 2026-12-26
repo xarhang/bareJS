@@ -8,17 +8,17 @@ Every route handler and middleware receives its own `Context` (or `EdgeContext` 
 | :--- | :--- | :--- |
 | `ctx.req` | `Request` | Raw incoming Web Standard `Request`. |
 | `ctx.params` | `Record<string, string>` | Route parameters (`:id`, `:id{[0-9]+}`, `:type?`, or `ctx.params['*']`). Inferred automatically at compile time from the route path literal. |
-| `ctx.query` | `Record<string, string>` | Lazy, prototype-pollution-safe parsed query parameters. |
+| `ctx.query` | `Record<string, string>` | The query string. Values are text, or what a `query` schema makes of them, such as numbers. |
 | `ctx.getQuery(k)` / `ctx.queryAll(k)` | `string \| undefined` / `string[]` | Safe single-key lookup or all repeated query values in order. |
 | `ctx.body` | `any` (typed when schema present) | Validated & parsed request body (when route schema is attached). |
-| `await ctx.jsonBody(maxBytes?)` | `default: 1_048_576` (1 MB) | Parses & caches JSON body; enforces `413 Payload Too Large` on oversized payloads. |
+| `await ctx.jsonBody(maxBytes?, throwOnSyntaxError?)` | `1_048_576` (1 MB), `false` | The JSON body of a route without a `body` schema. `null` when it is empty, is not valid JSON or has no JSON `Content-Type`, so check it before you read a field. With `true`, wrong JSON gets `400`. Too large: `413`. On `EdgeContext`, wrong JSON always gets `400`, the `Content-Type` does not matter, and there is no second argument. |
 | `await ctx.upload(opts?)` | `{ maxFileSize?, maxFiles?, allowedTypes? }` | Safe `multipart/form-data` upload parser (default 5 MB per file, 10 files, all types); returns `{ fields, files }` where each file has `{ fieldName, filename, safeName, type, size, file }`. |
 | `ctx.uploadStream(opts?)` | `{ maxFileSize?, maxFiles?, maxFieldSize?, maxFields?, allowedTypes? }` | Streaming `multipart/form-data` parser: an async generator with a `ReadableStream` per file, so memory use does not grow with the file. Defaults: 100 MB per file, 10 files, 1 MB per text field, 1000 fields, all types. |
 | `ctx.cookies` | `Record<string, string>` | Lazy parsed request cookies (null-prototype object). |
 | `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }` (HMAC-SHA256 `secret` signing works on both `Context` and `EdgeContext`). Sync (`this`) on `Context`; returns `Promise<this>` on `EdgeContext` when `secret` is set (Web Crypto), so `await` is safe everywhere. |
 | `await ctx.getSignedCookie(k, secret)` | `Promise<string \| null>` | Constant-time HMAC-SHA256 signed cookie verification (supported on both `Context` and `EdgeContext`). |
 | `ctx.deleteCookie(k, opts?)` | `{ path?: '/', domain?, secure?, sameSite? }` | Expires a cookie immediately (`Max-Age=0`). `path` and `domain` must be those that set it. |
-| `ctx.user` | `AuthUser \| undefined` | Authenticated user payload attached by `bareAuth` or `basicAuth`. |
+| `ctx.user` | `AuthUser \| undefined` | Set by `bareAuth()`: everything in the token, such as `id`, `role` and `exp`. With `basicAuth()`: `{ user, username }`. |
 | `ctx.requestId` | `string` | Incoming `x-request-id` header or generated UUIDv4. |
 | `ctx.ip` | `string` | Client IP from forwarded headers (when `trustProxy` is enabled) or socket peer IP. `0.0.0.0` when the peer address is not known. |
 | `ctx.signal` | `AbortSignal` | Lazy `AbortSignal` that fires when the client disconnects or aborts (0 ns overhead when unused). |
@@ -65,7 +65,7 @@ Only on `EdgeContext` (`barejs/edge`):
 | `app.ws(path, handlers)` | `{ body?, query?, headers?, allowedOrigins?, open?, message?, close?, drain?, onValidationError? }` | Native WebSocket route with fail-closed validation and pub/sub (`subscribe`, `unsubscribe`, `publish`), also between the workers of `listenCluster()`. Middleware registered before the route runs on the upgrade; `ws.data` carries `params`, `user` and `store`. Browser origins on another host need `allowedOrigins`. |
 | `app.docs(path?, opts?)` | `{ title?, version?, description?, servers?, tags?, securitySchemes?, security?, excludePaths? }` | Mounts the OpenAPI 3.1 JSON at `<path>/json` and the Scalar UI at `<path>` (default `/docs`). [Options](#generateopenapispecroutes-options). |
 | `app.rpc(path, procedures, opts?)` | `{ maxBatchSize?: 100 }` | Mounts a JSON-RPC 2.0 endpoint for single and batch calls. A larger batch is refused. |
-| `app.cron(name, intervalMs, fn, opts?)` | `this` | Registers an overlap-locked scheduled task (`{ store?, lockTtlMs?, runOnStart?, perWorker?, onError? }`; `lockTtlMs` is 90% of `intervalMs` by default, at least 1 second). One worker of `listenCluster()` runs it, or every worker with `perWorker: true`. Pass a shared `BareStore` to run it once across several machines. Auto-stopped on `app.stop()`. |
+| `app.cron(name, intervalMs, fn, opts?)` | `this` | Registers an overlap-locked scheduled task (`{ store?, lockTtlMs?, runOnStart?, perWorker?, onError? }`; `lockTtlMs` is 90% of `intervalMs` by default, at least 1 second). One worker of `listenCluster()` runs it, or every worker with `perWorker: true`. Pass a shared `BareStore` to run it once across several machines. The timer starts at this call, also in a test that only imports the app, and stops with `app.stop()`. |
 | `app.onRequest(fn)` / `app.onResponse(fn)` | `this` | Global request/response lifecycle hooks (0 ns overhead when unused). On `BareJS`: `(req, peerIp?)` / `(req, res, durationMs)`; on `BareEdge`: `(ctx)` / `(ctx, res)`. |
 | `app.onError(fn)` / `app.setNotFound(fn)` | `this` | Custom error handler and 404 handler (both chainable; supported on both `BareJS` and `BareEdge`). |
 | `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. `app.shutdownSignal` (`AbortSignal`) aborts before `onDrain` for clean SSE/WebSocket shutdown. |
@@ -146,7 +146,7 @@ Options of `listen()` and `listenCluster()`:
 > **Need JWE (encrypted JWTs) or custom RFC 7515 `crit` extensions?** Pair BareJS with [`jose`](https://github.com/panva/jose) in a 10-line middleware — see [`docs/cookbook.md`](cookbook.md#11-asymmetric-jwt-eddsa-ps256-ml-dsa-jwks--external-jose-jwe).
 
 ### `createToken(payload, secretOrKey, options)`
-Returns a signed JWT: `const token = await createToken(user, secret, { expiresIn: '15m' })`, with any object as `user`, e.g. an `id` and a `role`. A token without `expiresIn` and without `exp` in the payload never expires.
+Returns a signed JWT: `const token = await createToken(user, secret, { expiresIn: '15m' })`, with any object as `user`, e.g. an `id` and a `role`. A token without `expiresIn` and without `exp` in the payload never expires. `iat` is not added.
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |

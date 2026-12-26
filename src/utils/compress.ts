@@ -66,7 +66,9 @@ export const compress = (options: CompressOptions = {}): Middleware => {
   const minSize = options.minSize ?? 1024;
   const maxSize = options.maxSize ?? 10 * 1024 * 1024;
   const level = options.level ?? 6;
-  const encodings: CompressionEncoding[] = options.encodings ?? ['zstd', 'br', 'gzip'];
+  // Code without types can give anything, such as one name
+  const wanted: unknown = options.encodings ?? ['zstd', 'br', 'gzip'];
+  const encodings = (Array.isArray(wanted) ? wanted : [wanted]).filter((name): name is CompressionEncoding => name === 'zstd' || name === 'br' || name === 'gzip');
   const hasZstd = typeof runtime.zstd === 'function';
   const accepted = createNegotiator(hasZstd ? encodings : encodings.filter((encoding) => encoding !== 'zstd'));
   /** The best encoding that the client takes. One that also names `identity` still gets a compressed reply. */

@@ -620,7 +620,8 @@ export const compileNativeCheck = (schema: any, root?: any): ((val: any, memo?: 
     schema && typeof schema === 'object' && (Array.isArray(schema.enum) || Object.hasOwn(schema, 'const'))
   );
   const topRequireAll = !hasCombinators && !hasValueConstraint && !Array.isArray(schema?.required) && Boolean(schema?.properties);
-  const topExpectsObj = (schema?.type === 'object' && !root) || (!schema?.type && !hasCombinators && !hasValueConstraint);
+  const isCondition = Boolean(schema && typeof schema === 'object' && !schema.properties && (Object.hasOwn(schema, 'not') || Object.hasOwn(schema, 'if')));
+  const topExpectsObj = (schema?.type === 'object' && !root) || (!schema?.type && !hasCombinators && !hasValueConstraint && !isCondition);
   const state: NativeCheckState = { regexps: new Map(), refs: new Map(), memo: null, rare: false };
   prepareSchema(schema, root ?? schema, state, new Set());
   return (val: any, memo?: NativeCheckMemo) => {

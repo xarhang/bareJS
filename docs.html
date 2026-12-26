@@ -328,6 +328,7 @@
 
   <div id="backdrop" class="backdrop"></div>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-2-1.5-5-2-8-1.5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5v-13c-3-.5-6 0-8 1.5zM12 6v13"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></symbol>
@@ -353,6 +354,7 @@
       </div>
       <div class="side-title">Documentation</div>
       <div class="group">
+        <a class="side-link row" data-doc="start" href="#start"><svg class="ico" style="--c:#34d399" aria-hidden="true"><use href="#i-bolt"/></svg>Getting Started</a>
         <a class="side-link row" data-doc="guide" href="#guide"><svg class="ico" style="--c:#38bdf8" aria-hidden="true"><use href="#i-book"/></svg>Comprehensive Guide</a>
         <a class="side-link row" data-doc="reference" href="#reference"><svg class="ico" style="--c:#f5b942" aria-hidden="true"><use href="#i-list"/></svg>API &amp; Config Reference</a>
         <a class="side-link row" data-doc="cookbook" href="#cookbook"><svg class="ico" style="--c:#34d399" aria-hidden="true"><use href="#i-code"/></svg>Production Cookbook</a>
@@ -380,6 +382,7 @@
         <ul>
           <li><a href="./llms-full.txt">Complete AI Documentation (llms-full.txt)</a> — single-file bundle of all docs, AI Agent Skill, and runnable examples</li>
           <li><a href="./llms.txt">AI Quick Reference (llms.txt)</a></li>
+          <li><a href="./docs/start.md">Getting Started (start.md)</a></li>
           <li><a href="./docs/guide.md">Comprehensive Guide (guide.md)</a></li>
           <li><a href="./docs/reference.md">API &amp; Config Reference (reference.md)</a></li>
           <li><a href="./docs/cookbook.md">Production Cookbook (cookbook.md)</a></li>
@@ -393,6 +396,7 @@
   <script src="./docs-render.js"></script>
   <script>
     const DOCS = {
+      start: { file: './docs/start.md', title: 'Getting Started — BareJS', label: 'Start' },
       guide: { file: './docs/guide.md', title: 'Comprehensive Guide — BareJS', label: 'Guide' },
       reference: { file: './docs/reference.md', title: 'API & Config Reference — BareJS', label: 'Reference' },
       cookbook: { file: './docs/cookbook.md', title: 'Production Cookbook — BareJS', label: 'Cookbook' },
@@ -401,7 +405,7 @@
       llms: { file: './llms.txt', title: 'llms.txt — BareJS', label: 'llms.txt' }
     };
     const DOC_CACHE = {};
-    let currentDocKey = 'guide';
+    let currentDocKey = 'start';
 
     function copyCode(btn) {
       const code = btn.nextElementSibling.textContent;
@@ -427,7 +431,7 @@
     async function loadDoc(scrollToId) {
       const rawHash = location.hash.replace('#', '');
       const [docPart, secPart] = rawHash.split('/').map(decodeURIComponent);
-      const key = (docPart && DOCS[docPart.toLowerCase()]) ? docPart.toLowerCase() : 'guide';
+      const key = (docPart && DOCS[docPart.toLowerCase()]) ? docPart.toLowerCase() : 'start';
       const targetId = scrollToId || secPart || '';
       currentDocKey = key;
       const entry = DOCS[key];

@@ -1,5 +1,7 @@
 # BareJS Comprehensive Guide
 
+> New to BareJS? Start with [Getting Started](start.md), which builds a small API step by step.
+
 Complete examples covering project scaffolding (`create-barejs`), validation, cookies, file uploads, security middlewares, `app.derive()`, `app.macro()`, real-time APIs, OpenAPI 3.1, JSON-RPC 2.0, and production hardening.
 
 ---

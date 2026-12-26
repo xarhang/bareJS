@@ -181,4 +181,46 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
 
     await context.close();
   });
+
+  test("Documentation website: tables, links between pages, and search", async () => {
+    const send = async (path: string) => {
+      const file = Bun.file(path);
+      return await file.exists() ? new Response(file) : new Response("Not Found", { status: 404 });
+    };
+    const site = new BareJS()
+      .get("/llms.txt", () => send("llms.txt"))
+      .get("/docs/:file", (ctx) => send(`docs/${ctx.params.file}`))
+      .get("/:file", (ctx) => send(`docs/${ctx.params.file}`));
+    const siteServer: any = await site.listen(await freePort(), "127.0.0.1");
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      const failures: string[] = [];
+      page.on("pageerror", (e) => failures.push(String(e)));
+      await page.goto(`http://127.0.0.1:${siteServer.port}/docs.html#reference`);
+      await page.waitForSelector("#content table");
+
+      const wrongRows = await page.evaluate(() => [...document.querySelectorAll("#content table")].flatMap((t) =>
+        [...t.querySelectorAll("tbody tr")].filter((r) => r.children.length !== t.querySelectorAll("th").length)).length);
+      expect(wrongRows).toBe(0);
+
+      // A link of the Markdown file opens the page on the website, at its heading
+      await page.click('#content a[href^="#guide/what-cache"]');
+      await page.waitForFunction(() => {
+        const y = document.getElementById("what-cache-stores")?.getBoundingClientRect().top ?? -1;
+        return y >= 0 && y < innerHeight;
+      });
+
+      const search = async (query: string) => {
+        await page.fill("#doc-search", query);
+        await page.waitForSelector("#search-results a");
+        return page.$$eval("#search-results a", (hits) => hits.map((h) => h.getAttribute("href")));
+      };
+      expect(await search("ctx.redirect")).toContain("#reference/1-context-ctx-reference");
+      expect(failures).toEqual([]);
+    } finally {
+      await context.close();
+      await siteServer.stop?.(true);
+    }
+  });
 });

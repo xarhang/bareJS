@@ -29,6 +29,7 @@ jobs:
           mkdir -p /tmp/site/docs
           cp docs/index.html /tmp/site/index.html
           cp docs/docs.html /tmp/site/docs.html
+          cp docs/docs-render.js /tmp/site/docs-render.js
           cp docs/robots.txt /tmp/site/robots.txt
           cp docs/sitemap.xml /tmp/site/sitemap.xml
           cp docs/og-image.png /tmp/site/og-image.png
@@ -77,6 +78,7 @@ jobs:
           git worktree add --detach /tmp/gh-pages FETCH_HEAD
           cp /tmp/site/index.html /tmp/gh-pages/index.html
           cp /tmp/site/docs.html /tmp/gh-pages/docs.html
+          cp /tmp/site/docs-render.js /tmp/gh-pages/docs-render.js
           cp /tmp/site/robots.txt /tmp/gh-pages/robots.txt
           cp /tmp/site/sitemap.xml /tmp/gh-pages/sitemap.xml
           cp /tmp/site/og-image.png /tmp/gh-pages/og-image.png
@@ -89,7 +91,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # The benchmark dashboard is no longer published.
           git rm -r -q --ignore-unmatch dev/benchmarks
-          git add index.html docs.html robots.txt sitemap.xml og-image.png llms.txt llms-full.txt docs/
+          git add index.html docs.html docs-render.js robots.txt sitemap.xml og-image.png llms.txt llms-full.txt docs/
           if git diff --cached --quiet; then
             echo "No documentation changes to deploy."
           else

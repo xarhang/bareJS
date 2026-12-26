@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { syncDocs } from './sync-docs';
 import { verifyDocTypes } from './verify-docs-types';
+import { verifySite } from './verify-site';
 
 const DOC_FILES = [
   'README.md',
@@ -255,6 +256,11 @@ if (!existsSync(docsJsonPath)) {
 const typed = await verifyDocTypes(DOC_FILES, ['docs/index.html']);
 for (const e of typed.errors) console.error(`❌ ${e}`);
 errors += typed.errors.length;
+
+// 8. Render every page of the website and follow its links
+const siteErrors = verifySite();
+for (const e of siteErrors) console.error(`❌ ${e}`);
+errors += siteErrors.length;
 
 if (errors > 0) {
   console.error(`\n❌ Doc verification failed with ${errors} error(s).`);

@@ -64,14 +64,14 @@ async function main() {
 
     return {
       name: String(b.alias || b.name || "Unknown").trim(),
-      value: avg // Keeping raw nanoseconds for update-readme logic
+      value: avg // Raw nanoseconds
     };
   });
 
   // Log to console for debugging
   console.log("📊 Final Benchmark Data:", JSON.stringify(formatted, null, 2));
 
-  // Save to JSON for update-readme.ts
+  // Save to JSON
   writeFileSync("result.json", JSON.stringify(formatted, null, 2));
   console.log("✅ result.json generated successfully.");
 }

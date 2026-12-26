@@ -68,7 +68,7 @@ bunx jsr add @xarhang/barejs         # Bun via JSR
 - **Bun:** `import { BareJS } from 'barejs'; app.listen(3000);` *(or `Bun.serve({ fetch: app.fetch })` — auto-extracts `server.requestIP(req)` for `ctx.ip` & `rateLimit()`)*
 - **Node.js:** `import { BareJS } from 'barejs'; app.listen(3000);` *(auto-resolves to `barejs/node` via conditional export; auto-uses `uWebSockets.js` if installed, or native `node:http` + built-in RFC 6455 WS & `scrypt`)*
 - **Deno:** `Deno.serve({ port: 3000 }, app.fetch);` *(auto-extracts `info.remoteAddr.hostname` for `ctx.ip` & `rateLimit()`)*
-- **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;` *(Cloudflare Workers, Vercel Edge, Deno Deploy — <!-- AUTO:EDGE_SIZE -->38.1 KB gz<!-- /AUTO:EDGE_SIZE -->, zero `node:*` imports)*
+- **Edge Workers:** `import { BareJS } from 'barejs/edge'; export default app;` *(Cloudflare Workers, Vercel Edge, Deno Deploy — <!-- AUTO:EDGE_SIZE -->38.3 KB gz<!-- /AUTO:EDGE_SIZE -->, zero `node:*` imports)*
 - **Frontend / Browser RPC:** `import { bareRpc } from 'barejs/client';` *(<!-- AUTO:CLIENT_SIZE -->6.0 KB gz<!-- /AUTO:CLIENT_SIZE -->, zero `node:*`, zero server code)*
 - **AWS Lambda:** `import { awsLambda } from 'barejs/aws-lambda'; export const handler = awsLambda(app);` *(API Gateway v1/v2 & ALB)*
 - **Meta Frameworks:** `const app = new BareJS({ prefix: '/api' }); export const GET = app.fetch;` *(Next.js App Router, Astro, SvelteKit, Nuxt/Nitro, Remix, SolidStart, TanStack Start — [recipes](./docs/integrations.md))*
@@ -85,7 +85,7 @@ Import only what you need — every optional module ships as a standalone tree-s
 | :--- | :---: | :--- |
 | `barejs` | Bun · Deno · Node | Core engine + built-in security, resilience, OpenAPI, WebSockets, SSE, RPC, Cron |
 | `barejs/node` | Node.js `>= 20` | Node.js driver (`node:http`, native RFC 6455 WS, `scrypt`, optional `uWebSockets.js` + `uWS.SSLApp`) |
-| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->38.1 KB gz<!-- /AUTO:EDGE_SIZE -->`) | Zero-`node:*`, zero-external-dep Edge runtime with full Web Crypto auth/cookies/CSRF/idempotency |
+| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->38.3 KB gz<!-- /AUTO:EDGE_SIZE -->`) | Zero-`node:*`, zero-external-dep Edge runtime with full Web Crypto auth/cookies/CSRF/idempotency |
 | `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->6.0 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code |
 | `barejs/mcp` | Edge-safe · 0 deps | 1-line **MCP (Model Context Protocol 2025-03-26)** Streamable HTTP server (Tools, Resources & Prompts) with opt-in **OAuth 2.1 / RFC 9728**, `expose: 'annotated'`, and `maxDepth` recursion guard |
 | `barejs/devtools` | Server · 0 deps | Live dark-mode **DevTools UI** (`/__bare`), SSE waterfall, per-route p50/p95/p99 latency, redacted headers, SSRF-safe replay |
@@ -252,39 +252,26 @@ export const handler = awsLambda(new BareJS().get('/hello/:name', (ctx) => ({ hi
 
 ---
 
-## Benchmarks (Bun)
+## Independent Benchmarks
 
 <p>
 <a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/h2.json&style=flat-square" alt="HTTP Arena H/2"></a>
 <a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/ws.json&style=flat-square" alt="HTTP Arena WebSocket"></a>
 <a href="https://http-arena.com/frameworks/barejs/"><img src="https://img.shields.io/endpoint?url=https://http-arena.com/badge/barejs/db.json&style=flat-square" alt="HTTP Arena Database"></a>
 <a href="https://web-frameworks-benchmark.netlify.app/result?l=javascript"><img src="https://img.shields.io/badge/Web_Frameworks-Benchmarked-10b981?style=flat-square&logo=netlify&logoColor=white" alt="Web Frameworks Benchmark"></a>
-<a href="https://github.com/xarhang/bareJS/actions/workflows/bench.yml"><img src="https://img.shields.io/github/actions/workflow/status/xarhang/bareJS/bench.yml?branch=main&label=CI_Benchmarks&style=flat-square&logo=github" alt="CI Benchmarks"></a>
 </p>
 
-Measured in-process on **Bun** with [`mitata`](https://github.com/evanwash/mitata) (`benchmarks/fair-suite.ts`, `NODE_ENV=production`). Bold values indicate a **mean** latency more than 10% faster than the runner-up; differences under ~10% are treated as ties.
+- **HttpArena:** [`barejs`](https://http-arena.com/frameworks/barejs/) (Bun) · [`barejs-uws`](https://http-arena.com/frameworks/barejs-uws/) (Node.js + `uWebSockets.js`)
+- **Web Frameworks Benchmark:** [results](https://web-frameworks-benchmark.netlify.app/result?l=javascript) · [`the-benchmarker/web-frameworks`](https://github.com/the-benchmarker/web-frameworks)
 
-<!-- MARKER: MULTI_BENCH_SUMMARY_START -->
-
-| Scenario | **BareJS** | **ElysiaJS** | **Hono** |
-| :--- | :---: | :---: | :---: |
-| **1. 100 Routes + Dynamic Params** | **`896 ns`**<br><sub>`p99: 3.86 µs`</sub> | `1.07 µs`<br><sub>`p99: 4.91 µs`</sub> | `2.48 µs`<br><sub>`p99: 9.62 µs`</sub> |
-| **2. 10 Middlewares + Deep Path** | **`856 ns`**<br><sub>`p99: 3.44 µs`</sub> | `1.05 µs`<br><sub>`p99: 4.59 µs`</sub> | `3.82 µs`<br><sub>`p99: 11.02 µs`</sub> |
-| **3. POST JSON + Schema Validation** | `5.06 µs`<br><sub>`p99: 24.37 µs`</sub> | `2.82 µs`<br><sub>`p99: 15.82 µs`</sub> | `2.87 µs`<br><sub>`p99: 13.07 µs`</sub> |
-| **4. Async Handler + Query Parsing** | `1.19 µs`<br><sub>`p99: 4.47 µs`</sub> | `1.18 µs`<br><sub>`p99: 4.14 µs`</sub> | `1.99 µs`<br><sub>`p99: 8.29 µs`</sub> |
-
-> Last Updated: 2026-12-26 (github action — `linux`, INTEL(R) XEON(R) PLATINUM 8573C, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.6`)
-
-<!-- MARKER: MULTI_BENCH_SUMMARY_END -->
-
-See **[BENCHMARKS.md](./BENCHMARKS.md)** for all 7 scenarios & reproduction steps, or view the [Continuous Benchmark Dashboard](https://xarhang.github.io/bareJS/dev/benchmarks/).
+To measure it yourself, use the scripts in [`benchmarks/`](./benchmarks/).
 
 ---
 
 ## Documentation & Status
 
-- **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search, sticky TOC, and live benchmark dashboard.
-- **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Benchmarks](./BENCHMARKS.md)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
+- **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search and sticky TOC.
+- **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
 - **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->124<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
 - **License:** [MIT](./LICENSE) — Maintained by [xarhang](https://github.com/xarhang).
 

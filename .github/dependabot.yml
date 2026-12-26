@@ -8,7 +8,7 @@ updates:
       cronjob: "0 9 */3 * *"
       timezone: "Asia/Vientiane"
     # Other packages wait three days after a release, the default of Dependabot.
-    # The benchmarks always run with the newest of these two, so waiting gains nothing.
+    # Only the scripts in benchmarks/ use these two, so waiting gains nothing.
     cooldown:
       default-days: 3
       exclude:

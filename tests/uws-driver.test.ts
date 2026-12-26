@@ -920,6 +920,8 @@ it('refuses a host that makes no valid url on every path of uWebSockets.js', asy
   const uwsRoutes = (app as any).buildUwsRoutes();
   expect(uwsRoutes).toHaveLength(4);
   const fetch = (req: Request, ip: any) => app.fetch(req, ip);
+  // Node.js 22 finds this invalid and Node.js 24 does not
+  const punycode = URL.canParse('http://xn--a/') ? '200' : '400';
   try {
     // The real module tells itself apart by these constants, and its hosts are read in another way
     for (const constants of [{}, { DISABLED: 0 }]) {
@@ -927,7 +929,7 @@ it('refuses a host that makes no valid url on every path of uWebSockets.js', asy
       for (const { method, path } of uwsRoutes) {
         // `Request` of Bun takes such a host, and uWebSockets.js does not run on Bun
         for (const handler of [routes[method.toLowerCase()]![path]!, ...(ONLY_NODE ? [getAny()!] : [])]) {
-          for (const [host, status] of [['1.2.3.999', '400'], ['a.b:80', '200'], ['0x100000000', '400'], ['xn--a', '400'], ['1.2.3', '200'], ['[::1]:3000', '200'], ['a/b', '400']] as const) {
+          for (const [host, status] of [['1.2.3.999', '400'], ['a.b:80', '200'], ['0x100000000', '400'], ['xn--a', punycode], ['1.2.3', '200'], ['[::1]:3000', '200'], ['a/b', '400']] as const) {
             const res = makeRes();
             runs = 0;
             handler(res, makeReq(method, path, '', { host }));

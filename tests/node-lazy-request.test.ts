@@ -224,7 +224,7 @@ describe('LazyReply', () => {
 
   it('can be sent once', () => {
     const reply = LazyReply.make('a', 200, 'text/plain', undefined)!;
-    expect(LazyReply.send(reply)?.text).toBe('a');
+    expect(LazyReply.send(reply)?.body).toBe('a');
     expect(LazyReply.send(reply)).toBeUndefined();
     expect(reply.bodyUsed).toBe(true);
   });

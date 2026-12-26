@@ -299,9 +299,9 @@ function writeLazyReply(out: unknown, res: ServerResponse): boolean {
   if (!reply) return false;
   const head: string[] = [];
   for (const name in reply.headers) head.push(name, reply.headers[name]!);
-  head.push('content-length', String(Buffer.byteLength(reply.text)));
+  head.push('content-length', String(Buffer.byteLength(reply.body)));
   res.writeHead(reply.status, head);
-  res.end(reply.text);
+  res.end(reply.body);
   return true;
 }
 

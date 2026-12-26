@@ -1063,6 +1063,8 @@ describe.skipIf(!ONLY_NODE)('the slow path of uWebSockets.js without a web Reque
     app.post('/strict', (ctx: any) => ctx.jsonBody(100, true));
     app.get('/all/:id', (ctx: any) => ctx.json([ctx.params, ctx.query, ctx.ip, ctx.cookies, ctx.requestId, ctx.getHeader('x-a'), ctx.req.url, [...ctx.req.headers]]));
     app.get('/text', (ctx: any) => ctx.text('t\ud800'));
+    app.get('/data', (ctx: any) => ctx.bytes(Buffer.from('data'), 'image/png', 201));
+    app.get('/large', (ctx: any) => ctx.bytes(new Uint8Array(300_000).fill(65)));
     app.get('/problem', (ctx: any) => ctx.problem(404, 'none'));
     app.get('/cookie', (ctx: any) => ctx.setCookie('a', 'b').send('ok'));
     app.get('/empty', (ctx: any) => ctx.status(204).json({}));
@@ -1072,6 +1074,7 @@ describe.skipIf(!ONLY_NODE)('the slow path of uWebSockets.js without a web Reque
     const [light, full] = [serve(app, true), serve(app, false)];
     const host = { host: 'localhost:3000', 'x-request-id': 'r1' };
     const gets: Array<[string, string, Record<string, string>]> = [
+      ['/data', '', host], ['/large', '', host],
       ['/all/7', 'a=1&a=2&b=%20+', { ...host, cookie: 'a=1\nb=2', 'x-a': ' 1 \n2', origin: 'https://e.com' }],
       ['/all/%zz', '', host], ['/all/a:b', '%', host], ['/all/../text', '', host], ['//text', '', host], ['/text/', '', host],
       ['/text', '', { host: 'a\nb' }], ['/text', '', {}], ['/text', '', { host: '1.2.3.999' }], ['/text', '', { host: 'a/b' }],

@@ -192,7 +192,7 @@ const PLAIN_VALUE_RE = /^[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])?$/;
 const PLAIN_NAME_RE = /^[a-z][a-z0-9-]*$/;
 /** They change how a reply is framed or are not a single value, so `writeWebResponse()` has to handle them. */
 const SPECIAL_HEADERS = new Set([
-  'content-length', 'transfer-encoding', 'content-encoding', 'connection', 'keep-alive', 'trailer', 'upgrade', 'set-cookie', 'date', 'expect'
+  'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'trailer', 'upgrade', 'set-cookie', 'date', 'expect'
 ]);
 
 const isPlainHeader = (name: string, value: unknown): boolean =>
@@ -202,24 +202,27 @@ const isBodyStatus = (status: number): boolean =>
   Number.isInteger(status) && status >= 200 && status <= 599 && status !== 204 && status !== 205 && status !== 304 && status !== 413;
 
 /**
- * A text reply of a `ctx` helper that becomes a real `Response` when code reads or changes it. Only the driver can see
- * that nobody did.
+ * A reply with its whole body in memory, from a `ctx` helper or `staticFile()`. It becomes a real `Response` when code
+ * reads or changes it. Only the driver can see that nobody did.
  */
 export class LazyReply {
-  #text: string;
+  #body: string | Uint8Array;
   #status: number;
   #headers: Record<string, string>;
+  /** The code that made it set `Content-Length`. The drivers always send the real one. */
+  #showsLength: boolean;
   #real: Response | undefined = undefined;
   #sent: boolean = false;
 
-  private constructor(text: string, status: number, headers: Record<string, string>) {
-    this.#text = text;
+  private constructor(body: string | Uint8Array, status: number, headers: Record<string, string>, showsLength: boolean) {
+    this.#body = body;
     this.#status = status;
     this.#headers = headers;
+    this.#showsLength = showsLength;
   }
 
-  /** `undefined` when only a real `Response` has the rules for these values. */
-  public static make(text: string, status: number, type: string, extra: Record<string, string> | undefined): Response | undefined {
+  /** `undefined` when only a real `Response` has the rules for these values. Nobody may change the bytes afterwards. */
+  public static make(body: string | Uint8Array, status: number, type: string, extra: Record<string, string> | undefined): Response | undefined {
     if (!isBodyStatus(status)) return undefined;
     const headers: Record<string, string> = { 'content-type': type };
     if (extra !== undefined) {
@@ -229,12 +232,19 @@ export class LazyReply {
         headers[name] = value!;
       }
     }
-    return new LazyReply(text, status, headers) as unknown as Response;
+    return new LazyReply(body, status, headers, false) as unknown as Response;
+  }
+
+  /** Bytes with a `Content-Length` that code can read. The object becomes part of the reply. */
+  public static withLength(bytes: Uint8Array, status: number, headers: Record<string, string>): Response | undefined {
+    if (!isBodyStatus(status)) return undefined;
+    for (const name in headers) if (!isPlainHeader(name, headers[name])) return undefined;
+    return new LazyReply(bytes, status, headers, true) as unknown as Response;
   }
 
   /** Adds what middleware set on `ctx`. The headers of the reply win. `false` when the real response has to do it. */
   public static adopt(res: Response, extra: Record<string, string> | undefined, cookies: string[] | undefined): boolean {
-    if (!(#text in res) || res.#real || res.#sent || cookies) return false;
+    if (!(#body in res) || res.#real || res.#sent || cookies) return false;
     const headers = res.#headers;
     let added: Record<string, string> | undefined;
     for (const name in extra) {
@@ -249,19 +259,20 @@ export class LazyReply {
   }
 
   /** The reply for the socket, once. `undefined` when it is a real response by now. */
-  public static send(res: unknown): { text: string; status: number; headers: Record<string, string> } | undefined {
-    if (typeof res !== 'object' || res === null || !(#text in res) || res.#real) return undefined;
+  public static send(res: unknown): { body: string | Uint8Array; status: number; headers: Record<string, string> } | undefined {
+    if (typeof res !== 'object' || res === null || !(#body in res) || res.#real) return undefined;
     // Sending the same response twice is an error for a real one too
     if (res.#sent) return undefined;
     res.#sent = true;
-    return { text: res.#text, status: res.#status, headers: res.#headers };
+    return { body: res.#body, status: res.#status, headers: res.#headers };
   }
 
   /** The real response, always the same one. */
   public static real(res: Response): Response {
-    if (!(#text in res)) return res;
+    if (!(#body in res)) return res;
     if (res.#real) return res.#real;
-    const real = new Response(res.#text, { status: res.#status, headers: res.#headers });
+    const headers = res.#showsLength ? { ...res.#headers, 'content-length': String(res.#body.length) } : res.#headers;
+    const real = new Response(res.#body as any, { status: res.#status, headers });
     if (res.#sent) real.body!.cancel().catch(() => {});
     return (res.#real = real);
   }
@@ -298,6 +309,14 @@ for (const name of Reflect.ownKeys(Response.prototype)) {
   }
 }
 Object.setPrototypeOf(LazyReply.prototype, Response.prototype);
+
+/** A copy, as a `Response` makes it: a handler may use its buffer again. `undefined` for data that only a `Response` knows. */
+const copyOfBytes = (data: unknown): Uint8Array | undefined => {
+  const view = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : undefined;
+  // Not shared, resizable or detached memory
+  if (!view || view.byteLength === 0 || !(view.buffer instanceof ArrayBuffer) || (view.buffer as { resizable?: boolean }).resizable) return undefined;
+  return new Uint8Array(view);
+};
 
 /** The context of a request that came as a `LazyRequest`. */
 export class LazyContext extends Context {
@@ -344,6 +363,11 @@ export class LazyContext extends Context {
 
   public override html(content: string, status?: number): Response {
     return this._textReply(content, status, 'text/html; charset=utf-8') ?? super.html(content, status);
+  }
+
+  public override bytes(data: Uint8Array | ArrayBuffer, contentType: string = 'application/octet-stream', status?: number): Response {
+    const bytes = this._setCookies === undefined && isPlainHeader('content-type', contentType) ? copyOfBytes(data) : undefined;
+    return (bytes && LazyReply.make(bytes, status ?? this._status, contentType, this._headers)) ?? super.bytes(data, contentType, status);
   }
 
   private _textReply(content: string, status: number | undefined, type: string): Response | undefined {

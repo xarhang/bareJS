@@ -3,6 +3,8 @@ import { existsSync, realpathSync, statSync, type Stats } from 'node:fs';
 import { stat, realpath } from 'node:fs/promises';
 import { runtime } from '../runtime';
 import { isProdEnv } from '../core/env';
+import { requestOf } from '../core/head-request';
+import { LazyContext, LazyReply } from '../core/lazy-request';
 import { canSendOpened, openInside, type OpenedFile } from './open-inside';
 
 /** Configuration and type contract for `StaticMetadataCacheOptions`. */
@@ -100,10 +102,11 @@ export const staticFile = (
   };
 
   const mw = async (ctx: any, next: any) => {
-    const method = ctx.req.method;
+    const req = requestOf(ctx);
+    const method = req.method;
     if (method !== 'GET' && method !== 'HEAD') return next?.();
 
-    const rawUrl: string = ctx.req.url;
+    const rawUrl: string = req.url;
     const pathStart = rawUrl.indexOf('/', 8);
     const queryStart = pathStart === -1 ? -1 : rawUrl.indexOf('?', pathStart);
     const rawPath = pathStart === -1
@@ -300,13 +303,20 @@ export const staticFile = (
       };
 
       const headers: Record<string, string> = {
-        'Cache-Control': `public, max-age=${maxAge}`,
-        'Accept-Ranges': 'bytes'
+        'cache-control': `public, max-age=${maxAge}`,
+        'accept-ranges': 'bytes'
+      };
+
+      const reply = (status: number, body: any, length: number): Response => {
+        const light = ctx instanceof LazyContext && body instanceof Uint8Array ? LazyReply.withLength(body, status, headers) : undefined;
+        if (light) return light;
+        headers['content-length'] = String(length);
+        return new Response(body, { status, headers });
       };
 
       if (enableEtag) {
-        headers['ETag'] = etag;
-        const ifNoneMatch = ctx.req.headers?.get?.('if-none-match')?.trim();
+        headers['etag'] = etag;
+        const ifNoneMatch = req.headers?.get?.('if-none-match')?.trim();
         if (ifNoneMatch) {
           const stripWeak = (t: string): string => (t.startsWith('W/') ? t.slice(2) : t);
           const target = stripWeak(etag);
@@ -319,19 +329,19 @@ export const staticFile = (
         }
       }
 
-      const rangeHeader = ctx.req.headers?.get?.('range');
+      const rangeHeader = req.headers?.get?.('range');
       // Ignore Range (send the full 200) for multi-range requests, and whenever If-Range is present: the
       // validators here are weak, and RFC 9110 §13.1.5 requires a strong match before sending a partial body.
       if (
         rangeHeader && rangeHeader.startsWith('bytes=') && fileSize > 0 &&
-        rangeHeader.indexOf(',') === -1 && !ctx.req.headers.get('if-range')
+        rangeHeader.indexOf(',') === -1 && !req.headers.get('if-range')
       ) {
         const rangeSpec = rangeHeader.slice(6);
         const parts = rangeSpec.split('-');
         if (parts.length !== 2) {
           return new Response(null, {
             status: 416,
-            headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
+            headers: { ...headers, 'content-range': `bytes */${fileSize}` }
           });
         }
         const [startStr, endStr] = parts as [string, string];
@@ -339,7 +349,7 @@ export const staticFile = (
         if ((!startStr && !endStr) || (startStr && !validDigits.test(startStr)) || (endStr && !validDigits.test(endStr))) {
           return new Response(null, {
             status: 416,
-            headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
+            headers: { ...headers, 'content-range': `bytes */${fileSize}` }
           });
         }
         let start = startStr ? Number(startStr) : 0;
@@ -349,7 +359,7 @@ export const staticFile = (
           if (suffixLen === 0) {
             return new Response(null, {
               status: 416,
-              headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
+              headers: { ...headers, 'content-range': `bytes */${fileSize}` }
             });
           }
           start = Math.max(0, fileSize - suffixLen);
@@ -358,21 +368,16 @@ export const staticFile = (
         if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= fileSize || start > end) {
           return new Response(null, {
             status: 416,
-            headers: { ...headers, 'Content-Range': `bytes */${fileSize}` }
+            headers: { ...headers, 'content-range': `bytes */${fileSize}` }
           });
         }
-        headers['Content-Range'] = `bytes ${start}-${end}/${fileSize}`;
-        headers['Content-Length'] = String(end - start + 1);
-        if (file.type) headers['Content-Type'] = file.type;
-        return new Response(method === 'HEAD' ? null : takeBody(start, end + 1), {
-          status: 206,
-          headers
-        });
+        headers['content-range'] = `bytes ${start}-${end}/${fileSize}`;
+        if (file.type) headers['content-type'] = file.type;
+        return reply(206, method === 'HEAD' ? null : takeBody(start, end + 1), end - start + 1);
       }
 
-      if (file.type) headers['Content-Type'] = file.type;
-      headers['Content-Length'] = String(fileSize);
-      return new Response(method === 'HEAD' ? null : (fileSize === 0 ? '' : takeBody(0, fileSize)), { status: 200, headers });
+      if (file.type) headers['content-type'] = file.type;
+      return reply(200, method === 'HEAD' ? null : (fileSize === 0 ? '' : takeBody(0, fileSize)), fileSize);
     } finally {
       if (opened && !bodyTaken) opened.close();
     }

@@ -146,6 +146,7 @@ A repeated key never runs the handler twice within `ttlMs`: the same request rep
 ### `csrf(options)` & `circuitBreaker(options)` & `compress(options)`
 - **`csrf({ allowedOrigins?, ignoreMethods?, cookieName?, headerName?, requireToken?, allowMissingOrigin? })`**: Origin/Fetch-Metadata CSRF guard for state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`). Defaults: `cookieName: 'csrf_token'`, `headerName: 'x-csrf-token'`. With `requireToken: true`, the middleware validates the double-submit cookie/header; your app sets the CSRF token cookie (e.g. on `GET /auth/csrf` or login).
 - **`circuitBreaker({ failureThreshold?: 5, resetTimeoutMs?: 30_000 })`**: `CLOSED → OPEN → HALF_OPEN` resilience guard returning `503` when open.
+- **`staticFile(root, { precompressed?: false })`**: With `true`, sends `file.br` or `file.gz` from the same folder to a client that accepts it, with the `Content-Type` of the original, its own `ETag` and `Vary: Accept-Encoding`. The original is sent when there is no such file, or when it is older or not smaller. `compress()` leaves these replies as they are.
 - **`compress({ minSize?: 1024 })`**: Compresses text/JSON responses with `zstd`, `br`, or `gzip`; sends a body as it is when it is not complete after 1 second; skips binary MIME types (`image/*`, `video/*`, `audio/*`, `font/*`, `application/zip`, `application/pdf`) and SSE streams.
 
 ---

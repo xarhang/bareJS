@@ -455,7 +455,9 @@ app.use(compress({ minSize: 1024, encodings: ['zstd', 'br', 'gzip'] }));
 app.use(rateLimit({ windowMs: 60_000, max: 100, store }));
 // Do not let untrusted users create files or symlinks in a folder that you serve. The symlink checks are not complete
 // against someone who can write there: on Bun when the path leads to a file over 64 KB, on Windows, and on Deno without permission to read /proc
-app.use(staticFile('public', { maxAge: 3600, etag: true, cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 } }));
+// `precompressed: true` sends `app.js.br` or `app.js.gz` in place of `app.js` to a client that accepts it. Make these files in
+// your build. The original has to stay, and a compressed file that is older or not smaller than it is not used.
+app.use(staticFile('public', { maxAge: 3600, etag: true, precompressed: true, cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 } }));
 
 // Payment/Order Double-Charge Protection (Idempotency-Key header)
 // Stored responses are limited to 10 MB each (`maxSize`); without `store`, 64 MB in total (`maxBytes`)
@@ -1204,6 +1206,7 @@ A repeated key never runs the handler twice within `ttlMs`: the same request rep
 ### `csrf(options)` & `circuitBreaker(options)` & `compress(options)`
 - **`csrf({ allowedOrigins?, ignoreMethods?, cookieName?, headerName?, requireToken?, allowMissingOrigin? })`**: Origin/Fetch-Metadata CSRF guard for state-changing requests (`POST`/`PUT`/`PATCH`/`DELETE`). Defaults: `cookieName: 'csrf_token'`, `headerName: 'x-csrf-token'`. With `requireToken: true`, the middleware validates the double-submit cookie/header; your app sets the CSRF token cookie (e.g. on `GET /auth/csrf` or login).
 - **`circuitBreaker({ failureThreshold?: 5, resetTimeoutMs?: 30_000 })`**: `CLOSED → OPEN → HALF_OPEN` resilience guard returning `503` when open.
+- **`staticFile(root, { precompressed?: false })`**: With `true`, sends `file.br` or `file.gz` from the same folder to a client that accepts it, with the `Content-Type` of the original, its own `ETag` and `Vary: Accept-Encoding`. The original is sent when there is no such file, or when it is older or not smaller. `compress()` leaves these replies as they are.
 - **`compress({ minSize?: 1024 })`**: Compresses text/JSON responses with `zstd`, `br`, or `gzip`; sends a body as it is when it is not complete after 1 second; skips binary MIME types (`image/*`, `video/*`, `audio/*`, `font/*`, `application/zip`, `application/pdf`) and SSE streams.
 
 ---
@@ -2382,7 +2385,7 @@ const app = new BareJS()
 ## 10. Frontend SSR, SPA & Full-Stack Patterns
 
 - **Next.js / Astro / SvelteKit / Nuxt / Remix SSR:** Mount `export const GET = app.fetch` (Section 7) and call `bareRpc(app)` in Server Components / loaders for **zero-network in-process typed RPC** during SSR, and `bareRpc<App>('/api')` in the browser.
-- **Vite / React / Vue / Svelte SPA:** Serve the built frontend bundle with `app.use(staticFile('./dist', { spa: true, etag: true }))` alongside your `/api/*` routes.
+- **Vite / React / Vue / Svelte SPA:** Serve the built frontend bundle with `app.use(staticFile('./dist', { spa: true, etag: true }))` alongside your `/api/*` routes. If the build also writes `.br` or `.gz` files, add `precompressed: true`.
 - **Zero-Bundle Server-Rendered HTML & Streaming SSR:**
   - Lightweight templates / HTMX: `import { html, raw } from 'barejs/html';`
   - Component SSR + streaming `<Suspense>`: `import { jsx, Suspense, streamResponse } from 'barejs/jsx';`

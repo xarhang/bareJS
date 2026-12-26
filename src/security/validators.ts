@@ -39,7 +39,7 @@ const errorJSON = (data: any, status = 400) =>
 
 /**
  * TypeBox JIT Engine (t)
- * Pre-compiled JIT validation to outperform competitors by 55% [2026-01-05].
+ * Pre-compiled JIT validation.
  */
 export const typebox = (schema: any): Middleware => {
   const check = Compiler.TypeCompiler.Compile(schema);

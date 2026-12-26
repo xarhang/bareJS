@@ -2,7 +2,6 @@
  * BareJS: The Metal of Web Frameworks
  * All comments must be in English [2026-01-06]
  * Built for Bun with Mechanical Sympathy
- * Optimized to outperform competitors by 55% [2026-01-05]
  */
 
 // --- 1. Core Engine ---

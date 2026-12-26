@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798262541846,
+  "lastUpdate": 1798273040791,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11592,6 +11592,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4636.114189467895,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fe08d9c94021f538a139b2600510038b5213b2bc",
+          "message": "staticFile() and ctx.bytes(): no web Response on uWebSockets.js and node:http (#41)\n\nA file up to 64 KB and bytes in memory were wrapped in a Response and read back from its stream. They are now sent as they are, unless code reads the reply. drain() also waits for a slow client of a large text reply on the slow path of uWebSockets.js.",
+          "timestamp": "2026-12-26T08:15:40Z",
+          "tree_id": "4ae44bdd868303bd8de1ab3cdaf2df5645e87787",
+          "url": "https://github.com/xarhang/bareJS/commit/fe08d9c94021f538a139b2600510038b5213b2bc"
+        },
+        "date": 1798273040509,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1013.0115429808999,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1053.80070331893,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4273.944163001725,
             "unit": "undefined"
           }
         ]

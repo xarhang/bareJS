@@ -155,6 +155,14 @@ function renderMarkdown(md, docKey) {
       continue;
     }
 
+    // The place of a heading that had another name before, so that old links still work
+    const oldName = /^<a id="([\w-]+)"><\/a>$/.exec(line);
+    if (oldName) {
+      html += `<a id="${slugify(oldName[1])}" data-anchor="${oldName[1]}"></a>`;
+      i++;
+      continue;
+    }
+
     if (/^---+$/.test(line.trim())) {
       html += '<hr />';
       i++;

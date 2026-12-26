@@ -86,6 +86,13 @@ export const verifyCoverage = (documented: Map<string, Set<string>>): { errors: 
     return found;
   };
 
+  for (const [subpath] of entries) {
+    // `barejs/jsx-runtime` is what the compiler imports for `barejs/jsx`
+    if (subpath === '.' || subpath === './node' || subpath.startsWith('./jsx-')) continue;
+    checked++;
+    if (!lines.some((line) => line.startsWith(`| \`barejs${subpath.slice(1)}\` |`))) errors.push(`${REFERENCE}: barejs${subpath.slice(1)} has no row in the table of subpaths`);
+  }
+
   const seen = new Set<ts.Symbol>();
   for (const [subpath, file] of entries) {
     const source = program.getSourceFile(file);

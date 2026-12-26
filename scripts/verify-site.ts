@@ -26,7 +26,7 @@ export function verifySite(root = process.cwd()): string[] {
   const pages = Object.entries(DOCS).map(([key, { file }]) => {
     // On the website, llms.txt and the docs/ folder are next to docs.html, as in this repository
     const { html } = renderMarkdown(readFileSync(join(root, file), 'utf8'), key);
-    const anchors = new Set([...html.matchAll(/<h\d id="([^"]*)" data-anchor="([^"]*)"/g)].flatMap((m) => [m[1]!, m[2]!]));
+    const anchors = new Set([...html.matchAll(/<(?:h\d|a) id="([^"]*)" data-anchor="([^"]*)"/g)].flatMap((m) => [m[1]!, m[2]!]));
     return { key, file, html, anchors };
   });
   const byKey = new Map(pages.map((p) => [p.key, p]));

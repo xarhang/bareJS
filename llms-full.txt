@@ -78,8 +78,8 @@ These throw at startup or behave differently from `0.3.11` and earlier. Full lis
 
 ## 1. Scaffolding (`create-barejs`) & Minimal App (Bun, Node.js, Deno, Edge)
 ```bash
-bun create barejs my-app            # Interactive (Bun, Node.js, Node.js + uWebSockets.js, Deno)
-bun create barejs my-app --bun      # --bun | --node | --node-uws | --deno
+bun create barejs my-app            # Interactive (8 targets)
+bun create barejs my-app --bun      # --bun | --node | --node-uws | --deno | --edge | --cloudflare-pages | --netlify | --aws-lambda
 ```
 ```ts
 import { BareJS, Context, Type, file } from 'barejs'; // Use 'barejs/node' on Node.js (>= 20) or 'barejs/edge' on Cloudflare/Vercel/Deno Deploy
@@ -291,7 +291,7 @@ Complete examples covering project scaffolding (`create-barejs`), validation, co
 
 ## 0. Project Scaffolding ([`create-barejs`](https://github.com/xarhang/create-barejs))
 
-Create a production-ready BareJS app (pre-configured with JSON logging, `securityHeaders()`, `healthcheck()`, and OpenAPI 3.1 `/docs`) for **Bun**, **Node.js**, **Node.js + `uWebSockets.js`**, or **Deno**:
+Create a production-ready BareJS app (pre-configured with JSON logging, `securityHeaders()`, `healthcheck()`, and OpenAPI 3.1 `/docs`) for **Bun**, **Node.js**, **Node.js + `uWebSockets.js`**, **Deno**, **Cloudflare Workers**, **Cloudflare Pages**, **Netlify**, or **AWS Lambda**:
 
 ```bash
 # Interactive prompt
@@ -302,6 +302,10 @@ bun create barejs my-bun-app --bun
 bun create barejs my-node-app --node
 bun create barejs my-uws-app --node-uws
 bun create barejs my-deno-app --deno
+bun create barejs my-edge-app --edge
+bun create barejs my-pages-app --cloudflare-pages
+bun create barejs my-netlify-app --netlify
+bun create barejs my-lambda-app --aws-lambda
 ```
 
 ### AI Agent Skill (Claude Code, Cursor, Codex, OpenCode)
@@ -1244,7 +1248,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->38.1 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (`<!-- AUTO:EDGE_SIZE -->38.3 KB gz<!-- /AUTO:EDGE_SIZE -->`) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (`<!-- AUTO:CLIENT_SIZE -->6.0 KB gz<!-- /AUTO:CLIENT_SIZE -->`) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp({ path?: '/mcp', name?, version?, expose?: 'all' \| 'annotated', maxTools?, maxDepth?: 1, include?, exclude?, forwardHeaders?, allowedOrigins?, tools?, resources?, prompts?, auth?: { resource, authorizationServers, verifyToken, scopesSupported?, requiredScopes?, toolScopes?, resourceDocumentation?, protectDiscovery? } })` + `getMcpAuth(ctx)` (OAuth 2.1 / RFC 9728) — Auto-discovers routes & schemas as MCP `2025-03-26` tools (supports `detail: { mcp: true \| false, operationId? }`, `x-bare-mcp-depth` recursion guard; mount `.use(mcp(...))` **after** route definitions so auto-discovery sees all annotated routes; default tool name is `detail.operationId` or `${method}_${segments}` with `:param` → `by_<param>` and `*` → `wildcard`, e.g. `DELETE /orders/:id` → `delete_orders_by_id`) plus optional Resources & Prompts. |
 | `barejs/devtools` | Server · 0 deps | `devtools({ path?: '/__bare', maxEntries?: 200, redactHeaders?, showHeaders?, enabled? })` — Dark-mode Request Inspector, SSE waterfall, p50/p95/p99 latency profiler, SSRF-safe replay; auto-disabled in `NODE_ENV=production`. |
@@ -1589,7 +1593,7 @@ const app = new BareJS()
 
 ## 7. Multi-Core Cluster, Distributed Cron, Restart-Safe In-Process Queue & Graceful Shutdown
 
-> **Scaling note:** on one machine, the workers of `listenCluster()` run each `app.cron()` job once per tick without a `store` ([what the workers share](guide.md#what-the-workers-share)). For several machines or Kubernetes pods, `app.cron({ store })` uses a distributed lock so only **one** instance executes per tick. `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per pod (e.g. `process.env.POD_NAME`; the workers of one `listenCluster()` separate their jobs by themselves) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()` or `kvStore()` for shared multi-node state.
+> **Scaling note:** on one machine, the workers of `listenCluster()` run each `app.cron()` job once per tick without a `store` ([what the workers share](guide.md#what-the-workers-share)). For several machines or Kubernetes pods, `app.cron({ store })` uses a distributed lock so only **one** instance executes per tick. `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per pod (e.g. `process.env.POD_NAME`; the workers of one `listenCluster()` separate their jobs by themselves) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()`, or `d1Store(env.DB)` on Cloudflare, for shared multi-node state (`kvStore()` has no locks, so `app.cron({ store })` and `restore()` throw with it).
 
 ```typescript
 import { BareJS, healthcheck } from 'barejs';

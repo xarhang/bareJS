@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, describe, beforeAll, afterAll } from "bun:test";
 import { chromium, type Browser } from "playwright-core";
 import { BareJS, Context, securityHeaders, cors, Type } from "../src/index";
@@ -223,4 +224,58 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
       await siteServer.stop?.(true);
     }
   });
+});
+
+describe.skipIf(!process.env.CI && !chromiumPath)("Website front page: HttpArena figures", () => {
+  let browser: Browser;
+  const html = readFileSync(join(import.meta.dir, "../docs/index.html"), "utf8");
+
+  beforeAll(async () => {
+    browser = await chromium.launch({
+      ...(chromiumPath ? { executablePath: chromiumPath } : {}),
+      args: ["--no-sandbox"]
+    });
+  });
+  afterAll(async () => { await browser?.close(); });
+
+  const figures = async (answers: { results?: string; spec?: string }) => {
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("**/*", (route) => {
+      const url = route.request().url();
+      if (url === "http://site.test/") return route.fulfill({ contentType: "text/html", body: html });
+      const kind = /^https:\/\/raw\.githubusercontent\.com\/http-arena\/HttpArena\/main\/site\/data\/(results|spec)\/barejs\.json$/.exec(url)?.[1] as "results" | "spec" | undefined;
+      const body = kind && answers[kind];
+      return body === undefined
+        ? route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "Not Found" })
+        : route.fulfill({ contentType: "text/plain", headers: { "access-control-allow-origin": "*" }, body });
+    });
+    await page.goto("http://site.test/", { waitUntil: "networkidle" });
+    const values = await page.locator(".stats .val").allTextContents();
+    const spec = await page.locator(".stats .lbl").last().textContent();
+    await page.close();
+    expect(errors).toEqual([]);
+    return [...values, spec];
+  };
+  const results = (rps: Record<string, unknown>) =>
+    JSON.stringify({ results: Object.fromEntries(Object.entries(rps).map(([k, v]) => [k, { rps: v }])) });
+
+  test("shows the best result of each test, without mixing up tests with similar names", async () => {
+    expect(await figures({
+      results: results({
+        "baseline-512": 1_500_000, "baseline-4096": 3_004_999, "baseline-h2-1024": 99_000_000, "baseline-h2c-256": 9_996_000,
+        "baseline-h3-64": 999_600, "echo-ws-4096": 88_000_000, "echo-ws-pipeline-512": 120_400_000, "async-db-1024": 87_654
+      }),
+      spec: JSON.stringify({ suites: { ws: { passed: 243, total: 244 } } })
+    })).toEqual(["3.00M", "10.0M", "1.00M", "120M", "87.7k", "243/244", "WebSocket Spec (99.5%)"]);
+  }, 30000);
+
+  test("keeps the figures in the page for what is missing, broken or cannot be loaded", async () => {
+    const saved = await figures({});
+    expect(saved.every((v) => /^(\d[\d.]*[Mk]|\d+\/\d+|WebSocket Spec \([\d.]+%\))$/.test(v ?? ""))).toBe(true);
+    expect(await figures({ results: "<html>", spec: "{}" })).toEqual(saved);
+    expect(await figures({ results: results({ "baseline-4096": 5_000_000, "async-db-1024": "n/a", "baseline-h3-64": 0 }) }))
+      .toEqual(["5.00M", ...saved.slice(1)]);
+  }, 30000);
 });

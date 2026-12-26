@@ -273,7 +273,7 @@ To measure it yourself, use the scripts in [`benchmarks/`](./benchmarks/).
 ## Documentation & Status
 
 - **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search and sticky TOC.
-- **[Getting Started](./docs/start.md)** · **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Deploy](./docs/deploy.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
+- **[Getting Started](./docs/start.md)** · **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Error Codes](./docs/errors.md)** · **[Cookbook](./docs/cookbook.md)** · **[Deploy](./docs/deploy.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
 - **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->124<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
 - **License:** [MIT](./LICENSE) — Maintained by [xarhang](https://github.com/xarhang).
 

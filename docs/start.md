@@ -246,6 +246,7 @@ There is no build step. `Ctrl+C` or a `SIGTERM` lets running requests finish bef
 | :--- | :--- |
 | Logins, cookies, uploads, WebSocket, SSE | [Guide](guide.md) |
 | Look up a method or an option | [Reference](reference.md) |
+| Find out what an error means | [Error codes](errors.md) |
 | Copy a complete recipe | [Cookbook](cookbook.md) |
 | Use a database, an auth provider or Next.js | [Integrations](integrations.md) |
 | Come from Express, Hono or Elysia | [Migration](migration.md) |

@@ -402,30 +402,31 @@
         <a class="btn" href="https://context7.com/xarhang/barejs" target="_blank" rel="noopener">Context7 MCP</a>
       </div>
 
+      <!-- Shown until loadArena() below has the latest HttpArena results, and when they cannot be loaded. -->
       <div class="stats">
         <div class="stat">
-          <div class="val">1.94M</div>
+          <div class="val" data-arena="baseline">2.15M</div>
           <div class="lbl">HTTP/1.1 req/s (HttpArena)</div>
         </div>
         <div class="stat">
-          <div class="val">8.00M</div>
+          <div class="val" data-arena="baseline-h2c">9.28M</div>
           <div class="lbl">HTTP/2 h2c req/s</div>
         </div>
         <div class="stat">
-          <div class="val">3.60M</div>
+          <div class="val" data-arena="baseline-h3">3.91M</div>
           <div class="lbl">HTTP/3 QUIC req/s</div>
         </div>
         <div class="stat">
-          <div class="val">43.6M</div>
+          <div class="val" data-arena="echo-ws-pipeline">39.2M</div>
           <div class="lbl">WebSocket pipeline msg/s</div>
         </div>
         <div class="stat">
-          <div class="val">250k</div>
+          <div class="val" data-arena="async-db">276k</div>
           <div class="lbl">Postgres async-db req/s</div>
         </div>
         <div class="stat">
-          <div class="val">244/244</div>
-          <div class="lbl">WebSocket Spec (100%)</div>
+          <div class="val" id="ws-spec">244/244</div>
+          <div class="lbl">WebSocket Spec (<span id="ws-spec-pct">100%</span>)</div>
         </div>
       </div>
 
@@ -753,6 +754,36 @@ export const handler = awsLambda(app); // AWS Lambda</pre>
       btn.textContent = 'Copied!';
       setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
     }
+    // Replaces the figures in .stats with the latest official HttpArena results.
+    // data-arena names the test; of its connection counts (baseline-512, baseline-4096) the best one is shown.
+    (function loadArena() {
+      const load = (kind) => fetch(`https://raw.githubusercontent.com/http-arena/HttpArena/main/site/data/${kind}/barejs.json`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
+      const short = (n) => {
+        for (const [unit, size] of [['M', 1e6], ['k', 1e3]]) {
+          const v = Number((n / size).toPrecision(3));
+          if (v >= 1) return (v >= 100 ? String(v) : v.toPrecision(3)) + unit;
+        }
+        return String(Math.round(n));
+      };
+      const keep = () => {}; // The figures in the page stay
+
+      load('results').then(({ results }) => {
+        document.querySelectorAll('[data-arena]').forEach((el) => {
+          const best = Math.max(0, ...Object.keys(results)
+            .filter((k) => k.replace(/-\d+$/, '') === el.dataset.arena)
+            .map((k) => Number(results[k].rps) || 0));
+          if (best > 0) el.textContent = short(best);
+        });
+      }).catch(keep);
+
+      load('spec').then(({ suites: { ws } }) => {
+        if (!(ws.total > 0 && ws.passed >= 0)) return;
+        document.getElementById('ws-spec').textContent = `${ws.passed}/${ws.total}`;
+        // Rounded down, so that 100% means that every case passed
+        document.getElementById('ws-spec-pct').textContent = `${Math.floor((ws.passed / ws.total) * 1000) / 10}%`;
+      }).catch(keep);
+    })();
     (function highlightPanels() {
       const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|\b(import|export|from|default|const|let|var|function|async|await|return|if|else|for|of|in|while|try|catch|finally|throw|new|class|extends|implements|interface|type|as|typeof|keyof|true|false|null|undefined|void|readonly)\b|\b(string|number|boolean|unknown|any|never|object|Promise|Response|Request|Headers|ReadableStream|AbortSignal|CryptoKey|Date|Map|Set|URL|Buffer|Uint8Array|[A-Z][A-Za-z0-9_]*)\b|\b([a-z_$][A-Za-z0-9_$]*)(?=\s*\()|\b(\d[\d_]*(?:\.\d+)?)\b/g;

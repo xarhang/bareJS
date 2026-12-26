@@ -26,13 +26,14 @@ jobs:
 
       - name: Stage docs site
         run: |
-          mkdir -p /tmp/site/docs
+          mkdir -p /tmp/site/docs /tmp/site/assets
           cp docs/index.html /tmp/site/index.html
           cp docs/docs.html /tmp/site/docs.html
           cp docs/docs-render.js /tmp/site/docs-render.js
           cp docs/robots.txt /tmp/site/robots.txt
           cp docs/sitemap.xml /tmp/site/sitemap.xml
           cp docs/og-image.png /tmp/site/og-image.png
+          cp docs/assets/* /tmp/site/assets/
           cp docs/*.md /tmp/site/docs/
           cp llms.txt /tmp/site/llms.txt
           {
@@ -93,14 +94,15 @@ jobs:
           cp /tmp/site/og-image.png /tmp/gh-pages/og-image.png
           cp /tmp/site/llms.txt /tmp/gh-pages/llms.txt
           cp /tmp/site/llms-full.txt /tmp/gh-pages/llms-full.txt
-          mkdir -p /tmp/gh-pages/docs
+          mkdir -p /tmp/gh-pages/docs /tmp/gh-pages/assets
+          cp /tmp/site/assets/* /tmp/gh-pages/assets/
           cp /tmp/site/docs/*.md /tmp/gh-pages/docs/
           cd /tmp/gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # The benchmark dashboard is no longer published.
           git rm -r -q --ignore-unmatch dev/benchmarks
-          git add index.html docs.html docs-render.js robots.txt sitemap.xml og-image.png llms.txt llms-full.txt docs/
+          git add index.html docs.html docs-render.js robots.txt sitemap.xml og-image.png llms.txt llms-full.txt assets/ docs/
           if git diff --cached --quiet; then
             echo "No documentation changes to deploy."
           else

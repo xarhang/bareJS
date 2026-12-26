@@ -151,7 +151,7 @@
     /* The headings of the open page, below its entry in the menu. The height is limited so the entries after it stay close. */
     .toc-wrap {
       position: relative; margin: 0 0 8px 12px; padding-left: 4px; border-left: 1px solid var(--border);
-      max-height: max(230px, calc(100vh - 700px)); overflow-y: auto; scrollbar-width: thin;
+      max-height: max(230px, calc(100vh - 630px)); overflow-y: auto; scrollbar-width: thin;
     }
     .toc-link {
       display: block; padding: 5px 6px 5px 10px; font-size: 0.82rem; color: var(--muted);
@@ -161,10 +161,6 @@
     .toc-link:hover { background: var(--surface-2); color: var(--accent); text-decoration: none; }
     .toc-wrap[hidden], .toc-link[hidden] { display: none; }
     .toc-link.current { color: var(--accent); }
-    @media (min-width: 821px) {
-      aside { max-height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: thin; }
-    }
-
     article {
       min-width: 0;
       background: var(--surface); border: 1px solid var(--border);
@@ -232,6 +228,23 @@
     th { background: var(--surface-2); color: var(--text); font-weight: 700; }
     td { color: #d5def0; }
     .loading { color: var(--muted); font-family: var(--mono); padding: 24px 0; }
+
+    /* The menu stands at the left edge in full height, and the page starts right beside it */
+    @media (min-width: 821px) {
+      .nav { max-width: none; }
+      .layout { max-width: none; padding: 0; gap: 0; grid-template-columns: 280px minmax(0, 1fr); }
+      aside {
+        top: 61px; height: calc(100vh - 61px); overflow-y: auto; scrollbar-width: thin;
+        padding: 20px 14px; border-width: 0 1px 0 0; border-radius: 0;
+      }
+      article {
+        max-width: 1400px; padding: 36px clamp(24px, 3.5vw, 56px) 80px;
+        background: none; border: 0; border-radius: 0;
+      }
+      .side-link { padding: 7px 12px; }
+      /* Tables and code use the whole width; lines of text stay short enough to read */
+      article > :is(p, ul, ol, blockquote) { max-width: 820px; }
+    }
 
     @media (max-width: 820px) {
       aside { position: static; }

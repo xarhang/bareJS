@@ -152,7 +152,7 @@ Everything below ships in `barejs` with full TypeScript types — **0 runtime de
 | **Typed RPC, Docs & AI/MCP** | `bareRpc(app \| url)` (chained Proxy RPC + typed `.subscribe()` WebSockets), `bareClient(app \| url)` (with non-throwing `client.safe.*`), `app.docs()` (**OpenAPI 3.1** + Scalar UI), `app.rpc()` (**JSON-RPC 2.0**), `barejs/mcp` (**MCP Server**), `barejs/ai` (**LLM SSE Streaming**) |
 | **Auth & Security** | `bareAuth()` (16 JWS algs: HS/RS/PS/ES256–512, EdDSA, Post-Quantum ML-DSA-44/65/87 + PEM/JWK/JWKS + `createToken`, `revokeToken`, `isTokenRevoked`), `basicAuth()`, `hasRole()`, `Hash` (Argon2id/bcrypt/scrypt), HMAC-signed `HttpOnly` cookies (`ctx.setCookie` / `ctx.getSignedCookie`), `cors()`, `csrf()`, `securityHeaders()`, `rateLimit()`, `trustProxy` CIDR allowlist, `barejs/webhooks` (HMAC-SHA256 + replay window), CRLF injection guards |
 | **Resilience, Jobs & State** | `idempotency()` (`409` in-flight + `X-Idempotent-Replayed`), `createSingleflight()`, `circuitBreaker()`, `timeout()`, `redisStore()` (`Bun.redis` / `ioredis`), `app.cron()`, `barejs/queue` (background jobs + DLQ), `app.onDrain()` |
-| **Real-Time, Files & HTML** | `app.ws('/ws/:room')` (middleware + origin checks on upgrade, fail-closed schemas, pub/sub), `ctx.sse()`, **Generator Streaming** (`function*` / `async function*`), `file()` 1-liner (root jail + download), `staticFile()` (ETag/`304`/Range `206`/SPA), `ctx.upload()` / `ctx.uploadStream()`, `compress()` (`zstd`/`br`/`gzip`), `html`/`raw` (`barejs/html`), `etag()` (`barejs/etag`) |
+| **Real-Time, Files & HTML** | `app.ws('/ws/:room')` (middleware + origin checks on upgrade, fail-closed schemas, pub/sub), `ctx.sse()`, **Generator Streaming** (`function*` / `async function*`), `file()` 1-liner (root jail + download), `staticFile()` (ETag/`304`/Range `206`/SPA/`.br` and `.gz` files), `ctx.upload()` / `ctx.uploadStream()`, `compress()` (`zstd`/`br`/`gzip`), `html`/`raw` (`barejs/html`), `etag()` (`barejs/etag`) |
 | **Observability & DevTools** | `barejs/devtools` (Live Visual Dashboard + Replay), `barejs/metrics` (Prometheus `/metrics`), W3C `tracing()` (`traceparent` + `Server-Timing`), `serverTiming()`, `logger()`, `app.useLog({ format: 'json' })`, `healthcheck()` |
 | **External Interop** | Standard `Request`/`Response` works directly with **Next.js**, **Astro**, **SvelteKit**, **Nuxt**, **Remix**, **SolidStart**, **TanStack Start**, **Better-Auth**, **GraphQL Yoga**, **Auth0**, **Clerk**, **Sentry**, **OpenTelemetry** ([recipes](./docs/integrations.md)) |
 
@@ -268,12 +268,12 @@ Measured in-process on **Bun** with [`mitata`](https://github.com/evanwash/mitat
 
 | Scenario | **BareJS** | **ElysiaJS** | **Hono** |
 | :--- | :---: | :---: | :---: |
-| **1. 100 Routes + Dynamic Params** | **`1.01 µs`**<br><sub>`p99: 5.37 µs`</sub> | `1.23 µs`<br><sub>`p99: 6.02 µs`</sub> | `2.44 µs`<br><sub>`p99: 10.21 µs`</sub> |
-| **2. 10 Middlewares + Deep Path** | **`955 ns`**<br><sub>`p99: 4.39 µs`</sub> | `1.16 µs`<br><sub>`p99: 4.86 µs`</sub> | `3.36 µs`<br><sub>`p99: 11.60 µs`</sub> |
-| **3. POST JSON + Schema Validation** | `4.66 µs`<br><sub>`p99: 19.49 µs`</sub> | `2.71 µs`<br><sub>`p99: 12.72 µs`</sub> | `2.75 µs`<br><sub>`p99: 10.72 µs`</sub> |
-| **4. Async Handler + Query Parsing** | `1.18 µs`<br><sub>`p99: 4.33 µs`</sub> | `1.24 µs`<br><sub>`p99: 4.76 µs`</sub> | `2.03 µs`<br><sub>`p99: 7.73 µs`</sub> |
+| **1. 100 Routes + Dynamic Params** | **`1.37 µs`**<br><sub>`p99: 9.31 µs`</sub> | `1.69 µs`<br><sub>`p99: 9.66 µs`</sub> | `3.34 µs`<br><sub>`p99: 13.39 µs`</sub> |
+| **2. 10 Middlewares + Deep Path** | **`1.34 µs`**<br><sub>`p99: 6.41 µs`</sub> | `1.94 µs`<br><sub>`p99: 10.79 µs`</sub> | `4.64 µs`<br><sub>`p99: 16.92 µs`</sub> |
+| **3. POST JSON + Schema Validation** | `8.94 µs`<br><sub>`p99: 34.09 µs`</sub> | `4.80 µs`<br><sub>`p99: 27.56 µs`</sub> | `4.45 µs`<br><sub>`p99: 15.60 µs`</sub> |
+| **4. Async Handler + Query Parsing** | `1.76 µs`<br><sub>`p99: 7.45 µs`</sub> | `1.76 µs`<br><sub>`p99: 6.82 µs`</sub> | `3.02 µs`<br><sub>`p99: 10.93 µs`</sub> |
 
-> Last Updated: 2026-12-26 (github action — `linux`, AMD EPYC 9V74 80-Core Processor, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.6`)
+> Last Updated: 2026-12-26 (github action — `linux`, AMD EPYC 7763 64-Core Processor, Bun `1.5.0`, Elysia `1.4.34`, Hono `5.0.6`)
 
 <!-- MARKER: MULTI_BENCH_SUMMARY_END -->
 
@@ -285,7 +285,7 @@ See **[BENCHMARKS.md](./BENCHMARKS.md)** for all 7 scenarios & reproduction step
 
 - **[Documentation Site](https://xarhang.github.io/bareJS/)** — Interactive docs with `Ctrl+K` instant search, sticky TOC, and live benchmark dashboard.
 - **[Comprehensive Guide](./docs/guide.md)** · **[API Reference](./docs/reference.md)** · **[Cookbook](./docs/cookbook.md)** · **[Migration](./docs/migration.md)** · **[Integrations](./docs/integrations.md)** · **[Examples](./examples/)** · **[Benchmarks](./BENCHMARKS.md)** · **[Security](./SECURITY.md)** · **[`llms.txt`](./llms.txt)** / **[`llms-full.txt`](https://xarhang.github.io/bareJS/llms-full.txt)** (AI docs) · **[Context7 (`/xarhang/barejs`)](https://context7.com/xarhang/barejs)**
-- **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->122<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
+- **Status:** Active **<!-- AUTO:MINOR -->0.3.x<!-- /AUTO:MINOR -->** (**<!-- AUTO:TEST_FILES -->123<!-- /AUTO:TEST_FILES --> test suites** + 5-layer autonomous bug-hunter), verified in [CI](./.github/workflows/ci.yml) across **Bun**, **Node.js 22 & 24**, and **Deno 2**.
 - **License:** [MIT](./LICENSE) — Maintained by [xarhang](https://github.com/xarhang).
 
 <sub>*Note: BareJS (`barejs`) is an independent TypeScript web framework for Bun, Node.js, Deno, Edge, and AWS Lambda. It is not affiliated with, endorsed by, or connected to Holepunch's Bare JavaScript runtime.*</sub>

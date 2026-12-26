@@ -4,6 +4,9 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`staticFile()`** has the option `precompressed: true`. A client that accepts it gets `app.js.br` or `app.js.gz` in place of `app.js`, and nothing has to be compressed for the request. It is off by default.
+
 ### Fixed
 - **`idempotency()`** with a `store`, or in a cluster: when a handler returned an object that the app changed while the store was still saving it, the first reply or its replay had the later state. That could be the data of another request. Both are now what the handler returned.
 - **uWebSockets.js**: `helper(ctx.status(201))` and `const c = ctx.status(201)` no longer answer `500` when the code that gets `ctx` uses a member such as `send()` or `setCookie()`. A handler that uses `ctx.req.signal` through a variable gets a signal that tells of a disconnect.

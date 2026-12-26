@@ -4,6 +4,7 @@ import { runtime } from '../runtime';
 import { keepTextType, withTextType } from '../core/content-type';
 import { readBody, resumeBody } from '../core/read-body';
 import { joinPipeline } from '../core/pipeline';
+import { createNegotiator } from './accept-encoding';
 
 /** Type definition for `CompressionEncoding`. */
 export type CompressionEncoding = 'zstd' | 'br' | 'gzip';
@@ -67,45 +68,11 @@ export const compress = (options: CompressOptions = {}): Middleware => {
   const level = options.level ?? 6;
   const encodings: CompressionEncoding[] = options.encodings ?? ['zstd', 'br', 'gzip'];
   const hasZstd = typeof runtime.zstd === 'function';
-  const negotiateCache = new Map<string, CompressionEncoding | null>();
-
+  const accepted = createNegotiator(hasZstd ? encodings : encodings.filter((encoding) => encoding !== 'zstd'));
+  /** The best encoding that the client takes. One that also names `identity` still gets a compressed reply. */
   const negotiate = (accept: string): CompressionEncoding | null => {
-    const cached = negotiateCache.get(accept);
-    if (cached !== undefined) return cached;
-
-    const lower = accept.toLowerCase();
-    const parts = lower.split(',');
-    const qMap = new Map<string, number>();
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i]!.trim();
-      if (!part) continue;
-      const semi = part.indexOf(';');
-      const name = (semi === -1 ? part : part.slice(0, semi)).trim();
-      let qVal = 1;
-      if (semi !== -1) {
-        const qMatch = part.slice(semi + 1).match(/q\s*=\s*([0-9.]+)/);
-        if (qMatch) {
-          const parsed = parseFloat(qMatch[1]!);
-          if (Number.isFinite(parsed)) qVal = parsed;
-        }
-      }
-      qMap.set(name, qVal);
-    }
-
-    const wildcardQ = qMap.get('*');
-    let bestEnc: CompressionEncoding | null = null;
-    let bestQ = 0;
-    for (let i = 0; i < encodings.length; i++) {
-      const enc = encodings[i]!;
-      if (enc === 'zstd' && !hasZstd) continue;
-      const q = qMap.has(enc) ? qMap.get(enc)! : (wildcardQ ?? 0);
-      if (q > bestQ) {
-        bestQ = q;
-        bestEnc = enc;
-      }
-    }
-    if (negotiateCache.size < 64) negotiateCache.set(accept, bestEnc);
-    return bestEnc;
+    const [first, second] = accepted(accept);
+    return (first === 'identity' ? second as CompressionEncoding : first) ?? null;
   };
 
   const encode = (raw: Uint8Array, encoding: CompressionEncoding, level: number): Uint8Array => {

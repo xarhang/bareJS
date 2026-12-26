@@ -22,7 +22,7 @@ const READ_AT_ONCE_BYTES = 64 * 1024;
  */
 export const canSendOpened = (size: number): boolean => runtime.name !== 'bun' || size <= READ_AT_ONCE_BYTES;
 
-const isInside = (path: string, realRoot: string): boolean =>
+export const isInside = (path: string, realRoot: string): boolean =>
   path === realRoot || path.startsWith(realRoot.endsWith(sep) ? realRoot : realRoot + sep);
 
 const openedInside = (fd: number, st: Stats, realFile: string, realRoot: string): boolean => {

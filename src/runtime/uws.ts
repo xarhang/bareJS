@@ -13,7 +13,7 @@ import { finishFetched, keepFetched } from '../core/fetched';
 import { isValidHostHeader } from '../core/proxy-ip';
 import { readBodyStart, type BodyStart } from './body-start';
 import { readyOf } from './ready';
-import { LAZY_METHODS, originOf, PLAIN_TARGET_RE } from './plain-target';
+import { isOtherPath, LAZY_METHODS, originOf, PLAIN_TARGET_RE } from './plain-target';
 import { LazyReply, LazyRequest } from '../core/lazy-request';
 import { MAX_WS_BUFFERED } from './node-ws';
 import { formParams } from '../utils/form-params';
@@ -1156,6 +1156,15 @@ export function serveUws(
     return true;
   };
 
+  /** For routes that do not read their parameters. */
+  const hasOtherPath = (req: any, count: number): boolean => {
+    for (let i = 0; i < count; i++) {
+      const value = req.getParameter(i);
+      if (isOtherPath(value) || (value?.length <= 6 && /^(?:\.|%2e){1,2}$/i.test(value))) return true;
+    }
+    return false;
+  };
+
   const maxBody = opts.maxRequestBodySize ?? 10 * 1024 * 1024;
 
   // Set once hooks or routes were added after listen(): the routes below do not know about them
@@ -1176,7 +1185,7 @@ export function serveUws(
       if (!strict && isProd && r.isPureStaticString && !isBodyMethod && !r.compressRaw) {
         const buf = Buffer.from(r.rawHandler());
         app[uwsMethod](r.path, (res: any, req: any) => {
-          if (routesDropped) return dispatchWeb(res, req);
+          if (routesDropped || hasOtherPath(req, r.paramNames.length)) return dispatchWeb(res, req);
           if (isHeadRoute) headReplies.add(res);
           if (!isHostValid(req)) {
             sendJson(res, '400 Bad Request', '{"status":"error","message":"Bad Request"}');
@@ -1195,7 +1204,7 @@ export function serveUws(
       if (!strict && isProd && r.isTrulyZeroArg && !isBodyMethod && !r.compressRaw) {
         const fn = r.rawHandler;
         app[uwsMethod](r.path, (res: any, req: any) => {
-          if (routesDropped) return dispatchWeb(res, req);
+          if (routesDropped || hasOtherPath(req, r.paramNames.length)) return dispatchWeb(res, req);
           if (isHeadRoute) headReplies.add(res);
           if (!isHostValid(req)) {
             sendJson(res, '400 Bad Request', '{"status":"error","message":"Bad Request"}');
@@ -1245,6 +1254,7 @@ export function serveUws(
               } else {
                 params[paramNames[i]] = rawVal;
               }
+              if (isOtherPath(params[paramNames[i]])) return dispatchWeb(res, req);
             }
           }
           const acceptEnc = compressRaw ? acceptEncodingOf(req) : undefined;
@@ -1352,6 +1362,7 @@ export function serveUws(
               } else {
                 p[paramNames[i]] = rawVal;
               }
+              if (isOtherPath(p[paramNames[i]])) return dispatchWeb(res, req);
             }
             ctx.params = p;
           }

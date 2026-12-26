@@ -677,7 +677,7 @@ export class Context {
     let res: Response;
 
     const jsonVal = data === undefined ? null : data;
-    if (this._keepRawJson) {
+    if (this._keepRawJson && this._needsRawJson(jsonVal)) {
       res = this._jsonKeepingRaw(jsonVal, status);
     } else if (!this._headers) {
       res = status === 200
@@ -694,6 +694,14 @@ export class Context {
     }
 
     return this._applyCookies(res);
+  }
+
+  /**
+   * @internal False when `compress()` will not use the text, so the faster `Response.json()` can make the reply. That one
+   * fails for a function, and writes a `toJSON()` without a result in another way.
+   */
+  public _needsRawJson(data: any): boolean {
+    return typeof data !== 'object' || typeof data?.toJSON === 'function' || this._src.headers.get('accept-encoding') !== null;
   }
 
   /** @internal `Response.json()` that also records the serialized body for `compress()`. */

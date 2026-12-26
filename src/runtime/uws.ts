@@ -743,6 +743,21 @@ function writeUwsHeaders(res: any, webRes: Response): void {
 /** A smaller reply fits in the buffers of the system, so it is gone at once. */
 const LARGE_REPLY = 256 * 1024;
 
+/** Ends a reply inside `res.cork()`. `finish` runs once the system has all of a large one, so that `stop()` waits for a slow client. */
+function endWhole(res: any, bytes: Uint8Array, finish: () => void): void {
+  const all = asBuffer(bytes);
+  if (all.byteLength <= LARGE_REPLY || typeof res.tryEnd !== 'function') {
+    res.end(all);
+    return finish();
+  }
+  if (res.tryEnd(all, all.byteLength)[0]) return finish();
+  res.onWritable((offset: number) => {
+    const [ok] = res.tryEnd(all.subarray(offset), all.byteLength);
+    if (ok) finish();
+    return ok;
+  });
+}
+
 const asBuffer = (u8: Uint8Array): Buffer => Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
 /** Writes a streamed `Response` body. A class, because closures would be created again for every reply. */
@@ -807,26 +822,12 @@ class BodyWriter {
       return;
     }
     if (start.complete) {
-      if (chunk && chunk.byteLength > LARGE_REPLY && typeof res.tryEnd === 'function') {
-        const all = asBuffer(chunk);
-        // Counts as running until the client has it, so that stop() waits for a slow one
-        res.cork(() => {
-          this._writeHeaders();
-          if (res.tryEnd(all, all.byteLength)[0]) return this._finish();
-          res.onWritable((offset: number) => {
-            const [ok] = res.tryEnd(all.subarray(offset), all.byteLength);
-            if (ok) this._finish();
-            return ok;
-          });
-        });
-        return;
-      }
       res.cork(() => {
         this._writeHeaders();
-        if (chunk) res.end(asBuffer(chunk));
-        else res.end();
+        if (chunk) return endWhole(res, chunk, () => this._finish());
+        res.end();
+        this._finish();
       });
-      this._finish();
       return;
     }
     if (!chunk) {
@@ -1415,9 +1416,14 @@ export function serveUws(
       res.cork(() => {
         if (light.status !== 200) res.writeStatus(statusLine(light.status));
         for (const name in light.headers) res.writeHeader(name, light.headers[name]);
-        res.end(wellFormed(light.text));
+        const { body } = light;
+        if (typeof body !== 'string' || body.length > LARGE_REPLY) {
+          watch.onAbort(done);
+          return endWhole(res, typeof body === 'string' ? Buffer.from(body) : body, done);
+        }
+        res.end(wellFormed(body));
+        done();
       });
-      done();
     });
     let out: any;
     try {

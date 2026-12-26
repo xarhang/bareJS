@@ -101,7 +101,7 @@ g.fetch = async (url: any, init?: RequestInit) => {
 };
 
 /** Signed with the secret that `verify-docs-run.ts` puts into every variable. */
-const jwt = await createToken({ id: 1, sub: '1', role: 'admin', tenantId: 't1' }, 'x'.repeat(64), { expiresIn: 600 });
+const jwt = await createToken({ id: 1, sub: '1', role: 'admin', tenantId: 't1', jti: 'jti-1' }, 'x'.repeat(64), { expiresIn: 600 });
 
 /** The smallest value that fits a JSON Schema. */
 const sample = (s: any): any => {

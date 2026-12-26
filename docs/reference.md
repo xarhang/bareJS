@@ -79,6 +79,17 @@ Only on `EdgeContext` (`barejs/edge`):
 | `app.suggestRoute(method, path)` | `string \| undefined` | The "did you mean" hint that a `404` carries in development. |
 | `app.fetch(req, peerIp?)` / `app.request(path, init?)` | `Promise<Response>` | Web Standard Fetch handler (for Next.js/Astro/Workers/Lambda) and in-memory test helper. |
 
+Options of a route, between the path and the handler. They are the same for `schemaValidator()`:
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `body`, `query`, `params`, `headers`, `cookies` | a schema | — | Checks that part of the request. A wrong one gets `400` ([codes](errors.md#request-data)). Numbers and booleans in the path, the query and cookies are converted. |
+| `response` | a schema, or one per status: `{ 200: …, 404: … }` | — | Checks the reply and removes the fields that it does not name. |
+| `stripUnknown` | `boolean` | `false` | Removes fields from `ctx.body` that the schema does not name. Zod does this without it. |
+| `maxBodySize` | `number` | 1 MB | Largest JSON body in bytes. A larger one gets `413`. |
+| `detail` | `{ summary?, description?, tags?, operationId?, mcp? }` | — | Texts for `app.docs()`. `operationId` is the tool name for `barejs/mcp`, and `mcp: false` hides the route there. |
+| a macro name | what the macro takes | — | Runs a macro of `app.macro()`: `{ auth: 'admin' }`. |
+
 Other exports of `barejs`:
 
 | Export | Description |
@@ -86,7 +97,7 @@ Other exports of `barejs`:
 | `BareRouter` | Routes without a server, for one part of a large app. Mount it with `app.route('/users', usersRouter)`. |
 | `Type` / `T` / `TypeBox`, `Z` / `Zod` | The builders of TypeBox and Zod, for schemas. Valibot, ArkType and every other Standard Schema library work too. |
 | `validate(schema)` | Middleware that checks only the body, for any kind of schema. `typebox()` (`t`), `zod()` (`z`), `standard()` and `native()` are the same for one kind. Prefer `{ body: schema }` on the route, which also gives the types. |
-| `schemaValidator({ body?, query?, params?, headers?, cookies?, response? })` | The check of a route as middleware. |
+| `schemaValidator({ body?, query?, params?, headers?, cookies?, response?, detail?, stripUnknown?, maxBodySize? })` | The check of a route as middleware. |
 | `Hash` / `Password` | `await Hash.make(password)`, `await Hash.verify(password, hash)`, and `Hash.needsRehash(hash)` after you changed the [settings](#6-performance--environment-configuration). |
 
 Options of `listen()` and `listenCluster()`:

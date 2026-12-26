@@ -171,7 +171,7 @@ const fuzzArea = async (area: Area, ms: number): Promise<{ findings: Finding[]; 
       const finding: Finding = {
         area: area.id, name: area.name, title: area.title, rule: m.rule, detail: same[0]?.detail ?? m.detail, engine, confirmed, how: m.how, runs: m.runs, case: kept
       };
-      if (confirmed >= 2) { found.set(m.rule, finding); unconfirmed.delete(m.rule); console.log(`  ❌ [${area.name}/${engine}] ${m.rule} (${m.how}, case ${m.runs})`); }
+      if (confirmed >= 2) { found.set(m.rule, finding); unconfirmed.delete(m.rule); console.log(`  ❌ [${area.name}/${engine}] ${m.rule} (${m.how}, case ${m.runs})\n     ${JSON.stringify({ area: area.id, engine, case: kept }).slice(0, 8000)}`); }
       else unconfirmed.set(m.rule, finding);
     }
   }

@@ -13,6 +13,7 @@ const DOC_FILES = [
   'README.md',
   'llms.txt',
   'skills/barejs/SKILL.md',
+  'docs/start.md',
   'docs/guide.md',
   'docs/reference.md',
   'docs/cookbook.md',

@@ -255,6 +255,7 @@ await app.stop(); // Aborts app.shutdownSignal, clears crons, runs onDrain -> cl
 ## 9. Full Documentation & AI Resources
 - [Complete AI Documentation (`llms-full.txt`)](https://xarhang.github.io/bareJS/llms-full.txt): Single-file bundle combining `llms.txt`, all guides/references, the official AI Agent Skill, and runnable TypeScript examples.
 - [Documentation Site](https://xarhang.github.io/bareJS/docs.html): Interactive documentation portal for BareJS.
+- [Getting Started](https://xarhang.github.io/bareJS/docs/start.md): A small API step by step, from an empty folder to tests and production.
 - [Comprehensive Guide](https://xarhang.github.io/bareJS/docs/guide.md): Routing, validation, auth, streaming, WebSockets, MCP, agents, memory, and deployment.
 - [API & Config Reference](https://xarhang.github.io/bareJS/docs/reference.md): Complete API, options, and middleware reference.
 - [Production Cookbook](https://xarhang.github.io/bareJS/docs/cookbook.md): Real-world production recipes and patterns.

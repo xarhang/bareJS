@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798248912363,
+  "lastUpdate": 1798252919400,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11514,6 +11514,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 8424.696349905602,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dcb249217705cb05e07f7c429ca861c72b99fc6d",
+          "message": "Make JSON on compress() routes fast again without Accept-Encoding (#38)",
+          "timestamp": "2026-12-26T02:40:14Z",
+          "tree_id": "cba0c3b0ce23e2679589e46a6eb3aca4c3e327c1",
+          "url": "https://github.com/xarhang/bareJS/commit/dcb249217705cb05e07f7c429ca861c72b99fc6d"
+        },
+        "date": 1798252918836,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1256.6810993975903,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1462.563472029965,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5637.283572852919,
             "unit": "undefined"
           }
         ]

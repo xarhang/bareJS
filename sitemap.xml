@@ -46,6 +46,11 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://xarhang.github.io/bareJS/docs/deploy.md</loc>
+    <lastmod>2026-12-26</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://xarhang.github.io/bareJS/docs/migration.md</loc>
     <lastmod>2026-12-25</lastmod>
     <priority>0.8</priority>

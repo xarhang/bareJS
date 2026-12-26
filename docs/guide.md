@@ -1,12 +1,26 @@
-# BareJS Comprehensive Guide
+# BareJS Guide
 
 > New to BareJS? Start with [Getting Started](start.md), which builds a small API step by step.
 
-Complete examples covering project scaffolding (`create-barejs`), validation, cookies, file uploads, security middlewares, `app.derive()`, `app.macro()`, real-time APIs, OpenAPI 3.1, JSON-RPC 2.0, and production hardening.
+One chapter for each task, with examples to copy. All options with their defaults are in the [reference](reference.md), and longer recipes in the [cookbook](cookbook.md).
+
+| You want to | Chapter |
+| :--- | :--- |
+| Start a project | [Create a project](#create-a-project) |
+| Answer requests | [Routes](#routes) · [Validation](#validation) · [Middleware and plugins](#middleware-and-plugins) |
+| Protect the app | [Logins and security](#logins-and-security) · [Limits and repeated requests](#limits-and-repeated-requests) |
+| Send and receive more than JSON | [Files](#files) · [WebSocket and SSE](#websocket-and-sse) · [HTML, JSX and static sites](#html-jsx-and-static-sites) |
+| Make it easy to call | [Typed client, OpenAPI and JSON-RPC](#typed-client-openapi-and-json-rpc) |
+| Make replies cheaper | [Caching and compression](#caching-and-compression) |
+| Work with AI | [AI: tools, agents and memory](#ai-tools-agents-and-memory) |
+| Work in the background | [Stores, jobs and workflows](#stores-jobs-and-workflows) |
+| Run it | [Logs, metrics and health](#logs-metrics-and-health) · [Several CPU cores](#several-cpu-cores) · [Edge and serverless](#edge-and-serverless) |
+| Test it | [Testing and debugging](#testing-and-debugging) |
 
 ---
 
-## 0. Project Scaffolding ([`create-barejs`](https://github.com/xarhang/create-barejs))
+<a id="0-project-scaffolding-create-barejs"></a>
+## Create a project
 
 Create a production-ready BareJS app (pre-configured with JSON logging, `securityHeaders()`, `healthcheck()`, and OpenAPI 3.1 `/docs`) for **Bun**, **Node.js**, **Node.js + `uWebSockets.js`**, **Deno**, **Cloudflare Workers**, **Cloudflare Pages**, **Netlify**, or **AWS Lambda**:
 
@@ -25,9 +39,10 @@ bun create barejs my-netlify-app --netlify
 bun create barejs my-lambda-app --aws-lambda
 ```
 
-### AI Agent Skill (Claude Code, Cursor, Codex, OpenCode)
+<a id="ai-agent-skill-claude-code-cursor-codex-opencode"></a>
+### Teach your AI assistant
 
-Install the official BareJS skill so your AI coding agent knows every BareJS API, subpath, and best practice:
+This adds the BareJS skill to Claude Code, Cursor, Codex or OpenCode, so that it knows the API:
 
 ```bash
 bunx skills add xarhang/bareJS
@@ -36,41 +51,84 @@ bunx skills add xarhang/bareJS
 
 ---
 
-## 1. Unified Route Validation & Auto-Coercion (`body`, `query`, `params`, `headers`)
-
-Pass a schema object directly before your handler. BareJS automatically coerces numeric and boolean strings in `params` and `query`, enforces `maxBodySize` (`413 Payload Too Large`), and registers the route in OpenAPI `/docs`.
+## Routes
 
 ```typescript
-import { BareJS, Type, Z, z, native, type Context } from 'barejs';
+import { BareJS, BareRouter } from 'barejs';
 
 const app = new BareJS();
 
-// Declarative RouteSchemas (works with TypeBox, Zod, or Native JSON Schema)
+app.get('/users/:id', (ctx) => ({ id: ctx.params.id }));                  // /users/42
+app.get('/animals/:type?', (ctx) => ({ type: ctx.params.type ?? 'all' })); // /animals and /animals/cat
+app.get('/orders/:id{[0-9]+}', (ctx) => ({ id: Number(ctx.params.id) })); // only digits
+app.get('/files/*', (ctx) => ({ path: ctx.params['*'] }));                 // everything after /files/
+
+// Routes with the same start, and middleware for them alone
+app.group('/api', (ctx, next) => next(), (api) => {
+  api.get('/status', () => 'ok'); // /api/status
+});
+
+// A part of the app in a file of its own
+const users = new BareRouter().get('/', () => []).post('/', (ctx) => ctx.status(201).json({ id: 1 }));
+app.route('/users', users);
+```
+
+There are `get`, `post`, `put`, `patch`, `delete`, `options`, `head` and `all`. A handler returns what the client gets: an object or an array becomes JSON, a string becomes text, a generator is streamed, and a `Response`, `Blob` or `Uint8Array` is sent as it is. Everything on `ctx` is in the [reference](reference.md#1-context-ctx-reference).
+
+For the types of [`bareRpc`](#typed-client-openapi-and-json-rpc), chain the calls: `new BareJS().get(…).post(…)`.
+
+---
+
+<a id="1-unified-route-validation--auto-coercion-body-query-params-headers"></a>
+## Validation
+
+Put the schemas between the path and the handler. The handler runs only when everything fits, and TypeScript knows the types. The route also appears with its schemas in [`app.docs()`](#typed-client-openapi-and-json-rpc).
+
+```typescript
+import { BareJS, Type } from 'barejs';
+
+const app = new BareJS();
+
 app.post('/orders/:orderId', {
   detail: { summary: 'Create Order', tags: ['Orders'] },
   params: Type.Object({ orderId: Type.Integer() }),              // "42" -> 42
-  query:  Type.Object({ notify: Type.Optional(Type.Boolean()) }), // "true" -> true
+  query: Type.Object({ notify: Type.Optional(Type.Boolean()) }), // "true" -> true
   headers: Type.Object({ 'x-api-version': Type.Optional(Type.String()) }),
   body: Type.Object({
     item: Type.String({ minLength: 1 }),
     qty: Type.Integer({ minimum: 1 })
   }),
-  // Response schema automatically strips undeclared secret fields (e.g. internal_cost)
   response: Type.Object({
     orderId: Type.Number(),
-    notify: Type.Optional(Type.Boolean()),
-    body: Type.Object({ item: Type.String(), qty: Type.Number() })
+    item: Type.String()
   }),
-  maxBodySize: 512 * 1024 // 512 KB limit (returns 413 if exceeded)
-}, (ctx: Context) => ({
+  stripUnknown: true,     // remove fields that the body schema does not name
+  maxBodySize: 512 * 1024 // 512 KB, then 413
+}, (ctx) => ({
   orderId: ctx.params.orderId, // number
-  notify: ctx.query.notify,    // boolean | undefined
-  body: ctx.body,              // validated body
-  internal_cost: 9999          // automatically stripped before sending to client
+  item: ctx.body.item,
+  internal_cost: 9999          // not in the response schema, so it is not sent
 }));
+```
 
-// Standalone middleware validators are also supported:
-app.post('/zod', z(Z.object({ email: Z.string().email() })), (ctx) => ctx.body);
+- **A wrong request** gets `400` with a [code](errors.md#request-data) such as `VALIDATION_FAILED` and the place of the mistake.
+- **Unknown fields in the body** stay in `ctx.body` with TypeBox and JSON Schema unless you set `stripUnknown: true`. Set it before you write `ctx.body` to a database, or a client can send `role: 'admin'`.
+- **`response`** removes the fields that it does not name, such as a password hash. It can also hold one schema for each status: `{ 200: User, 404: NotFound }`.
+
+Every kind of schema works in these places: TypeBox (`Type`, comes with BareJS), Zod (`Z`, comes with BareJS), plain JSON Schema, and each library with Standard Schema, such as Valibot and ArkType:
+
+```typescript
+import { BareJS, Z, z, native } from 'barejs';
+
+const app = new BareJS();
+
+app.post('/zod', { body: Z.object({ email: Z.string().email() }) }, (ctx) => ({ email: ctx.body.email }));
+app.post('/json-schema', {
+  body: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] }
+}, (ctx) => ctx.body);
+
+// The same as middleware, only for the body and without types in the handler
+app.post('/zod-middleware', z(Z.object({ email: Z.string().email() })), (ctx) => ctx.body);
 app.post('/native', native({
   properties: { title: { type: 'string' }, priority: { type: 'number' } },
   required: ['title'] // 'priority' is optional
@@ -79,60 +137,12 @@ app.post('/native', native({
 
 ---
 
-## 2. Cookies, HMAC Signed Cookies & Safe File Uploads
+## Middleware and plugins
 
-```typescript
-// HMAC-SHA256 Signed Cookies (HttpOnly & SameSite=Lax by default)
-app.post('/session', async (ctx) => {
-  await ctx.setCookie('session_id', 'user_42', {
-    secret: process.env.COOKIE_SECRET!,
-    httpOnly: true,
-    secure: true,
-    sameSite: 'Strict',
-    maxAge: 3600
-  });
-  return { loggedIn: true };
-});
+Middleware is a function `(ctx, next)`. Return a reply to stop the request, or `next()` to let it continue. `app.use()` adds it to the routes that come after it. For a single route, put it before the handler: `app.get('/admin', hasRole('admin'), handler)`.
 
-app.get('/session', async (ctx) => {
-  const userId = await ctx.getSignedCookie('session_id', process.env.COOKIE_SECRET!);
-  if (!userId) return ctx.status(401).json({ error: 'Invalid or tampered cookie' });
-  return { userId };
-});
-
-// Safe Multipart File Upload (enforces size, file count, MIME allowlist & filename sanitization)
-app.post('/upload', async (ctx) => {
-  const { fields, files } = await ctx.upload({
-    maxFileSize: 5 * 1024 * 1024, // 5 MB -> 413 if exceeded
-    maxFiles: 3,                  // -> 413 if exceeded
-    allowedTypes: ['image/png', 'image/jpeg', 'application/pdf'] // -> 415 if unsupported
-  });
-  // Each item in `files` has `{ fieldName, filename, safeName, type, size, file }`.
-  // `type` is what the client claims (Bun 1.4 takes it from the file name). Check the bytes yourself when it matters.
-  return {
-    fields,
-    uploaded: files.map((f) => ({ safeName: f.safeName, size: f.size, type: f.type, fileName: f.file.name }))
-  };
-});
-
-// True Streaming Multipart Upload (constant O(chunk) memory for large files)
-app.post('/upload-stream', async (ctx) => {
-  const uploaded: string[] = [];
-  for await (const part of ctx.uploadStream({ maxFileSize: 500 * 1024 * 1024 })) {
-    if (part.type === 'file' && part.stream) {
-      await Bun.write(`./uploads/${part.safeName}`, new Response(part.stream));
-      uploaded.push(part.safeName!);
-    }
-  }
-  return { uploaded };
-});
-```
-
----
-
-## 3. Production Security Suite, Idempotency & Singleflight
-
-### Middleware order and `next()`
+<a id="middleware-order-and-next"></a>
+### Order and `next()`
 
 On `BareJS`, `await next()` returns **before** the handler runs, and its value is not the response. It only lets the request continue. `BareEdge` does wait and returns the response. So do not time, trace or clean up after `await next()` on `BareJS`:
 
@@ -153,91 +163,63 @@ app.get('/report', (ctx, next) => (ctx.query.full ? next() : limit(ctx, next)), 
 
 Create it once, outside the function: `idempotency()`, `circuitBreaker()` and `rateLimit()` keep state. `cache()` stores nothing for the first request to such a route. Inside a handler, `idempotency()` only sees the work that it gets as `next`: `return idem(ctx, () => pay(ctx))`.
 
+<a id="4-type-safe-context-derivation-appderive-plugins--lifecycle-hooks"></a>
+### Add values to `ctx`
+
+`app.derive()` runs for each request and adds typed values. `app.macro()` makes an option for routes:
 
 ```typescript
-import {
-  BareJS, securityHeaders, cors, csrf, timeout, rateLimit,
-  idempotency, createSingleflight, redisStore, compress,
-  bareAuth, createToken, hasRole, Hash, staticFile
-} from 'barejs';
-
-const app = new BareJS();
-const SECRET = process.env.JWT_SECRET;
-if (!SECRET || SECRET.length < 32) {
-  throw new Error('JWT_SECRET (>= 32 random characters) must be configured');
-}
-const store = redisStore(Bun.redis, { prefix: 'myapp:' }); // Only for several machines: without it, state is in memory and shared by the workers of listenCluster()
-
-app.use(securityHeaders());
-app.use(cors({ origin: ['https://app.example.com'], credentials: true }));
-app.use(csrf({ allowedOrigins: ['https://app.example.com'] }));
-app.use(timeout(10_000)); // Returns 408 if handler exceeds 10s
-app.use(compress({ minSize: 1024, encodings: ['zstd', 'br', 'gzip'] }));
-app.use(rateLimit({ windowMs: 60_000, max: 100, store }));
-// Do not let untrusted users create files or symlinks in a folder that you serve. The symlink checks are not complete
-// against someone who can write there: on Bun when the path leads to a file over 64 KB, on Windows, and on Deno without permission to read /proc
-// `precompressed: true` sends `app.js.br` or `app.js.gz` in place of `app.js` to a client that accepts it. Make these files in
-// your build. The original has to stay, and a compressed file that is older or not smaller than it is not used.
-app.use(staticFile('public', { maxAge: 3600, etag: true, precompressed: true, cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 } }));
-
-// Payment/Order Double-Charge Protection (Idempotency-Key header)
-// Stored responses are limited to 10 MB each (`maxSize`); without `store`, 64 MB in total (`maxBytes`)
-app.post('/payments', idempotency({ ttlMs: 86_400_000, store }), async (ctx) => {
-  const body = await ctx.jsonBody();
-  return { chargeId: 'ch_101', amount: body.amount, status: 'paid' };
-});
-
-// Cache-Stampede / Thundering-Herd Request Coalescing
-// `sf.do(key, fn)` returns `Promise<T>`; calling `sf(key, fn)` returns `Promise<{ data: T; shared: boolean }>`.
-const singleflight = createSingleflight();
-app.get('/reports/daily', async () => {
-  return singleflight.do('daily-report', async () => ({ revenue: 125_000, generatedAt: Date.now() }));
-});
-
-// Argon2id Password Hashing & JWT Creation
-app.post('/login', async (ctx) => {
-  const { password } = await ctx.jsonBody();
-  // Made with `await Hash.make(password)` when the user signed up, and read from your database here
-  const valid = await Hash.verify(password, storedPasswordHash);
-  if (!valid) return ctx.status(401).send('Invalid credentials');
-
-  const token = await createToken({ id: 1, role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET);
-  return { token };
-});
-
-// Protect routes with constant-time HS256 JWT or asymmetric RS256/ES256/JWKS
-app.get('/admin', bareAuth({ secret: SECRET, revocationStore: store }), hasRole('admin'), (ctx) => ({
-  user: ctx.user,
-  requestId: ctx.requestId
-}));
-app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256'], jwksUri: 'https://auth.example.com/.well-known/jwks.json' }), (ctx) => ctx.user);
+const withUser = new BareJS()
+  .derive((ctx) => ({
+    requestTime: Date.now(),
+    traceId: ctx.requestId
+  }))
+  .macro({
+    role: {
+      beforeHandle: (ctx, role: string) => (ctx.user?.role === role ? undefined : ctx.problem(403, 'Not allowed'))
+    }
+  })
+  .get('/trace', (ctx) => ({ traceId: ctx.traceId, requestTime: ctx.requestTime })) // typed as string and number
+  .get('/admin', { role: 'admin' }, () => 'welcome');
 ```
 
----
+<a id="request-cleanup-ctxdefer-symbolasyncdispose--rfc-9457-ctxproblem"></a>
+### Clean up after a request
 
-## 4. Type-Safe Context Derivation (`app.derive`), Plugins & Lifecycle Hooks
+A value of `derive()` with `Symbol.asyncDispose` or `Symbol.dispose` is closed after the reply, also when the handler throws. `ctx.defer()` does the same for one function. The last one registered runs first, and the functions of the handler run before the values of `derive()`:
 
 ```typescript
-// Enrich ctx with full TypeScript inference (auto-disposes Symbol.asyncDispose/Symbol.dispose on BOTH the returned object and its properties via ctx.defer() in LIFO order, after handler defers — even on error)
-const appWithContext = app.derive((ctx) => ({
-  requestTime: Date.now(),
-  traceId: ctx.requestId
-}));
+import { BareJS } from 'barejs';
 
-appWithContext.get('/trace', (ctx) => ({
-  traceId: ctx.traceId,         // typed as string
-  requestTime: ctx.requestTime  // typed as number
-}));
+const app = new BareJS()
+  .derive(() => ({
+    tx: {
+      query: (sql: string) => sql,
+      async [Symbol.asyncDispose]() { /* auto-closed after handler completes */ }
+    }
+  }))
+  .get('/users/:id', (ctx) => {
+    ctx.defer(() => { /* LIFO cleanup, runs even if handler throws */ });
+    if (ctx.params.id === '0') {
+      return ctx.problem(404, { code: 'USER_NOT_FOUND', detail: 'User does not exist' });
+    }
+    return { id: ctx.params.id };
+  });
+```
 
-// Register a modular plugin
+`ctx.problem()` answers in the standard format for API errors (RFC 9457). More about errors: [errors of your own](errors.md#errors-of-your-own).
+
+### Plugins, start, stop and errors
+
+```typescript
+// A plugin is an app, or an object with install()
 app.use({
-  name: 'health-plugin',
+  name: 'health-plugin', // the same name is added only once
   install(instance: any) {
-    instance.get('/healthz', (ctx: any) => ({ ok: true, traceId: ctx.traceId }));
+    instance.get('/healthz', (ctx: any) => ({ ok: true, requestId: ctx.requestId }));
   }
 });
 
-// Server Lifecycle & Error Masking
 app.onStart(() => console.log('Database ready'));
 app.onDrain(async () => console.log('Draining in-flight requests...'));
 app.onStop(async () => console.log('Cleaned up resources'));
@@ -248,177 +230,273 @@ app.onError((err, ctx) => {
 });
 ```
 
+`app.onRequest((req) => …)` and `app.onResponse((req, res, durationMs) => …)` see every request and every reply.
+
 ---
 
-## 5. Real-Time (WebSocket, SSE), OpenAPI 3.1, JSON-RPC 2.0 & Client
+<a id="3-production-security-suite-idempotency--singleflight"></a>
+## Logins and security
+
+Put these first, before the routes:
 
 ```typescript
-import { BareJS, BareRouter, bareClient, Type } from 'barejs';
+import { BareJS, securityHeaders, cors, csrf } from 'barejs';
 
-const usersRouter = new BareRouter().get('/users/:id', {
-  params: Type.Object({ id: Type.Integer() }),
-  query: Type.Object({ full: Type.Optional(Type.Boolean()) }),
-}, (ctx) => ({ id: ctx.params.id, full: ctx.query.full }));
+const app = new BareJS()
+  .trustProxy(['10.0.0.0/8', '127.0.0.1']) // the addresses of your proxy, so that ctx.ip is the client and cannot be forged
+  .use(securityHeaders())
+  .use(cors({ origin: ['https://app.example.com'], credentials: true }))
+  .use(csrf({ allowedOrigins: ['https://app.example.com'] }));
+```
 
-const app = new BareJS().route('/api', usersRouter);
+### Passwords and tokens
 
-// Native WebSocket with cross-runtime pub/sub (Bun, Node.js built-in RFC 6455 / uWS / ws, Deno)
-// Earlier middleware also runs on the upgrade, and pages on another host must be listed in allowedOrigins
+```typescript
+import { BareJS, Hash, Type, bareAuth, createToken, hasRole, revokeToken } from 'barejs';
+
+const SECRET = process.env.JWT_SECRET;
+if (!SECRET || SECRET.length < 32) {
+  throw new Error('JWT_SECRET (>= 32 random characters) must be configured');
+}
+const app = new BareJS();
+
+app.post('/login', { body: Type.Object({ password: Type.String() }) }, async (ctx) => {
+  // Made with `await Hash.make(password)` when the user signed up, and read from your database here
+  const valid = await Hash.verify(ctx.body.password, storedPasswordHash);
+  if (!valid) return ctx.problem(401, 'Wrong password');
+
+  const token = await createToken({ id: 1, role: 'admin', jti: crypto.randomUUID() }, SECRET, { expiresIn: '1h' });
+  return { token };
+});
+
+// The client sends `Authorization: Bearer <token>`
+app.get('/admin', bareAuth({ secret: SECRET }), hasRole('admin'), (ctx) => ({ user: ctx.user }));
+
+// Refuse a token before it expires
+app.post('/logout', bareAuth({ secret: SECRET }), async (ctx) => {
+  await revokeToken(ctx.user!.jti);
+  return { ok: true };
+});
+
+// Tokens of a login service, with its public keys
+app.get('/sso', bareAuth({ algorithms: ['RS256', 'ES256'], jwksUri: 'https://auth.example.com/.well-known/jwks.json' }), (ctx) => ctx.user);
+```
+
+- `bareAuth({ secret, isRevoked: async (payload) => … })` asks your own list, and `revocationStore: redisStore(…)` shares revoked tokens between several machines.
+- `basicAuth({ user, pass })` protects a small internal page with one password.
+- To protect everything but the login, use `app.group('/api', bareAuth({ secret }), (api) => { … })`.
+- A complete login with roles, a cookie and logout is in the [cookbook](cookbook.md#1-jwt-authentication--rbac-macro--revocation).
+
+<a id="2-cookies-hmac-signed-cookies--safe-file-uploads"></a>
+### Cookies
+
+A cookie is `HttpOnly` and `SameSite=Lax` unless you change it. With `secret` it is signed, so the client cannot change it:
+
+```typescript
+app.post('/session', async (ctx) => {
+  await ctx.setCookie('session_id', 'user_42', {
+    secret: process.env.COOKIE_SECRET!,
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Strict',
+    maxAge: 3600
+  });
+  return { loggedIn: true };
+});
+
+app.get('/session', async (ctx) => {
+  const userId = await ctx.getSignedCookie('session_id', process.env.COOKIE_SECRET!);
+  if (!userId) return ctx.status(401).json({ error: 'Invalid or tampered cookie' });
+  return { userId };
+});
+```
+
+---
+
+## Limits and repeated requests
+
+```typescript
+import { BareJS, circuitBreaker, createSingleflight, idempotency, rateLimit, timeout } from 'barejs';
+
+const app = new BareJS()
+  .use(timeout(10_000))                          // 408 when a handler takes longer than 10 seconds
+  .use(rateLimit({ max: 100, windowMs: 60_000 })); // 429 after 100 requests a minute from one client
+
+// A payment that is sent again with the same `Idempotency-Key` header runs once, and gets the same reply
+app.post('/payments', idempotency({ ttlMs: 86_400_000 }), async (ctx) => {
+  const body = await ctx.jsonBody();
+  return { chargeId: 'ch_101', amount: body.amount, status: 'paid' };
+});
+
+// Many requests at the same moment share one run of a slow query
+const singleflight = createSingleflight();
+app.get('/reports/daily', () => singleflight.do('daily-report', async () => ({ revenue: 125_000, generatedAt: Date.now() })));
+
+// 503 at once while another service is down, instead of waiting for it each time
+app.get('/weather', circuitBreaker({ failureThreshold: 3 }), () => fetch('https://weather.example.com/today'));
+```
+
+- `singleflight.do(key, fn)` gives the value, and `singleflight(key, fn)` gives `{ data, shared }`.
+- Stored replies of `idempotency()` are limited to 10 MB each (`maxSize`) and 64 MB in total (`maxBytes`).
+- The state is in memory and shared by the [workers of `listenCluster()`](#what-the-workers-share). For several machines, give `rateLimit()`, `idempotency()` and `bareAuth({ revocationStore })` a store: `const store = redisStore(Bun.redis, { prefix: 'myapp:' })`.
+
+---
+
+## Files
+
+### Receive files
+
+```typescript
+app.post('/upload', async (ctx) => {
+  const { fields, files } = await ctx.upload({
+    maxFileSize: 5 * 1024 * 1024, // 5 MB -> 413 if exceeded
+    maxFiles: 3,                  // -> 413 if exceeded
+    allowedTypes: ['image/png', 'image/jpeg', 'application/pdf'] // -> 415 if unsupported
+  });
+  // Each item in `files` has `{ fieldName, filename, safeName, type, size, file }`.
+  // `type` is what the client claims (Bun 1.4 takes it from the file name). Check the bytes yourself when it matters.
+  return {
+    fields,
+    uploaded: files.map((f) => ({ safeName: f.safeName, size: f.size, type: f.type, fileName: f.file.name }))
+  };
+});
+
+// Large files: each one is a stream, so memory use does not grow with the file
+app.post('/upload-stream', async (ctx) => {
+  const uploaded: string[] = [];
+  for await (const part of ctx.uploadStream({ maxFileSize: 500 * 1024 * 1024 })) {
+    if (part.type === 'file' && part.stream) {
+      await Bun.write(`./uploads/${part.safeName}`, new Response(part.stream));
+      uploaded.push(part.safeName!);
+    }
+  }
+  return { uploaded };
+});
+```
+
+### Send files
+
+```typescript
+import { BareJS, file, staticFile } from 'barejs';
+
+const app = new BareJS()
+  // One file. `root` is the folder that it cannot leave, and `request` allows parts of it, for video and resumed downloads
+  .get('/invoices/:name', (ctx) => file(ctx.params.name, { root: './invoices', download: true, request: ctx.req }))
+  // A folder. With `spa: true`, unknown paths get index.html
+  .use(staticFile('public', { spa: true, maxAge: 3600, precompressed: true }));
+```
+
+- `precompressed: true` sends `app.js.br` or `app.js.gz` in place of `app.js` to a client that accepts it. Make these files in your build. The original has to stay, and a compressed file that is older or not smaller than it is not used.
+- In production, `staticFile()` keeps the size and time of files for 30 seconds: `cacheMetadata: { maxEntries: 1024, ttlMs: 30_000 }`.
+- Do not let untrusted users create files or symlinks in a folder that you serve. The symlink checks are not complete against someone who can write there: on Bun when the path leads to a file over 64 KB, on Windows, and on Deno without permission to read `/proc`.
+
+---
+
+<a id="5-real-time-websocket-sse-openapi-31-json-rpc-20--client"></a>
+## WebSocket and SSE
+
+```typescript
+import { BareJS, Type } from 'barejs';
+
+const app = new BareJS();
+
 app.ws('/ws/chat', {
-  allowedOrigins: ['https://app.example.com'],
+  allowedOrigins: ['https://app.example.com'], // pages on another host that may connect
   open: (ws) => { ws.subscribe('lobby'); ws.send('connected'); },
   message: (ws, msg) => { ws.publish('lobby', msg); ws.send(`echo: ${msg}`); }
 });
 
-// Server-Sent Events (SSE)
+// With a schema, a message is JSON, and a wrong one never reaches the handler
+app.ws('/ws/:room', {
+  body: Type.Object({ text: Type.String() }),
+  message: (ws, msg) => { ws.publish(ws.data.params.room, msg.text); }
+});
+
+// Server-Sent Events: send(data, event?, id?)
 app.get('/events', (ctx) => ctx.sse(async (send) => {
   send({ step: 1, msg: 'streaming...' }, 'progress', '1');
 }));
-
-// JSON-RPC 2.0 Endpoint (single, batch & notifications)
-app.rpc('/rpc', {
-  add: ({ a, b }: { a: number; b: number }) => a + b
-});
-
-// Auto OpenAPI 3.1 Spec (/docs/json) + Scalar UI (/docs)
-app.docs('/docs', { title: 'My BareJS API', version: '1.0.0' });
-
-// Ergonomic in-memory test helper
-const res = await app.request('/api/users/42?full=true');
-
-// Type-Safe Client (Zero-Network In-Memory for tests/SSR OR Network URL)
-const inMemoryClient = bareClient(app);
-const localRes = await inMemoryClient.get('/api/users/:id', { params: { id: 42 }, query: { full: true } });
-
-const httpClient = bareClient('http://localhost:3000');
-const remoteRes = await httpClient.get('/api/users/:id', { params: { id: 42 }, query: { full: true } });
 ```
+
+- `publish()` reaches the subscribers on Bun, Node.js and Deno, also in other [workers](#what-the-workers-share). It does not reach the sender.
+- Earlier middleware also runs when a socket is opened. Browsers cannot send an `Authorization` header there, so use a cookie or a value in the query string.
+- `ctx.onAbort(() => …)` and `ctx.signal` tell a handler that the client has left. Pass `ctx.signal` to `fetch()` to stop work that nobody waits for.
 
 ---
 
-## 6. Production Observability, Hooks & Zero-Trust Hardening
+## Typed client, OpenAPI and JSON-RPC
 
 ```typescript
-import { BareJS, healthcheck, bareAuth, revokeToken, staticFile } from 'barejs';
+import { BareJS, BareRouter, Type, bareClient, bareRpc } from 'barejs';
+
+const usersRouter = new BareRouter().get('/users/:id', {
+  params: Type.Object({ id: Type.Integer() }),
+  query: Type.Object({ full: Type.Optional(Type.Boolean()) })
+}, (ctx) => ({ id: ctx.params.id, full: ctx.query.full }));
 
 const app = new BareJS()
-  // Trust only your internal load balancer CIDRs (prevents X-Forwarded-For spoofing)
-  .trustProxy(['10.0.0.0/8', '127.0.0.1'])
-  // Built-in structured JSON access logging (or pass custom onLog callback)
-  .useLog({ format: 'json' })
-  // Zero-overhead request/response lifecycle hooks
-  .onRequest((req) => {
-    console.log(`--> ${req.method} ${new URL(req.url).pathname}`);
-  })
-  .onResponse((req, res, durationMs) => {
-    console.log(`<-- ${req.method} ${res.status} (${durationMs.toFixed(2)}ms)`);
-  })
-  .use(healthcheck({
-    path: '/health',
-    readyPath: '/ready',
-    version: '1.0.0',
-    checks: { db: async () => true }
-  }))
-  // Serve frontend SPA with automatic index.html fallback & production metadata cache
-  .use(staticFile('public', { spa: true, maxAge: 3600 }))
-  .use(bareAuth({
-    secret: process.env.JWT_SECRET!,
-    isRevoked: async (payload) => isBlockedInRedis(payload.jti)
-  }));
+  .route('/api', usersRouter)
+  .rpc('/rpc', { add: ({ a, b }: { a: number; b: number }) => a + b }) // JSON-RPC 2.0: single, batch and notifications
+  .docs('/docs', { title: 'My BareJS API', version: '1.0.0' });         // a page at /docs and OpenAPI 3.1 at /docs/json
 
-await revokeToken('compromised-jti-123', 3600_000);
+// In the front end: import only the type of the app, and `bareRpc` from 'barejs/client'
+const api = bareRpc<typeof app>('https://api.example.com');
+const res = await api.api.users({ id: 42 }).get({ query: { full: true } });
+if (res.ok) console.log(res.data);
+else console.log(res.status, res.error);
 
-// OpenAPI 3.1 auto-detects bareAuth (bearerAuth) & basicAuth schemes automatically
-app.docs({ title: 'Production API', version: '1.0.0' });
-
-// Enforce server-level maxRequestBodySize (default: 10MB)
-app.listen(3000, '0.0.0.0', true, { maxRequestBodySize: 2 * 1024 * 1024 });
+// The same with paths, here on the app itself without a network
+const client = bareClient(app);
+const local = await client.get('/api/users/:id', { params: { id: 42 }, query: { full: true } });
 ```
 
----
+`app.docs()` finds `bareAuth()` and `basicAuth()` by itself and shows them as the login of a route.
 
-## 7. Multi-Core Clustering (`listenCluster`) & Node.js `uWebSockets.js` Driver
+<a id="client-disconnect-ctxsignal-typed-sse-rpc--rich-type-transformer-baretransformer"></a>
+### Send `Date`, `Map` and `Set`
 
-BareJS runs natively on **Bun**, **Node.js**, and **Deno**. On Node.js, installing `uWebSockets.js` automatically enables BareJS's built-in `uWebSockets.js` driver (with streaming backpressure, native WebSocket pub/sub, and graceful `drain()`):
+`bareTransformer` is **two-sided**: server handlers (both JSON and SSE routes) must wrap rich-type payloads (`Date`, `Map`, `Set`, `BigInt`, `RegExp`, `URL`) with `bareTransformer.serialize(data)`, and the client passes `{ transformer: bareTransformer }` to `bareRpc()`.
 
 ```typescript
-import { BareJS } from 'barejs';
+import { BareJS, bareRpc, bareTransformer } from 'barejs';
 
-const app = new BareJS();
+const app = new BareJS()
+  .post('/items', (ctx) => {
+    // Wrap JSON responses so Date/Set/Map/BigInt survive JSON serialization:
+    return bareTransformer.serialize({ name: 'Widget', createdAt: new Date(), tags: new Set(['rpc']) });
+  })
+  .get('/stream', (ctx) => {
+    ctx.onAbort(() => console.log('Client disconnected'));
+    return ctx.sse<{ step: number; at: Date }>((async function* () {
+      yield bareTransformer.serialize({ step: 1, at: new Date() });
+      yield bareTransformer.serialize({ step: 2, at: new Date() });
+    })());
+  });
 
-app.get('/ping', () => 'pong');
-
-app.ws('/ws/room', {
-  open(ws) { ws.subscribe('lobby'); },
-  message(ws, msg) { ws.publish('lobby', msg); }
-});
-
-// A worker that dies is started again after 200 ms to 5 s (not after stop(), and not when the app never started)
-// One-line multi-core clustering with optional native TLS (Bun, uWS.SSLApp, or Node https)
-app.listenCluster(8443, 4, '0.0.0.0', {
-  engine: 'auto', // 'auto' | 'uws' | 'http' (Node.js)
-  tls: { keyFileName: '/certs/server.key', certFileName: '/certs/server.crt' }
-});
-```
-
-### What the workers share
-
-`listenCluster()` starts one process per CPU core. The built-in parts work as if they were one process, without any setting:
-
-| Part | With several workers | To change it |
-| :--- | :--- | :--- |
-| `rateLimit()` | `max` holds for all workers together | `store`, or `perWorker: true` to count in each worker |
-| `idempotency()` | A payment that is sent again runs once, whichever worker gets it | `store` |
-| `revokeToken()` | Every worker refuses the token; `await` it to be sure that all of them know | `revocationStore` |
-| `app.cron()` | One worker runs the job, and another takes over when that one dies | `store`, or `perWorker: true` to run it in every worker |
-| `ws.publish()` | Reaches the subscribers in every worker | None |
-| `memoryStore()`, and everything that uses it | One store, whose values must be JSON | Another store, or `perWorker: true` |
-| `memoryDriver()` (`barejs/memory`) | One set of records | `storeMemoryDriver(store)`, or `perWorker: true` |
-| `metrics()` | `/metrics` shows the sum; a gauge that you set gets a `worker` label | None |
-| `barejs/queue` with a `store` | Each worker keeps its own jobs, and takes over those of a worker that is gone | `storeKey` |
-| `devtools()` | Shows the requests of all workers | None |
-
-The state is kept in the main process, which serves no requests. It survives a worker that dies, but not a restart of the app. For state that must survive a restart, or for several machines, pass a `store`.
-
-- **The main process also runs your module** up to `listenCluster()`. Start work that belongs to the server, such as a timer or a queue, in `app.onStart()`, which only runs in the workers.
-- **Cost:** a request through `rateLimit()` takes one message to the main process and back, and `idempotency()` takes two: about 0.05 to 0.3 ms each. Other routes and `app.listen()` do not change. For a limit on a very busy route, use `perWorker: true` and divide `max` by the number of workers.
-- **When the main process does not answer** within 5 seconds, `rateLimit()`, `idempotency()` and `memoryStore()` fail with an error (`status` 503) instead of letting the request through. Other routes go on.
-- **Created after the start:** a `rateLimit()`, `idempotency()`, `memoryStore()` or `memoryDriver()` that is created inside a handler needs a `name`, so that the workers know which ones belong together. Create it once and keep it.
-- `cache()`, `createSingleflight()` and `circuitBreaker()` work per worker.
-- `await app.listenCluster()` returns in the main process when the first worker serves, and throws when none of them could start. `SIGTERM` lets running requests finish.
-
----
-
-## 8. Zero-Node Edge Runtime (`barejs/edge`)
-
-Deploy directly to **Cloudflare Workers**, **Vercel Edge**, **Deno Deploy**, or **Fastly Compute** with zero `node:*` imports:
-
-```typescript
-import { BareJS, cors, securityHeaders, createSingleflight } from 'barejs/edge';
-
-const sf = createSingleflight();
-
-const app = new BareJS<{ API_KEY: string }>()
-  .use(securityHeaders())
-  .use(cors({ origin: '*' }))
-  .get('/ping', () => 'pong')
-  .get('/users/:id', (ctx) => ({
-    id: ctx.params.id,
-    region: ctx.req.headers.get('cf-ipcountry'),
-    hasKey: Boolean(ctx.env.API_KEY)
-  }))
-  .get('/cached', () => sf.do('report', async () => ({ generatedAt: Date.now() })));
-
-export default app;
+const client = bareRpc<typeof app>(app, { transformer: bareTransformer });
+const item = await client.items.post();
+if (item.ok) {
+  console.log(item.data.createdAt instanceof Date, item.data.tags instanceof Set); // true, true
+}
+const res = await client.stream.get();
+if (res.ok) {
+  for await (const chunk of res.data) {
+    // chunk is compile-time typed as { step: number; at: Date }!
+    console.log(chunk.step, chunk.at.toISOString());
+  }
+}
 ```
 
 ---
 
-## 9. Optional Modular Subpaths (`barejs/html`, `barejs/etag`, `barejs/cache`, `barejs/aws-lambda`)
+<a id="9-optional-modular-subpaths-barejshtml-barejsetag-barejscache-barejsaws-lambda"></a>
+## HTML, JSX and static sites
 
-Import standalone subpaths individually:
+<a id="xss-safe-html-templates-barejshtml"></a>
+### HTML templates
 
-### XSS-Safe HTML Templates (`barejs/html`)
+`html` escapes every value, so text from a user cannot become markup. `raw()` is for HTML that you wrote yourself:
+
 ```typescript
 import { BareJS } from 'barejs';
 import { html, raw } from 'barejs/html';
@@ -430,27 +508,51 @@ const app = new BareJS().get('/profile', (ctx) => {
 });
 ```
 
-### Dynamic API ETag Middleware (`barejs/etag`)
+<a id="jsx-streaming-ssr-barejsjsx--static-site-generation-barejsssg"></a>
+### JSX and pages made at build time
+
 ```typescript
 import { BareJS } from 'barejs';
-import { etag } from 'barejs/etag';
+import { jsx, Suspense, streamResponse } from 'barejs/jsx';
+import { toSSG } from 'barejs/ssg';
 
-// Weak FNV-1a 64-bit ETag by default (zero-async), or { weak: false } for strong SHA-256
+const Slow = async () => jsx('p', { children: 'Loaded asynchronously!' });
+
 const app = new BareJS()
-  .use(etag())
-  .get('/items', () => ({ items: [1, 2, 3] }));
+  .get('/', () => streamResponse(
+    jsx(Suspense, { fallback: jsx('p', { children: 'Loading...' }), children: jsx(Slow, null) })
+  ));
+
+// Pre-render static GET routes to ./static at build time:
+await toSSG(app, { dir: './static', routes: ['/'] });
 ```
 
-### Edge Cache & `Cache-Control` Middleware (`barejs/cache`)
+To write `<p>` instead of `jsx('p', …)`, set `"jsx": "react-jsx"` and `"jsxImportSource": "barejs"` in `tsconfig.json`.
+
+---
+
+<a id="edge-cache--cache-control-middleware-barejscache"></a>
+<a id="dynamic-api-etag-middleware-barejsetag"></a>
+## Caching and compression
+
 ```typescript
-import { BareJS } from 'barejs/edge';
+import { BareJS, compress } from 'barejs';
 import { cache } from 'barejs/cache';
+import { etag } from 'barejs/etag';
+import { memoryStore, toCacheStore } from 'barejs/store';
 
-// Sets Cache-Control / Vary and caches GET/HEAD via Web Cache API (caches.default)
 const app = new BareJS()
-  .use(cache({ cacheControl: 'public, max-age=60, stale-while-revalidate=30', vary: 'Accept-Encoding' }))
-  .get('/feed', () => ({ updatedAt: Date.now() }));
+  .use(compress()) // zstd, br or gzip, whatever the client accepts
+  .use(etag())     // 304 when the client already has the reply; { weak: false } makes a strong ETag with SHA-256
+  .get('/feed', cache({
+    cache: toCacheStore(memoryStore(), 60_000),
+    cacheControl: 'public, max-age=60, stale-while-revalidate=30'
+  }), () => ({ updatedAt: Date.now() }));
 ```
+
+On Cloudflare Workers, leave out `cache`: `cache({ cacheControl: 'public, max-age=60' })` then uses the cache of the platform (`caches.default`).
+
+`compress()` and `etag()` pass a body on unchanged when it is not complete after 1 second, and stop reading it when the client leaves.
 
 ### What `cache()` stores
 
@@ -479,84 +581,31 @@ const app = new BareJS()
 
 While `NODE_ENV` is unset or `development`, `cache()` also runs the handler again on a cache hit. It warns when the new response differs, which points to state that is missing from the key.
 
-`compress()` and `etag()` pass a body on unchanged when it is not complete after 1 second, and stop reading it when the client leaves.
-
-### AWS Lambda, Cloudflare Pages & Netlify Adapters
-```typescript
-import { BareJS } from 'barejs/edge';
-import { awsLambda } from 'barejs/aws-lambda';
-import { handle as cfPages } from 'barejs/cloudflare-pages';
-import { handle as netlify } from 'barejs/netlify';
-
-const app = new BareJS()
-  .get('/animals/:type?', (ctx) => ({ type: ctx.params.type ?? 'all' }))
-  .get('/users/:id{[0-9]+}', (ctx) => ({ id: Number(ctx.params.id) }));
-
-export const handler = awsLambda(app);   // AWS Lambda (API Gateway v1/v2 & ALB)
-export const onRequest = cfPages(app);   // Cloudflare Pages Functions
-export default netlify(app);             // Netlify Functions v2
-```
-
-### JSX Streaming SSR (`barejs/jsx`) & Static Site Generation (`barejs/ssg`)
-```typescript
-import { BareJS } from 'barejs';
-import { jsx, Suspense, streamResponse } from 'barejs/jsx';
-import { toSSG } from 'barejs/ssg';
-
-const Slow = async () => jsx('p', { children: 'Loaded asynchronously!' });
-
-const app = new BareJS()
-  .get('/', () => streamResponse(
-    jsx(Suspense, { fallback: jsx('p', { children: 'Loading...' }), children: jsx(Slow, null) })
-  ));
-
-// Pre-render static GET routes to ./static at build time:
-await toSSG(app, { dir: './static', routes: ['/'] });
-```
-
 ---
 
-## 10. Production Kit Subpaths (`mcp`, `devtools`, `queue`, `webhooks`, `metrics`, `ai`) & Request Cleanup
+<a id="10-production-kit-subpaths-mcp-devtools-queue-webhooks-metrics-ai--request-cleanup"></a>
+## AI: tools, agents and memory
 
-All modules below are standalone zero-dependency subpaths (0 bytes in core/edge when unused):
+<a id="1-line-mcp-server-barejsmcp--live-devtools-barejsdevtools"></a>
+### Offer your routes to an AI (MCP)
 
-### Request Cleanup (`ctx.defer`, `Symbol.asyncDispose`) & RFC 9457 (`ctx.problem`)
-```typescript
-import { BareJS } from 'barejs';
-
-const app = new BareJS()
-  .derive(() => ({
-    tx: {
-      query: (sql: string) => sql,
-      async [Symbol.asyncDispose]() { /* auto-closed after handler completes */ }
-    }
-  }))
-  .get('/users/:id', (ctx) => {
-    ctx.defer(() => { /* LIFO cleanup, runs even if handler throws */ });
-    if (ctx.params.id === '0') {
-      return ctx.problem(404, { code: 'USER_NOT_FOUND', detail: 'User does not exist' });
-    }
-    return { id: ctx.params.id };
-  });
-```
-
-### 1-Line MCP Server (`barejs/mcp`) & Live DevTools (`barejs/devtools`)
 ```typescript
 import { BareJS, Type } from 'barejs';
 import { mcp } from 'barejs/mcp';
-import { devtools } from 'barejs/devtools';
 
 const app = new BareJS()
-  .use(devtools({ path: '/__bare' })) // Auto-disabled in NODE_ENV=production
   .post('/orders', {
     body: Type.Object({ item: Type.String(), qty: Type.Integer() }),
     detail: { summary: 'Create a new order' }
   }, (ctx) => ({ created: ctx.body }))
-  .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // Exposes POST /orders as tool `post_orders`!
-// Default tool name: `detail.operationId` or `${method}_${segments}` (`:param` -> `by_<param>`, `*` -> `wildcard`, e.g. `DELETE /orders/:id` -> `delete_orders_by_id`).
+  .use(mcp({ path: '/mcp', name: 'orders-mcp' })); // after the routes: POST /orders is now the tool `post_orders`
 ```
 
-### MCP OAuth 2.1 (`barejs/mcp` `auth`)
+The name of a tool is `detail.operationId`, or the method and the path: `DELETE /orders/:id` is `delete_orders_by_id`. By default every route is a tool. In a large app, use `expose: 'annotated'` and mark the routes with `detail: { mcp: true }`.
+
+<a id="mcp-oauth-21-barejsmcp-auth"></a>
+### Logins for the MCP endpoint
+
 Turn the MCP endpoint into a standards-compliant **OAuth 2.1 protected resource** (RFC 9728) so Claude Code, Cursor, Codex, VS Code and ChatGPT can sign users in through the browser instead of pasting API keys:
 ```typescript
 import { BareJS } from 'barejs';
@@ -585,7 +634,9 @@ const app = new BareJS().use(mcp({
 - Read the authenticated principal with `getMcpAuth(ctx)` (equivalent to `ctx.get('mcpAuth')`).
 - Omit `auth` and nothing changes (no enforcement, no metadata routes).
 
-### Agent Memory (`barejs/memory`) & AI Agents (`barejs/agent`)
+<a id="agent-memory-barejsmemory--ai-agents-barejsagent"></a>
+### Agents and memory
+
 ```typescript
 import { BareJS } from 'barejs';
 import type { Context } from 'barejs';
@@ -623,99 +674,262 @@ const durable = agent.asWorkflow('support-agent', { store }); // every model/too
 - `toolsFromApp(app)` requires `mcp()` on the app; calls run through `app.fetch()` so validation, auth and middleware still apply. Use `toolsFromMcp(url, { headers })` for remote MCP servers.
 - Provider adapters are non-streaming; `agent.stream()` streams loop events (text per turn, tool calls/results, usage).
 
-### Background Queue (`barejs/queue`), Signed Webhooks (`barejs/webhooks`), Prometheus (`barejs/metrics`) & AI Streaming (`barejs/ai`)
+### Stream text to the browser
+
+`aiStream()` sends SSE, and `aiDataStream()` the format of the Vercel AI SDK. `parseOpenAISSE(stream)` reads the stream of a model:
+
 ```typescript
 import { BareJS } from 'barejs';
-import { createQueue } from 'barejs/queue';
-import { verifyWebhook, sendWebhook } from 'barejs/webhooks';
-import { metrics } from 'barejs/metrics';
 import { aiStream } from 'barejs/ai';
 
-const jobs = createQueue({ concurrency: 4, retries: 3 });
-jobs.process<{ email: string }>('welcome', async (p) => { /* send email */ });
-
-const prom = metrics({ path: '/metrics', prefix: 'myapp_' });
-const app = new BareJS()
-  .use(prom)
-  .post('/webhooks/stripe', verifyWebhook({ secret: process.env.WEBHOOK_SECRET!, toleranceSec: 300 }), (ctx) => {
-    jobs.enqueue('welcome', { email: ctx.body.email });
-    return { received: true };
-  })
-  .get('/ai/chat', () => aiStream(async (emit) => {
-    emit.text('Hello from BareJS AI!');
-    emit.done();
-  }))
-  .onStop(() => jobs.stop());
+const app = new BareJS().get('/ai/chat', () => aiStream(async (emit) => {
+  emit.text('Hello from BareJS AI!');
+  emit.done();
+}));
 ```
 
-### Client Disconnect (`ctx.signal`), Typed SSE RPC & Rich Type Transformer (`bareTransformer`)
-`bareTransformer` is **two-sided**: server handlers (both JSON and SSE routes) must wrap rich-type payloads (`Date`, `Map`, `Set`, `BigInt`, `RegExp`, `URL`) with `bareTransformer.serialize(data)`, and the client passes `{ transformer: bareTransformer }` to `bareRpc()`.
+---
 
-```typescript
-import { BareJS, bareRpc, bareTransformer } from 'barejs';
+<a id="opentelemetry-otlp-barejsotel-unified-store-barejsstore--durable-workflows-barejsworkflow"></a>
+## Stores, jobs and workflows
 
-const app = new BareJS()
-  .post('/items', (ctx) => {
-    // Wrap JSON responses so Date/Set/Map/BigInt survive JSON serialization:
-    return bareTransformer.serialize({ name: 'Widget', createdAt: new Date(), tags: new Set(['rpc']) });
-  })
-  .get('/stream', (ctx) => {
-    ctx.onAbort(() => console.log('Client disconnected'));
-    return ctx.sse<{ step: number; at: Date }>((async function* () {
-      yield bareTransformer.serialize({ step: 1, at: new Date() });
-      yield bareTransformer.serialize({ step: 2, at: new Date() });
-    })());
-  });
+### Choose a store
 
-const client = bareRpc<typeof app>(app, { transformer: bareTransformer });
-const item = await client.items.post();
-if (item.ok) {
-  console.log(item.data.createdAt instanceof Date, item.data.tags instanceof Set); // true, true
-}
-const res = await client.stream.get();
-if (res.ok) {
-  for await (const chunk of res.data) {
-    // chunk is compile-time typed as { step: number; at: Date }!
-    console.log(chunk.step, chunk.at.toISOString());
-  }
-}
-```
+A store keeps the state of `rateLimit()`, `idempotency()`, `cache()`, workflows, queues and memory:
 
-### OpenTelemetry OTLP (`barejs/otel`), Unified Store (`barejs/store`) & Durable Workflows (`barejs/workflow`)
+| Store | Use it for |
+| :--- | :--- |
+| `memoryStore()` | One machine, and state that may be lost at a restart |
+| `sqliteStore(db)` | One machine, and state that survives a restart |
+| `redisStore(client)`, `upstashStore({ url, token })` | Several machines |
+| `d1Store(env.DB)` | Cloudflare Workers |
+| `kvStore(binding)` | Cloudflare KV, only for `cache()` and rough limits, because it is not exact |
+
 ```typescript
 import { BareJS, rateLimit, idempotency } from 'barejs';
-import { otel } from 'barejs/otel';
 import { cache } from 'barejs/cache';
-import { upstashStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store'; // d1Store(env.DB) on Cloudflare
-import { defineWorkflow } from 'barejs/workflow';
+import { upstashStore, toRateLimitStore, toCacheStore, toIdempotencyStore } from 'barejs/store';
 
 const store = upstashStore({
   url: process.env.UPSTASH_REDIS_REST_URL!,
   token: process.env.UPSTASH_REDIS_REST_TOKEN!
 });
 
-const orderFlow = defineWorkflow('order-flow', async (input: { id: string }, step) => {
-  const charge = await step.run('charge', () => ({ ok: true, id: input.id }));
-  await step.sleep('wait', 5000);
-  const approval = await step.waitForEvent<{ approvedBy: string }>('approval', 'order.approved');
-  return { charge, approval };
-}, { store, suspendOnSleep: true }); // start() returns at the sleep; call orderFlow.resumeDue() in a cron job
-
 const app = new BareJS()
-  .use(otel({ url: 'https://otlp.example.com/v1/traces', serviceName: 'orders-api' }))
   .use(rateLimit({ max: 100, windowMs: 60_000, store: toRateLimitStore(store) }))
   .get('/catalog', cache({ cache: toCacheStore(store, 60_000), cacheControl: 'public, max-age=60' }), () => ({ items: [] }))
-  .post('/orders', idempotency({ store: toIdempotencyStore(store) }), async (ctx) => {
-    const body = await ctx.jsonBody();
-    return orderFlow.start({ id: String(body?.id ?? '') });
-  });
+  .post('/orders', idempotency({ store: toIdempotencyStore(store) }), () => ({ ok: true }));
+```
+
+### Jobs at fixed times
+
+```typescript
+app.cron('clean-up', 60_000, async () => { /* every minute */ }, { onError: (err) => console.error(err) });
+```
+
+A run never overlaps with the one before it. One worker of `listenCluster()` runs the job; for several machines, add `{ store }`.
+
+<a id="background-queue-barejsqueue-signed-webhooks-barejswebhooks-prometheus-barejsmetrics--ai-streaming-barejsai"></a>
+### Work after the reply, and webhooks
+
+```typescript
+import { BareJS } from 'barejs';
+import { createQueue } from 'barejs/queue';
+import { sendWebhook, verifyWebhook } from 'barejs/webhooks';
+
+const jobs = createQueue({ concurrency: 4, retries: 3 });
+jobs.process<{ email: string }>('welcome', async (job) => { /* send email */ });
+
+const app = new BareJS()
+  // Receive: a request with a wrong signature gets 401
+  .post('/webhooks/stripe', verifyWebhook({ secret: process.env.WEBHOOK_SECRET!, header: 'stripe-signature', toleranceSec: 300 }), (ctx) => {
+    jobs.enqueue('welcome', { email: ctx.body.email });
+    return { received: true };
+  })
+  // Send: signed, and tried again when the other side fails
+  .post('/orders/:id/ship', async (ctx) => {
+    const sent = await sendWebhook('https://partner.example.com/hooks', { shipped: ctx.params.id }, { secret: process.env.WEBHOOK_SECRET! });
+    return { delivered: sent.ok };
+  })
+  .onStop(() => jobs.stop());
+```
+
+The queue lives in the process. With `createQueue({ store })` and `await jobs.restore()` at the start, its jobs survive a restart; a job that was running then runs again.
+
+### Workflows that survive a restart
+
+Each `step.run()` is stored, so after a crash the workflow goes on where it stopped and does not charge twice:
+
+```typescript
+import { BareJS } from 'barejs';
+import { memoryStore } from 'barejs/store';
+import { defineWorkflow } from 'barejs/workflow';
+
+const store = memoryStore(); // sqliteStore(db) or upstashStore(...) in production
+
+const orderFlow = defineWorkflow('order-flow', async (input: { id: string }, step) => {
+  const charge = await step.run('charge', () => ({ ok: true, id: input.id }));
+  await step.sleep('wait', 60_000);
+  const approval = await step.waitForEvent<{ approvedBy: string }>('approval', 'order.approved');
+  return { charge, approval };
+}, { store, suspendOnSleep: true }); // start() returns at the sleep
+
+const app = new BareJS()
+  .post('/orders/:id', (ctx) => orderFlow.start({ id: ctx.params.id }, { runId: ctx.params.id }))
+  .post('/orders/:id/approve', (ctx) => orderFlow.sendEvent(ctx.params.id, 'order.approved', { approvedBy: 'Ann' }, { bufferIfNotFound: true }))
+  .cron('wake-orders', 10_000, async () => { await orderFlow.resumeDue(); }); // goes on with the runs whose sleep is over
 ```
 
 ---
 
-## 11. Testing & Cross-Runtime Parity (`app.request`, `bareRpc`, `BareEdge`)
+<a id="6-production-observability-hooks--zero-trust-hardening"></a>
+## Logs, metrics and health
 
-### Zero-Network In-Memory Testing
+```typescript
+import { BareJS, healthcheck } from 'barejs';
+import { devtools } from 'barejs/devtools';
+import { metrics } from 'barejs/metrics';
+import { otel } from 'barejs/otel';
+
+const app = new BareJS()
+  .useLog({ format: 'json' }) // one line for each request; onLog: (entry) => … sends it elsewhere
+  .use(healthcheck({
+    path: '/health',
+    readyPath: '/ready',
+    version: '1.0.0',
+    checks: { db: async () => true } // false or an error gives 503
+  }))
+  // Prometheus
+  .use(metrics({ path: '/metrics', prefix: 'myapp_' }))
+  // OpenTelemetry
+  .use(otel({ url: 'https://otlp.example.com/v1/traces', serviceName: 'orders-api' }))
+  // A page with the last requests, off in production
+  .use(devtools({ path: '/__bare' }))
+  .onResponse((req, res, durationMs) => {
+    if (durationMs > 1000) console.warn(`slow: ${req.method} ${new URL(req.url).pathname} ${res.status}`);
+  });
+```
+
+Everyone who can reach `/metrics` can read it, so do not make it public. Traces and your own metrics are in the [cookbook](cookbook.md#6-observability-opentelemetry-otlp--prometheus-metrics).
+
+---
+
+<a id="7-multi-core-clustering-listencluster--nodejs-uwebsocketsjs-driver"></a>
+## Several CPU cores
+
+`app.listenCluster()` starts several processes on one port, on Bun, Node.js and Deno:
+
+```typescript
+import { BareJS } from 'barejs';
+
+const app = new BareJS().get('/ping', () => 'pong');
+
+// port, workers (default: one for each core), host, options
+app.listenCluster(8443, 4, '0.0.0.0', {
+  tls: { keyFileName: '/certs/server.key', certFileName: '/certs/server.crt' }, // optional HTTPS
+  maxRequestBodySize: 2 * 1024 * 1024
+});
+```
+
+A worker that dies is started again after 200 ms to 5 s, but not after `stop()`, and not when the app never started.
+
+On Node.js, install `uWebSockets.js` and BareJS uses it by itself, for HTTP and WebSocket. `engine: 'http'` keeps `node:http`, and `engine: 'uws'` fails when the package is missing.
+
+### What the workers share
+
+`listenCluster()` starts one process per CPU core. The built-in parts work as if they were one process, without any setting:
+
+| Part | With several workers | To change it |
+| :--- | :--- | :--- |
+| `rateLimit()` | `max` holds for all workers together | `store`, or `perWorker: true` to count in each worker |
+| `idempotency()` | A payment that is sent again runs once, whichever worker gets it | `store` |
+| `revokeToken()` | Every worker refuses the token; `await` it to be sure that all of them know | `revocationStore` |
+| `app.cron()` | One worker runs the job, and another takes over when that one dies | `store`, or `perWorker: true` to run it in every worker |
+| `ws.publish()` | Reaches the subscribers in every worker | None |
+| `memoryStore()`, and everything that uses it | One store, whose values must be JSON | Another store, or `perWorker: true` |
+| `memoryDriver()` (`barejs/memory`) | One set of records | `storeMemoryDriver(store)`, or `perWorker: true` |
+| `metrics()` | `/metrics` shows the sum; a gauge that you set gets a `worker` label | None |
+| `barejs/queue` with a `store` | Each worker keeps its own jobs, and takes over those of a worker that is gone | `storeKey` |
+| `devtools()` | Shows the requests of all workers | None |
+
+The state is kept in the main process, which serves no requests. It survives a worker that dies, but not a restart of the app. For state that must survive a restart, or for several machines, pass a `store`.
+
+- **The main process also runs your module** up to `listenCluster()`. Start work that belongs to the server, such as a timer or a queue, in `app.onStart()`, which only runs in the workers.
+- **Cost:** a request through `rateLimit()` takes one message to the main process and back, and `idempotency()` takes two: about 0.05 to 0.3 ms each. Other routes and `app.listen()` do not change. For a limit on a very busy route, use `perWorker: true` and divide `max` by the number of workers.
+- **When the main process does not answer** within 5 seconds, `rateLimit()`, `idempotency()` and `memoryStore()` fail with an error (`status` 503) instead of letting the request through. Other routes go on.
+- **Created after the start:** a `rateLimit()`, `idempotency()`, `memoryStore()` or `memoryDriver()` that is created inside a handler needs a `name`, so that the workers know which ones belong together. Create it once and keep it.
+- `cache()`, `createSingleflight()` and `circuitBreaker()` work per worker.
+- `await app.listenCluster()` returns in the main process when the first worker serves, and throws when none of them could start. `SIGTERM` lets running requests finish.
+
+---
+
+<a id="8-zero-node-edge-runtime-barejsedge"></a>
+<a id="8-zero-node-edge-runtime-barejs-edge"></a>
+## Edge and serverless
+
+`barejs/edge` has no `node:*` imports. It runs on Cloudflare Workers, Vercel Edge, Deno Deploy and Fastly Compute:
+
+```typescript
+import { BareJS, cors, securityHeaders, createSingleflight } from 'barejs/edge';
+
+const sf = createSingleflight();
+
+const app = new BareJS<{ API_KEY: string }>()
+  .use(securityHeaders())
+  .use(cors({ origin: '*' }))
+  .get('/ping', () => 'pong')
+  .get('/users/:id', (ctx) => ({
+    id: ctx.params.id,
+    region: ctx.req.headers.get('cf-ipcountry'),
+    hasKey: Boolean(ctx.env.API_KEY)
+  }))
+  .get('/cached', () => sf.do('report', async () => ({ generatedAt: Date.now() })));
+
+export default app;
+```
+
+<a id="aws-lambda-cloudflare-pages--netlify-adapters"></a>
+### AWS Lambda, Cloudflare Pages and Netlify
+
+```typescript
+import { BareJS } from 'barejs/edge';
+import { awsLambda } from 'barejs/aws-lambda';
+import { handle as cfPages } from 'barejs/cloudflare-pages';
+import { handle as netlify } from 'barejs/netlify';
+
+const app = new BareJS()
+  .get('/animals/:type?', (ctx) => ({ type: ctx.params.type ?? 'all' }))
+  .get('/users/:id{[0-9]+}', (ctx) => ({ id: Number(ctx.params.id) }));
+
+export const handler = awsLambda(app);   // AWS Lambda (API Gateway v1/v2 & ALB)
+export const onRequest = cfPages(app);   // Cloudflare Pages Functions
+export default netlify(app);             // Netlify Functions v2
+```
+
+<a id="bareedge-barejsedge-vs-barejs-barejs"></a>
+### What `barejs/edge` leaves out
+
+- `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
+- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
+
+| Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
+|---|---|---|
+| Runtime | Bun, Node.js, Deno | Workers, Lambda, Pages, Netlify, any Web-standard runtime |
+| `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
+| `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
+| JIT routing / schema / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
+| `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
+| `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
+| Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
+| Generator streaming, `onError()` non-`Response`, `basicAuth()` `{ user, username }`, `barejs/mcp`, `barejs/ssg`, `barejs/devtools`, `barejs/metrics` latency | Yes | Yes |
+| `bareClient` / `bareRpc` | Yes | Yes |
+
+---
+
+<a id="11-testing--cross-runtime-parity-apprequest-barerpc-bareedge"></a>
+<a id="zero-network-in-memory-testing"></a>
+## Testing and debugging
+
 Use `app.request()` or `bareRpc(app)` to test HTTP routes, WebSockets (including `subscribe`/`unsubscribe`/`publish`), SSE, and auth without binding a TCP port:
 
 ```typescript
@@ -735,7 +949,8 @@ const api = bareRpc(app);
 const { data } = await api.health.get();
 ```
 
-### Live Ephemeral-Port Testing on Node.js
+<a id="live-ephemeral-port-testing-on-nodejs"></a>
+### A real server in a test
 When binding port `0` in tests, `await app.listen()` before reading `server.port`. It rejects when the server cannot start, for example because the port is in use:
 
 ```typescript
@@ -744,23 +959,8 @@ const res = await fetch(`http://127.0.0.1:${server.port}/health`);
 await server.stop(true);
 ```
 
-### `BareEdge` (`barejs/edge`) vs `BareJS` (`barejs`)
-- `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
-- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
-
-| Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
-|---|---|---|
-| Runtime | Bun, Node.js, Deno | Workers, Lambda, Pages, Netlify, any Web-standard runtime |
-| `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
-| `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
-| JIT routing / schema / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
-| `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
-| `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
-| Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
-| Generator streaming, `onError()` non-`Response`, `basicAuth()` `{ user, username }`, `barejs/mcp`, `barejs/ssg`, `barejs/devtools`, `barejs/metrics` latency | Yes | Yes |
-| `bareClient` / `bareRpc` | Yes | Yes |
-
-### Debugging routes (Development DX)
+<a id="debugging-routes-development-dx"></a>
+### Find out why a route does not answer
 ```ts
 const app = new BareJS().get('/users', () => 'ok').post('/login', () => 'ok');
 app.listRoutes();                 // [{ method: 'GET', path: '/users' }, { method: 'POST', path: '/login' }]
@@ -771,8 +971,3 @@ app.suggestRoute('GET', '/usres'); // 'Did you mean "GET /users"?'
 - Hints also understand `:param` routes (`/users/5/psots` → `Did you mean "GET /users/:id/posts"?`). They work on `BareEdge` too.
 - With `NODE_ENV=development` (or any non-production `listen()` on `BareJS`), the default 404 JSON gains a `hint` field (method mismatch or closest static route). Production and custom `setNotFound()` bodies are untouched.
 - Trusting a reverse proxy is opt-in: `new BareJS().trustProxy(true)` (or a CIDR list). CORS exposes headers via `exposedHeaders`.
-
-
-
-
-

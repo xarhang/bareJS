@@ -67,7 +67,7 @@ const tidy = (s: any, engine: Engine, defs: number, depth = 0, inPlain = false):
  */
 const oneWay = (s: S): S => {
   const list = s.list?.map(oneWay);
-  const from = s.t === 'union' || s.t === 'inter' ? list!.findIndex(hasRef) : -1;
+  const from = list && (s.t === 'union' || s.t === 'inter') ? list.findIndex(hasRef) : -1;
   return {
     ...s,
     ...(s.s ? { s: oneWay(s.s) } : {}),

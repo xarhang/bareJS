@@ -564,7 +564,10 @@ const runQueue = async (c: Extract<Case, { kind: 'queue' }>, t: Target): Promise
       const failed = p.failed;
       await settle(mine.stop(), 6000, 'queue: stop() does not end');
       if (p.failed > failed) { unsafe = true; }
-      else if (!causes.has(SPOILT)) for (const r of recs.values()) r.doneStopped = r.done > 0;
+      else if (!causes.has(SPOILT)) {
+        // Not the jobs that ended in a process that crashed before it saved that: those run again
+        for (const r of recs.values()) if (doneHere.has(r.id)) r.doneStopped = true;
+      }
     } else {
       // enqueue() has no answer when the job is safe, so give it time to write
       for (let k = 0; k < 50 && !p.dead; k++) { await sleep(0); if (p.open === 0 && k > 2) break; }

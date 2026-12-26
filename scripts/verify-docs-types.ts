@@ -71,6 +71,8 @@ interface Result {
   blocks: number;
   skipped: number;
   options: number;
+  /** Option names in `docs/reference.md`, by the name of their function. */
+  reference: Map<string, Set<string>>;
 }
 
 const collectBlocks = (file: string, text: string, units: Map<string, Unit>, result: Result): void => {
@@ -172,6 +174,7 @@ const claimKeys = (type: string, body: string, at: { file: string; line: number 
 const APP_ROWS: Record<string, string> = {
   'new BareJS(': 'ConstructorParameters<typeof barejs.BareJS>[0]',
   'app.ws(': "Parameters<barejs.BareJS['ws']>[1]",
+  'app.rpc(': "Parameters<barejs.BareJS['rpc']>[2]",
   'app.docs(': "Parameters<barejs.BareJS['docs']>[1]",
   'app.useLog(': "Parameters<barejs.BareJS['useLog']>[0]",
   'app.listen(': "Parameters<barejs.BareJS['listen']>[3]"
@@ -182,6 +185,8 @@ const collectClaims = (file: string, text: string, functions: Map<string, string
   // A "Don't | Do" table shows wrong code on purpose
   let wrongColumn = false;
   let section: string | undefined;
+  /** Which parameter of `section` is `options`. */
+  let position = 0;
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.replace(/\\\|/g, '|');
@@ -194,14 +199,15 @@ const collectClaims = (file: string, text: string, functions: Map<string, string
     const checked = wrongColumn ? line.slice(line.indexOf('|', 1)) : line;
 
     if (line.startsWith('#')) {
-      const h = /^###\s+`(\w+)\(options\)`\s*$/.exec(line);
+      const h = /^###\s+`(\w+)\(([\w, ]*\boptions)\)`\s*$/.exec(line);
       section = h ? h[1] : undefined;
+      position = h ? h[2]!.split(',').length - 1 : 0;
     }
-    // | `option` | type | default | description |  under  ### `name(options)`
+    // | `option` | type | default | description |  under  ### `name(options)` or ### `name(path, options)`
     const row = section && /^\|\s*`(\w+)`(?:\s*\/\s*`(\w+)`)?\s*\|/.exec(line);
     if (row) {
       const from = functions.get(section!);
-      if (from) claims.push({ type: `Parameters<typeof ${from}>[0]`, keys: [row[1]!, row[2]].filter(Boolean) as string[], ...at });
+      if (from) claims.push({ type: `Parameters<typeof ${from}>[${position}]`, keys: [row[1]!, row[2]].filter(Boolean) as string[], ...at });
       else errors.push(`${file}:${i + 1} "${section}" is not exported by any subpath`);
     }
     const appRow = /^\|\s*`((?:new BareJS|app\.\w+)\()[^`]*`\s*\|\s*`(\{[^`]*\})`/.exec(line);
@@ -265,7 +271,7 @@ const typeCheck = (dir: string, files: string[]): Diagnostic[] => {
 };
 
 export const verifyDocTypes = async (docFiles: string[], htmlFiles: string[] = []): Promise<Result> => {
-  const result: Result = { errors: [], blocks: 0, skipped: 0, options: 0 };
+  const result: Result = { errors: [], blocks: 0, skipped: 0, options: 0, reference: new Map() };
   // By file name in the temporary folder
   const units = new Map<string, Unit>();
   const texts = docFiles.map((file) => [file, readFileSync(join(root, file), 'utf8')] as const);
@@ -295,6 +301,14 @@ export const verifyDocTypes = async (docFiles: string[], htmlFiles: string[] = [
 
   const claims: Claim[] = [];
   for (const [file, text] of texts) collectClaims(file, text, names, claims, result.errors);
+
+  for (const { file, type, keys } of claims) {
+    const name = file === 'docs/reference.md' && /^(?:Constructor)?Parameters<typeof \w+\.(\w+)>\[\d+\]$/.exec(type)?.[1];
+    if (!name) continue;
+    const known = result.reference.get(name) ?? new Set();
+    for (const key of keys) known.add(key);
+    result.reference.set(name, known);
+  }
 
   // One line per claim, so a diagnostic points at its claim
   const header = [

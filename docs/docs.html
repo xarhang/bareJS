@@ -301,6 +301,19 @@
       header { -webkit-backdrop-filter: blur(12px); }
       .layout { padding: 20px 16px 48px; }
       article :not(pre) > code { overflow-wrap: anywhere; }
+      article td > code { overflow-wrap: normal; }
+      article td:last-child { min-width: 200px; }
+      /* Option tables: name, type and default in one line, and the description below them in full width */
+      article table:has(th:nth-child(4):last-child) thead { display: none; }
+      article table:has(th:nth-child(4):last-child) tbody { display: block; border-top: 1px solid var(--border); }
+      article table:has(th:nth-child(4):last-child) tr {
+        display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+        padding: 12px 0; border-bottom: 1px solid var(--border);
+      }
+      article table:has(th:nth-child(4):last-child) td { padding: 0; border: 0; min-width: 0; }
+      article table:has(th:nth-child(4):last-child) td > code { overflow-wrap: anywhere; }
+      article table:has(th:nth-child(4):last-child) td:nth-child(3)::before { content: 'default '; color: var(--muted); font-size: 0.8rem; }
+      article table:has(th:nth-child(4):last-child) td:last-child { flex-basis: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
       .sheet, .backdrop { transition: none !important; }

@@ -1,0 +1,106 @@
+/**
+ * Checks that `docs/reference.md` leaves nothing out (part of `bun run test:docs`):
+ *
+ * 1. Every option of every exported function is in its option table, or in inline code such as `cache({ vary? })`.
+ * 2. Every public member of `BareJS`, `BareEdge`, `Context` and `EdgeContext` is named, with the options of its methods.
+ *
+ * `verify-docs-types.ts` checks the other direction. This one needs the compiler API, which TypeScript 7 does not have,
+ * so it uses TypeScript 5.
+ */
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import ts from 'typescript5';
+
+const root = process.cwd();
+const REFERENCE = 'docs/reference.md';
+
+/** Public in the types, but not meant for apps, and `bareTreaty`, the old name of `bareRpc`. */
+const INTERNAL = new Set(['bareTreaty', 'groupMiddleware', 'pluginName', 'pluginSeed', 'jsonBodySyncOrAsync', 'reset']);
+
+const CLASSES: Record<string, string[]> = { '.': ['BareJS', 'Context'], './edge': ['BareEdge', 'EdgeContext'] };
+
+export const verifyCoverage = (documented: Map<string, Set<string>>): { errors: string[]; checked: number } => {
+  const errors: string[] = [];
+  let checked = 0;
+  const text = readFileSync(join(root, REFERENCE), 'utf8');
+  const lines = text.split('\n');
+  const names = (part: string, name: string): boolean => new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(part);
+
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const entries = Object.entries<any>(pkg.exports).map(([subpath, target]) =>
+    [subpath, resolve(root, String(target.types).replace('./dist/types/', 'src/').replace(/\.d\.ts$/, '.ts'))] as const);
+  const program = ts.createProgram(entries.map(([, file]) => file), {
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    lib: ['lib.esnext.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
+    types: ['bun'],
+    typeRoots: [join(root, 'node_modules/@types')],
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    allowImportingTsExtensions: true
+  });
+  const checker = program.getTypeChecker();
+
+  const isOurs = (symbol: ts.Symbol): boolean => {
+    const file = symbol.valueDeclaration?.getSourceFile().fileName;
+    return file !== undefined && !file.includes('node_modules');
+  };
+  const isPublic = (symbol: ts.Symbol): boolean =>
+    !/^[_#]/.test(symbol.name) &&
+    (ts.getCombinedModifierFlags(symbol.valueDeclaration!) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) === 0;
+
+  /** Names of the options in the parameters called `options`, `opts` or `config`. */
+  const optionsOf = (symbol: ts.Symbol): Set<string> => {
+    const found = new Set<string>();
+    for (const signature of checker.getTypeOfSymbol(symbol).getCallSignatures()) {
+      for (const parameter of signature.getParameters()) {
+        if (!/opt(ion)?s$|^config$/i.test(parameter.name)) continue;
+        const type = checker.getNonNullableType(checker.getTypeOfSymbol(parameter));
+        for (const part of type.isUnion() ? type.types : [type]) {
+          if (!(part.flags & ts.TypeFlags.Object) || part.getCallSignatures().length > 0) continue;
+          for (const option of part.getProperties()) if (isOurs(option) && isPublic(option)) found.add(option.name);
+        }
+      }
+    }
+    return found;
+  };
+
+  const seen = new Set<ts.Symbol>();
+  for (const [subpath, file] of entries) {
+    const source = program.getSourceFile(file);
+    const module = source && checker.getSymbolAtLocation(source);
+    if (!module) {
+      errors.push(`${REFERENCE}: cannot read the exports of ${file}`);
+      continue;
+    }
+    for (const exported of checker.getExportsOfModule(module)) {
+      const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+      if (!(symbol.flags & ts.SymbolFlags.Value) || seen.has(symbol) || INTERNAL.has(exported.name)) continue;
+      seen.add(symbol);
+
+      const missing = [...optionsOf(symbol)].filter((option) => {
+        checked++;
+        return !documented.get(exported.name)?.has(option);
+      });
+      if (missing.length > 0) errors.push(`${REFERENCE}: ${exported.name}() has undocumented options: ${missing.join(', ')}`);
+
+      if (!CLASSES[subpath]?.includes(exported.name)) continue;
+      for (const member of checker.getDeclaredTypeOfSymbol(symbol).getProperties()) {
+        if (!isOurs(member) || !isPublic(member) || INTERNAL.has(member.name)) continue;
+        checked++;
+        if (!names(text, member.name)) {
+          errors.push(`${REFERENCE}: ${exported.name}.${member.name} is not documented`);
+          continue;
+        }
+        const rows = lines.filter((line) => new RegExp(`\\b(?:app|ctx)\\.${member.name}\\(|\`${member.name}\\(\\)\``).test(line)).join('\n');
+        const table = member.name.startsWith('listen') ? text.slice(text.indexOf('Options of `listen()`'), text.indexOf('### `generateOpenAPISpec')) : rows;
+        const gaps = [...optionsOf(member)].filter((option) => !names(table, option));
+        if (gaps.length > 0) errors.push(`${REFERENCE}: ${exported.name}.${member.name}() has undocumented options: ${gaps.join(', ')}`);
+      }
+    }
+  }
+  if (checked < 200) errors.push(`${REFERENCE}: the coverage check found only ${checked} names, so it checks nothing`);
+  return { errors, checked };
+};

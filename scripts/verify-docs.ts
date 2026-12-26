@@ -252,7 +252,7 @@ if (!existsSync(docsJsonPath)) {
 }
 
 // 7. Type-check code blocks, examples and documented option names against src/
-const typed = await verifyDocTypes(DOC_FILES);
+const typed = await verifyDocTypes(DOC_FILES, ['docs/index.html']);
 for (const e of typed.errors) console.error(`❌ ${e}`);
 errors += typed.errors.length;
 

@@ -8,7 +8,7 @@ A zero-config, single-command full-stack AI application showcasing:
 - **Strict Tenant/User Isolation** — switch between `acme / alice` and `acme / bob` in the UI to verify zero cross-tenant leakage
 - **Vercel AI SDK Data Stream v1 (`barejs/ai`)** — real-time token + tool-call streaming on `POST /api/chat`
 - **OAuth 2.1 / RFC 9728 MCP Server (`barejs/mcp`)** — Streamable HTTP MCP at `POST /mcp` and discovery at `/.well-known/oauth-protected-resource`
-- **Browser-Only Typed RPC (`barejs/client`, 3.5 KB gz)** — served at `/client.js`
+- **Browser-Only Typed RPC (`barejs/client`)** — served at `/client.js`
 
 ## Quick Start
 

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798246687936,
+  "lastUpdate": 1798248912363,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11475,6 +11475,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4199.743456526623,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ba7041b113638c0df054df6aad775d13c36d4a74",
+          "message": "chore(deps-dev): bump hono from 5.0.0 to 5.0.5 (#34)",
+          "timestamp": "2026-12-26T01:33:23Z",
+          "tree_id": "6203510f22b450b7653e6020fa1eee64ec3685d1",
+          "url": "https://github.com/xarhang/bareJS/commit/ba7041b113638c0df054df6aad775d13c36d4a74"
+        },
+        "date": 1798248911923,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1322.3496262680192,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1734.6299366855,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 8424.696349905602,
             "unit": "undefined"
           }
         ]

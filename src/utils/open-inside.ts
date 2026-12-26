@@ -2,7 +2,7 @@ import {
   closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, statSync, type Stats
 } from 'node:fs';
 import { sep } from 'node:path';
-import { runtime, type RuntimeFileHandle } from '../runtime';
+import { runtime } from '../runtime';
 import { lazyFileStream } from '../runtime/file-stream';
 
 // macOS refuses a symlink anywhere in the path with O_NOFOLLOW_ANY; elsewhere only the last part can be refused.
@@ -46,8 +46,8 @@ const openedInside = (fd: number, st: Stats, realFile: string, realRoot: string)
 /** An open file. Call `close()` when `body()` was not called. */
 export interface OpenedFile {
   readonly st: Stats;
-  /** Bytes `start` to `end` (exclusive). Closes the file, now or when the stream ends. */
-  body(handle: RuntimeFileHandle, start: number, end: number): any;
+  /** Bytes `start` to `end` (exclusive). Closes the file, now or when the stream ends. `path` is its real path. */
+  body(path: string, start: number, end: number): any;
   close(): void;
 }
 
@@ -81,12 +81,20 @@ let canReadProc = HAS_PROC;
  */
 export const openPlain = (path: string, realRoot: string): (OpenedFile & { realFile: string }) | null => {
   if (!canReadProc) return null;
-  let fd: number;
   try {
     // First, because opening a named pipe or a device has effects
     const found = statSync(path);
-    if (!found.isFile() || !canSendOpened(Number(found.size))) return null;
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    return found.isFile() && canSendOpened(Number(found.size)) ? openFound(path, realRoot, 0) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Opens what `stat()` or `lstat()` has found to be a file. */
+const openFound = (path: string, realRoot: string, flags: number): (OpenedFile & { realFile: string }) | null => {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | flags);
   } catch {
     return null;
   }
@@ -111,6 +119,16 @@ export const openPlain = (path: string, realRoot: string): (OpenedFile & { realF
   return result;
 };
 
+/** What `lstat()` says, without following a symlink; `undefined` when nothing is there. */
+export const lookAt = (path: string): Stats | undefined => lstatSync(path, { throwIfNoEntry: false });
+
+/**
+ * Opens a file that `lookAt()` has found, unless a symlink took its place. Its folder is then the real folder of all that
+ * `lookAt()` finds next to it. `null` as for `openPlain()`.
+ */
+export const openSibling = (path: string, realRoot: string): (OpenedFile & { realFile: string }) | null =>
+  canReadProc ? openFound(path, realRoot, constants.O_NOFOLLOW) : null;
+
 /**
  * Opens a path that `realpath()` returned and checks the file that was opened, not the name: between a check
  * of the name and the opening, the file or a folder above it can be replaced with a symlink that leaves the root.
@@ -125,7 +143,7 @@ export const openInside = (realFile: string, realRoot: string): OpenedFile | nul
 const openedFile = (fd: number, st: Stats, realFile: string, realRoot: string): OpenedFile => ({
   st,
   close: () => closeSync(fd),
-  body(handle, start, end) {
+  body(path, start, end) {
     const length = end - start;
     if (length <= READ_AT_ONCE_BYTES) {
       try {
@@ -143,6 +161,7 @@ const openedFile = (fd: number, st: Stats, realFile: string, realRoot: string): 
     }
     if (!canSendOpened(length)) {
       closeSync(fd);
+      const handle = runtime.openFile(path);
       return start === 0 && end === Number(st.size) ? handle.full(end) : handle.slice(start, end);
     }
     // Opened again at the first read, so that a response that is never sent keeps nothing open

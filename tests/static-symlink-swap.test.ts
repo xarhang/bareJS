@@ -12,11 +12,18 @@ let dir: string;
 let root: string;
 const original = runtime;
 
-const get = (mw: any, path: string, headers: Record<string, string> = {}, method = 'GET'): Promise<Response> =>
-  mw(
-    { req: new Request(`http://localhost${path}`, { method, headers }), status: (status: number) => ({ send: (b: string) => new Response(b, { status }) }) },
+/** Runs when `staticFile()` reads the `Range` header, which is after its checks and before it reads the file. */
+let onRange: (() => void) | undefined;
+
+const get = (mw: any, path: string, headers: Record<string, string> = {}, method = 'GET'): Promise<Response> => {
+  const req = new Request(`http://localhost${path}`, { method, headers });
+  const sent = new Headers(headers);
+  Object.defineProperty(req, 'headers', { value: { get: (name: string) => { if (name === 'range') onRange?.(); return sent.get(name); } } });
+  return mw(
+    { req, status: (status: number) => ({ send: (b: string) => new Response(b, { status }) }) },
     () => new Response('missing', { status: 404 })
   );
+};
 
 beforeAll(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'bare-swap-')));
@@ -31,16 +38,20 @@ beforeEach(() => {
     writeFileSync(join(dir, 'outside', name), 'S'.repeat(size));
   }
 });
-afterEach(() => setRuntime(original));
+afterEach(() => { setRuntime(original); onRange = undefined; });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /** Swaps the file for a symlink after `staticFile()` and `file()` have checked its path */
 const swapAfterCheck = (name: string): void => {
+  onRange = () => {
+    rmSync(join(root, name), { force: true });
+    symlinkSync(join('..', 'outside', name), join(root, name));
+  };
+  const swap = onRange;
   setRuntime({
     ...original,
     openFile(path: string) {
-      rmSync(join(root, name), { force: true });
-      symlinkSync(join('..', 'outside', name), join(root, name));
+      swap();
       return original.openFile(path);
     }
   });
@@ -48,6 +59,7 @@ const swapAfterCheck = (name: string): void => {
 
 /** A small file was already read. A large one is opened again to send it, and the reply is cut when it is not the same file. */
 const expectChecked = async (res: Response, name: string): Promise<void> => {
+  expect(readlinkSync(join(root, name))).toContain('outside');
   if (name === 'small.txt') expect(await res.text()).toBe('p'.repeat(1000));
   else expect(await res.text().catch((err) => err.message)).toBe('[BareJS] The file changed before it was sent');
 };

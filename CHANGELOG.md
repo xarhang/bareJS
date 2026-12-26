@@ -4,6 +4,9 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **`staticFile({ precompressed: true })`** is faster: it opens only the `.br` or `.gz` file that it sends, and no longer the original too. With or without the option, it no longer makes a file object for each request to find the type.
+
 ### Fixed
 - **Bun** and **uWebSockets.js**: of two routes that differ only in the name of a parameter, such as `/u/:id` and `/u/:name`, the one registered last always answers, as in `app.fetch()` and on node:http. Registering the first path again after the second had no effect.
 - **`compress()`**: an `encodings` option that is not a list, such as an empty string from a setting, no longer makes every request answer `500`. One name is taken as a list of one, and unknown names are left out.

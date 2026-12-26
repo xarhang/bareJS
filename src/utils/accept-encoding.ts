@@ -29,7 +29,7 @@ export const createNegotiator = <T extends string>(offered: readonly T[]): ((acc
     taken.push({ name: 'identity', q: qMap.get('identity') ?? 0 });
     // `sort()` keeps the order of equal ones
     const best = taken.filter(({ q }) => q > 0).sort((a, b) => b.q - a.q).map(({ name }) => name);
-    if (known.size < 64) known.set(accept, best);
+    if (known.size < 64 && accept.length <= 128) known.set(accept, best);
     return best;
   };
 };

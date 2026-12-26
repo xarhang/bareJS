@@ -6,7 +6,7 @@ import { isProdEnv } from '../core/env';
 import { requestOf } from '../core/head-request';
 import { LazyContext, LazyReply } from '../core/lazy-request';
 import { createNegotiator } from './accept-encoding';
-import { canSendOpened, isInside, openInside, openPlain, type OpenedFile } from './open-inside';
+import { canSendOpened, isInside, lookAt, openInside, openPlain, openSibling, type OpenedFile } from './open-inside';
 
 /** Configuration and type contract for `StaticMetadataCacheOptions`. */
 export interface StaticMetadataCacheOptions {
@@ -44,7 +44,23 @@ interface StaticMetaEntry {
 
 // `%2F`, `%5C` and the escapes of A-Z a-z 0-9 - . _ ~, which no client has a reason to send
 const DISGUISED_ESCAPE_RE = /%(?:2[def]|3\d|4[1-9a-f]|5[0-9acf]|6[1-9a-f]|7[0-9ae])/i;
+const DOT_SEGMENT_RE = /(?:^|[\\/])\./;
 const ODD_SEGMENT_RE = /[\\/]{2}|(?:^|[\\/])\.\.?(?:[\\/]|$)/;
+
+/** The types that the runtime gives, by extension. Each look at one makes a file object. */
+const knownTypes = new Map<string, string>();
+const typeOf = (path: string): string => {
+  const dot = path.lastIndexOf('.');
+  // `.js` and `js` are names without an extension
+  if (dot <= path.lastIndexOf(sep) + 1 || path.length - dot > 16) return runtime.openFile(path).type;
+  const extension = path.slice(dot);
+  let type = knownTypes.get(extension);
+  if (type === undefined) {
+    ({ type } = runtime.openFile(path));
+    if (knownTypes.size < 256) knownTypes.set(extension, type);
+  }
+  return type;
+};
 
 const PRECOMPRESSED = { br: '.br', gzip: '.gz' } as const;
 type Precompressed = keyof typeof PRECOMPRESSED;
@@ -90,6 +106,36 @@ const openVariant = (accepted: ReadonlyArray<Precompressed | 'identity'>, source
     } catch { /* Gone, or not readable: the original is still there */ }
   }
   return null;
+};
+
+/**
+ * The compressed file without opening the original, which is not sent. For two plain files next to each other: the folder
+ * of the opened one is the folder of both. `null` when there is no good one, `undefined` for all that needs a closer look.
+ */
+const openVariantFirst = (accepted: ReadonlyArray<Precompressed | 'identity'>, source: string, realRoot: string): (Variant & { original: Stats; originalFile: string }) | null | undefined => {
+  try {
+    const original = lookAt(source);
+    if (!original?.isFile()) return undefined;
+    const size = Number(original.size);
+    const isGood = (st: Stats): boolean => Number(st.size) > 0 && Number(st.size) < size && seconds(st.mtimeMs) >= seconds(original.mtimeMs);
+    for (const encoding of accepted) {
+      if (encoding === 'identity') break;
+      const path = source + PRECOMPRESSED[encoding];
+      const found = lookAt(path);
+      if (!found) continue;
+      if (!found.isFile() || !canSendOpened(Number(found.size))) return undefined;
+      if (!isGood(found)) continue;
+      const opened = openSibling(path, realRoot);
+      if (!opened) return undefined;
+      const { realFile, st } = opened;
+      if (isGood(st)) return { encoding, realFile, st, opened, original, originalFile: realFile.slice(0, -PRECOMPRESSED[encoding].length) };
+      opened.close();
+      return undefined;
+    }
+    return null;
+  } catch {
+    return undefined;
+  }
 };
 
 /** BareJS exported `staticFile`. */
@@ -149,9 +195,8 @@ export const staticFile = (
       const sendBody = !isHead && sz > 0;
       if (!sendBody || !opened.st.isFile()) opened.close();
       if (!opened.st.isFile()) return downstream;
-      const file = runtime.openFile(resolvedFallback);
       const headers: Record<string, string> = {
-        'Content-Type': file.type || 'text/html; charset=utf-8',
+        'Content-Type': typeOf(resolvedFallback) || 'text/html; charset=utf-8',
         'Cache-Control': 'no-cache'
       };
       if (negotiate) headers['Vary'] = 'Accept-Encoding';
@@ -162,11 +207,10 @@ export const staticFile = (
         else {
           opened.close();
           sz = Number(variant.st.size);
-          const compressed = runtime.openFile(variant.realFile);
-          return new Response(variant.opened ? variant.opened.body(compressed, 0, sz) : compressed.full(sz), { headers });
+          return new Response(variant.opened ? variant.opened.body(variant.realFile, 0, sz) : runtime.openFile(variant.realFile).full(sz), { headers });
         }
       }
-      return new Response(sendBody ? opened.body(file, 0, sz) : (isHead ? null : ''), { headers });
+      return new Response(sendBody ? opened.body(resolvedFallback, 0, sz) : (isHead ? null : ''), { headers });
     } catch {
       return downstream;
     }
@@ -200,12 +244,14 @@ export const staticFile = (
     }
 
     // Dotfiles (.env, .git, ...) are treated as missing; /.well-known is public by definition (RFC 8615)
-    if (decodedPath.split(/[\\/]/).some((seg) => seg.charCodeAt(0) === 46 && seg !== '.well-known' && seg !== '.' && seg !== '..')) {
+    if (DOT_SEGMENT_RE.test(decodedPath) && decodedPath.split(/[\\/]/).some((seg) => seg.charCodeAt(0) === 46 && seg !== '.well-known' && seg !== '.' && seg !== '..')) {
       return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
     }
 
-    const relativePath = decodedPath.replace(/^\/+/, '');
-    const filePath = resolve(rootDir, relativePath);
+    const isOdd = DISGUISED_ESCAPE_RE.test(rawPath) || ODD_SEGMENT_RE.test(decodedPath);
+    const filePath = isOdd || sep !== '/' || decodedPath.charCodeAt(0) !== 47 || decodedPath.endsWith('/')
+      ? resolve(rootDir, decodedPath.replace(/^\/+/, ''))
+      : rootPrefix + decodedPath.slice(1);
 
     if (filePath !== rootDir && !filePath.startsWith(rootPrefix)) {
       return ctx.status(403).send('Forbidden');
@@ -214,9 +260,11 @@ export const staticFile = (
     // Routes and middleware match the raw path. Another spelling of it (`/%61dmin/x`, `/a/..%2Fadmin/x`,
     // `//admin/x`) would skip their auth checks and still name the same file, so it is treated as missing.
     // The existence check saves requests for other routes three trips through the async file system queue.
+    const accept = negotiate && !isOdd && knownRealRoot !== undefined ? req.headers?.get?.('accept-encoding') : undefined;
+    const first = accept ? openVariantFirst(negotiate!(accept), filePath, knownRealRoot!) : undefined;
     if (
-      DISGUISED_ESCAPE_RE.test(rawPath) || ODD_SEGMENT_RE.test(decodedPath) ||
-      (!existsSync(filePath) && (filePath.endsWith('.html') || !existsSync(`${filePath}.html`)))
+      isOdd ||
+      (first === undefined && !existsSync(filePath) && (filePath.endsWith('.html') || !existsSync(`${filePath}.html`)))
     ) {
       return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
     }
@@ -230,7 +278,7 @@ export const staticFile = (
     let opened: OpenedFile | null = null;
 
     // Before the first file, `knownRealRoot` is not there yet
-    const plain = knownRealRoot !== undefined ? openPlain(filePath, knownRealRoot) : null;
+    const plain = knownRealRoot !== undefined && !first ? openPlain(filePath, knownRealRoot) : null;
     if (plain) {
       opened = plain;
       realFile = plain.realFile;
@@ -239,8 +287,14 @@ export const staticFile = (
       etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
     }
 
-    const cached = plain ? undefined : metaCache?.get(filePath);
-    let cacheValidated = plain !== null;
+    if (first) {
+      opened = first.opened;
+      realFile = first.originalFile;
+      fileSize = Number(first.original.size);
+    }
+
+    const cached = plain || first ? undefined : metaCache?.get(filePath);
+    let cacheValidated = Boolean(plain || first);
     if (cached && Date.now() < cached.expiresAt) {
       try {
         // Every cache hit is still checked for symlink changes. For a file whose path was just
@@ -352,7 +406,7 @@ export const staticFile = (
       }
     }
 
-    const openFirst = !plain && canSendOpened(fileSize);
+    const openFirst = !plain && !first && canSendOpened(fileSize);
     try {
       if (openFirst) opened = openInside(realFile, await getRealRoot());
     } catch (err: any) {
@@ -366,7 +420,7 @@ export const staticFile = (
     }
     let bodyTaken = false;
     try {
-      if (opened) {
+      if (opened && !first) {
         if (!opened.st.isFile()) {
           metaCache?.delete(filePath);
           return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
@@ -380,20 +434,22 @@ export const staticFile = (
           etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
         }
       }
-      const original = runtime.openFile(realFile);
-      let file = original;
-      const variant = negotiate ? variantFor(req, source, fileSize, mtimeMs, knownRealRoot ?? await getRealRoot()) : null;
+      const type = typeOf(realFile);
+      const variant = first !== undefined ? first : negotiate ? variantFor(req, source, fileSize, mtimeMs, knownRealRoot ?? await getRealRoot()) : null;
       if (variant) {
-        opened?.close();
+        if (variant !== first) opened?.close();
         opened = variant.opened;
-        file = runtime.openFile(variant.realFile);
+        realFile = variant.realFile;
         fileSize = Number(variant.st.size);
         if (enableEtag) etag = `W/"${fileSize.toString(16)}-${Math.floor(Number(variant.st.mtimeMs)).toString(16)}-${variant.encoding}"`;
       }
       const takeBody = (start: number, end: number): any => {
-        if (!opened) return start === 0 && end === fileSize ? file.full(end) : file.slice(start, end);
-        bodyTaken = true;
-        return opened.body(file, start, end);
+        if (opened) {
+          bodyTaken = true;
+          return opened.body(realFile, start, end);
+        }
+        const file = runtime.openFile(realFile);
+        return start === 0 && end === fileSize ? file.full(end) : file.slice(start, end);
       };
 
       const headers: Record<string, string> = {
@@ -469,11 +525,11 @@ export const staticFile = (
           });
         }
         headers['content-range'] = `bytes ${start}-${end}/${fileSize}`;
-        if (original.type) headers['content-type'] = original.type;
+        if (type) headers['content-type'] = type;
         return reply(206, method === 'HEAD' ? null : takeBody(start, end + 1), end - start + 1);
       }
 
-      if (original.type) headers['content-type'] = original.type;
+      if (type) headers['content-type'] = type;
       return reply(200, method === 'HEAD' ? null : (fileSize === 0 ? '' : takeBody(0, fileSize)), fileSize);
     } finally {
       if (opened && !bodyTaken) opened.close();

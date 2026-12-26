@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { file, staticFile } from '../src';
 import { runtime, setRuntime } from '../src/runtime';
-import { openInside } from '../src/utils/open-inside';
+import { openInside, openPlain } from '../src/utils/open-inside';
 
 const isBun = runtime.name === 'bun';
 let dir: string;
@@ -133,4 +134,72 @@ test.skipIf(process.platform !== 'linux')('no descriptor stays open', async () =
   }
   await new Promise((r) => setTimeout(r, 100));
   expect(open()).toBeLessThan(10);
+});
+
+/** Paths of every kind. The second request for a file takes the short way, and the first one never does. */
+describe.skipIf(process.platform === 'win32')('the short way of staticFile()', () => {
+  let base: string;
+  beforeAll(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'bare-plain-')));
+    for (const name of ['real/sub', 'out/sub', 'real-evil']) mkdirSync(join(base, name), { recursive: true });
+    for (const name of ['real/a.txt', 'real/page.html', 'real/sub/index.html', 'real/.env', 'real/empty.txt', 'real/gone (deleted)', 'out/s.txt', 'out/s.html', 'out/sub/index.html', 'real-evil/s.txt']) {
+      writeFileSync(join(base, name), name === 'real/empty.txt' ? '' : `content of ${name}`);
+    }
+    writeFileSync(join(base, 'real/large.txt'), 'l'.repeat(100_000));
+    const links = {
+      'link.txt': 'a.txt', 'link.bin': 'page.html', 'twice.txt': 'link.txt', folder: 'sub', 'absolute.txt': join(base, 'real/a.txt'), 'back.txt': '../root/a.txt',
+      'out.txt': '../out/s.txt', 'outpage.html': '../out/s.html', outside: '../out', 'evil.txt': '../real-evil/s.txt', dangling: 'nowhere', loop: 'loop', device: '/dev/zero', '../root': 'real'
+    };
+    for (const [name, target] of Object.entries(links)) symlinkSync(target, join(base, 'real', name));
+    execFileSync('mkfifo', [join(base, 'real/pipe')]);
+  });
+  afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+  test('gives the same replies', async () => {
+    const paths = [
+      '', 'a.txt', 'page', 'page.html', 'sub', 'sub/', 'sub/index', '.env', 'empty.txt', 'large.txt', 'gone%20(deleted)', 'link.txt', 'link.bin', 'twice.txt', 'folder', 'folder/index.html',
+      'absolute.txt', 'back.txt', 'out.txt', 'outpage', 'outpage.html', 'outside', 'outside/', 'outside/s.txt', 'outside/s', 'evil.txt', 'dangling', 'loop', 'device', 'pipe', 'a.txt/', 'a.txt/b', 'none'
+    ];
+    const seen: Record<string, number> = {};
+    for (const folder of ['real', 'root']) {
+      for (const cacheMetadata of [false, true]) {
+        const warm = staticFile(join(base, folder), { cacheMetadata });
+        await get(warm, '/a.txt');
+        for (const path of paths) {
+          for (const [method, headers] of [['GET', {}], ['HEAD', {}], ['GET', { range: 'bytes=1-3' }], ['GET', { 'if-none-match': '*' }]] as const) {
+            const show = async (mw: any) => {
+              const res = await get(mw, `/${path}`, headers, method);
+              return { status: res.status, headers: [...res.headers], body: await res.text() };
+            };
+            const reply = await show(warm);
+            expect({ folder, path, method, headers, reply }).toEqual({ folder, path, method, headers, reply: await show(staticFile(join(base, folder), { cacheMetadata })) });
+            expect(reply.body).not.toMatch(/content of (?:out|real-evil|real\/\.env)/);
+            if (method === 'GET' && !('range' in headers) && !('if-none-match' in headers)) seen[path] = reply.status;
+          }
+        }
+      }
+    }
+    expect([seen['a.txt'], seen['folder/index.html'], seen['twice.txt'], seen['out.txt'], seen['outside/s.txt'], seen['evil.txt'], seen.pipe, seen.none]).toEqual([200, 200, 200, 403, 403, 403, 404, 404]);
+  });
+
+  test('a folder that becomes a link out of the root is refused at once', async () => {
+    const mw = staticFile(join(base, 'real'), { cacheMetadata: true });
+    for (let i = 0; i < 2; i++) expect((await get(mw, '/sub/index.html')).status).toBe(200);
+    renameSync(join(base, 'real/sub'), join(base, 'real/sub-old'));
+    symlinkSync('../out/sub', join(base, 'real/sub'));
+    expect((await get(mw, '/sub/index.html')).status).toBe(403);
+    rmSync(join(base, 'real/sub'));
+    renameSync(join(base, 'real/sub-old'), join(base, 'real/sub'));
+    expect((await get(mw, '/sub/index.html')).status).toBe(200);
+  });
+
+  test.skipIf(process.platform !== 'linux')('is only for files in the root', () => {
+    const root = join(base, 'real');
+    for (const [name, target] of [['a.txt', 'a.txt'], ['twice.txt', 'a.txt'], ['folder/index.html', 'sub/index.html'], ['gone (deleted)', 'gone (deleted)']] as const) {
+      const opened = openPlain(join(root, name), root);
+      expect(opened?.realFile).toBe(join(root, target));
+      opened!.close();
+    }
+    for (const name of ['out.txt', 'outside/s.txt', 'evil.txt', 'sub', 'pipe', 'device', 'dangling', 'none']) expect({ name, opened: openPlain(join(root, name), root) }).toEqual({ name, opened: null });
+  });
 });

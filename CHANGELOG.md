@@ -13,6 +13,7 @@ All notable changes to **BareJS** are documented in this file.
 - **uWebSockets.js**: requests that do not take the fast path, for example in an app with `onError()` or `cors()`, only make a web `Request` and `Response` when code needs one, as on `node:http`. Apps with `onRequest()` or `onResponse()` hooks run as before.
 - **uWebSockets.js**: a handler takes the slow path for what it uses of `ctx`, and no longer because of a name such as `user` or a call such as `db.get(id)`.
 - **`staticFile()` and `ctx.bytes()`** on uWebSockets.js and `node:http`: a file up to 64 KB, or bytes in memory, are sent without a web `Response` and its stream, unless code reads the reply. The checks of `staticFile()` are the same.
+- **`staticFile()`** on Linux opens a small file once and asks the system where the opened file is, instead of resolving its path before that too. Files outside the folder get the same `403`.
 
 ## [0.3.15] - 2026-12-25
 

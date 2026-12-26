@@ -5,7 +5,7 @@ import { runtime } from '../runtime';
 import { isProdEnv } from '../core/env';
 import { requestOf } from '../core/head-request';
 import { LazyContext, LazyReply } from '../core/lazy-request';
-import { canSendOpened, openInside, type OpenedFile } from './open-inside';
+import { canSendOpened, openInside, openPlain, type OpenedFile } from './open-inside';
 
 /** Configuration and type contract for `StaticMetadataCacheOptions`. */
 export interface StaticMetadataCacheOptions {
@@ -48,6 +48,8 @@ export const staticFile = (
   const rootDir = resolve(process.cwd(), root);
   const rootPrefix = rootDir.endsWith(sep) ? rootDir : rootDir + sep;
   let realRootPromise: Promise<string> | null = null;
+  /** What `getRealRoot()` gave. */
+  let knownRealRoot: string | undefined;
   const maxAge = options.maxAge ?? 3600;
   const enableEtag = options.etag !== false;
 
@@ -61,7 +63,7 @@ export const staticFile = (
 
   const getRealRoot = (): Promise<string> => {
     if (!realRootPromise) {
-      realRootPromise = realpath(rootDir).catch((err) => {
+      realRootPromise = realpath(rootDir).then((path) => (knownRealRoot = path), (err) => {
         realRootPromise = null;
         throw err;
       });
@@ -154,9 +156,20 @@ export const staticFile = (
     let fileSize = 0;
     let mtimeMs = 0;
     let etag = '';
+    let opened: OpenedFile | null = null;
 
-    const cached = metaCache?.get(filePath);
-    let cacheValidated = false;
+    // Before the first file, `knownRealRoot` is not there yet
+    const plain = knownRealRoot !== undefined ? openPlain(filePath, knownRealRoot) : null;
+    if (plain) {
+      opened = plain;
+      realFile = plain.realFile;
+      fileSize = Number(plain.st.size);
+      mtimeMs = Math.floor(Number(plain.st.mtimeMs));
+      etag = enableEtag ? `W/"${fileSize.toString(16)}-${mtimeMs.toString(16)}"` : '';
+    }
+
+    const cached = plain ? undefined : metaCache?.get(filePath);
+    let cacheValidated = plain !== null;
     if (cached && Date.now() < cached.expiresAt) {
       try {
         // Every cache hit is still checked for symlink changes. For a file whose path was just
@@ -266,8 +279,7 @@ export const staticFile = (
       }
     }
 
-    const openFirst = canSendOpened(fileSize);
-    let opened: OpenedFile | null = null;
+    const openFirst = !plain && canSendOpened(fileSize);
     try {
       if (openFirst) opened = openInside(realFile, await getRealRoot());
     } catch (err: any) {

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { syncDocs } from './sync-docs';
 import { verifyDocTypes } from './verify-docs-types';
 import { verifyCoverage } from './verify-docs-coverage';
+import { verifyDocsRun } from './verify-docs-run';
 import { verifySite } from './verify-site';
 
 const DOC_FILES = [
@@ -267,6 +268,11 @@ for (const e of coverage.errors) {
   errors++;
 }
 
+// 7c. Run the code blocks and send requests to their routes
+const run = await verifyDocsRun(DOC_FILES);
+for (const e of run.errors) console.error(`❌ ${e}`);
+errors += run.errors.length;
+
 // 8. Render every page of the website and follow its links
 const siteErrors = verifySite();
 for (const e of siteErrors) console.error(`❌ ${e}`);
@@ -277,4 +283,4 @@ if (errors > 0) {
   process.exit(1);
 }
 
-console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + docs/docs.json + context7.json + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ + ${typed.blocks} typed code blocks (${typed.skipped} skipped) + ${typed.options} documented options + ${coverage.checked} names of the API in the reference + auto-sync (${syncMetrics.edgeSize} edge, ${syncMetrics.clientSize} client, ${syncMetrics.testFiles} test suites) — 0 drift!`);
+console.log(`✅ Verified ${DOC_FILES.length} docs/skill files + docs/index.html + docs/docs.json + context7.json + ${Object.keys(EXPECTED_EXPORTS).length} runtime export maps + examples/ + ${typed.blocks} typed code blocks (${typed.skipped} skipped) + ${run.requests} requests to ${run.ran} running examples (${run.missingLibrary} need a library that is not installed, ${run.skipped} skipped) + ${typed.options} documented options + ${coverage.checked} names of the API in the reference + auto-sync (${syncMetrics.edgeSize} edge, ${syncMetrics.clientSize} client, ${syncMetrics.testFiles} test suites) — 0 drift!`);

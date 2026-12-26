@@ -8,6 +8,7 @@ Because BareJS is built on Web Standard `Request` (`ctx.req`) and `Response`, mo
 
 Mount Better-Auth's Web Standard `handler(req)` directly on `/api/auth/*`:
 
+<!-- docs-run: skip imports a file of the reader -->
 ```typescript
 import { BareJS } from 'barejs';
 import { auth } from './auth'; // betterAuth({ ... })
@@ -346,6 +347,7 @@ const app = new BareJS()
 
 ### PostgreSQL (`Bun.sql` / `postgres` / `pg`)
 
+<!-- docs-run: skip needs a PostgreSQL server -->
 ```typescript
 // Bun native SQL (zero external driver):
 import { sql } from 'bun';

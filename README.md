@@ -135,7 +135,7 @@ const app = new BareJS().use(mcp({
 }));
 // -> Claude Code / Cursor / ChatGPT sign in via OAuth 2.1 (RFC 9728 metadata served for you)
 
-const agent = createAgent({ model: openaiModel({ apiKey, model: 'gpt-4.1-mini' }), tools: await toolsFromApp(app) });
+const agent = createAgent({ model: openaiModel({ apiKey, model: 'gpt-4.1-mini' }), tools: await toolsFromApp(app, { headers: { authorization: `Bearer ${userToken}` } }) });
 await agent.run('Remember that I like oolong tea'); // agent.stream(..., { format: 'vercel' }) · agent.asWorkflow(...)
 ```
 

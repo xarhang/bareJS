@@ -174,6 +174,7 @@
       padding-bottom: 8px; border-bottom: 1px solid var(--border);
       scroll-margin-top: 76px;
     }
+    article h4 { font-size: 1rem; font-weight: 700; margin: 18px 0 6px; scroll-margin-top: 76px; }
     article h3 { font-size: 1.1rem; font-weight: 700; margin: 22px 0 8px; color: var(--accent); scroll-margin-top: 76px; }
     article p { margin: 10px 0 14px; color: #d5def0; }
     article ul, article ol { margin: 10px 0 16px 22px; color: #d5def0; }
@@ -389,6 +390,7 @@
     </article>
   </div>
 
+  <script src="./docs-render.js"></script>
   <script>
     const DOCS = {
       guide: { file: './docs/guide.md', title: 'Comprehensive Guide — BareJS', label: 'Guide' },
@@ -400,161 +402,6 @@
     };
     const DOC_CACHE = {};
     let currentDocKey = 'guide';
-
-    function esc(s) {
-      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
-
-    function slugify(text) {
-      return text.toLowerCase().replace(/`[^`]*`/g, (m) => m.slice(1, -1)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'section';
-    }
-
-    function inlineMd(text) {
-      let s = esc(text);
-      s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-      s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-      s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-      return s;
-    }
-
-    function highlightCode(raw, lang) {
-      const l = (lang || '').toLowerCase();
-      const s = esc(raw);
-      if (l === 'bash' || l === 'sh' || l === 'shell') {
-        return s.replace(/(#[^\n]*)|(&#39;[^&#39;\n]*&#39;|'[^'\n]*'|"[^"\n]*")|\b(bun|bunx|npm|npx|pnpm|yarn|node|deno|git|curl|wrangler|docker)\b/g, (m, cm, str, kw) => {
-          if (cm) return `<span class="tok-cm">${cm}</span>`;
-          if (str) return `<span class="tok-str">${str}</span>`;
-          if (kw) return `<span class="tok-kw">${kw}</span>`;
-          return m;
-        });
-      }
-      if (l === 'json') {
-        return s.replace(/("(?:\\.|[^"\\])*")\s*:|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|\b(\d+(?:\.\d+)?)\b/g, (m, key, str, kw, num) => {
-          if (key) return `<span class="tok-ty">${key}</span>:`;
-          if (str) return `<span class="tok-str">${str}</span>`;
-          if (kw) return `<span class="tok-kw">${kw}</span>`;
-          if (num) return `<span class="tok-num">${num}</span>`;
-          return m;
-        });
-      }
-      if (l === 'ts' || l === 'tsx' || l === 'typescript' || l === 'js' || l === 'jsx' || l === 'javascript' || l === '') {
-        return s.replace(
-          /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|\b(import|export|from|default|const|let|var|function|async|await|return|if|else|for|of|in|while|try|catch|finally|throw|new|class|extends|implements|interface|type|as|typeof|keyof|true|false|null|undefined|void|readonly)\b|\b(string|number|boolean|unknown|any|never|object|Promise|Response|Request|Headers|ReadableStream|AbortSignal|CryptoKey|Date|Map|Set|URL|Buffer|Uint8Array|[A-Z][A-Za-z0-9_]*)\b|\b([a-z_$][A-Za-z0-9_$]*)(?=\s*\()|\b(\d[\d_]*(?:\.\d+)?)\b/g,
-          (m, cm, str, kw, ty, fn, num) => {
-            if (cm) return `<span class="tok-cm">${cm}</span>`;
-            if (str) return `<span class="tok-str">${str}</span>`;
-            if (kw) return `<span class="tok-kw">${kw}</span>`;
-            if (ty) return `<span class="tok-ty">${ty}</span>`;
-            if (fn) return `<span class="tok-fn">${fn}</span>`;
-            if (num) return `<span class="tok-num">${num}</span>`;
-            return m;
-          }
-        );
-      }
-      return s;
-    }
-
-    function renderMarkdown(md) {
-      const lines = md.replace(/\r\n/g, '\n').split('\n');
-      let html = '';
-      const toc = [];
-      const seenIds = {};
-      let i = 0;
-
-      while (i < lines.length) {
-        const line = lines[i];
-
-        if (line.trim().startsWith('```')) {
-          const lang = line.trim().slice(3).trim().split(/\s+/)[0] || '';
-          const codeLines = [];
-          i++;
-          while (i < lines.length && !lines[i].trim().startsWith('```')) {
-            codeLines.push(lines[i]);
-            i++;
-          }
-          i++;
-          const highlighted = highlightCode(codeLines.join('\n'), lang);
-          const langLabel = lang ? `<span class="code-lang">${esc(lang)}</span>` : '';
-          html += `<div class="code-wrap">${langLabel}<button class="code-copy" onclick="copyCode(this)">Copy</button><pre><code>${highlighted}</code></pre></div>`;
-          continue;
-        }
-
-        if (/^---+$/.test(line.trim())) {
-          html += '<hr />';
-          i++;
-          continue;
-        }
-
-        const hMatch = line.match(/^(#{1,3})\s+(.*)$/);
-        if (hMatch) {
-          const lvl = hMatch[1].length;
-          const rawTitle = hMatch[2].replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*]/g, '');
-          let id = slugify(rawTitle);
-          seenIds[id] = (seenIds[id] || 0) + 1;
-          if (seenIds[id] > 1) id += '-' + seenIds[id];
-          if (lvl === 2 || lvl === 3) toc.push({ lvl, id, title: rawTitle });
-          html += `<h${lvl} id="${id}">${inlineMd(hMatch[2])}</h${lvl}>`;
-          i++;
-          continue;
-        }
-
-        if (line.includes('|') && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-          const splitRow = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
-          const headers = splitRow(line);
-          i += 2;
-          let rowsHtml = '';
-          while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
-            const cells = splitRow(lines[i]);
-            rowsHtml += '<tr>' + cells.map(c => `<td>${inlineMd(c)}</td>`).join('') + '</tr>';
-            i++;
-          }
-          html += `<table><thead><tr>${headers.map(h => `<th>${inlineMd(h)}</th>`).join('')}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
-          continue;
-        }
-
-        if (/^\s*[-*]\s+/.test(line)) {
-          let items = '';
-          while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-            items += `<li>${inlineMd(lines[i].replace(/^\s*[-*]\s+/, ''))}</li>`;
-            i++;
-          }
-          html += `<ul>${items}</ul>`;
-          continue;
-        }
-
-        if (line.startsWith('>')) {
-          let bq = '';
-          while (i < lines.length && lines[i].startsWith('>')) {
-            bq += inlineMd(lines[i].replace(/^>\s?/, '')) + ' ';
-            i++;
-          }
-          html += `<blockquote>${bq.trim()}</blockquote>`;
-          continue;
-        }
-
-        if (line.trim() === '') {
-          i++;
-          continue;
-        }
-
-        let para = [];
-        while (
-          i < lines.length &&
-          lines[i].trim() !== '' &&
-          !lines[i].trim().startsWith('```') &&
-          !/^#{1,3}\s+/.test(lines[i]) &&
-          !/^---+$/.test(lines[i].trim()) &&
-          !/^\s*[-*]\s+/.test(lines[i]) &&
-          !lines[i].startsWith('>')
-        ) {
-          para.push(lines[i]);
-          i++;
-        }
-        html += `<p>${inlineMd(para.join(' '))}</p>`;
-      }
-      return { html, toc };
-    }
 
     function copyCode(btn) {
       const code = btn.nextElementSibling.textContent;
@@ -572,9 +419,14 @@
       return text;
     }
 
+    /** Finds a heading by its id here or by its anchor on GitHub, which the links in the Markdown files use. */
+    function findHeading(id) {
+      return document.getElementById(id) || document.querySelector(`#content [data-anchor="${CSS.escape(id)}"]`);
+    }
+
     async function loadDoc(scrollToId) {
       const rawHash = location.hash.replace('#', '');
-      const [docPart, secPart] = rawHash.split('/');
+      const [docPart, secPart] = rawHash.split('/').map(decodeURIComponent);
       const key = (docPart && DOCS[docPart.toLowerCase()]) ? docPart.toLowerCase() : 'guide';
       const targetId = scrollToId || secPart || '';
       currentDocKey = key;
@@ -587,7 +439,8 @@
       container.innerHTML = '<div class="loading">Loading...</div>';
       try {
         const text = await fetchDocText(key);
-        const { html, toc } = renderMarkdown(text);
+        if (currentDocKey !== key) return; // another page was opened in the meantime
+        const { html, toc } = renderMarkdown(text, key);
         container.innerHTML = html;
 
         const tocWrap = document.getElementById('toc-wrap');
@@ -602,7 +455,7 @@
         }
 
         if (targetId) {
-          const targetEl = document.getElementById(targetId);
+          const targetEl = findHeading(targetId);
           if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth' });
           else window.scrollTo(0, 0);
         } else {
@@ -676,33 +529,14 @@
     // Instant cross-doc search (Ctrl+K or /)
     const searchInput = document.getElementById('doc-search');
     const searchResults = document.getElementById('search-results');
-    let searchIndexReady = false;
     const searchIndex = [];
+    let searchIndexLoad;
 
-    async function ensureSearchIndex() {
-      if (searchIndexReady) return;
-      searchIndexReady = true;
-      await Promise.all(Object.keys(DOCS).map(async (key) => {
+    function ensureSearchIndex() {
+      return searchIndexLoad ??= Promise.all(Object.keys(DOCS).map(async (key) => {
         try {
-          const text = await fetchDocText(key);
-          const { toc } = renderMarkdown(text);
-          const lines = text.split('\n');
-          for (const item of toc) {
-            searchIndex.push({ docKey: key, label: DOCS[key].label, id: item.id, title: item.title, haystack: item.title.toLowerCase() });
-          }
-          // Also index code/keyword lines under nearest heading
-          let curId = toc[0]?.id || '';
-          let curTitle = DOCS[key].label;
-          for (const l of lines) {
-            const hm = l.match(/^#{2,3}\s+(.*)$/);
-            if (hm) {
-              curTitle = hm[1].replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*]/g, '');
-              curId = slugify(curTitle);
-            } else if (l.trim().length > 10 && !l.trim().startsWith('```')) {
-              const existing = searchIndex.find(e => e.docKey === key && e.id === curId);
-              if (existing && existing.haystack.length < 400) existing.haystack += ' ' + l.toLowerCase();
-            }
-          }
+          const { sections } = renderMarkdown(await fetchDocText(key), key);
+          for (const s of sections) searchIndex.push({ docKey: key, label: DOCS[key].label, ...s });
         } catch {}
       }));
     }
@@ -712,7 +546,8 @@
       const q = searchInput.value.trim().toLowerCase();
       if (!q) { searchResults.classList.remove('open'); searchResults.innerHTML = ''; return; }
       await ensureSearchIndex();
-      const hits = searchIndex.filter(e => e.haystack.includes(q)).slice(0, 10);
+      if (searchInput.value.trim().toLowerCase() !== q) return; // the user typed on
+      const hits = searchSections(searchIndex, q).slice(0, 10);
       if (hits.length === 0) {
         searchResults.innerHTML = '<div class="search-hit"><small>No matches found</small></div>';
       } else {

@@ -336,19 +336,16 @@ const withoutUnnamed = (schema: any, val: any, own: any, others: any[], root: an
         })
       };
     }
-    const props: Record<string, any> = {};
     const state = newObjectMeta();
-    collectAllOfObjectProps(schema, val, props, state, root, depth);
+    collectAllOfObjectProps(schema, val, state, root, depth);
     const properties: Record<string, any> = {};
     for (const k of Object.keys(own)) {
-      const patterns = Object.hasOwn(props, k) ? [] : patternsFor(state.patProps, k);
-      const isNamed = Object.hasOwn(props, k) || patterns.some((p) => !isAnyName(p.re));
+      const isNamed = state.members.some((m) => Object.hasOwn(m.props, k) || patternsFor(m.patterns, k).some((p) => !isAnyName(p.re)));
       if (!isNamed && !others.every((o) => Object.hasOwn(o, k))) {
         note.isNarrowed = true;
         continue;
       }
-      const sub = Object.hasOwn(props, k) ? props[k] : patterns.length > 0 ? mergedPatterns(patterns, root) : state.addProps;
-      properties[k] = withoutUnnamed(sub, val[k], own[k], within(k), root, depth + 1, note);
+      properties[k] = withoutUnnamed(fieldOf(state.members, k, root).sub, val[k], own[k], within(k), root, depth + 1, note);
     }
     return { properties };
   } finally {
@@ -433,32 +430,56 @@ const pickNarrowed = (branches: any[], val: any, rootSchema: any, depth: number,
   return both;
 };
 
-const mergePropSchemas = (outProps: Record<string, any>, srcProps: Record<string, any>, root: any): void => {
-  for (const [k, v] of Object.entries<any>(srcProps)) {
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    outProps[k] = Object.hasOwn(outProps, k) ? bothSchemas(outProps[k], v, root) : v;
-  }
-};
-
+interface NamePattern { re: RegExp; sub: any }
+/** What one schema says about the fields of an object. `rest` is for those that it neither names nor has a pattern for. */
+interface ObjectMember { props: Record<string, any>; patterns: NamePattern[]; rest: any }
 interface CollectedObjectMeta {
-  hasProps: boolean;
   invalidOneOf: boolean;
-  patProps: NamePattern[];
-  addProps: any;
-  allowAllAddProps: boolean;
+  members: ObjectMember[];
 }
 
-interface NamePattern { re: RegExp; sub: any }
-const patternsFor = (patterns: NamePattern[], name: string): NamePattern[] => patterns.filter(({ re }) => re.test(name));
-/** Every pattern that matches a name applies to its value, also when they come from different members of an `allOf`. */
-const mergedPatterns = (patterns: NamePattern[], root: any): any => patterns.reduce((sub, p) => bothSchemas(sub, p.sub, root), undefined as any);
+const NO_PATTERNS: NamePattern[] = [];
+const patternsFor = (patterns: NamePattern[], name: string): NamePattern[] => (patterns.length === 0 ? patterns : patterns.filter(({ re }) => re.test(name)));
 
-const newObjectMeta = (): CollectedObjectMeta => ({ hasProps: false, invalidOneOf: false, patProps: [], addProps: null, allowAllAddProps: false });
+const newObjectMeta = (): CollectedObjectMeta => ({ invalidOneOf: false, members: [] });
+
+const objectMember = (schema: any): ObjectMember | undefined => {
+  const isMap = (v: any): boolean => Boolean(v && typeof v === 'object');
+  const rest = schema.additionalProperties === true || isMap(schema.additionalProperties) ? schema.additionalProperties : undefined;
+  if (!isMap(schema.properties) && !isMap(schema.patternProperties) && rest === undefined) return undefined;
+  let patterns = NO_PATTERNS;
+  if (isMap(schema.patternProperties)) {
+    patterns = [];
+    for (const [pat, sub] of Object.entries<any>(schema.patternProperties)) {
+      try {
+        patterns.push({ re: new RegExp(pat), sub });
+      } catch {
+        /* ignore invalid pattern regex */
+      }
+    }
+  }
+  return { props: isMap(schema.properties) ? schema.properties : {}, patterns, rest };
+};
+
+/** Whether the field `name` is declared, and the schemas of all `members` for it together: each of them applies to its value. */
+const fieldOf = (members: ObjectMember[], name: string, root: any): { isDeclared: boolean; sub: any } => {
+  let isDeclared = false;
+  let sub: any;
+  for (const { props, patterns, rest } of members) {
+    const isNamed = Object.hasOwn(props, name);
+    const matching = patternsFor(patterns, name);
+    if (isNamed) sub = bothSchemas(sub, props[name], root);
+    for (const p of matching) sub = bothSchemas(sub, p.sub, root);
+    const isRest = !isNamed && matching.length === 0 && rest !== undefined;
+    if (isRest) sub = bothSchemas(sub, rest, root);
+    isDeclared ||= isNamed || matching.length > 0 || isRest;
+  }
+  return { isDeclared, sub };
+};
 
 const collectAllOfObjectProps = (
   schema: any,
   val: any,
-  outProps: Record<string, any>,
   state: CollectedObjectMeta,
   rootSchema?: any,
   depth = 0
@@ -467,44 +488,21 @@ const collectAllOfObjectProps = (
   assertDepth(depth);
   if (typeof schema.$ref === 'string') {
     const target = resolveRef(schema.$ref, rootSchema);
-    if (target) return collectAllOfObjectProps(target, val, outProps, state, rootSchema, depth + 1);
+    if (target) return collectAllOfObjectProps(target, val, state, rootSchema, depth + 1);
     return false;
   }
-  let hasProps = false;
-  if (schema.properties && typeof schema.properties === 'object') {
-    mergePropSchemas(outProps, schema.properties, rootSchema);
-    hasProps = true;
-    state.hasProps = true;
-  }
-  if (schema.patternProperties && typeof schema.patternProperties === 'object') {
-    for (const [pat, sub] of Object.entries<any>(schema.patternProperties)) {
-      try {
-        state.patProps.push({ re: new RegExp(pat), sub });
-        hasProps = true;
-        state.hasProps = true;
-      } catch {
-        /* ignore invalid pattern regex */
-      }
-    }
-  }
-  if (schema.additionalProperties === true) {
-    state.allowAllAddProps = true;
-    hasProps = true;
-    state.hasProps = true;
-  } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
-    state.addProps = bothSchemas(state.addProps, schema.additionalProperties, rootSchema);
-    hasProps = true;
-    state.hasProps = true;
-  }
+  const member = objectMember(schema);
+  if (member) state.members.push(member);
+  let hasProps = member !== undefined;
   if (Array.isArray(schema.allOf)) {
     for (const sub of schema.allOf) {
-      if (collectAllOfObjectProps(sub, val, outProps, state, rootSchema, depth + 1)) hasProps = true;
+      if (collectAllOfObjectProps(sub, val, state, rootSchema, depth + 1)) hasProps = true;
       if (state.invalidOneOf) return false;
     }
   }
   if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
     for (const b of pickBranches(schema.anyOf, val, rootSchema, depth + 1, false)) {
-      if (collectAllOfObjectProps(b, val, outProps, state, rootSchema, depth + 1)) hasProps = true;
+      if (collectAllOfObjectProps(b, val, state, rootSchema, depth + 1)) hasProps = true;
       if (state.invalidOneOf) return false;
     }
   }
@@ -514,35 +512,31 @@ const collectAllOfObjectProps = (
       state.invalidOneOf = true;
       return false;
     }
-    if (collectAllOfObjectProps(matched[0], val, outProps, state, rootSchema, depth + 1)) hasProps = true;
+    if (collectAllOfObjectProps(matched[0], val, state, rootSchema, depth + 1)) hasProps = true;
   }
   return hasProps;
 };
 
-const emitCollectedObject = (val: Record<string, any>, mergedProps: Record<string, any>, state: CollectedObjectMeta, rootSchema: any, depth: number): Record<string, any> => {
+const emitCollectedObject = (val: Record<string, any>, members: ObjectMember[], rootSchema: any, depth: number): Record<string, any> => {
   const out: Record<string, any> = {};
-  for (const [k, sub] of Object.entries<any>(mergedProps)) {
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    if (Object.hasOwn(val, k) && val[k] !== undefined) {
-      out[k] = projectWithSchema(val[k], sub, rootSchema, depth + 1);
-    }
-  }
-  if (state.patProps.length > 0 || state.addProps || state.allowAllAddProps) {
-    for (const k of Object.keys(val)) {
+  const emit = (k: string): void => {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
+    if (Object.hasOwn(out, k) || !Object.hasOwn(val, k) || val[k] === undefined) return;
+    const { isDeclared, sub } = fieldOf(members, k, rootSchema);
+    if (isDeclared) out[k] = projectWithSchema(val[k], sub, rootSchema, depth + 1);
+  };
+  const only = members.length === 1 ? members[0]! : undefined;
+  if (only && only.patterns.length === 0 && only.rest === undefined) {
+    // Most schemas: a list of fields and nothing else
+    for (const k of Object.keys(only.props)) {
       if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-      if (val[k] === undefined || Object.hasOwn(mergedProps, k)) continue;
-      const patterns = patternsFor(state.patProps, k);
-      if (patterns.length > 0) {
-        out[k] = projectWithSchema(val[k], mergedPatterns(patterns, rootSchema), rootSchema, depth + 1);
-      } else {
-        if (state.addProps) {
-          out[k] = projectWithSchema(val[k], state.addProps, rootSchema, depth + 1);
-        } else if (state.allowAllAddProps) {
-          out[k] = val[k];
-        }
-      }
+      if (Object.hasOwn(val, k) && val[k] !== undefined) out[k] = projectWithSchema(val[k], only.props[k], rootSchema, depth + 1);
     }
+    return out;
   }
+  // In the order of the schema, then of the value
+  for (const { props } of members) for (const k of Object.keys(props)) emit(k);
+  if (members.some((m) => m.patterns.length > 0 || m.rest !== undefined)) for (const k of Object.keys(val)) emit(k);
   return out;
 };
 
@@ -592,13 +586,10 @@ const projectUncached = (val: any, schema: any, root: any, depth: number): any =
     (Array.isArray(schema.anyOf) && schema.anyOf.length > 0);
 
   if (hasCombinators && !Array.isArray(val)) {
-    const mergedProps: Record<string, any> = {};
     const state = newObjectMeta();
-    const collected = collectAllOfObjectProps(schema, val, mergedProps, state, root, depth);
+    const collected = collectAllOfObjectProps(schema, val, state, root, depth);
     if (state.invalidOneOf) return val;
-    if (collected || state.hasProps) {
-      return emitCollectedObject(val, mergedProps, state, root, depth);
-    }
+    if (collected || state.members.length > 0) return emitCollectedObject(val, state.members, root, depth);
   }
 
   if (Array.isArray(val)) {
@@ -624,43 +615,11 @@ const projectUncached = (val: any, schema: any, root: any, depth: number): any =
     if (!schema.properties) return val;
   }
 
-  const hasProps = Boolean(schema.properties && typeof schema.properties === 'object');
-  const hasPatProps = Boolean(schema.patternProperties && typeof schema.patternProperties === 'object');
-  const hasAddProps = Boolean(schema.additionalProperties && typeof schema.additionalProperties === 'object');
-  if (hasProps || hasPatProps || hasAddProps) {
-    const out: Record<string, any> = {};
-    const props = hasProps ? schema.properties : null;
-    if (props) {
-      for (const [k, sub] of Object.entries<any>(props)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-        if (Object.hasOwn(val, k) && val[k] !== undefined) {
-          out[k] = projectWithSchema(val[k], sub, root, depth + 1);
-        }
-      }
-    }
-    if (hasPatProps || hasAddProps) {
-      const patterns: NamePattern[] = [];
-      if (hasPatProps) {
-        for (const [pat, sub] of Object.entries<any>(schema.patternProperties)) {
-          try {
-            patterns.push({ re: new RegExp(pat), sub });
-          } catch {
-            /* ignore invalid pattern regex */
-          }
-        }
-      }
-      for (const k of Object.keys(val)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-        if (val[k] === undefined || (props && Object.hasOwn(props, k))) continue;
-        const matching = patternsFor(patterns, k);
-        if (matching.length > 0) {
-          out[k] = projectWithSchema(val[k], mergedPatterns(matching, root), root, depth + 1);
-        } else if (hasAddProps) {
-          out[k] = projectWithSchema(val[k], schema.additionalProperties, root, depth + 1);
-        }
-      }
-    }
-    return out;
+  const member = objectMember(schema);
+  if (member) {
+    // `additionalProperties: true` allows other fields and does not declare them
+    if (member.rest === true) member.rest = undefined;
+    if (member.rest !== undefined || schema.properties || schema.patternProperties) return emitCollectedObject(val, [member], root, depth);
   }
 
   return val;

@@ -31,3 +31,17 @@ test('a union branch with a strict object further down is found, so a branch wit
     expect(await send(response, { q: { info: { a: true, hash: 1 }, hash: 2 }, hash: 3 })).toEqual({ q: { info: { a: true } } });
   }
 });
+
+test('a name that a pattern of one member matches keeps the fields that `additionalProperties` of another member gives it', async () => {
+  const field = (name: string) => ({ type: 'object', properties: { [name]: { type: 'string' } } });
+  const pattern = { type: 'object', patternProperties: { '^[0-9]': field('a') } };
+  const rest = { type: 'object', properties: { own: field('o') }, additionalProperties: field('b') };
+  const value = { 7: { a: '1', b: '2', secret: '3' }, x: { a: '1', b: '2' }, own: { o: '1', b: '2' } };
+  const expected = { 7: { a: '1', b: '2' }, x: { b: '2' }, own: { o: '1' } };
+  for (const allOf of [[pattern, rest], [rest, pattern]]) expect(await send({ allOf }, value)).toEqual(expected);
+});
+
+test('`additionalProperties: true` beside a list of fields does not let other fields out', async () => {
+  const response = { type: 'object', properties: { a: { type: 'string' } }, additionalProperties: true };
+  expect(await send(response, { a: '1', secret: '2' })).toEqual({ a: '1' });
+});

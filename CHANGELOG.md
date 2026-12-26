@@ -2,6 +2,14 @@
 
 All notable changes to **BareJS** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Bun** and **uWebSockets.js**: of two routes that differ only in the name of a parameter, such as `/u/:id` and `/u/:name`, the one registered last always answers, as in `app.fetch()` and on node:http. Registering the first path again after the second had no effect.
+- **`compress()`**: an `encodings` option that is not a list, such as an empty string from a setting, no longer makes every request answer `500`. One name is taken as a list of one, and unknown names are left out.
+- **Validation**: a schema that has only `not` or `if`, such as `Type.Not(Type.String())`, no longer refuses arrays and other values that are not objects.
+- **Response schemas**: in an intersection or union, a field whose name fits a pattern of one member no longer loses what `additionalProperties` of another member declares for it.
+
 ## [0.3.16] - 2026-12-26
 
 ### Added

@@ -15,6 +15,9 @@ const isStaticSegment = (seg: string): boolean =>
   !seg.includes('(') &&
   !seg.includes('{');
 
+/** A path without the names of its parameters. */
+const shapeOf = (path: string): string => path.replace(/:[^/]+/g, ':');
+
 const splitNormPath = (p: string): string[] =>
   p === '/' ? [] : p.slice(1).split('/');
 
@@ -328,6 +331,8 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       }
     };
 
+    /** The path that a method has now, by the path without the names of its parameters. */
+    const lastOfShape = new Map<string, string>();
     /** GET handlers that can look at the signal of the request. */
     const readsContext = new Set<Function>();
     for (const route of host.routes) {
@@ -348,6 +353,14 @@ export function buildBunRoutes(host: NativeRouteHost): Record<string, any> | und
       if (!isEligible) {
         deleteStaleEntry(normPath, route.method);
         continue;
+      }
+
+      // The last of `/:id` and `/:name` wins, but Bun picks one of them by the order in which it got the paths
+      if (normPath.includes(':')) {
+        const shape = `${route.method} ${shapeOf(normPath)}`;
+        const before = lastOfShape.get(shape);
+        if (before !== undefined && before !== normPath) deleteStaleEntry(before, route.method);
+        lastOfShape.set(shape, normPath);
       }
 
       let methodMap = routes[normPath];
@@ -704,6 +717,7 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       const normPath = normStatic(route.path);
       const extracted = extractUwsHandlers(route);
       const rawHandler = extracted?.rawHandler as any;
+      const shape = shapeOf(normPath);
       const isEligible =
         isUwsMethodEligible(route.method) &&
         !route.path.includes('*') &&
@@ -721,10 +735,10 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       if (!isEligible) {
         if (route.method === 'ALL') {
           for (const [k, entry] of uwsMap) {
-            if (entry.path === normPath) uwsMap.delete(k);
+            if (shapeOf(entry.path) === shape) uwsMap.delete(k);
           }
         } else {
-          uwsMap.delete(`${route.method}\0${normPath}`);
+          uwsMap.delete(`${route.method}\0${shape}`);
         }
         continue;
       }
@@ -739,7 +753,9 @@ export function buildUwsRoutes(host: NativeRouteHost): Array<{
       }
 
       const flags = analyzeHandlerFlags(rawHandler);
-      uwsMap.set(`${route.method}\0${normPath}`, {
+      // The last of `/:id` and `/:name` wins, also over one for all methods, so it goes to the end
+      uwsMap.delete(`${route.method}\0${shape}`);
+      uwsMap.set(`${route.method}\0${shape}`, {
         method: route.method,
         path: normPath,
         paramNames,

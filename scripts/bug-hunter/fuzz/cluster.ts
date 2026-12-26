@@ -223,14 +223,15 @@ const STEPS: Record<string, Step> = {
     }
     return `idempotency:${ran.length > 1}`;
   },
-  async revoke(kid, o) {
-    const token = (await get(kid.port, `/token?jti=${param(o.text)}`)).body;
+  async revoke(kid, o, i) {
+    // An id of its own, because an earlier step can have revoked the same one
+    const token = (await get(kid.port, `/token?jti=${param(o.text)}${i}`)).body;
     const auth: Array<[string, string]> = [['authorization', `Bearer ${token}`]];
     const before = await many(10, () => get(kid.port, '/private', auth));
     if (before.some((r) => r.status !== 200)) fail('cluster: a token of one worker is refused by another', before.map((r) => `${r.status}@${r.pid}`).join(' '));
     // Odd `max` revokes the jti instead of the token
     const byJti = o.max % 2 !== 0;
-    const what = byJti ? `j${clip(o.text)}` : token;
+    const what = byJti ? `j${clip(o.text)}${i}` : token;
     const revoker = await get(kid.port, `/revoke?what=${encodeURIComponent(what)}`);
     if (revoker.status !== 200) fail('cluster: revokeToken() fails in a worker', revoker);
     await sleep(100);

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798279165003,
+  "lastUpdate": 1798285339828,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11787,6 +11787,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 4347.861980657886,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "32520448+xarhang@users.noreply.github.com",
+            "name": "xarhang",
+            "username": "xarhang"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cde717e318a44913aca316f95837dc460803519f",
+          "message": "Fix what the long fuzz round after 0.3.16 found (#62)\n\n- Routes that differ only in parameter names: the last one registered answers on Bun and uWebSockets.js too.\n- compress(): an `encodings` option that is not a list no longer breaks every reply.\n- Schemas with only `not` or `if` take values that are not objects.\n- Response schemas: a field that a pattern of one member matches keeps what `additionalProperties` of another member declares.\n- Fuzzer: every revoke step has a token id of its own.\n\nFixes #54, fixes #55, fixes #56, fixes #57, fixes #58, fixes #59, fixes #60, fixes #61",
+          "timestamp": "2026-12-26T11:40:25Z",
+          "tree_id": "ef8fb5b63f73220df1a933242b13f245c5e324a2",
+          "url": "https://github.com/xarhang/bareJS/commit/cde717e318a44913aca316f95837dc460803519f"
+        },
+        "date": 1798285339351,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 1247.47274824312,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1534.4698391968002,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 5733.200080949811,
             "unit": "undefined"
           }
         ]

@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798218312156,
+  "lastUpdate": 1798246687936,
   "repoUrl": "https://github.com/xarhang/bareJS",
   "entries": {
     "BareJS Performance (Latency)": [
@@ -11436,6 +11436,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Hono",
             "value": 2695.296731370723,
+            "unit": "undefined"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f6e229ff6650a61669de98f321d33e7f509c03f5",
+          "message": "chore(deps-dev): bump elysia from 1.4.32 to 1.4.34 (#8)",
+          "timestamp": "2026-12-26T00:56:23Z",
+          "tree_id": "1a54b8411983b8ae2d9fe8b64265e73c73386d11",
+          "url": "https://github.com/xarhang/bareJS/commit/f6e229ff6650a61669de98f321d33e7f509c03f5"
+        },
+        "date": 1798246687468,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "BareJS",
+            "value": 924.6636110919659,
+            "unit": "undefined"
+          },
+          {
+            "name": "Elysia",
+            "value": 1107.8089661781548,
+            "unit": "undefined"
+          },
+          {
+            "name": "Hono",
+            "value": 4199.743456526623,
             "unit": "undefined"
           }
         ]

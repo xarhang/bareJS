@@ -139,7 +139,7 @@ app.post('/native', native({
 
 ## Middleware and plugins
 
-Middleware is a function `(ctx, next)`. Return a reply to stop the request, or `next()` to let it continue. `app.use()` adds it to the routes that come after it. For a single route, put it before the handler: `app.get('/admin', hasRole('admin'), handler)`.
+Middleware is a function `(ctx, next)`. Return a reply to stop the request, or `next()` to let it continue. `app.use()` adds it to the routes that come after it (on `BareEdge`, to every route of the app or group, also earlier ones). For a single route, put it before the handler: `app.get('/admin', hasRole('admin'), handler)`.
 
 <a id="middleware-order-and-next"></a>
 ### Order and `next()`
@@ -810,7 +810,7 @@ const app = new BareJS()
   });
 ```
 
-Everyone who can reach `/metrics` can read it, so do not make it public. Traces and your own metrics are in the [cookbook](cookbook.md#6-observability-opentelemetry-otlp--prometheus-metrics).
+Everyone who can reach `/metrics` can read it, so do not make it public. For a password, write `app.use(basicAuth({ user, pass }), metrics())` as the last line, after all routes: it then holds only for `/metrics`. Traces and your own metrics are in the [cookbook](cookbook.md#6-observability-opentelemetry-otlp--prometheus-metrics).
 
 ---
 

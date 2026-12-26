@@ -2,7 +2,7 @@
  * The second half of `llms.txt`: every option and every error code, made from `docs/reference.md` and `docs/errors.md`
  * by `bun run docs:sync`. `verify-docs-coverage.ts` checks that those two files leave nothing out.
  *
- * The table of common mistakes in `llms.txt` is copied to `skills/barejs/SKILL.md`.
+ * The rules and the table of common mistakes in `llms.txt` are copied to `skills/barejs/SKILL.md`.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -76,7 +76,11 @@ export const syncLlms = (root: string): Record<string, string> => {
   llms = fill(llms, 'errors', errorCodes(root), 'llms.txt');
 
   const skill = 'skills/barejs/SKILL.md';
-  const mistakes = llms.match(/<!-- mistakes:start[^>]*-->\n([\s\S]*?)<!-- mistakes:end -->/)?.[1];
-  if (!mistakes) throw new Error('llms.txt has no table of mistakes');
-  return { 'llms.txt': llms, [skill]: fill(readFileSync(join(root, skill), 'utf8'), 'mistakes', mistakes, skill) };
+  let skillText = readFileSync(join(root, skill), 'utf8');
+  for (const name of ['rules', 'mistakes']) {
+    const part = llms.match(new RegExp(`<!-- ${name}:start[^>]*-->\\n([\\s\\S]*?)<!-- ${name}:end -->`))?.[1];
+    if (!part) throw new Error(`llms.txt has no <!-- ${name}:start --> … <!-- ${name}:end -->`);
+    skillText = fill(skillText, name, part, skill);
+  }
+  return { 'llms.txt': llms, [skill]: skillText };
 };

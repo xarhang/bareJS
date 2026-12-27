@@ -169,16 +169,19 @@ export class LazyRequest {
           if (chunks.size + chunk.byteLength > this._maxBody) {
             failed = true;
             chunks = undefined;
+            incoming.pause();
             reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
           } else chunks.add(chunk);
         } else if (first === undefined) {
           if (chunk.byteLength > this._maxBody) {
             failed = true;
+            incoming.pause();
             reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
           } else first = chunk;
         } else if (first.byteLength + chunk.byteLength > this._maxBody) {
           failed = true;
           first = undefined;
+          incoming.pause();
           reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
         } else {
           chunks = new ChunkList();

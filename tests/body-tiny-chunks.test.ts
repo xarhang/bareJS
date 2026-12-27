@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import net from 'node:net';
 import { BareJS } from '../src/index';
 import { ON_NODE } from '../src/core/lazy-request';
+import { readsWholeBody } from '../src/core/whole-body';
 import { tryLoadUws } from '../src/runtime/uws';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -46,7 +47,22 @@ const TYPES: Record<Reader, string> = {
   bytes: 'application/octet-stream'
 };
 
-/** `body` as chunks of one byte, written in blocks. Gives the reply and peak memory delta while the body arrives. */
+const isCompleteHttp = (raw: string): boolean => {
+  const sep = raw.indexOf('\r\n\r\n');
+  if (sep === -1) return false;
+  const head = raw.slice(0, sep);
+  const body = raw.slice(sep + 4);
+  const cl = /^content-length:\s*(\d+)/im.exec(head);
+  if (cl) return Buffer.byteLength(body, 'latin1') >= Number(cl[1]);
+  if (/^transfer-encoding:\s*chunked/im.test(head)) return /(?:^|\r\n)0\r\n\r\n$/.test(body);
+  return false;
+};
+
+/**
+ * Sends `body` in 1-byte HTTP chunks. Keeps the write side open until the full response arrives (or the server closes),
+ * because closing early causes Deno's `node:http` server to stop responding and stopping writes early avoids TCP RST
+ * hiding an early 413 reply on Windows.
+ */
 const sendTiny = (
   port: number,
   path: string,
@@ -59,7 +75,28 @@ const sendTiny = (
     let reply = '';
     let peak = 0;
     let base = 0;
+    let settled = false;
+    let wakeDrain: (() => void) | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
+
+    const releaseDrain = () => {
+      const fn = wakeDrain;
+      wakeDrain = undefined;
+      fn?.();
+    };
+
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(safety);
+      if (timer) clearInterval(timer);
+      releaseDrain();
+      if (!socket.destroyed) socket.destroy();
+      resolve({ reply, peakMb: peak / 1048576 });
+    };
+
+    const safety = setTimeout(done, 30_000);
+
     if (measure) {
       runGc();
       base = memUsed();
@@ -67,24 +104,41 @@ const sendTiny = (
         peak = Math.max(peak, memUsed() - base);
       }, 10);
     }
-    socket.on('data', (d) => { reply += d.toString('latin1'); });
-    socket.on('error', () => {});
-    socket.on('close', () => {
-      if (timer) clearInterval(timer);
-      resolve({ reply, peakMb: peak / 1048576 });
+
+    socket.on('data', (d) => {
+      reply += d.toString('latin1');
+      releaseDrain();
+      if (isCompleteHttp(reply)) done();
     });
+    socket.on('end', done);
+    socket.on('error', done);
+    socket.on('close', done);
+    socket.on('drain', releaseDrain);
+
+    const waitDrain = () =>
+      new Promise<void>((r) => {
+        if (settled || socket.destroyed || reply.length > 0) {
+          r();
+          return;
+        }
+        wakeDrain = r;
+      });
+
     socket.write(`POST ${path} HTTP/1.1\r\nHost: a.test\r\nContent-Type: ${type}\r\nTransfer-Encoding: chunked\r\n\r\n`);
     (async () => {
       const bytes = Buffer.from(body, 'latin1');
       const BLOCK = 4096;
       for (let i = 0; i < bytes.length; i += BLOCK) {
+        if (settled || socket.destroyed || reply.length > 0) return;
         const parts: Buffer[] = [];
         for (let j = i; j < Math.min(i + BLOCK, bytes.length); j++) {
           parts.push(Buffer.from(`1\r\n${String.fromCharCode(bytes[j]!)}\r\n`, 'latin1'));
         }
-        if (!socket.write(Buffer.concat(parts))) await new Promise((r) => socket.once('drain', r));
+        if (!socket.write(Buffer.concat(parts))) await waitDrain();
       }
-      socket.end('0\r\n\r\n');
+      if (!settled && !socket.destroyed && reply.length === 0) {
+        socket.write('0\r\n\r\n');
+      }
     })();
   });
 
@@ -140,6 +194,20 @@ const createTestApp = () => {
       return c.text(`${a}/${b}/${d}`);
     });
   }
+  app.post('/clone-isolate', async (c) => {
+    const k = c.req.clone();
+    const a = new Uint8Array(await c.req.arrayBuffer());
+    a.fill(90);
+    const b = new Uint8Array(await k.arrayBuffer());
+    return c.text(Buffer.from(b).toString('utf8'));
+  });
+  app.post('/clone-isolate-bytes', async (c) => {
+    const k = c.req.clone();
+    const a = await (c.req as any).bytes();
+    a.fill(90);
+    const b = await (k as any).bytes();
+    return c.text(Buffer.from(b).toString('utf8'));
+  });
   app.post('/multipart', async (c) => {
     const fd = await c.req.formData();
     const f = fd.get('file') as File;
@@ -221,7 +289,7 @@ describe('a body in chunks of one byte (#115)', () => {
 
     smallServer = await small.listen(0, '127.0.0.1', undefined, {
       ...(isRealBun || isDeno ? {} : { engine: 'http' }),
-      maxRequestBodySize: 100_000
+      maxRequestBodySize: 4096
     });
     for (let i = 0; i < 200 && !(smallServer.port > 0); i++) await wait(5);
     smallPort = smallServer.port;
@@ -237,13 +305,53 @@ describe('a body in chunks of one byte (#115)', () => {
       const body = makePayload(reader, reader === 'json' ? 2002 : 4000);
       const want = expectedFor(reader, body);
       const direct = await sendTiny(port, `/${reader}`, TYPES[reader], body);
-      expect(direct.reply.startsWith('HTTP/1.1 200')).toBe(true);
+      expect(direct.reply).toMatch(/^HTTP\/1\.1 200/);
       expect(replyBody(direct.reply)).toBe(want);
       const cloned = await sendTiny(port, `/clone-${reader}`, TYPES[reader], body);
-      expect(cloned.reply.startsWith('HTTP/1.1 200')).toBe(true);
+      expect(cloned.reply).toMatch(/^HTTP\/1\.1 200/);
       expect(replyBody(cloned.reply)).toBe(`${want}/${want}/${want}`);
     });
   }
+
+  it('clone() returns isolated buffers for arrayBuffer() and bytes()', async () => {
+    const ab = await sendTiny(port, '/clone-isolate', 'application/octet-stream', 'abcde');
+    expect(ab.reply).toMatch(/^HTTP\/1\.1 200/);
+    expect(replyBody(ab.reply)).toBe('abcde');
+    if (hasBytes) {
+      const by = await sendTiny(port, '/clone-isolate-bytes', 'application/octet-stream', 'abcde');
+      expect(by.reply).toMatch(/^HTTP\/1\.1 200/);
+      expect(replyBody(by.reply)).toBe('abcde');
+    }
+  });
+
+  it('rejects non-Uint8Array chunks with TypeError across all readers', async () => {
+    for (const bad of ['abc', 123, { a: 1 }] as unknown[]) {
+      for (const position of ['first', 'second'] as const) {
+        for (const reader of READERS) {
+          const stream = new ReadableStream<any>({
+            start(controller) {
+              if (position === 'second') controller.enqueue(new Uint8Array([65]));
+              controller.enqueue(bad);
+              controller.close();
+            }
+          });
+          const req = readsWholeBody(new Request('http://a.test/', {
+            method: 'POST',
+            headers: { 'content-type': TYPES[reader] },
+            body: stream,
+            duplex: 'half'
+          } as any));
+          let caught: unknown;
+          try {
+            await (req as any)[reader]();
+          } catch (err) {
+            caught = err;
+          }
+          expect(caught).toBeInstanceOf(TypeError);
+        }
+      }
+    }
+  });
 
   it('reads multipart/form-data in 1-byte chunks and streams uploadStream()', async () => {
     const mp =
@@ -253,10 +361,10 @@ describe('a body in chunks of one byte (#115)', () => {
       '\r\n--b115--\r\n';
     const ct = 'multipart/form-data; boundary=b115';
     const r1 = await sendTiny(port, '/multipart', ct, mp);
-    expect(r1.reply.startsWith('HTTP/1.1 200')).toBe(true);
+    expect(r1.reply).toMatch(/^HTTP\/1\.1 200/);
     expect(replyBody(r1.reply)).toBe('hi|a.txt|2000');
     const r2 = await sendTiny(port, '/upload-stream', ct, mp);
-    expect(r2.reply.startsWith('HTTP/1.1 200')).toBe(true);
+    expect(r2.reply).toMatch(/^HTTP\/1\.1 200/);
     expect(replyBody(r2.reply)).toBe('2000');
   });
 
@@ -264,7 +372,7 @@ describe('a body in chunks of one byte (#115)', () => {
     const ct = 'Text/Plain; Charset=UTF-8';
     const native = await new Response('hello', { headers: { 'content-type': ct } }).blob();
     const { reply } = await sendTiny(port, '/blob-mime', ct, 'hello');
-    expect(reply.startsWith('HTTP/1.1 200')).toBe(true);
+    expect(reply).toMatch(/^HTTP\/1\.1 200/);
     expect(replyBody(reply)).toBe(`5|${native.type}`);
   });
 
@@ -284,14 +392,14 @@ describe('a body in chunks of one byte (#115)', () => {
   });
 
   it('answers 413 for bodies over maxRequestBodySize on both makeRequest and LazyRequest paths', async () => {
-    const over = 'x'.repeat(120_000);
+    const over = 'x'.repeat(4097);
     for (const [path, ct, payload] of [
       ['/text', 'text/plain', over],
       ['/raw-text', 'text/plain', over],
-      ['/json-body', 'application/json', `[${'0,'.repeat(60_000)}0]`]
+      ['/json-body', 'application/json', `[${'0,'.repeat(2048)}0]`]
     ] as const) {
       const { reply } = await sendTiny(smallPort, path, ct, payload);
-      expect(reply.startsWith('HTTP/1.1 413')).toBe(true);
+      expect(reply).toMatch(/^HTTP\/1\.1 413/);
     }
   });
 
@@ -300,7 +408,7 @@ describe('a body in chunks of one byte (#115)', () => {
     expect(replyBody(reply)).toBe('3000');
   });
 
-  it('coalesces 1-byte chunks via app.fetch(new Request(...)) (Deno.serve path)', async () => {
+  it('coalesces 1-byte chunks via app.fetch(new Request(...))', async () => {
     const makeStreamReq = (reader: Reader, size: number) => {
       const payload = makePayload(reader, size);
       const encoded = new TextEncoder().encode(payload);
@@ -337,7 +445,7 @@ describe('a body in chunks of one byte (#115)', () => {
       it(`${reader}(): less than ${limitMb} MB`, async () => {
         const body = makePayload(reader, 524_288);
         const { reply, peakMb } = await sendTiny(port, `/${reader}`, TYPES[reader], body, true);
-        expect(reply.startsWith('HTTP/1.1 200')).toBe(true);
+        expect(reply).toMatch(/^HTTP\/1\.1 200/);
         expect(peakMb).toBeLessThan(limitMb);
       }, 60_000);
     }
@@ -358,7 +466,7 @@ describe('a body in chunks of one byte (#115)', () => {
       it(`${reader}(): less than 80 MB`, async () => {
         const body = makePayload(reader, 524_288);
         const { reply, peakMb } = await sendTiny(uwsPort, `/${reader}`, TYPES[reader], body, true);
-        expect(reply.startsWith('HTTP/1.1 200')).toBe(true);
+        expect(reply).toMatch(/^HTTP\/1\.1 200/);
         expect(peakMb).toBeLessThan(80);
       }, 60_000);
     }

@@ -4,7 +4,6 @@ import { BODY_BYTES } from './context';
 
 const { versions } = (globalThis as any).process ?? {};
 const ON_NODE = versions?.node !== undefined && versions.bun === undefined && versions.deno === undefined;
-const ON_DENO = versions?.deno !== undefined;
 const EMPTY = new Uint8Array(0);
 const decoder = new TextDecoder('utf-8');
 const decode = ON_NODE
@@ -14,6 +13,12 @@ const decode = ON_NODE
     }
   : (bytes: Uint8Array): string => decoder.decode(bytes);
 
+const asBytes = (value: unknown, reader: { cancel(): Promise<unknown> }): Uint8Array => {
+  if (value instanceof Uint8Array) return value;
+  reader.cancel().catch(() => {});
+  throw new TypeError('Received non-Uint8Array chunk');
+};
+
 /**
  * Reads the stream of a request that nobody has read yet, and keeps its chunks in a `ChunkList`. A client can send a
  * body in chunks of one byte, and the readers of the runtime keep an object for each chunk until the body is complete.
@@ -22,32 +27,26 @@ async function collect(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = body.getReader();
   const first = await reader.read();
   if (first.done) return EMPTY;
+  const a = asBytes(first.value, reader);
   const second = await reader.read();
-  if (second.done) return first.value ?? EMPTY;
+  if (second.done) return a;
   const chunks = new ChunkList();
-  if (first.value) chunks.add(first.value);
-  if (second.value) chunks.add(second.value);
+  chunks.add(a);
+  chunks.add(asBytes(second.value, reader));
   while (true) {
     const { done, value } = await reader.read();
     if (done) return chunks.bytes();
-    if (value) chunks.add(value);
+    chunks.add(asBytes(value, reader));
   }
 }
 
-/** Not the shared buffer of a runtime: `bytes` may be a view of it. */
-const copyBuffer = (bytes: Uint8Array): ArrayBuffer => {
-  if (bytes.byteLength === 0) return new ArrayBuffer(0);
-  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-    ? (bytes.buffer as ArrayBuffer)
+/** Always copy so cloned requests and callers never share backing memory. */
+const copyBuffer = (bytes: Uint8Array): ArrayBuffer =>
+  bytes.byteLength === 0
+    ? new ArrayBuffer(0)
     : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-};
 
-const copyBytes = (bytes: Uint8Array): Uint8Array => {
-  if (bytes.byteLength === 0) return new Uint8Array(0);
-  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-    ? bytes
-    : new Uint8Array(bytes);
-};
+const copyBytes = (bytes: Uint8Array): Uint8Array => new Uint8Array(bytes);
 
 const proto = Request.prototype;
 const protoArrayBuffer = proto.arrayBuffer;
@@ -129,9 +128,9 @@ export const readsWholeBody = <T extends Request>(source: T): T => {
   return source;
 };
 
-/** For `app.fetch()`, which also gets requests from `Deno.serve()` or another server. */
+/** For `app.fetch()` on Node.js, which also gets requests that the app or another server has made. */
 export const readsWholeBodyOf = (req: Request): void => {
-  if ((ON_NODE || ON_DENO) && req instanceof Request && req.method !== 'GET' && req.method !== 'HEAD' && !(BODY_BYTES in req)) {
+  if (ON_NODE && req instanceof Request && req.method !== 'GET' && req.method !== 'HEAD' && !(BODY_BYTES in req)) {
     readsWholeBody(req);
   }
 };

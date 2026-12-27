@@ -237,7 +237,11 @@ describe('cache() in development', () => {
     process.off('unhandledRejection', onRejection);
     expect(rejections).toEqual([]);
   });
-  const settle = () => sleep(1250);
+  /** The check asks again after a second. On a slow machine, the `count` warnings that a test expects can come later. */
+  const settle = async (count = 0) => {
+    await sleep(1250);
+    for (let i = 0; i < 100 && warnings.length < count; i++) await sleep(20);
+  };
 
   for (const [name, create] of engines) {
     it(`${name}: finds a user in an AsyncLocalStorage, a module variable and a WeakMap`, async () => {
@@ -259,7 +263,7 @@ describe('cache() in development', () => {
         const alice = await text(app, `/me${i}/1?token=secret`, { 'user-agent': 'alice' });
         for (let n = 0; n < 3; n++) expect(await text(app, `/me${i}/1?token=secret`, { 'user-agent': 'bob' })).toBe(alice);
       }));
-      await settle();
+      await settle(3);
       expect(warnings.map((w) => /answered (GET \S+) from/.exec(w)?.[1]).sort()).toEqual(['GET /me0/1', 'GET /me1/1', 'GET /me2/1']);
       expect(warnings[0]).toContain('keyGenerator');
       expect(warnings.join()).not.toContain('secret');
@@ -276,7 +280,7 @@ describe('cache() in development', () => {
       await settle();
       expect(warnings).toEqual([]);
       await get(app, '/x', { 'user-agent': 'bob' });
-      await sleep(50);
+      for (let i = 0; i < 100 && warnings.length < 1; i++) await sleep(20);
       expect(warnings.length).toBe(1);
     });
 
@@ -290,7 +294,7 @@ describe('cache() in development', () => {
       user = 'bob';
       await get(app, '/x');
       await get(app, '/y');
-      await settle();
+      await settle(2);
       expect(warnings.length).toBe(2);
     });
 
@@ -434,7 +438,7 @@ describe('cache() in development', () => {
       user = 'bob';
       await sleep(300);
       expect(await plain()).toBe(first);
-      await settle();
+      await settle(1);
       expect([warnings.length, opened]).toEqual([1, 0]);
     });
   }

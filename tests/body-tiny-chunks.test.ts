@@ -573,3 +573,61 @@ describe.skipIf(!isRealNode)('node:http: a 413 reaches a client that does not st
     expect(out.ms).toBeLessThan(8000);
   }, 20_000);
 });
+
+describe('uploadStream() and the bytes after the last boundary (#125)', () => {
+  const FORM = '--b\r\nContent-Disposition: form-data; name="f"; filename="f.bin"\r\n\r\nhello\r\n--b--';
+  const TYPE = { 'content-type': 'multipart/form-data; boundary=b' };
+  let finished = 0;
+  const app = new BareJS();
+  app.post('/u', async (ctx: any) => {
+    let size = 0;
+    for await (const part of ctx.uploadStream()) {
+      if (part.type === 'file') size += (await new Response(part.stream).arrayBuffer()).byteLength;
+    }
+    finished++;
+    return ctx.json({ size });
+  });
+  let server: any;
+  beforeAll(async () => { server = await app.listen(0, '127.0.0.1'); });
+  afterAll(async () => { await app.stop(true); });
+
+  it('answers after the whole request, so that a client that still sends keeps its connection', async () => {
+    finished = 0;
+    const socket = net.connect({ port: server.port, host: '127.0.0.1' });
+    socket.setNoDelay(true);
+    let reply = '';
+    let error: unknown;
+    socket.on('error', (e) => { error = e; });
+    socket.on('data', (d) => { reply += d.toString('latin1'); });
+    const closed = new Promise((r) => socket.on('close', r));
+    socket.write(`POST /u HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\nContent-Type: ${TYPE['content-type']}\r\nContent-Length: ${FORM.length + 2}\r\n\r\n${FORM}`);
+    await wait(100);
+    expect(finished).toBe(0);
+    expect(reply).toBe('');
+    socket.write('\r');
+    await wait(20);
+    socket.write('\n');
+    await closed;
+    expect(error).toBeUndefined();
+    expect(reply).toMatch(/^HTTP\/1\.1 200/);
+    expect(reply).toContain('{"size":5}');
+  });
+
+  it('takes a body that ends at the last boundary or has a short epilogue', async () => {
+    for (const end of ['', '\r\n', '\r\nsome epilogue']) {
+      const res = await app.fetch(new Request('http://a.test/u', { method: 'POST', headers: TYPE, body: FORM + end }));
+      expect(await res.json()).toEqual({ size: 5 });
+    }
+  });
+
+  it('does not read an endless epilogue', async () => {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(new TextEncoder().encode(FORM)); },
+      pull(c) { sent += 1024; c.enqueue(new Uint8Array(1024)); }
+    });
+    const res = await app.fetch(new Request('http://a.test/u', { method: 'POST', headers: TYPE, body, duplex: 'half' } as any));
+    expect(await res.json()).toEqual({ size: 5 });
+    expect(sent).toBeLessThan(200_000);
+  });
+});

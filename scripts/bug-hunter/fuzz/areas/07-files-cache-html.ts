@@ -109,7 +109,10 @@ const checkRange = (what: string, range: string, files: Array<string | undefined
   const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(a.get('content-range') ?? '');
   if (!cr) return fail(`${what}: 206 without a valid Content-Range`, { range, got: a.get('content-range') });
   const [from, to, size] = [Number(cr[1]), Number(cr[2]), Number(cr[3])];
-  const full = files.filter((f) => f !== undefined).map((f) => Buffer.from(f)).find((f, _i, all) => f.length === size || all.length === 1);
+  // The path can name two files of the same size, such as `dyn.txt` and `index.html`
+  const all = files.filter((f) => f !== undefined).map((f) => Buffer.from(f));
+  const same = all.length === 1 ? all : all.filter((f) => f.length === size);
+  const full = same.find((f) => a.body.equals(f.subarray(from, to + 1))) ?? same[0];
   if (!full) return fail(`${what}: 206 for a path that names no file`, info);
   // Bun itself takes a space before the `=`
   const ask = /^bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*(?:,|$)/i.exec(range);
@@ -244,7 +247,8 @@ const fileRun = async (c: FileCase, t: any): Promise<string[]> => {
       a = { status: res.status, get: (n) => res.headers.get(n) ?? undefined, body: Buffer.from(await res.arrayBuffer()) };
     } else {
       const wellFormed = (q.name as any).toWellFormed();
-      const path = c.via === 'param' ? `/p/${encodeURIComponent(wellFormed)}` : c.via === 'query' ? `/q?name=${encodeURIComponent(wellFormed)}` : `/s/${oneLine(q.name)}`;
+      // Node.js answers 400 to raw bytes above 0x7f in the path, and clients encode them
+      const path = c.via === 'param' ? `/p/${encodeURIComponent(wellFormed)}` : c.via === 'query' ? `/q?name=${encodeURIComponent(wellFormed)}` : `/s/${oneLine(wellFormed).replace(/[^\x00-\x7f]+/g, encodeURIComponent)}`;
       a = await ask(app, port, method, path, range ? [['Range', range]] : []);
     }
     if (!a) continue;

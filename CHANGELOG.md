@@ -10,6 +10,7 @@ All notable changes to **BareJS** are documented in this file.
 ### Fixed
 - **Node.js (`node:http`)**: a client that is still sending a too large body receives the `413`. The connection was closed at once, so on Windows, and on Linux under load, the client saw only a broken connection. The server now drops what still arrives for up to 2 seconds before it closes.
 - **`d1Store()` on Cloudflare Workers**: when the first client left while the table was being made, every later request of that Worker instance that used the store could answer `500` until the instance was replaced. Another request now makes the table itself.
+- **`ctx.uploadStream()`** reads the request to its end before the loop ends. It stopped at the last boundary, so on Node.js and Deno a client that sent the last bytes slowly on a request with `Connection: close` could lose the answer.
 
 ## [0.3.17] - 2026-12-27
 

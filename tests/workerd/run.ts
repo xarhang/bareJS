@@ -186,6 +186,17 @@ test('d1Store(): the first client leaves while the table is made', async () => {
     await first;
   }
 });
+test('d1Store(): works on after the request that was making the table has ended', async () => {
+  const leave = new AbortController();
+  const first = get('/d1/slow/ended', { signal: leave.signal }).catch(() => {});
+  await Bun.sleep(40);
+  const waiting = many(3, () => json('/d1/slow/ended'));
+  await Bun.sleep(40);
+  leave.abort();
+  await first;
+  await waiting;
+  assert.ok((await json('/d1/slow/ended')).count >= 4);
+});
 test('kvStore()', async () => assert.deepEqual(await json('/kv'), { value: { n: 1 }, refused: true }));
 test('idempotency()', async () => {
   for (const path of ['/once', '/once/d1']) {

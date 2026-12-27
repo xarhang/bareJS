@@ -5,6 +5,8 @@ import { FORBIDDEN_KEYS, type EdgeHandler, type EdgeMiddleware } from './context
 
 /** Configuration and type contract for `EdgeRouteEntry`. */
 export interface EdgeRouteEntry<Env> {
+  /** How many of the app's middleware were there before the route. Only these run for it. */
+  covered: number;
   middlewares: EdgeMiddleware<Env>[];
   handler: EdgeHandler<Env>;
 }

@@ -224,6 +224,11 @@ test('MCP and metrics', async () => {
   assert.match(await res.text(), /workerd/);
   assert.match(await (await get('/metrics')).text(), /http_/);
 });
+test('metrics() after clients left before the reply', async () => {
+  for (let i = 0; i < 3; i++) await assert.rejects(get('/never', { signal: AbortSignal.timeout(30) }));
+  await Bun.sleep(100);
+  assert.match(await (await get('/metrics')).text(), /in_flight\S* 0\n/);
+});
 test('webhooks', async () => {
   const { header } = await json('/hook/sign?body=%7B%7D');
   assert.deepEqual(await json('/hook', post('{}', { 'x-bare-signature': header })), { got: '{}' });

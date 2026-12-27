@@ -15,4 +15,4 @@ jobs:
         with: { bun-version: '1.5.0' }
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
-      - run: cd code && bun install --frozen-lockfile && node ../probe/patch.mjs && bun run build && cp ../probe/diag.mjs . && export NODE_ENV=production && V=A node diag.mjs && V=B node diag.mjs
+      - run: cd code && bun install --frozen-lockfile && node ../probe/patch.mjs && bun run build && cp ../probe/diag.mjs . && export NODE_ENV=production ST=1 && for v in A B C; do V=$v node diag.mjs; done

@@ -5,4 +5,4 @@ s=s.replace("    socket.resume();\n    const timer",`    const S: any = socket, 
     socket.resume();
     if (process.env.V === 'B') S._handle?.readStart?.();
     setTimeout(() => console.log('  D', a, st(), S.destroyed), 400);
-    const timer`);if(s.length===n)throw 1;fs.writeFileSync(p,s);
+    const timer`);s=s.replace("  const socket = res.socket;\n  const { destroySoon }","  if (process.env.V === 'C') req.resume();\n  const socket = res.socket;\n  const { destroySoon }");if(s.length===n)throw 1;fs.writeFileSync(p,s);

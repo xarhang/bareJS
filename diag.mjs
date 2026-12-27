@@ -1,9 +1,12 @@
 import net from 'node:net';import { pathToFileURL } from 'node:url';const { BareJS } = await import(pathToFileURL(process.cwd()+'/dist/index.js').href);
 const app=new BareJS();app.post('/t',async c=>c.text(String((await c.req.text()).length)));
 const s=await app.listen(0,'127.0.0.1',undefined,{engine:'http',maxRequestBodySize:4096});await s.ready;
-const one=(first,piece,total,chunked)=>new Promise(r=>{let g='',er='',tEnd=-1,sent=0;const t=Date.now();const c=net.connect({port:s.port,host:'127.0.0.1',allowHalfOpen:true});c.on('error',e=>er=e.code);c.on('data',d=>g+=d);let fin=0;c.on('end',()=>fin=Date.now()-t);c.on('close',()=>r(`R ${process.env.V} first=${first} piece=${piece} chunked=${!!chunked} 413=${/ 413 /.test(g)} err=${er} ms=${Date.now()-t} fin=${fin} clientEnded=${tEnd} sent=${sent}`));
- const P=chunked?Buffer.from('1\r\nx\r\n'.repeat(piece/6|0)):Buffer.alloc(piece,120);
+if(process.env.SLOW)s.on('connection',k=>{for(const m of ['_write','_writev']){const o=k[m];if(o)k[m]=function(...a){const cb=a.pop();return o.call(this,...a,e=>setTimeout(cb,5,e))}}});
+s.prependListener('connection',k=>{const d=k.destroy;k.destroy=function(e){if(process.env.ST&&!k.x){k.x=1;console.log('  destroy',e&&e.code,new Error().stack.split('\n').slice(2,7).map(x=>x.trim()).join(' | '))}return d.call(this,e)}});
+s.on('clientError',(e,k)=>{console.log('  clientError',e.code);k.destroy(e)});
+const one=(first,piece,total,chunked)=>new Promise(r=>{let g='',er='',tEnd=-1,sent=0;const t=Date.now();const c=net.connect({port:s.port,host:'127.0.0.1',allowHalfOpen:true});c.on('error',e=>er=e.code);c.on('data',d=>g+=d);let fin=0;c.on('end',()=>fin=Date.now()-t);c.on('close',()=>r(`R ${process.env.V} first=${first} piece=${piece} chunked=${+chunked||0} 413=${/ 413 /.test(g)} err=${er} ms=${Date.now()-t} fin=${fin} clientEnded=${tEnd} sent=${sent}`));
+ total=Math.floor((total-first)/piece)*piece+first;const P=chunked===2?Buffer.concat([Buffer.from(piece.toString(16)+'\r\n'),Buffer.alloc(piece,120),Buffer.from('\r\n')]):chunked?Buffer.from('1\r\nx\r\n'.repeat(piece/6|0)):Buffer.alloc(piece,120);
  c.write(Buffer.concat([Buffer.from('POST /t HTTP/1.1\r\nHost: x\r\n'+(chunked?'Transfer-Encoding: chunked':'Content-Length: '+total)+'\r\n\r\n'),Buffer.alloc(chunked?0:first,120)]));
  (async()=>{for(let n=first;n<total&&!c.destroyed;n+=piece){await new Promise(q=>c.write(P,()=>q()));sent=n+piece}if(!c.destroyed){c.end();tEnd=Date.now()-t}})()});
-for(let i=0;i<4;i++)for(const [f,p,ch] of [[0,50000],[0,5000],[60000,50000],[200000,400000],[0,50000,true]])console.log(await one(f,p,2000000,ch));
-process.exit();
+for(let i=0;i<3;i++)for(const [f,p,ch] of [[0,50000],[0,5000],[60000,50000],[200000,400000],[0,50000,true],[0,200000,2],[0,20000,2]])console.log(await one(f,p,2000000,ch));
+await new Promise(r=>setTimeout(r,500));process.exit();

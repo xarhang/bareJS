@@ -210,30 +210,35 @@ describe.skipIf(process.platform === 'win32')('fuzz issue reporter', () => {
   });
 
   it('validates MUTATION_TARGETS entries and --list-targets output', async () => {
-    const mod = await import('../scripts/bug-hunter/layer5-mutation');
-    const names = mod.MUTATION_TARGETS.map((t) => t.name);
-    for (const required of ['auth', 'jwt-algs', 'revoked']) {
-      expect(names).toContain(required);
-      const entry = mod.MUTATION_TARGETS.find((t) => t.name === required)!;
-      expect(entry.minScore ?? 0).toBeGreaterThanOrEqual(90);
-    }
     const { dirname } = await import('node:path');
     const { fileURLToPath } = await import('node:url');
-    const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-    for (const t of mod.MUTATION_TARGETS) {
-      expect(existsSync(join(repoRoot, t.file))).toBe(true);
-      expect(t.tests.length).toBeGreaterThan(0);
-      for (const testFile of t.tests) {
-        expect(existsSync(join(repoRoot, testFile))).toBe(true);
-      }
-    }
     const { spawnSync } = await import('node:child_process');
+    const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
     const out = spawnSync('bun', ['scripts/bug-hunter/layer5-mutation.ts', '--list-targets'], {
       cwd: repoRoot,
       encoding: 'utf8'
     });
     expect(out.status).toBe(0);
-    const parsed = JSON.parse(out.stdout);
-    expect(parsed).toEqual(mod.MUTATION_TARGETS.map((t) => ({ name: t.name, file: t.file, minScore: t.minScore ?? 75 })));
+    const parsed: Array<{ name: string; file: string; minScore: number }> = JSON.parse(out.stdout);
+    const byName = new Map(parsed.map((t) => [t.name, t]));
+    for (const required of ['auth', 'jwt-algs', 'revoked']) {
+      expect(byName.has(required)).toBe(true);
+      expect(byName.get(required)!.minScore).toBeGreaterThanOrEqual(90);
+    }
+    for (const t of parsed) {
+      expect(existsSync(join(repoRoot, t.file))).toBe(true);
+    }
+    // layer5-mutation.ts imports `typescript6`, which is not in deno.test.json
+    if (typeof (globalThis as any).Deno === 'undefined') {
+      const mod = await import('../scripts/bug-hunter/layer5-mutation');
+      for (const t of mod.MUTATION_TARGETS) {
+        expect(existsSync(join(repoRoot, t.file))).toBe(true);
+        expect(t.tests.length).toBeGreaterThan(0);
+        for (const testFile of t.tests) {
+          expect(existsSync(join(repoRoot, testFile))).toBe(true);
+        }
+      }
+      expect(parsed).toEqual(mod.MUTATION_TARGETS.map((t) => ({ name: t.name, file: t.file, minScore: t.minScore ?? 75 })));
+    }
   });
 });

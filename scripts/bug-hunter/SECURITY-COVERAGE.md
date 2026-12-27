@@ -25,7 +25,7 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 | `smuggling` | 5 | Two readings of the length of a body | Areas 5, 6 |
 | `cache` | 32 | A private answer is stored, or a cache key is too short | Areas 7, 15; `audit-fuzz-cache` |
 | `isolation` | 13 | Data of one request shows up in another | Areas 2, 15, 18; `never-forget`, `grpc` |
-| `validation` | 16 | An odd `Content-Type`, header case or body shape goes around the schema | Areas 4, 8, 18; `security-catalogue`, `grpc` (Proto3 UTF-8, varint, depth, service/method names) |
+| `validation` | 16 | An odd `Content-Type`, header case or body shape goes around the schema | Areas 4, 8, 18, 22; `security-catalogue`, `grpc` (Proto3 UTF-8, varint, depth, service/method names) |
 | `dos` | 76 | A small request that uses much memory or time, or stops the process | Areas 4, 13, 14, 18, 21; `grpc` (4 MiB header check, Rapid Reset, stream/session/header limits, backpressure) |
 | `redos` | 32 | A regular expression that is slow for some text | Area 13. A `pattern` in your schema: App |
 | `upload` | 20 | Too many or strangely named parts, uploads that stop halfway | Areas 4, 21; `multipart-many-chunks`. BareJS writes no temporary files |
@@ -69,7 +69,7 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 | --- | --- |
 | API1 Object level authorization | App |
 | API2 Authentication | Areas 9, 11, 18 |
-| API3 Object property level authorization | Area 8: undeclared fields stay out of `ctx.body` with `stripUnknown`, and out of replies with a response schema |
+| API3 Object property level authorization | Areas 8, 22: undeclared fields stay out of `ctx.body` with `stripUnknown`, and out of replies with a response schema |
 | API4 Resource consumption | Areas 4, 11, 13, 14, 18, 21 |
 | API5 Function level authorization | Areas 1, 18 for guards and `hasRole()`; which role may do what: App |
 | API6 Sensitive business flows | App, with `rateLimit()` and `idempotency()` (areas 10, 11) |
@@ -89,9 +89,9 @@ By section. The single requirements in a section are not listed here.
 | V1.1, V1.2 Encoding, injection | Areas 5, 7, 17, 18; `phase12-sql-redteam-audit`. LDAP, XPath, shell commands: n/a |
 | V1.3 Sanitization | Areas 7, 12, 17. Cleaning of HTML from users: App, there is no sanitizer |
 | V1.4 Memory, strings | n/a: JavaScript |
-| V1.5 Deserialization | Areas 4, 8, 16, 18, 21 |
+| V1.5 Deserialization | Areas 4, 8, 16, 18, 21, 22 |
 | V2.1, V2.3 Business logic | App. Repeated requests: area 10 |
-| V2.2 Input validation | Areas 4, 8, 18 |
+| V2.2 Input validation | Areas 4, 8, 18, 22 |
 | V2.4 Automation | Areas 11, 18 (`rateLimit()`) |
 | V3.2 Content interpretation | Areas 7, 17 |
 | V3.3 Cookies | Areas 9, 17; `security-catalogue` |
@@ -153,8 +153,8 @@ The 163 CWE numbers of the advisories above, and the CWE Top 25. A number stands
 | 74, 93, 113, 117, 436, 444 headers, logs, two readings | Areas 5, 6, 17, 18 |
 | 89, 90, 943 databases | SQL: `phase12-sql-redteam-audit`. The others n/a |
 | 77, 78, 88, 94, 95, 470, 98, 502, 843, 1336 commands, code, objects | Areas 7, 8; no shell and no `eval()` of request data |
-| 915, 1321 prototypes, extra fields | Areas 4, 8, 18 |
-| 20, 172, 173, 174, 179, 625, 697, 1286, 1287, 1289 validation | Areas 4, 8, 11, 18 |
+| 915, 1321 prototypes, extra fields | Areas 4, 8, 18, 22 |
+| 20, 172, 173, 174, 179, 625, 697, 1286, 1287, 1289 validation | Areas 4, 8, 11, 18, 22 |
 | 128, 190, 191, 670, 681, 682, 704 numbers and logic | Areas 7, 8 |
 | 185, 407, 1333 slow patterns | Areas 13, 18 |
 | 248, 252, 392, 476, 617, 636, 703, 754, 755 errors that nobody handles | Areas 3, 14, 17, 18 |

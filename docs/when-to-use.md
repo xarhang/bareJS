@@ -7,7 +7,7 @@ BareJS is a framework for APIs and servers in TypeScript. This page helps you de
 | Your project | What BareJS brings |
 | :--- | :--- |
 | A JSON API for a web or mobile app | One schema checks the request, gives the types in the handler, and makes the API docs. A `response` schema also removes fields that must not leave the server. |
-| A TypeScript front end that calls the API | [`bareRpc`](guide.md#typed-client-openapi-and-json-rpc) knows the routes from the type of the app. There is no code to generate. |
+| The backend of a React, Vue or Svelte app | The app calls your routes with [`bareRpc`](guide.md#typed-client-openapi-and-json-rpc), a client that knows their types without generated code. [`staticFile()` with `spa: true`](integrations.md#10-frontend-ssr-spa--full-stack-patterns) serves the built files from the same server, and every page address opens the app. |
 | A server with more than routes | Logins, rate limits, uploads, WebSocket, jobs and metrics are in the same package and work together. |
 | The same app on Bun, Node.js and Deno | The code stays the same, and every change is tested on all three. |
 | An API that AI assistants should use | [`mcp()`](guide.md#offer-your-routes-to-an-ai-mcp) offers the routes as tools. A call goes through the same middleware and checks as a request. |
@@ -16,7 +16,7 @@ BareJS is a framework for APIs and servers in TypeScript. This page helps you de
 
 | Your project | Why, and what to use |
 | :--- | :--- |
-| A website with interactive React, Vue or Svelte pages | BareJS makes HTML on the server and does not bring it to life in the browser. Use Next.js, Nuxt, Astro or SvelteKit. BareJS can be the [API inside them](integrations.md). |
+| React, Vue or Svelte pages rendered on the server (SSR) | BareJS works well behind such a front end, but it does not render its components on the server. Leave that to Next.js, Nuxt or SvelteKit, and [mount BareJS inside them](integrations.md#7-meta-frameworks-nextjs-astro-sveltekit-nuxt-remix-solidstart-tanstack-start) as the API. |
 | A large app on Cloudflare Workers or Vercel Edge | `barejs/edge` is smaller: no schemas on routes, and no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. You check the input in the handler. It is good for a small API; see [what it leaves out](guide.md#what-barejsedge-leaves-out). |
 | An Express app with much middleware | Express middleware, `(req, res, next)`, does not run in BareJS. Each one needs a replacement, often a [built-in one](migration.md#1-migrating-from-expressjs). |
 | A job queue for several machines | `barejs/queue` works inside one app. Use BullMQ, SQS or QStash. `app.cron()` takes an interval in milliseconds, not a time such as "every Monday at 9". |

@@ -27,6 +27,7 @@ export interface MutationTarget {
   name: string;
   file: string;
   tests: string[];
+  minScore?: number;
 }
 
 /** Extensible registry of high-value BareJS modules & their fast targeted test suites. */
@@ -112,6 +113,35 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/security-qa-audit-v2.test.ts',
       'tests/audit-2026-fixes.test.ts',
       'tests/audit-fixes.test.ts'
+    ]
+  },
+  {
+    name: 'native-schema',
+    file: 'src/security/native-schema.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-native-schema.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/pre-v04-correctness.test.ts',
+      'tests/phase14-squad5.test.ts',
+      'tests/security-hardening.test.ts'
+    ]
+  },
+  {
+    name: 'response-projector',
+    file: 'src/security/response-projector.ts',
+    // 69.6% raw (277/398); 121 survivors (memo caches, redundant guards, JIT/interpreted fallbacks, and minor gaps) documented in MUTATION-EQUIVALENTS-NATIVE-SCHEMA.md.
+    minScore: 69,
+    tests: [
+      'tests/mutation-native-schema.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/pre-v04-correctness.test.ts',
+      'tests/phase14-squad5.test.ts',
+      'tests/security-hardening.test.ts'
     ]
   }
 ];
@@ -407,6 +437,10 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
 // Direct CLI execution
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  if (args.includes('--list-targets')) {
+    console.log(JSON.stringify(MUTATION_TARGETS.map((t) => ({ name: t.name, file: t.file, minScore: t.minScore ?? 75 }))));
+    process.exit(0);
+  }
   const getArg = (name: string): string | undefined => {
     const p = args.find((a) => a.startsWith(`--${name}=`));
     return p ? p.slice(name.length + 3) : undefined;

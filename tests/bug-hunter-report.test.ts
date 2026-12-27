@@ -208,4 +208,36 @@ describe.skipIf(process.platform === 'win32')('fuzz issue reporter', () => {
     const body = issueBody(p!, { repository: 'o/r', commit: '', runUrl: '', date: '' });
     expect(body).toContain('"area": 22');
   });
+
+  it('validates PR 4 MUTATION_TARGETS entries via --list-targets', async () => {
+    const { dirname } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const { spawnSync } = await import('node:child_process');
+    const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+    const out = spawnSync('bun', ['scripts/bug-hunter/layer5-mutation.ts', '--list-targets'], {
+      cwd: repoRoot,
+      encoding: 'utf8'
+    });
+    expect(out.status).toBe(0);
+    const parsed: Array<{ name: string; file: string; minScore: number }> = JSON.parse(out.stdout);
+    const byName = new Map(parsed.map((t) => [t.name, t]));
+    expect(byName.has('native-schema')).toBe(true);
+    expect(byName.get('native-schema')!.minScore).toBeGreaterThanOrEqual(90);
+    expect(byName.has('response-projector')).toBe(true);
+    expect(byName.get('response-projector')!.minScore).toBe(69);
+    for (const t of parsed) {
+      expect(existsSync(join(repoRoot, t.file))).toBe(true);
+    }
+    // layer5-mutation.ts imports `typescript6`, which is not in deno.test.json
+    if (typeof (globalThis as any).Deno === 'undefined') {
+      const mod = await import('../scripts/bug-hunter/layer5-mutation');
+      for (const t of mod.MUTATION_TARGETS) {
+        expect(t.tests.length).toBeGreaterThan(0);
+        for (const testFile of t.tests) {
+          expect(existsSync(join(repoRoot, testFile))).toBe(true);
+        }
+      }
+      expect(parsed).toEqual(mod.MUTATION_TARGETS.map((t) => ({ name: t.name, file: t.file, minScore: t.minScore ?? 75 })));
+    }
+  });
 });

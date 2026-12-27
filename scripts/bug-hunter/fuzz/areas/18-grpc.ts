@@ -8,7 +8,7 @@ import type { Rng } from '../../prng.ts';
 import { fail, sleep, type Area, type Target } from '../core.ts';
 
 type FailShape = 'error' | 'string' | 'null' | 'object' | 'aggregate' | 'cause' | 'mw-throw';
-type LifecycleMode = 'encode-fail-unary' | 'encode-fail-cstream' | 'long-timeout' | 'cancel-interceptor' | 'small-chunks' | 'protoc-parity';
+type LifecycleMode = 'encode-fail-unary' | 'encode-fail-cstream' | 'long-timeout' | 'cancel-interceptor' | 'small-chunks' | 'protoc-parity' | '1-byte-frames' | 'toproto-server';
 
 type Case =
   | { kind: 'proto'; raw: number[]; maxDepth: number; text: string; num: number; slowMode: 'none' | 'unknown' | 'repeated' | 'nested' }
@@ -621,13 +621,14 @@ const runServer = async (c: Extract<Case, { kind: 'server' }>, t: Target): Promi
   if (adminCalls > 0) {
     fail('grpc: guarded Admin handler was invoked', { c, res, adminCalls });
   }
+  const zeroDeadline = /^0+[HMSmun]$/.test(c.timeout);
   if (c.method === 'POST' && (c.ct === 'grpc' || c.ct === 'grpc+proto') && c.path === '/fuzz.Svc/Admin' && c.auth === 'valid' && c.failShape !== 'mw-throw') {
-    if (res.status !== G.GrpcStatus.PERMISSION_DENIED && res.status >= 0) {
+    if (res.status !== G.GrpcStatus.PERMISSION_DENIED && !(zeroDeadline && res.status === G.GrpcStatus.DEADLINE_EXCEEDED) && res.status >= 0) {
       fail('grpc: guarded Admin returned wrong status', { c, res });
     }
   }
   if (c.method === 'POST' && (c.ct === 'grpc' || c.ct === 'grpc+proto') && c.path === '/fuzz.Svc/Echo' && c.auth !== 'valid') {
-    if (res.status !== G.GrpcStatus.UNAUTHENTICATED && res.status >= 0) {
+    if (res.status !== G.GrpcStatus.UNAUTHENTICATED && !(zeroDeadline && res.status === G.GrpcStatus.DEADLINE_EXCEEDED) && res.status >= 0) {
       fail('grpc: unauthenticated call returned wrong status', { c, res });
     }
   }
@@ -639,7 +640,7 @@ const runServer = async (c: Extract<Case, { kind: 'server' }>, t: Target): Promi
   const badFrame = c.rawFlag !== 0 || c.rawLen > 4096 || (c.rawLen >= 0 && c.rawLen !== Math.min(c.payload.length, 64));
   if (c.method === 'POST' && (c.ct === 'grpc' || c.ct === 'grpc+proto') && c.auth === 'valid' && isRegistered && res.status >= 0) {
     if (c.failShape === 'mw-throw' || (c.path === '/fuzz.Svc/Fail' && !badFrame)) {
-      if (res.status !== G.GrpcStatus.INTERNAL) {
+      if (res.status !== G.GrpcStatus.INTERNAL && !(zeroDeadline && res.status === G.GrpcStatus.DEADLINE_EXCEEDED)) {
         fail('grpc: unexpected error status for internal throw', { c, res });
       }
     }
@@ -772,6 +773,9 @@ const runStream = async (c: Extract<Case, { kind: 'stream' }>, t: Target): Promi
 };
 
 const runLifecycle = async (c: Extract<Case, { kind: 'lifecycle' }>, t: Target): Promise<string[]> => {
+  if (c.mode === '1-byte-frames' || c.mode === 'toproto-server') {
+    return runExtraLifecycle(c, t);
+  }
   const G = await t.lib('grpc');
   const Msg = G.proto.message({ a: G.proto.int32(1) }, 'LifeMsg');
   const BadReply = G.proto.message({ big: G.proto.int64(1) }, 'LifeBad');
@@ -933,6 +937,94 @@ const runLifecycle = async (c: Extract<Case, { kind: 'lifecycle' }>, t: Target):
   return ['lifecycle:cancel-interceptor:ok'];
 };
 
+const runExtraLifecycle = async (c: Extract<Case, { kind: 'lifecycle' }>, t: Target): Promise<string[]> => {
+  const G = await t.lib('grpc');
+  if (c.mode === '1-byte-frames') {
+    const gc = () => {
+      try { (globalThis as any).Bun?.gc?.(true); } catch {}
+      try { (globalThis as any).gc?.(); } catch {}
+    };
+    const size = 512 * 1024;
+    const payload = new Uint8Array(size);
+    payload[0] = 0x2a;
+    payload[size - 1] = 0x55;
+    const framed = G.frameGrpcMessage(payload);
+    let got: Uint8Array | undefined;
+    gc();
+    const before = process.memoryUsage();
+    const dec = G.createGrpcFrameDecoder(size, (p: Uint8Array) => { got = p; });
+    const t0 = performance.now();
+    for (let i = 0; i < framed.byteLength - 1; i++) {
+      dec.push(new Uint8Array([framed[i]!]));
+    }
+    const elapsed = performance.now() - t0;
+    gc();
+    const after = process.memoryUsage();
+    const heapDelta = after.heapUsed - before.heapUsed;
+    if (!dec.hasIncomplete() || got !== undefined) {
+      fail('grpc: 1-byte incomplete frame fired early or dropped state', {});
+    }
+    if (elapsed > 1000 || heapDelta > 48 * 1024 * 1024) {
+      fail('grpc: 1-byte chunks exceeded time or memory bound', { elapsed, heapDelta });
+    }
+    dec.push(new Uint8Array([framed[framed.byteLength - 1]!]));
+    if (!got || got.byteLength !== size || got[0] !== 0x2a || got[size - 1] !== 0x55) {
+      fail('grpc: 1-byte chunks corrupted decoded frame', { len: got?.byteLength });
+    }
+    return ['lifecycle:1-byte-frames:ok'];
+  }
+
+  // toproto-server: mismatch rejection, shared enum dedup, and calling live server using parsed .proto path
+  const Shared = { UNKNOWN: 0, OK: 1 } as const;
+  const M = G.proto.message({ a: G.proto.int32(1), e1: G.proto.enum(2, Shared), e2: G.proto.enum(3, Shared) }, 'ParityReq');
+  const mkSvc = (name: string) => G.defineService(name, { Call: { request: M, response: M, handler: (x: any) => x } });
+
+  const badCombos: Array<[any[], string | undefined]> = [
+    [[mkSvc('calc.Calculator'), mkSvc('user.Users')], undefined],
+    [[mkSvc('calc.Calculator'), mkSvc('Echo')], undefined],
+    [[mkSvc('Echo')], 'interop'],
+    [[mkSvc('calc.Calculator')], 'other']
+  ];
+  for (const [svcs, pkg] of badCombos) {
+    let threw = false;
+    try { G.toProto(svcs, pkg); } catch { threw = true; }
+    if (!threw) fail('grpc: toProto() silently accepted mismatched package/service names', { names: svcs.map((s) => s.name), pkg });
+  }
+
+  const svcName = c.withTimeout ? 'fuzz.ParitySvc' : 'PlainParitySvc';
+  const srv = G.createGrpcServer({ drainTimeoutMs: 50 }).service(svcName, {
+    Call: { request: M, response: M, handler: (x: any) => ({ a: x.a + 1, e1: x.e1, e2: x.e2 }) }
+  });
+  const idl = srv.toProto();
+  const enumMatches = idl.match(/^enum /gm) ?? [];
+  if (enumMatches.length !== 1) {
+    fail('grpc: shared enum object emitted more than once in toProto()', { count: enumMatches.length, idl });
+  }
+  const pkg = /^package\s+([^;\s]+);/m.exec(idl)?.[1];
+  const svc = /^service\s+([^\s{]+)\s*\{/m.exec(idl)?.[1];
+  const rpc = /^\s*rpc\s+([^\s(]+)\s*\(/m.exec(idl)?.[1];
+  const pathFromProto = `/${pkg ? `${pkg}.` : ''}${svc}/${rpc}`;
+  if (pathFromProto !== `/${svcName}/Call`) {
+    fail('grpc: toProto() path diverged from registered server path', { pathFromProto, expected: `/${svcName}/Call`, idl });
+  }
+  const handle = await srv.listen(0, { host: '127.0.0.1' });
+  t.cleanup(() => handle.stop(50));
+  const session = connectSession(handle.port, t);
+  const res = await callRaw(
+    session,
+    { ':method': 'POST', ':path': pathFromProto, 'content-type': 'application/grpc', te: 'trailers' },
+    G.frameGrpcMessage(M.encode({ a: 9, e1: 1, e2: 1 })),
+    G.createGrpcFrameDecoder
+  );
+  if (res.status !== G.GrpcStatus.OK || res.frames.length !== 1) {
+    fail('grpc: live call using path parsed from toProto() failed', { pathFromProto, res });
+  }
+  if (M.decode(res.frames[0]!).a !== 10) {
+    fail('grpc: live call using path parsed from toProto() returned wrong value', { pathFromProto });
+  }
+  return [`lifecycle:toproto-server:${c.withTimeout ? 'pkg' : 'plain'}`];
+};
+
 const area: Area<Case> = {
   id: 18,
   name: 'grpc',
@@ -962,7 +1054,10 @@ const area: Area<Case> = {
     { kind: 'lifecycle', mode: 'long-timeout', withTimeout: true, mapKey: 'constructor', partA: 5, partB: 7 },
     { kind: 'lifecycle', mode: 'cancel-interceptor', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
     { kind: 'lifecycle', mode: 'small-chunks', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
-    { kind: 'lifecycle', mode: 'protoc-parity', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 }
+    { kind: 'lifecycle', mode: 'protoc-parity', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'lifecycle', mode: '1-byte-frames', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'lifecycle', mode: 'toproto-server', withTimeout: true, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'lifecycle', mode: 'toproto-server', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 }
   ],
   gen(r: Rng): Case {
     const k = r.int(0, 5);
@@ -1026,7 +1121,7 @@ const area: Area<Case> = {
     }
     return {
       kind: 'lifecycle',
-      mode: r.pick(['encode-fail-unary', 'encode-fail-cstream', 'long-timeout', 'cancel-interceptor', 'small-chunks', 'protoc-parity']),
+      mode: r.pick(['encode-fail-unary', 'encode-fail-cstream', 'long-timeout', 'cancel-interceptor', 'small-chunks', 'protoc-parity', '1-byte-frames', 'toproto-server']),
       withTimeout: r.bool(0.5),
       mapKey: r.pick(['constructor', 'prototype', '__proto__', 'normal']),
       partA: r.int(1, 1000),

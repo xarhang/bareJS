@@ -63,7 +63,7 @@ function runProtocRoundTrip() {
   );
 
   const idl = toProto(
-    [defineService('Echo', { Send: { request: AllTypes, response: AllTypes, handler: (x) => x } })],
+    [defineService('interop.Echo', { Send: { request: AllTypes, response: AllTypes, handler: (x) => x } })],
     'interop'
   );
   const protoFile = join(tmp, 'test.proto');

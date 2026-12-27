@@ -3,6 +3,9 @@ import { GrpcError, GrpcStatus } from './status';
 /** Default maximum gRPC message payload size in bytes (4 MiB). */
 export const DEFAULT_MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
+const EMPTY = new Uint8Array(0);
+const IDLE_SHRINK_THRESHOLD = 65_536;
+
 /** Prepends the 5-byte gRPC uncompressed length-prefixed header to `payload`. */
 export function frameGrpcMessage(payload: Uint8Array): Uint8Array {
   const frame = new Uint8Array(5 + payload.byteLength);
@@ -21,144 +24,130 @@ export interface GrpcFrameDecoder {
 }
 
 /**
- * Creates a streaming gRPC frame decoder that handles split TCP chunks and coalesced frames
- * in O(n) time without reallocating pending bytes on each chunk.
- * Rejects compressed frames (`UNIMPLEMENTED`) and oversized frames (`RESOURCE_EXHAUSTED`)
- * before buffering beyond `maxMessageBytes` or allocating from the length prefix.
+ * Creates a streaming gRPC frame decoder backed by a single geometrically growing buffer
+ * (capped at `5 + maxMessageBytes` and never preallocated from the 5-byte header).
+ * Handles split 1-byte chunks and coalesced frames in O(n) time and O(maxMessageBytes) memory.
  */
 export function createGrpcFrameDecoder(
   maxMessageBytes: number,
   onFrame: (payload: Uint8Array) => void
 ): GrpcFrameDecoder {
-  let chunks: Uint8Array[] = [];
-  let headIndex = 0;
-  let headOffset = 0;
-  let totalBytes = 0;
-  const headerScratch = new Uint8Array(5);
-  const headerView = new DataView(headerScratch.buffer);
+  let buf: Uint8Array = EMPTY;
+  let readPos = 0;
+  let writePos = 0;
+  const frameCap = 5 + maxMessageBytes;
 
   const reset = (): void => {
-    chunks = [];
-    headIndex = 0;
-    headOffset = 0;
-    totalBytes = 0;
+    buf = EMPTY;
+    readPos = 0;
+    writePos = 0;
   };
 
-  const compact = (): void => {
-    if (headIndex >= chunks.length) {
-      chunks = [];
-      headIndex = 0;
-      headOffset = 0;
-    } else if (headIndex > 1024 && headIndex * 2 >= chunks.length) {
-      chunks = chunks.slice(headIndex);
-      headIndex = 0;
+  const validateHeader = (flag: number, messageLength: number): void => {
+    if (flag === 1) {
+      reset();
+      throw new GrpcError(GrpcStatus.UNIMPLEMENTED, 'gRPC message compression is not supported');
     }
-  };
-
-  const peekHeader5 = (): void => {
-    let copied = 0;
-    let idx = headIndex;
-    let off = headOffset;
-    while (copied < 5) {
-      const c = chunks[idx]!;
-      const avail = c.byteLength - off;
-      const take = Math.min(5 - copied, avail);
-      if (take === 1) {
-        headerScratch[copied] = c[off]!;
-      } else {
-        headerScratch.set(c.subarray(off, off + take), copied);
-      }
-      copied += take;
-      off += take;
-      if (off >= c.byteLength) {
-        idx++;
-        off = 0;
-      }
+    if (flag !== 0) {
+      reset();
+      throw new GrpcError(GrpcStatus.INTERNAL, 'Invalid gRPC compression flag');
+    }
+    if (messageLength > maxMessageBytes) {
+      reset();
+      throw new GrpcError(
+        GrpcStatus.RESOURCE_EXHAUSTED,
+        `gRPC message size ${messageLength} exceeds limit ${maxMessageBytes}`
+      );
     }
   };
 
-  const consume = (n: number): void => {
-    let remaining = n;
-    totalBytes -= n;
-    while (remaining > 0) {
-      const c = chunks[headIndex]!;
-      const avail = c.byteLength - headOffset;
-      if (avail > remaining) {
-        headOffset += remaining;
-        return;
-      }
-      remaining -= avail;
-      headIndex++;
-      headOffset = 0;
+  const ensureCapacity = (extra: number): void => {
+    const avail = writePos - readPos;
+    if (avail === 0) {
+      readPos = 0;
+      writePos = 0;
     }
-    compact();
-  };
-
-  const takeBytes = (n: number): Uint8Array => {
-    if (n === 0) return new Uint8Array(0);
-    const first = chunks[headIndex]!;
-    if (first.byteLength - headOffset >= n) {
-      const slice = first.subarray(headOffset, headOffset + n);
-      consume(n);
-      return slice;
+    if (buf.byteLength - writePos >= extra) return;
+    if (readPos > 0 && buf.byteLength - avail >= extra) {
+      buf.copyWithin(0, readPos, writePos);
+      writePos = avail;
+      readPos = 0;
+      return;
     }
-    // Only allocated after totalBytes >= 5 + n, never preallocated from header.
-    const out = new Uint8Array(n);
-    let written = 0;
-    totalBytes -= n;
-    while (written < n) {
-      const c = chunks[headIndex]!;
-      const avail = c.byteLength - headOffset;
-      const take = Math.min(n - written, avail);
-      out.set(c.subarray(headOffset, headOffset + take), written);
-      written += take;
-      headOffset += take;
-      if (headOffset >= c.byteLength) {
-        headIndex++;
-        headOffset = 0;
-      }
-    }
-    compact();
-    return out;
+    const needed = avail + extra;
+    let nextCap = buf.byteLength === 0 ? 256 : buf.byteLength * 2;
+    while (nextCap < needed) nextCap *= 2;
+    if (needed <= frameCap && nextCap > frameCap) nextCap = frameCap;
+    const next = new Uint8Array(nextCap);
+    if (avail > 0) next.set(buf.subarray(readPos, writePos), 0);
+    buf = next;
+    writePos = avail;
+    readPos = 0;
   };
 
   return {
     push(chunk: Uint8Array): void {
       if (chunk.byteLength === 0) return;
 
-      chunks.push(chunk);
-      totalBytes += chunk.byteLength;
+      // Fast path when no partial bytes are buffered: avoid copying complete frames.
+      if (writePos === readPos) {
+        readPos = 0;
+        writePos = 0;
+        let offset = 0;
+        while (chunk.byteLength - offset >= 5) {
+          const flag = chunk[offset]!;
+          const messageLength =
+            ((chunk[offset + 1]! << 24) |
+              (chunk[offset + 2]! << 16) |
+              (chunk[offset + 3]! << 8) |
+              chunk[offset + 4]!) >>>
+            0;
+          validateHeader(flag, messageLength);
+          if (chunk.byteLength - offset - 5 < messageLength) break;
+          const payload = chunk.subarray(offset + 5, offset + 5 + messageLength);
+          offset += 5 + messageLength;
+          onFrame(payload);
+        }
+        if (offset >= chunk.byteLength) {
+          if (buf.byteLength > IDLE_SHRINK_THRESHOLD) buf = EMPTY;
+          return;
+        }
+        const tail = chunk.subarray(offset);
+        ensureCapacity(tail.byteLength);
+        buf.set(tail, writePos);
+        writePos += tail.byteLength;
+        return;
+      }
 
-      while (totalBytes >= 5) {
-        peekHeader5();
-        const compressedFlag = headerScratch[0];
-        if (compressedFlag === 1) {
-          reset();
-          throw new GrpcError(GrpcStatus.UNIMPLEMENTED, 'gRPC message compression is not supported');
-        }
-        if (compressedFlag !== 0) {
-          reset();
-          throw new GrpcError(GrpcStatus.INTERNAL, 'Invalid gRPC compression flag');
-        }
-        const messageLength = headerView.getUint32(1, false);
-        if (messageLength > maxMessageBytes) {
-          reset();
-          throw new GrpcError(
-            GrpcStatus.RESOURCE_EXHAUSTED,
-            `gRPC message size ${messageLength} exceeds limit ${maxMessageBytes}`
-          );
-        }
-        if (totalBytes - 5 < messageLength) {
-          break;
-        }
-        consume(5);
-        const payload = takeBytes(messageLength);
+      // Buffered path: copy into the growing buffer so small 1-byte chunks do not retain object wrappers.
+      ensureCapacity(chunk.byteLength);
+      buf.set(chunk, writePos);
+      writePos += chunk.byteLength;
+
+      while (writePos - readPos >= 5) {
+        const flag = buf[readPos]!;
+        const messageLength =
+          ((buf[readPos + 1]! << 24) |
+            (buf[readPos + 2]! << 16) |
+            (buf[readPos + 3]! << 8) |
+            buf[readPos + 4]!) >>>
+          0;
+        validateHeader(flag, messageLength);
+        if (writePos - readPos - 5 < messageLength) break;
+        const payload = buf.slice(readPos + 5, readPos + 5 + messageLength);
+        readPos += 5 + messageLength;
         onFrame(payload);
+      }
+
+      if (readPos === writePos) {
+        readPos = 0;
+        writePos = 0;
+        if (buf.byteLength > IDLE_SHRINK_THRESHOLD) buf = EMPTY;
       }
     },
 
     hasIncomplete(): boolean {
-      return totalBytes > 0;
+      return writePos > readPos;
     },
 
     reset

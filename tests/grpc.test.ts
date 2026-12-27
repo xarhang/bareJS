@@ -303,7 +303,7 @@ describeGrpc('barejs/grpc', () => {
     // Distinct enums on the same field number get distinct names in toProto()
     const A = proto.message({ e: proto.enum(1, StatusEnum) }, 'A');
     const B = proto.message({ e: proto.enum(1, OtherEnum) }, 'B');
-    const idl = toProto([defineService('Test', { Call: { request: A, response: B, handler: () => ({ e: 0 }) } })], 'demo');
+    const idl = toProto([defineService('demo.Test', { Call: { request: A, response: B, handler: () => ({ e: 0 }) } })], 'demo');
     expect(idl).toContain('syntax = "proto3";');
     expect(idl).toContain('enum Enum_1 {');
     expect(idl).toContain('enum Enum_1_2 {');
@@ -1541,6 +1541,242 @@ describeGrpc('barejs/grpc', () => {
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    }
+  });
+
+  it('rejects mismatched toProto() packages, deduplicates shared enum objects, and matches live server paths', async () => {
+    const M = proto.message({ a: proto.int32(1) }, 'PReq');
+    const mkSvc = (name: string) => defineService(name, { Add: { request: M, response: M, handler: (x: any) => x } });
+
+    // Multi-package & mismatched packageName must throw clear errors instead of silently renaming services
+    expect(() => toProto([mkSvc('calc.Calculator'), mkSvc('user.Users')])).toThrow(/one package/i);
+    expect(() => toProto([mkSvc('calc.Calculator'), mkSvc('Echo')])).toThrow(/one package/i);
+    expect(() => toProto([mkSvc('Echo')], 'interop')).toThrow(/mismatch/i);
+    expect(() => toProto([mkSvc('calc.Calculator')], 'other')).toThrow(/mismatch/i);
+
+    // Same enum object reused across multiple fields & messages must be emitted once
+    const Shared = { UNKNOWN: 0, OK: 1 } as const;
+    const Msg1 = proto.message({ e1: proto.enum(1, Shared), e2: proto.enum(2, Shared) }, 'EnumMsg1');
+    const Msg2 = proto.message({ e3: proto.enum(1, Shared) }, 'EnumMsg2');
+    const sharedIdl = toProto([
+      defineService('calc.Calculator', {
+        Check: { request: Msg1, response: Msg2, handler: (x: any) => ({ e3: x.e1 }) }
+      })
+    ]);
+    expect(sharedIdl.match(/^enum /gm)?.length).toBe(1);
+    expect(sharedIdl).not.toContain('Enum_2');
+    expect(sharedIdl).not.toContain('ENUM_2_OK');
+
+    const hasProtoc = spawnSync('protoc', ['--version'], { encoding: 'utf8' }).status === 0;
+    if (hasProtoc) {
+      const dir = mkdtempSync(join(tmpdir(), 'barejs-shared-enum-'));
+      try {
+        const pf = join(dir, 'shared.proto');
+        const df = join(dir, 'shared.desc');
+        writeFileSync(pf, sharedIdl);
+        expect(spawnSync('protoc', [`-I${dir}`, `--descriptor_set_out=${df}`, pf], { encoding: 'utf8' }).status).toBe(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    // Parse exact gRPC path from server.toProto() and invoke live servers (packaged & unpackaged)
+    const parseFirstPath = (idl: string): string => {
+      const pkg = /^package\s+([^;\s]+);/m.exec(idl)?.[1];
+      const svc = /^service\s+([^\s{]+)\s*\{/m.exec(idl)?.[1];
+      const rpc = /^\s*rpc\s+([^\s(]+)\s*\(/m.exec(idl)?.[1];
+      expect(svc).toBeDefined();
+      expect(rpc).toBeDefined();
+      return `/${pkg ? `${pkg}.` : ''}${svc}/${rpc}`;
+    };
+
+    const sPkg = createGrpcServer({ drainTimeoutMs: 50 }).service('calc.Calculator', {
+      Add: { request: M, response: M, handler: (x: any) => ({ a: x.a + 1 }) }
+    });
+    const sPlain = createGrpcServer({ drainTimeoutMs: 50 }).service('Echo', {
+      Ping: { request: M, response: M, handler: (x: any) => ({ a: x.a + 2 }) }
+    });
+    const hPkg = await sPkg.listen(0, { host: '127.0.0.1' });
+    const hPlain = await sPlain.listen(0, { host: '127.0.0.1' });
+    const cPkg = openSession(hPkg.port);
+    const cPlain = openSession(hPlain.port);
+    try {
+      const p1 = parseFirstPath(sPkg.toProto());
+      expect(p1).toBe('/calc.Calculator/Add');
+      const r1 = await sendGrpcCall(cPkg, p1, [frameGrpcMessage(M.encode({ a: 10 }))]);
+      expect(r1.status).toBe(GrpcStatus.OK);
+      expect(M.decode(r1.messages[0]!).a).toBe(11);
+
+      const p2 = parseFirstPath(sPlain.toProto());
+      expect(p2).toBe('/Echo/Ping');
+      const r2 = await sendGrpcCall(cPlain, p2, [frameGrpcMessage(M.encode({ a: 10 }))]);
+      expect(r2.status).toBe(GrpcStatus.OK);
+      expect(M.decode(r2.messages[0]!).a).toBe(12);
+    } finally {
+      cPkg.close();
+      cPlain.close();
+      await Promise.all([hPkg.stop(50), hPlain.stop(50)]);
+    }
+  });
+
+  it('bounds memory and CPU for 1-byte chunks (3.94 MiB incomplete frame and raw HTTP/2 1-byte DATA frames)', async () => {
+    const gc = () => {
+      try { (globalThis as any).Bun?.gc?.(true); } catch {}
+      try { (globalThis as any).gc?.(); } catch {}
+    };
+
+    // 1. Header-only claim of 4 MiB must NOT preallocate 4 MiB
+    gc();
+    const hdrBase = process.memoryUsage().arrayBuffers;
+    const hdrDec = createGrpcFrameDecoder(DEFAULT_MAX_MESSAGE_BYTES, () => {});
+    hdrDec.push(new Uint8Array([0, 0x00, 0x40, 0x00, 0x00]));
+    gc();
+    expect(process.memoryUsage().arrayBuffers - hdrBase).toBeLessThan(2 * 1024 * 1024);
+    expect(hdrDec.hasIncomplete()).toBe(true);
+    hdrDec.reset();
+
+    // 2. 3.94 MiB message pushed 1 byte at a time (stopping 1 byte short to keep entire frame buffered)
+    const size = 4_131_384; // ~3.94 MiB
+    const src = new Uint8Array(size);
+    src[0] = 0x11;
+    src[size - 1] = 0x7f;
+    const framed = frameGrpcMessage(src);
+    let decoded: Uint8Array | undefined;
+    gc();
+    const memBefore = process.memoryUsage();
+    const dec = createGrpcFrameDecoder(DEFAULT_MAX_MESSAGE_BYTES, (p) => { decoded = p; });
+    const t0 = performance.now();
+    for (let i = 0; i < framed.byteLength - 1; i++) {
+      dec.push(new Uint8Array([framed[i]!]));
+    }
+    const pushMs = performance.now() - t0;
+    gc();
+    const memAfter = process.memoryUsage();
+    const heapDelta = memAfter.heapUsed - memBefore.heapUsed;
+    const bufDelta = memAfter.arrayBuffers - memBefore.arrayBuffers;
+    expect(dec.hasIncomplete()).toBe(true);
+    expect(decoded).toBeUndefined();
+    expect(pushMs).toBeLessThan(2000);
+    expect(heapDelta).toBeLessThan(64 * 1024 * 1024);
+    expect(bufDelta).toBeLessThan(32 * 1024 * 1024);
+
+    // Final byte completes the frame accurately
+    dec.push(new Uint8Array([framed[framed.byteLength - 1]!]));
+    expect(dec.hasIncomplete()).toBe(false);
+    expect(decoded?.byteLength).toBe(size);
+    expect(decoded?.[0]).toBe(0x11);
+    expect(decoded?.[size - 1]).toBe(0x7f);
+
+    // 3. Live raw TCP HTTP/2 sending 16 KB message as 1-byte raw DATA frames
+    const LenReply = proto.message({ len: proto.int32(1) }, 'OneByteLen');
+    const srv = createGrpcServer({ maxMessageBytes: 1024 * 1024, drainTimeoutMs: 50 }).service('sec.OneByte', {
+      Upload: {
+        request: ChunkMsg,
+        response: LenReply,
+        handler: (req: { data: Uint8Array }) => ({ len: req.data.byteLength })
+      }
+    });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    try {
+      const h2Frame = (type: number, flags: number, streamId: number, payload: Buffer): Buffer => {
+        const hdr = Buffer.alloc(9);
+        hdr.writeUIntBE(payload.byteLength, 0, 3);
+        hdr[3] = type;
+        hdr[4] = flags;
+        hdr.writeUInt32BE(streamId & 0x7fffffff, 5);
+        return Buffer.concat([hdr, payload]);
+      };
+      const encLit = (name: string, value: string): Buffer => {
+        const nb = Buffer.from(name, 'ascii');
+        const vb = Buffer.from(value, 'ascii');
+        return Buffer.concat([Buffer.from([0x00, nb.byteLength]), nb, Buffer.from([vb.byteLength]), vb]);
+      };
+      const msg = Buffer.from(frameGrpcMessage(ChunkMsg.encode({ data: new Uint8Array(16 * 1024).fill(0x33) })));
+      const gotLen = await new Promise<number>((resolveOk, reject) => {
+        const sock = net.connect(handle.port, '127.0.0.1');
+        let inBuf = Buffer.alloc(0);
+        let connWin = 65_535;
+        let streamWin = 65_535;
+        let off = 0;
+        let sentHeaders = false;
+        let streamEnded = false;
+        let done = false;
+        const resData: Buffer[] = [];
+        const timer = setTimeout(() => {
+          if (!done) { done = true; sock.destroy(); reject(new Error('raw HTTP/2 1-byte DATA test timed out')); }
+        }, 5000);
+        const finish = (v: number) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          sock.destroy();
+          resolveOk(v);
+        };
+        const pump = () => {
+          if (!sentHeaders || done) return;
+          const batch: Buffer[] = [];
+          while (off < msg.byteLength && connWin > 0 && streamWin > 0) {
+            connWin--;
+            streamWin--;
+            const isLast = off + 1 >= msg.byteLength;
+            batch.push(h2Frame(0x00, isLast ? 0x01 : 0x00, 1, msg.subarray(off, off + 1)));
+            off++;
+            if (isLast) streamEnded = true;
+            if (batch.length >= 256) {
+              sock.write(Buffer.concat(batch));
+              batch.length = 0;
+            }
+          }
+          if (batch.length > 0) sock.write(Buffer.concat(batch));
+        };
+        sock.on('error', (err) => { if (!done) { clearTimeout(timer); done = true; reject(err); } });
+        sock.on('connect', () => {
+          sock.write(Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n', 'ascii'));
+          sock.write(h2Frame(0x04, 0x00, 0, Buffer.alloc(0)));
+          sock.write(h2Frame(0x01, 0x04, 1, Buffer.concat([
+            encLit(':method', 'POST'),
+            encLit(':scheme', 'http'),
+            encLit(':path', '/sec.OneByte/Upload'),
+            encLit(':authority', '127.0.0.1'),
+            encLit('content-type', 'application/grpc'),
+            encLit('te', 'trailers')
+          ])));
+          sentHeaders = true;
+          pump();
+        });
+        sock.on('data', (chunk: Buffer) => {
+          inBuf = Buffer.concat([inBuf, chunk]);
+          while (inBuf.byteLength >= 9) {
+            const len = inBuf.readUIntBE(0, 3);
+            if (inBuf.byteLength < 9 + len) break;
+            const type = inBuf[3]!;
+            const flags = inBuf[4]!;
+            const sid = inBuf.readUInt32BE(5) & 0x7fffffff;
+            const payload = inBuf.subarray(9, 9 + len);
+            inBuf = inBuf.subarray(9 + len);
+            if (type === 0x04 && (flags & 0x01) === 0) {
+              sock.write(h2Frame(0x04, 0x01, 0, Buffer.alloc(0)));
+            } else if (type === 0x08 && payload.byteLength === 4) {
+              const inc = payload.readUInt32BE(0) & 0x7fffffff;
+              if (sid === 0) connWin += inc;
+              else if (sid === 1) streamWin += inc;
+              pump();
+            } else if (type === 0x00 && sid === 1) {
+              if (payload.byteLength > 0) resData.push(Buffer.from(payload));
+              if ((flags & 0x01) !== 0) {
+                const combined = Buffer.concat(resData);
+                finish(LenReply.decode(combined.subarray(5, 5 + combined.readUInt32BE(1))).len);
+              }
+            } else if (type === 0x01 && sid === 1 && streamEnded && (flags & 0x01) !== 0) {
+              const combined = Buffer.concat(resData);
+              finish(combined.byteLength >= 5 ? LenReply.decode(combined.subarray(5, 5 + combined.readUInt32BE(1))).len : -1);
+            }
+          }
+        });
+      });
+      expect(gotLen).toBe(16 * 1024);
+    } finally {
+      await handle.stop(50);
     }
   });
 });

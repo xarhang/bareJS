@@ -63,6 +63,7 @@ export interface ProtoFieldDef<T> {
   readonly fieldNumber: number;
   readonly _type?: T;
   readonly enumValues?: Record<string, number>;
+  readonly enumSource?: object;
   readonly messageCodec?: ProtoCodec<any>;
   readonly inner?: ProtoFieldDef<any>;
   readonly keyField?: ProtoFieldDef<any>;
@@ -889,7 +890,7 @@ export const proto: ProtoBuilder = {
     for (const [k, v] of numericEntries) {
       cleanValues[k] = v;
     }
-    return { kind: 'enum', fieldNumber, enumValues: cleanValues };
+    return { kind: 'enum', fieldNumber, enumValues: cleanValues, enumSource: values };
   },
   nested<T>(fieldNumber: number, messageCodec: ProtoCodec<T>): ProtoFieldDef<T | undefined> {
     validateFieldNumber(fieldNumber);
@@ -974,10 +975,13 @@ export const proto: ProtoBuilder = {
   }
 };
 
+const PROTO_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const PROTO_PKG_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
 function protoTypeName(
   field: ProtoFieldDef<any>,
   messageNames: Map<ProtoCodec<any>, string>,
-  enumNames: Map<Record<string, number>, string>,
+  enumNames: Map<object, string>,
   enumDefs: Map<string, Record<string, number>>
 ): string {
   switch (field.kind) {
@@ -987,14 +991,15 @@ function protoTypeName(
       return messageNames.get(field.messageCodec!) ?? 'bytes';
     case 'enum': {
       const values = field.enumValues ?? {};
-      const existing = enumNames.get(values);
+      const key = field.enumSource ?? values;
+      const existing = enumNames.get(key);
       if (existing) return existing;
       let enumName = `Enum_${field.fieldNumber}`;
       let idx = 2;
       while (enumDefs.has(enumName)) {
         enumName = `Enum_${field.fieldNumber}_${idx++}`;
       }
-      enumNames.set(values, enumName);
+      enumNames.set(key, enumName);
       enumDefs.set(enumName, values);
       return enumName;
     }
@@ -1005,17 +1010,64 @@ function protoTypeName(
 
 /**
  * Generates a `syntax = "proto3";` IDL string from registered gRPC service definitions.
+ * Throws if services span multiple packages or conflict with `packageName`, so emitted
+ * service paths always match what the server routes.
  */
 export function toProto(
   services: Record<string, ProtoServiceLike> | ReadonlyArray<{ readonly name: string; readonly methods: ProtoServiceLike }>,
   packageName?: string
 ): string {
+  if (packageName !== undefined && (typeof packageName !== 'string' || !PROTO_PKG_RE.test(packageName))) {
+    throw new Error(`[BareJS gRPC] Invalid Proto3 package name "${String(packageName)}"`);
+  }
+
   const entries: Array<[string, ProtoServiceLike]> = Array.isArray(services)
     ? services.map((s) => [s.name, s.methods])
     : Object.entries(services);
+
+  const seenServices = new Set<string>();
+  const parsedServices: Array<{ svcName: string; svcPkg: string | undefined; shortName: string; svc: ProtoServiceLike }> = [];
+  const pkgSet = new Set<string>();
+  for (const [svcName, svc] of entries) {
+    if (seenServices.has(svcName)) {
+      throw new Error(`[BareJS gRPC] Duplicate Proto3 service name "${svcName}" in toProto()`);
+    }
+    seenServices.add(svcName);
+    const lastDot = svcName.lastIndexOf('.');
+    const svcPkg = lastDot === -1 ? undefined : svcName.slice(0, lastDot);
+    const shortName = lastDot === -1 ? svcName : svcName.slice(lastDot + 1);
+    if (!PROTO_IDENT_RE.test(shortName) || (svcPkg !== undefined && !PROTO_PKG_RE.test(svcPkg))) {
+      throw new Error(
+        `[BareJS gRPC] Invalid Proto3 service name "${svcName}". Use "ServiceName" or "package.ServiceName".`
+      );
+    }
+    pkgSet.add(svcPkg ?? '');
+    parsedServices.push({ svcName, svcPkg, shortName, svc });
+  }
+
+  if (pkgSet.size > 1) {
+    const list = parsedServices.map((s) => s.svcName).join(', ');
+    throw new Error(
+      `[BareJS gRPC] A single .proto file can only declare one package, but services span multiple packages (${list}). Put all services in the same package or call toProto() separately for each package.`
+    );
+  }
+
+  const inferredPkg = parsedServices.length > 0 ? parsedServices[0]!.svcPkg : undefined;
+  if (packageName !== undefined && parsedServices.length > 0 && packageName !== inferredPkg) {
+    const first = parsedServices[0]!;
+    const fix = inferredPkg
+      ? `pass toProto(services, '${inferredPkg}')`
+      : 'omit packageName or omit it from the service name';
+    throw new Error(
+      `[BareJS gRPC] Package mismatch: toProto(..., "${packageName}") does not match service "${first.svcName}" (package ${inferredPkg ?? '(none)'}). Register the service as "${packageName}.${first.shortName}" or ${fix}.`
+    );
+  }
+
+  const effectivePackage = packageName ?? inferredPkg;
+
   const messageNames = new Map<ProtoCodec<any>, string>();
   const messageOrder: ProtoCodec<any>[] = [];
-  const enumNames = new Map<Record<string, number>, string>();
+  const enumNames = new Map<object, string>();
   const enumDefs = new Map<string, Record<string, number>>();
   let autoIndex = 1;
 
@@ -1045,20 +1097,12 @@ export function toProto(
     return finalName;
   };
 
-  for (const [, svc] of entries) {
+  for (const { svc } of parsedServices) {
     for (const [methodName, spec] of Object.entries(svc)) {
       ensureName(spec.request, `${methodName}Request`);
       ensureName(spec.response, `${methodName}Reply`);
     }
   }
-
-  // Auto-infer package when omitted and all dotted service names share a single prefix.
-  const prefixes = new Set<string>();
-  for (const [svcName] of entries) {
-    const dot = svcName.lastIndexOf('.');
-    if (dot > 0) prefixes.add(svcName.slice(0, dot));
-  }
-  const effectivePackage = packageName || (prefixes.size === 1 ? [...prefixes][0] : undefined);
 
   const lines: string[] = ['syntax = "proto3";'];
   if (effectivePackage) lines.push(`package ${effectivePackage};`);
@@ -1118,18 +1162,7 @@ export function toProto(
     lines.push('');
   }
 
-  const usedServiceNames = new Set<string>();
-  for (const [svcName, svc] of entries) {
-    const rawShort = effectivePackage && svcName.startsWith(`${effectivePackage}.`)
-      ? svcName.slice(effectivePackage.length + 1)
-      : svcName;
-    const baseShort = rawShort.replace(/[^A-Za-z0-9_]/g, '_') || 'Service';
-    let shortName = baseShort;
-    let suffix = 2;
-    while (usedServiceNames.has(shortName)) {
-      shortName = `${baseShort}_${suffix++}`;
-    }
-    usedServiceNames.add(shortName);
+  for (const { shortName, svc } of parsedServices) {
     lines.push(`service ${shortName} {`);
     for (const [methodName, spec] of Object.entries(svc)) {
       const kind = spec.kind ?? 'unary';

@@ -1,0 +1,155 @@
+import { GrpcError, GrpcStatus } from './status';
+
+/** Default maximum gRPC message payload size in bytes (4 MiB). */
+export const DEFAULT_MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
+
+const EMPTY = new Uint8Array(0);
+const IDLE_SHRINK_THRESHOLD = 65_536;
+
+/** Prepends the 5-byte gRPC uncompressed length-prefixed header to `payload`. */
+export function frameGrpcMessage(payload: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(5 + payload.byteLength);
+  frame[0] = 0;
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  view.setUint32(1, payload.byteLength, false);
+  frame.set(payload, 5);
+  return frame;
+}
+
+/** Incremental decoder for gRPC 5-byte length-prefixed frames. */
+export interface GrpcFrameDecoder {
+  push(chunk: Uint8Array): void;
+  hasIncomplete(): boolean;
+  reset(): void;
+}
+
+/**
+ * Creates a streaming gRPC frame decoder backed by a single geometrically growing buffer
+ * (capped at `5 + maxMessageBytes` and never preallocated from the 5-byte header).
+ * Handles split 1-byte chunks and coalesced frames in O(n) time and O(maxMessageBytes) memory.
+ */
+export function createGrpcFrameDecoder(
+  maxMessageBytes: number,
+  onFrame: (payload: Uint8Array) => void
+): GrpcFrameDecoder {
+  let buf: Uint8Array = EMPTY;
+  let readPos = 0;
+  let writePos = 0;
+  const frameCap = 5 + maxMessageBytes;
+
+  const reset = (): void => {
+    buf = EMPTY;
+    readPos = 0;
+    writePos = 0;
+  };
+
+  const validateHeader = (flag: number, messageLength: number): void => {
+    if (flag === 1) {
+      reset();
+      throw new GrpcError(GrpcStatus.UNIMPLEMENTED, 'gRPC message compression is not supported');
+    }
+    if (flag !== 0) {
+      reset();
+      throw new GrpcError(GrpcStatus.INTERNAL, 'Invalid gRPC compression flag');
+    }
+    if (messageLength > maxMessageBytes) {
+      reset();
+      throw new GrpcError(
+        GrpcStatus.RESOURCE_EXHAUSTED,
+        `gRPC message size ${messageLength} exceeds limit ${maxMessageBytes}`
+      );
+    }
+  };
+
+  const ensureCapacity = (extra: number): void => {
+    const avail = writePos - readPos;
+    if (avail === 0) {
+      readPos = 0;
+      writePos = 0;
+    }
+    if (buf.byteLength - writePos >= extra) return;
+    if (readPos > 0 && buf.byteLength - avail >= extra) {
+      buf.copyWithin(0, readPos, writePos);
+      writePos = avail;
+      readPos = 0;
+      return;
+    }
+    const needed = avail + extra;
+    let nextCap = buf.byteLength === 0 ? 256 : buf.byteLength * 2;
+    while (nextCap < needed) nextCap *= 2;
+    if (needed <= frameCap && nextCap > frameCap) nextCap = frameCap;
+    const next = new Uint8Array(nextCap);
+    if (avail > 0) next.set(buf.subarray(readPos, writePos), 0);
+    buf = next;
+    writePos = avail;
+    readPos = 0;
+  };
+
+  return {
+    push(chunk: Uint8Array): void {
+      if (chunk.byteLength === 0) return;
+
+      // Fast path when no partial bytes are buffered: avoid copying complete frames.
+      if (writePos === readPos) {
+        readPos = 0;
+        writePos = 0;
+        let offset = 0;
+        while (chunk.byteLength - offset >= 5) {
+          const flag = chunk[offset]!;
+          const messageLength =
+            ((chunk[offset + 1]! << 24) |
+              (chunk[offset + 2]! << 16) |
+              (chunk[offset + 3]! << 8) |
+              chunk[offset + 4]!) >>>
+            0;
+          validateHeader(flag, messageLength);
+          if (chunk.byteLength - offset - 5 < messageLength) break;
+          const payload = chunk.subarray(offset + 5, offset + 5 + messageLength);
+          offset += 5 + messageLength;
+          onFrame(payload);
+        }
+        if (offset >= chunk.byteLength) {
+          if (buf.byteLength > IDLE_SHRINK_THRESHOLD) buf = EMPTY;
+          return;
+        }
+        const tail = chunk.subarray(offset);
+        ensureCapacity(tail.byteLength);
+        buf.set(tail, writePos);
+        writePos += tail.byteLength;
+        return;
+      }
+
+      // Buffered path: copy into the growing buffer so small 1-byte chunks do not retain object wrappers.
+      ensureCapacity(chunk.byteLength);
+      buf.set(chunk, writePos);
+      writePos += chunk.byteLength;
+
+      while (writePos - readPos >= 5) {
+        const flag = buf[readPos]!;
+        const messageLength =
+          ((buf[readPos + 1]! << 24) |
+            (buf[readPos + 2]! << 16) |
+            (buf[readPos + 3]! << 8) |
+            buf[readPos + 4]!) >>>
+          0;
+        validateHeader(flag, messageLength);
+        if (writePos - readPos - 5 < messageLength) break;
+        const payload = buf.slice(readPos + 5, readPos + 5 + messageLength);
+        readPos += 5 + messageLength;
+        onFrame(payload);
+      }
+
+      if (readPos === writePos) {
+        readPos = 0;
+        writePos = 0;
+        if (buf.byteLength > IDLE_SHRINK_THRESHOLD) buf = EMPTY;
+      }
+    },
+
+    hasIncomplete(): boolean {
+      return writePos > readPos;
+    },
+
+    reset
+  };
+}

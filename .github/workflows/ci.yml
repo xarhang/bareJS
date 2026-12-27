@@ -116,3 +116,24 @@ jobs:
           NODE_OPTIONS: --expose-gc
       - run: node tests/node-smoke.mjs
         if: ${{ !cancelled() }}
+
+  test-grpc:
+    name: gRPC Interop (grpc-go & protoc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun tests/grpc-interop/run.mjs

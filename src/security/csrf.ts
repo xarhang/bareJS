@@ -17,6 +17,7 @@ export interface CsrfOptions {
 }
 
 const DEFAULT_IGNORE = new Set(['GET', 'HEAD', 'OPTIONS']);
+const GRPC_GATE_KEY = Symbol.for('barejs.grpcGate');
 
 const resolveRequestOrigin = (ctx: Context): string => {
   try {
@@ -56,6 +57,8 @@ export const csrf = (options: CsrfOptions = {}): Middleware => {
   return (ctx: Context, next: Next) => {
     const method = ctx.req.method.toUpperCase();
     if (ignore.has(method)) return next?.();
+    // gRPC clients do not send Origin/Referer headers; this Symbol is set only by the internal gRPC gate
+    if (ctx.store?.get(GRPC_GATE_KEY as any) === true) return next?.();
 
     const secFetchSite = ctx.req.headers.get('sec-fetch-site');
     const origin = ctx.req.headers.get('origin');

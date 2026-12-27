@@ -260,12 +260,13 @@ const clientRun = async (c: CallCase, t: any): Promise<string[]> => {
     app[m]('/*', async (ctx: any) => {
       const u = new URL(ctx.req.url);
       got = { method: ctx.req.method, path: u.pathname, query: [...u.searchParams], body: ctx.req.method === 'GET' ? null : await ctx.req.text() };
+      ctx.setHeader('connection', 'close');
       return ctx.status(Number(ctx.req.headers.get('x-status'))).json({ echo: ctx.req.headers.get('x-status') });
     });
   }
   const seen: string[] = [];
   const base = c.net ? `http://127.0.0.1:${await t.serve(app)}` : app;
-  const api = bareClient(base);
+  const api = bareClient(base, c.net ? { headers: { connection: 'close' } } : undefined);
   for (const q of c.calls) {
     const segs = q.segs.map((s) => s.toWellFormed());
     if (segs.length === 0 || !['get', 'post', 'put', 'patch', 'delete'].includes(q.verb.toLowerCase())) continue;

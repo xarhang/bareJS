@@ -45,11 +45,11 @@ describe('barejs/workflow durability', () => {
 
   it('resumes every run that went to sleep at the same time', async () => {
     const wf = defineWorkflow('sleepers', async (_input, step) => {
-      await step.sleep('nap', 20);
+      await step.sleep('nap', 1000); // longer than it takes to save the run, or it does not go to sleep
       return 'awake';
     }, { store: slowStore(), suspendOnSleep: true });
     await Promise.all(Array.from({ length: 10 }, (_, i) => wf.start({}, { runId: `s${i}` })));
-    await sleep(40);
+    await sleep(1050);
     const resumed = await wf.resumeDue();
     expect(resumed.length).toBe(10);
     expect(resumed.every((r) => r.status === 'completed')).toBe(true);

@@ -146,16 +146,15 @@ describe('Node.js native WebSocket engine limits', () => {
     const slow = data.length - 2000;
     for (let i = 0; i < slow; i += 65536) socket.emit('data', data.subarray(i, Math.min(i + 65536, slow)));
     // Compared with copies on the same machine: a fixed limit in ms failed on a busy one
-    const cpuMs = (since?: NodeJS.CpuUsage) => { const { user, system } = process.cpuUsage(since); return (user + system) / 1000; };
-    let start = process.cpuUsage();
+    let start = performance.now();
     for (let i = 0; i < 100; i++) Buffer.from(payload);
-    const copies = cpuMs(start);
-    start = process.cpuUsage();
+    const copies = performance.now() - start;
+    start = performance.now();
     for (let i = slow; i < data.length; i++) {
       socket.emit('data', data.subarray(i, i + 1));
       if (got && got.length === payload.length) expect(got.equals(payload)).toBe(true);
     }
-    expect(cpuMs(start)).toBeLessThan(Math.max(800, copies * 10)); // copying the 15 MB for each byte is 2,000 copies
+    expect(performance.now() - start).toBeLessThan(Math.max(800, copies * 10)); // copying the 15 MB for each byte is 2,000 copies
     expect(got as any).toBe('tail');
   });
 

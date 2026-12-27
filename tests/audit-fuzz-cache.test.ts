@@ -143,7 +143,7 @@ describe('cache() sees every way to depend on the caller', () => {
 
     it(`${name}: a generator or a stream that reads the request later`, async () => {
       const app = create();
-      app.get('/gen', fresh({ cacheControl: 'public, max-age=60' }), async function* (ctx: any) { yield 'a '; await sleep(5); yield own(ctx.req.headers); });
+      app.get('/gen', fresh({ cacheControl: 'public, max-age=60' }), async function* (ctx: any) { yield 'a '; await sleep(50); yield own(ctx.req.headers); });
       app.get('/quick', fresh(), function* (ctx: any) { yield own(ctx.req.headers); });
       app.get('/stream', fresh(), (ctx: any) => new Response(new ReadableStream({
         async pull(c) { await sleep(5); c.enqueue(new TextEncoder().encode(own(ctx.req.headers)!)); c.close(); }

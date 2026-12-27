@@ -5,7 +5,7 @@ Looks for bugs with random input, changed code and wrong options. It runs in Git
 | Command | What it does | In GitHub Actions |
 | --- | --- | --- |
 | `bun run test:hunt` | Layers 1 to 4: differential, property, chaos and concurrency tests | every night |
-| `bun run test:mutate` | Layer 5: changes the source and checks that the tests notice | every night |
+| `bun run test:mutate` | Layer 5: changes the source and checks that the tests notice (per-file CI matrix, 60 min max per job; `--list-targets` prints the matrix JSON). Equivalent/redundant survivors are recorded in [MUTATION-EQUIVALENTS.md](./MUTATION-EQUIVALENTS.md). | every night |
 | `bun run test:fuzz` | Area fuzzer: areas in `fuzz/areas/` (including Area 21 chunked body parity & linear cost), each on Bun, `node:http`, uWebSockets.js and Deno | every night, and when `src/` changes on `main` |
 | `bun run test:package` | Installs the npm package on the oldest and newest Bun and Node.js | every night |
 | `bun run test:coverage-table` | One basic check for each export and option. Fails when a new one has no check | as part of `test:package` |

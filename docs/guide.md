@@ -135,6 +135,8 @@ app.post('/native', native({
 }), (ctx) => ctx.body);
 ```
 
+The API docs and the MCP tools need the JSON Schema of a schema. TypeBox, Zod and ArkType give it. For Valibot, wrap the schema in `toStandardJsonSchema()` from `@valibot/to-json-schema`; without it the checks still work, but the docs show only an object.
+
 ---
 
 ## Middleware and plugins

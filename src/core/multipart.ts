@@ -309,6 +309,7 @@ export async function* streamMultipartUpload(
     let fieldCount = 0;
     const maxFields = (options as any).maxFields ?? 1000;
     const maxPreambleBytes = 65536;
+    const maxEpilogueBytes = 65536;
     const preambleWindow = maxPreambleBytes + firstBoundary.byteLength + 66;
 
     try {
@@ -349,7 +350,14 @@ export async function* streamMultipartUpload(
             throw Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
           }
           if (buf[0] === 0x2d && buf[1] === 0x2d) {
-            return; // "--" end of multipart
+            // Read the CRLF and any epilogue. After an early answer to a request with `Connection: close`,
+            // the server closes the connection while the client still sends, and the client may lose the answer.
+            let epilogueBytes = 0;
+            do {
+              epilogueBytes += buf.byteLength;
+              buf = buf.subarray(buf.byteLength);
+            } while (epilogueBytes <= maxEpilogueBytes && (await readMore()));
+            return;
           }
           if (buf[0] === 0x0d && buf[1] === 0x0a) {
             buf = buf.subarray(2);

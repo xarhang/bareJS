@@ -539,9 +539,13 @@ describe.skipIf(!isRealNode)('node:http: a 413 reaches a client that does not st
   it('declared length over the limit', async () => {
     const total = 2_000_000;
     const head = `POST /text HTTP/1.1\r\nHost: a.test\r\nContent-Length: ${total}\r\n\r\n`;
-    const out = await keepSending(port, head, Buffer.alloc(50_000, 120), total);
-    expect(out.reply).toMatch(/^HTTP\/1\.1 413/);
-    expect(out.error).toBeUndefined();
+    for (let i = 0; i < 5; i++) {
+      const out = await keepSending(port, head, Buffer.alloc(50_000, 120), total);
+      expect(out.reply).toMatch(/^HTTP\/1\.1 413/);
+      expect(out.error).toBeUndefined();
+      // The rest was read, not left until the time was up
+      expect(out.ms).toBeLessThan(1500);
+    }
   });
 
   it('runs no request that comes after the reply', async () => {

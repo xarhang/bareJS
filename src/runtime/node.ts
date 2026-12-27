@@ -340,12 +340,16 @@ function lingerAfterReply(req: IncomingMessage, res: ServerResponse): void {
       socket.destroySoon();
       return;
     }
-    // The HTTP parser gets nothing more, so that no further request on this connection can run
-    const parsers = socket.listeners('data') as ((chunk: Buffer) => void)[];
-    socket.on('data', () => {});
-    for (const parser of parsers) socket.off('data', parser);
-    socket.end();
+    // Node.js may have stopped to read this socket, and only its own 'resume' listener starts that again
+    socket.pause();
+    socket.once('resume', () => {
+      // The HTTP parser gets nothing more, so that no further request on this connection can run
+      const parsers = socket.listeners('data') as ((chunk: Buffer) => void)[];
+      socket.on('data', () => {});
+      for (const parser of parsers) socket.off('data', parser);
+    });
     socket.resume();
+    socket.end();
     const timer = setTimeout(() => socket.destroy(), LINGER_MS);
     socket.once('close', () => clearTimeout(timer));
   };

@@ -106,6 +106,7 @@ jobs:
         with:
           node-version: '24'
       - run: bun install --frozen-lockfile
+      - run: bunx playwright-core install chromium
       - run: bun run build
       - run: bun test
         if: ${{ !cancelled() }}

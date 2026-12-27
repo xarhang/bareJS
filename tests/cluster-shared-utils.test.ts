@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createQueue } from '../src/utils/queue';
 import { memoryStore } from '../src/utils/store';
 
@@ -36,12 +37,13 @@ it('createQueue() waits for a worker that is still ending before it takes its jo
   await queue.stop();
 });
 
-describe.skipIf(!ON_BUN)('state shared by the workers of listenCluster()', () => {
+// Elsewhere, one worker gets all connections on Bun
+describe.skipIf(!ON_BUN || process.platform !== 'linux')('state shared by the workers of listenCluster()', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bare-shared-utils-'));
   const log = join(dir, 'log');
   // Below the ports of outgoing connections, or a request of `until()` can take it before the server does
   const port = 20_000 + (process.pid % 10_000);
-  const src = (path: string) => JSON.stringify(resolve(import.meta.dirname, '../src', path));
+  const src = (path: string) => JSON.stringify(pathToFileURL(resolve(import.meta.dirname, '../src', path)).href);
   let main: ChildProcess | undefined;
 
   const get = async (path: string): Promise<string> =>

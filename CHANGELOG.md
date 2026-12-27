@@ -9,6 +9,8 @@ All notable changes to **BareJS** are documented in this file.
 - **`ctx.jsonBody()`** answers malformed JSON with `400`, as routes with a `body` schema and `barejs/edge` do. It returned `null`, so a handler that read a field of it answered `500`. `ctx.jsonBody(maxBytes, false)` returns `null` as before. An empty body and a body that is not sent as JSON still give `null`.
 
 ### Fixed
+- **Windows and macOS**: `staticFile()` and `file()` with a `root` only serve a file under the name that it has on the disk, as on Linux. These systems also find it as `/ADMIN/page.html`, and Windows as `/admin::$INDEX_ALLOCATION/page.html`, so such a request went past a login on `/admin/*`. On Windows drives with short names, `/ENV~1` sent `.env`.
+- **Windows**: `file()` with a `root` works when the path of the folder is written with other capitals or a short name. Every file got `403`.
 - **WebSockets on Cloudflare Workers**: a handler of `barejs/edge` that returns the `101` response of an accepted WebSocket keeps its socket when the app also sets a header or cookie, for example with `securityHeaders()`, `cors()` or `tracing()`. The connection failed.
 - **`metrics()`** on `barejs/edge` no longer stops `cache()` from storing replies.
 - **`healthcheck()`** on Cloudflare Workers: `uptimeMs` counts from the first health check. It was the time since 1970, because Workers have no clock while a module loads.

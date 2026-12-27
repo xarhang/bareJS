@@ -24,7 +24,9 @@ beforeAll(() => {
   writeFileSync(join(dir, '.env'), 'ENV');
   writeFileSync(join(dir, '.well-known/x.txt'), 'WK');
   for (const n of ['a b.txt', 'a+b@c.txt', '100%.txt', 'ລາວ.txt', '%2eenv']) writeFileSync(join(dir, n), 'OK');
-  symlinkSync('/etc/passwd', join(dir, 'link'));
+  symlinkSync(process.execPath, join(dir, 'link'));
+  symlinkSync(join('admin', 'secret.html'), join(dir, 'alias.html'), 'file');
+  symlinkSync('admin', join(dir, 'folder'), 'dir');
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const get = (app: any, path: string, headers?: any) => app.fetch(new Request(`http://localhost${path}`, { headers }));
@@ -103,6 +105,31 @@ describe('staticFile path spelling', () => {
     expect((await get(app, '/link')).status).toBe(403);
     expect((await get(app, '/nope')).status).toBe(404);
   });
+});
+
+// macOS and Windows find a file by more than its name
+test('only the name on the disk is served, so that checks of the path hold', async () => {
+  const app = new BareJS();
+  app.get('/admin/*', (ctx: any) => ctx.status(401).send('no'));
+  app.get('/*', staticFile(dir));
+  const names = ['ADMIN/secret.html', 'Admin/secret', 'admin./secret.html', 'admin::$INDEX_ALLOCATION/secret.html', 'admin:$I30:$INDEX_ALLOCATION/secret.html',
+    'INDEX.HTML', 'index.html::$DATA', 'ENV~1', 'WELL-K~1/x.txt', 'ALIAS.html', 'FOLDER/secret.html'];
+  for (let i = 0; i < 2; i++) {
+    for (const name of names) {
+      expect([name, (await get(app, `/${name}`)).status, file(name, { root: dir }).status]).toEqual([name, 404, 404]);
+    }
+  }
+  // The names of symlinks count as they are
+  for (const name of ['alias.html', 'folder/secret.html']) {
+    expect([name, await (await get(app, `/${name}`)).text(), await file(name, { root: dir }).text()]).toEqual([name, 'SECRET', 'SECRET']);
+  }
+  // The folder itself is given by the app
+  if (process.platform !== 'linux') {
+    for (const root of [dir.toLowerCase(), dir.toUpperCase()]) {
+      expect([root, await file('admin/secret.html', { root }).text()]).toEqual([root, 'SECRET']);
+      expect(await (await get(new BareJS().get('/*', staticFile(root)), '/admin/secret.html')).text()).toBe('SECRET');
+    }
+  }
 });
 
 test('file({ root }) does not decode the name again and hides dotfiles', async () => {

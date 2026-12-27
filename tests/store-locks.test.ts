@@ -60,7 +60,12 @@ describe('BareStore locks', () => {
   beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'barejs-lock-')); });
   afterAll(() => {
     for (const db of open) db.close();
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      // Bun keeps the file open until its statements are collected, and Windows then refuses this
+      if (process.platform !== 'win32') throw err;
+    }
   });
   const database = (file: string) => {
     const db = new Database(join(dir, file));

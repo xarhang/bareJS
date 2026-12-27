@@ -833,6 +833,8 @@ app.listenCluster(8443, 4, '0.0.0.0', {
 
 A worker that dies is started again after 200 ms to 5 s, but not after `stop()`, and not when the app never started.
 
+On Linux, the system divides the connections between the workers. On macOS and Windows, one worker gets all of them on Bun, and most of them on Windows with Node.js, so several workers do not make the app faster there.
+
 On Node.js, install `uWebSockets.js` and BareJS uses it by itself, for HTTP and WebSocket. `engine: 'http'` keeps `node:http`, and `engine: 'uws'` fails when the package is missing.
 
 ### What the workers share

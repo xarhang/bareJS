@@ -27,6 +27,7 @@ export interface MutationTarget {
   name: string;
   file: string;
   tests: string[];
+  minScore?: number;
 }
 
 /** Extensible registry of high-value BareJS modules & their fast targeted test suites. */
@@ -112,6 +113,19 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/security-qa-audit-v2.test.ts',
       'tests/audit-2026-fixes.test.ts',
       'tests/audit-fixes.test.ts'
+    ]
+  },
+  {
+    name: 'validators',
+    file: 'src/security/validators.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-validators.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/wrapped-middleware.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts'
     ]
   }
 ];
@@ -407,6 +421,10 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
 // Direct CLI execution
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  if (args.includes('--list-targets')) {
+    console.log(JSON.stringify(MUTATION_TARGETS.map((t) => ({ name: t.name, file: t.file, minScore: t.minScore ?? 75 }))));
+    process.exit(0);
+  }
   const getArg = (name: string): string | undefined => {
     const p = args.find((a) => a.startsWith(`--${name}=`));
     return p ? p.slice(name.length + 3) : undefined;

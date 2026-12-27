@@ -1522,7 +1522,8 @@ export function serveUws(
         invalidHeader = true;
       }
     });
-    if (invalidHeader || hostCount > 1 || !isValidHostHeader(host)) {
+    // Before the body: a request with a bad host is refused for that, also when its body is too large
+    if (invalidHeader || hostCount > 1 || !isUsableHost(host)) {
       if (!watch.aborted) {
         res.cork(() => {
           sendJson(res, '400 Bad Request', '{"status":"error","message":"Bad Request"}');

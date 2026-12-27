@@ -45,3 +45,18 @@ test('`additionalProperties: true` beside a list of fields does not let other fi
   const response = { type: 'object', properties: { a: { type: 'string' } }, additionalProperties: true };
   expect(await send(response, { a: '1', secret: '2' })).toEqual({ a: '1' });
 });
+
+test('a member that names a field decides on it, and records or patterns of other members do not take fields away', async () => {
+  const value = { kids: { a: 1 } };
+  const record = { type: 'object', additionalProperties: { type: 'object', properties: {} } };
+  const pattern = { type: 'object', patternProperties: { '^(.*)$': { type: 'object', properties: {} } } };
+  for (const kids of [{ enum: [{ a: 1 }, [1]] }, { type: 'object', propertyNames: { pattern: '^a' } }, { type: 'object', properties: { a: { type: 'integer' } } }]) {
+    const named = { type: 'object', properties: { kids } };
+    for (const other of [record, pattern]) {
+      for (const list of [[named, other], [other, named]]) {
+        expect(await send({ type: 'array', items: { anyOf: list } }, [value])).toEqual([value]);
+        expect(await send({ allOf: list }, value)).toEqual(value);
+      }
+    }
+  }
+});

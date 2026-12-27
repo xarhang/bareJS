@@ -111,7 +111,8 @@ const checkRange = (what: string, range: string, files: Array<string | undefined
   const [from, to, size] = [Number(cr[1]), Number(cr[2]), Number(cr[3])];
   const full = files.filter((f) => f !== undefined).map((f) => Buffer.from(f)).find((f, _i, all) => f.length === size || all.length === 1);
   if (!full) return fail(`${what}: 206 for a path that names no file`, info);
-  const ask = /^bytes=\s*(\d*)\s*-\s*(\d*)\s*(?:,|$)/i.exec(range);
+  // Bun itself takes a space before the `=`
+  const ask = /^bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*(?:,|$)/i.exec(range);
   const wantFrom = !ask ? -1 : ask[1] ? Number(ask[1]) : Math.max(0, full.length - Number(ask[2]));
   const wantTo = !ask ? -1 : ask[1] && ask[2] ? Math.min(Number(ask[2]), full.length - 1) : full.length - 1;
   if (size !== full.length || from !== wantFrom || to !== wantTo) fail(`${what}: wrong part of the file for a Range`, { range, got: cr[0], size: full.length });

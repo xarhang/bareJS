@@ -139,6 +139,17 @@ BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capa
 
 ### Upgrading from 0.3.16
 
+**`barejs/edge`: put `use()` before the routes that it must cover.** `app.use()` now covers only the routes that come after it, also inside `group()`, as `barejs` always did. Before, it covered every route of the app. If a login check stands below some routes of an edge app, move it above them, or those routes are open:
+
+```typescript
+import { BareJS } from 'barejs/edge';
+
+const app = new BareJS()
+  .get('/public', () => 'open to all')
+  .use((ctx, next) => (ctx.req.headers.has('authorization') ? next() : ctx.status(401).text('Log in first')))
+  .get('/private', () => 'only after the check');
+```
+
 `ctx.jsonBody()` answers malformed JSON with `400 Malformed JSON payload`, as routes with a `body` schema and `barejs/edge` do. It returned `null` before. An app that checks for `null` to send a reply of its own passes `false`:
 
 ```typescript

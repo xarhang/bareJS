@@ -234,6 +234,8 @@ export class Context {
   declare public _around: any[] | undefined;
   /** @internal Stores the reply for the key that `idempotency()` holds. */
   declare public _idemCommit: ((ctx: any, res: any, status: number) => any) | undefined;
+  /** @internal Gives up the key that `idempotency()` holds. With two of them on a route, only one holds it. */
+  declare public _idemRelease: ((ctx: any) => void) | undefined;
   /** @internal The response filter of a schema that middleware of the app has called. */
   declare public _schemaFilter: ((data: any, status?: number) => any) | undefined;
   /** @internal Set by `compress()` routes so `json()` keeps the serialized body for `_rawJson`. */
@@ -611,6 +613,7 @@ export class Context {
     this._inPipeline = false;
     this._around = undefined;
     this._idemCommit = undefined;
+    this._idemRelease = undefined;
     this._schemaFilter = undefined;
     this._keepRawJson = false;
     this._rawJson = undefined;
@@ -1019,6 +1022,7 @@ Object.assign(Context.prototype, {
   _inPipeline: false,
   _around: undefined,
   _idemCommit: undefined,
+  _idemRelease: undefined,
   _schemaFilter: undefined,
   _keepRawJson: false,
   _rawJson: undefined,

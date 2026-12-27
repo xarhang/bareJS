@@ -225,6 +225,13 @@ for (let i = 1; i <= 16; i++) multiApp = multiApp.get(\`/filler/\${i}\`, (ctx: a
 // 3. BareEdge with cache() + etag() (must pass strict tsc --noEmit & run with ZERO zod/typebox!)
 const edgeApp = new BareEdge<{ KEY: string }>({ prefix: '/edge' })
   .use(securityHeaders(), cors(), cache({ cacheControl: 'public, max-age=60' }), etag({ weak: true }))
+  // Inline middleware on a route has types
+  .get('/typed', (ctx, next) => {
+    const key: string = ctx.env.KEY;
+    // @ts-expect-error not in Env
+    void ctx.env.OTHER;
+    return key ? next() : next();
+  }, (ctx) => ctx.env.KEY)
   .get('/ping', (ctx) => ({ ok: true, hasKey: Boolean(ctx.env?.KEY) }));
 
 // 4. Meta Framework prefixed app

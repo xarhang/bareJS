@@ -75,6 +75,8 @@ const BODY_BUFFER_BYTES = 256 * 1024;
 const BODY_CHUNK_OVERHEAD = 256;
 /** Longest wait of a graceful `stop()` for open connections, the same as on Bun. */
 const STOP_TIMEOUT_MS = 5000;
+/** How long a client that still sends its too large body has to read the 413. */
+const LINGER_MS = 2000;
 
 const PEER_IP = Symbol('barejs.peerIp');
 
@@ -317,6 +319,42 @@ function breakReply(res: ServerResponse): void {
   if (queued) res.once('socket', (socket) => socket.destroy());
 }
 
+/**
+ * Call before a 413 that closes the connection. Node.js closes it at once, and with body bytes still unread the system
+ * then sends a reset, which can make a client that is still sending lose the reply (on Windows always, on Linux under
+ * load). So this ends only our side, and throws away what still comes until the client is done, for `LINGER_MS` at most.
+ */
+function lingerAfterReply(req: IncomingMessage, res: ServerResponse): void {
+  if (req.complete) return;
+  // Behind another reply on the connection there is no socket yet
+  if (!res.socket) {
+    res.once('socket', () => lingerAfterReply(req, res));
+    return;
+  }
+  const socket = res.socket;
+  const { destroySoon } = socket;
+  // Node.js calls this once the last reply of a connection is written
+  socket.destroySoon = () => {
+    socket.destroySoon = destroySoon;
+    if (req.complete || socket.destroyed) {
+      socket.destroySoon();
+      return;
+    }
+    // Node.js may have stopped to read this socket, and only its own 'resume' listener starts that again
+    socket.pause();
+    socket.once('resume', () => {
+      // The HTTP parser gets nothing more, so that no further request on this connection can run
+      const parsers = socket.listeners('data') as ((chunk: Buffer) => void)[];
+      socket.on('data', () => {});
+      for (const parser of parsers) socket.off('data', parser);
+    });
+    socket.resume();
+    socket.end();
+    const timer = setTimeout(() => socket.destroy(), LINGER_MS);
+    socket.once('close', () => clearTimeout(timer));
+  };
+}
+
 async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<void> {
   if (res.writableEnded || res.destroyed) {
     // The client left before the handler replied: stop the source, or it would run forever
@@ -333,6 +371,7 @@ async function writeWebResponse(webRes: Response, res: ServerResponse): Promise<
   if (hasCookies) headersObj['set-cookie'] = webRes.headers.getSetCookie();
   if (webRes.status === 413 && !headersObj['connection']) {
     headersObj['connection'] = 'close';
+    if (res.req) lingerAfterReply(res.req, res);
   }
 
   const status = webRes.status;
@@ -475,6 +514,7 @@ export const nodeDriver: RuntimeDriver = {
     const writeError = (err: any, res: ServerResponse) => {
       if (!res.headersSent) {
         const status = err?.status === 413 ? 413 : 500;
+        if (status === 413 && res.req) lingerAfterReply(res.req, res);
         res.writeHead(status, { 'content-type': 'application/json', ...(status === 413 ? { connection: 'close' } : {}) });
         const msg = status === 413
           ? 'Payload Too Large'
@@ -567,6 +607,7 @@ export const nodeDriver: RuntimeDriver = {
         if (parsed.errorStatus || !parsed.request) {
           const status = parsed.errorStatus === 400 ? 400 : 413;
           const msg = status === 400 ? 'Bad Request' : 'Payload Too Large';
+          if (status === 413) lingerAfterReply(req, res);
           res.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
           res.end(JSON.stringify({ status: 'error', message: msg }));
           req.resume();

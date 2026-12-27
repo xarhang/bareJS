@@ -5,6 +5,7 @@
  *   bun scripts/bug-hunter/fuzz/run.ts --replay=finding.json           run one stored case again
  *
  *   --target=<dir>   directory with the `dist/` to test (default: this repository)
+ *   --baseline=<dir> baseline package directory for Area 22 (default: auto-install barejs@latest under <out>/npm-latest)
  *   --engines=a,b    bun, http (node:http), uws (needs --uws=<dir with node_modules/uWebSockets.js>) and/or deno
  *   --deno=<path>    the Deno program (default: DENO from the environment, then `deno` on the PATH). Without it, deno is skipped
  *   --out=<dir>      findings.json, report.md and the corpus for the next run (default: .fuzz)
@@ -13,7 +14,7 @@
  *
  * Ends with exit code 1 when a problem was found that breaks again in a new process.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,8 +35,35 @@ const deno = denoArg ? resolve(denoArg) : (process.env.PATH ?? '').split(delimit
 const hasDeno = deno !== undefined && existsSync(deno);
 mkdirSync(out, { recursive: true });
 
+const resolveBaseline = (needBaseline: boolean): string | undefined => {
+  if (!needBaseline) return undefined;
+  const given = args.get('baseline') || process.env.FUZZ_BASELINE;
+  if (given) {
+    const p = resolve(given);
+    if (existsSync(join(p, 'dist'))) return p;
+    if (existsSync(join(p, 'node_modules/barejs/dist'))) return join(p, 'node_modules/barejs');
+    throw new Error(`--baseline: no dist/ found in ${p}`);
+  }
+  const cacheDir = join(out, 'npm-latest');
+  const pkgDir = join(cacheDir, 'node_modules/barejs');
+  if (!existsSync(join(pkgDir, 'dist'))) {
+    mkdirSync(cacheDir, { recursive: true });
+    const res = spawnSync(
+      'npm',
+      ['install', '--prefix', cacheDir, '--no-audit', '--no-fund', '--ignore-scripts', 'barejs@latest'],
+      { stdio: 'inherit' }
+    );
+    if (res.status !== 0 || !existsSync(join(pkgDir, 'dist'))) {
+      throw new Error(`Failed to install barejs@latest into ${cacheDir}; pass --baseline=<dir> when offline`);
+    }
+  }
+  return pkgDir;
+};
+
+let activeBaseline: string | undefined;
+
 /** Areas that also run on Deno, so that area files do not have to name it. */
-const DENO_AREAS = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21]);
+const DENO_AREAS = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 22]);
 const enginesOf = (area: Area): Engine[] => (DENO_AREAS.has(area.id) ? [...area.engines, 'deno' as const] : area.engines);
 
 export interface Finding {
@@ -69,6 +97,7 @@ const start = (area: Area, engine: Engine, mode: string, rest: string[], limitMs
       env: {
         PATH: process.env.PATH, HOME: process.env.HOME, FUZZ_TARGET: target, FUZZ_DEBUG: process.env.FUZZ_DEBUG,
         FUZZ_CLUSTER_SHARED: process.env.FUZZ_CLUSTER_SHARED, FUZZ_KIND: args.get('kind'),
+        ...(activeBaseline ? { FUZZ_BASELINE: activeBaseline } : {}),
         ...(engine === 'deno' ? { DENO_DIR: process.env.DENO_DIR, NO_COLOR: '1', DENO_NO_UPDATE_CHECK: '1' } : {})
       },
       stdio: ['ignore', engine === 'deno' ? 'pipe' : 'ignore', 'pipe', 'pipe']
@@ -180,6 +209,7 @@ const fuzzArea = async (area: Area, ms: number): Promise<{ findings: Finding[]; 
 
 if (args.has('replay')) {
   const f: Finding = JSON.parse(readFileSync(args.get('replay')!, 'utf8'));
+  activeBaseline = resolveBaseline(f.area === 22);
   const hits = await replayRules(await areaById(f.area), (wantedEngines?.[0] as Engine) ?? f.engine, [f.case], 3);
   for (const h of hits) console.log(`❌ ${h.rule}\n   ${h.detail}`);
   if (hits.length === 0) console.log('✅ The case passes');
@@ -187,6 +217,7 @@ if (args.has('replay')) {
 }
 
 const wanted = args.get('areas') && args.get('areas') !== 'all' ? args.get('areas')!.split(',').map(Number) : areaIds;
+activeBaseline = resolveBaseline(wanted.includes(22));
 const findings: Finding[] = [];
 const unconfirmed: Finding[] = [];
 const rows: string[] = [];

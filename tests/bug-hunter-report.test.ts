@@ -190,4 +190,22 @@ describe.skipIf(process.platform === 'win32')('fuzz issue reporter', () => {
     expect(body).toContain('"area": 21');
     expect(body).toContain('### Steps to reproduce');
   });
+
+  it('validates Area 22 EXCLUSIONS entries and includes Area 22 in areaIds', async () => {
+    const mod = await import('../scripts/bug-hunter/fuzz/areas/22-release-diff');
+    expect(areaIds).toContain(22);
+    expect(Array.isArray(mod.EXCLUSIONS)).toBe(true);
+    for (const ex of mod.EXCLUSIONS) {
+      expect(typeof ex.id).toBe('string');
+      expect(ex.id.length).toBeGreaterThan(0);
+      expect(Number.isInteger(ex.pr) && ex.pr > 0).toBe(true);
+      expect(typeof ex.reason).toBe('string');
+      expect(ex.reason.trim().length).toBeGreaterThan(0);
+      expect(typeof ex.match).toBe('function');
+    }
+    write('a', [finding({ area: 22, name: 'release-diff', rule: 'release-diff: body differs on schema' })]);
+    const [p] = collect([join(dir, 'in')]);
+    const body = issueBody(p!, { repository: 'o/r', commit: '', runUrl: '', date: '' });
+    expect(body).toContain('"area": 22');
+  });
 });

@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http2 from 'node:http2';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Rng } from '../../prng.ts';
@@ -9,6 +10,15 @@ import { fail, sleep, type Area, type Target } from '../core.ts';
 
 type FailShape = 'error' | 'string' | 'null' | 'object' | 'aggregate' | 'cause' | 'mw-throw';
 type LifecycleMode = 'encode-fail-unary' | 'encode-fail-cstream' | 'long-timeout' | 'cancel-interceptor' | 'small-chunks' | 'protoc-parity' | '1-byte-frames' | 'toproto-server';
+
+type RawH2Op =
+  | { op: 'settings'; ack: boolean; raw: number[] }
+  | { op: 'headers'; sid: number; endStream: boolean; mode: 'ok' | 'missing' | 'get' | 'bad-ct' | 'big-hdr' | 'garbage'; raw: number[] }
+  | { op: 'data'; sid: number; endStream: boolean; raw: number[] }
+  | { op: 'rst'; sid: number; code: number }
+  | { op: 'goaway'; lastSid: number; code: number; debug: number[] }
+  | { op: 'window'; sid: number; inc: number }
+  | { op: 'raw-frame'; type: number; flags: number; sid: number; raw: number[] };
 
 type Case =
   | { kind: 'proto'; raw: number[]; maxDepth: number; text: string; num: number; slowMode: 'none' | 'unknown' | 'repeated' | 'nested' }
@@ -36,7 +46,8 @@ type Case =
       action: 'normal' | 'cancel' | 'truncated' | 'oversized' | 'throw';
       count: number;
     }
-  | { kind: 'lifecycle'; mode: LifecycleMode; withTimeout: boolean; mapKey: string; partA: number; partB: number };
+  | { kind: 'lifecycle'; mode: LifecycleMode; withTimeout: boolean; mapKey: string; partA: number; partB: number }
+  | { kind: 'raw-h2'; preface: 'valid' | 'bad' | 'short'; ops: RawH2Op[]; cutMid: boolean };
 
 let cachedHasProtoc: boolean | undefined;
 const hasProtoc = (): boolean => {
@@ -1025,12 +1036,159 @@ const runExtraLifecycle = async (c: Extract<Case, { kind: 'lifecycle' }>, t: Tar
   return [`lifecycle:toproto-server:${c.withTimeout ? 'pkg' : 'plain'}`];
 };
 
+const h2Frame = (type: number, flags: number, streamId: number, payload: Buffer): Buffer => {
+  const hdr = Buffer.alloc(9);
+  hdr.writeUIntBE(payload.byteLength & 0xffffff, 0, 3);
+  hdr[3] = type & 0xff;
+  hdr[4] = flags & 0xff;
+  hdr.writeUInt32BE(streamId & 0x7fffffff, 5);
+  return Buffer.concat([hdr, payload]);
+};
+
+const encHpackInt = (n: number): Buffer => {
+  if (n < 127) return Buffer.from([n]);
+  const out = [127];
+  let rem = n - 127;
+  while (rem >= 128) {
+    out.push((rem & 0x7f) | 0x80);
+    rem >>>= 7;
+  }
+  out.push(rem);
+  return Buffer.from(out);
+};
+
+const encHpackBlock = (pairs: Array<[string, string]>): Buffer =>
+  Buffer.concat(
+    pairs.map(([k, v]) => {
+      const kb = Buffer.from(k, 'ascii');
+      const vb = Buffer.from(v, 'ascii');
+      return Buffer.concat([Buffer.from([0x00]), encHpackInt(kb.byteLength), kb, encHpackInt(vb.byteLength), vb]);
+    })
+  );
+
+const buildRawH2Bytes = (c: Extract<Case, { kind: 'raw-h2' }>): Buffer => {
+  const parts: Buffer[] = [];
+  if (c.preface === 'valid') parts.push(Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n', 'ascii'));
+  else if (c.preface === 'short') parts.push(Buffer.from('PRI * HTTP/2.0\r\n', 'ascii'));
+  else parts.push(Buffer.from('GET / HTTP/1.1\r\nHost: x\r\n\r\n', 'ascii'));
+
+  for (const op of c.ops.slice(0, 12)) {
+    const rawArr = Array.isArray((op as any).raw) ? (op as any).raw : [];
+    const dbgArr = Array.isArray((op as any).debug) ? (op as any).debug : [];
+    const sid = ((op as any).sid ?? 1) & 0x7fffffff;
+    if (op.op === 'settings') {
+      parts.push(h2Frame(0x04, op.ack ? 0x01 : 0x00, 0, Buffer.from(rawArr.slice(0, 24).map((b: number) => b & 0xff))));
+    } else if (op.op === 'headers') {
+      const flags = 0x04 | (op.endStream ? 0x01 : 0x00);
+      let block: Buffer;
+      if (op.mode === 'ok') {
+        block = encHpackBlock([
+          [':method', 'POST'], [':scheme', 'http'], [':path', '/fuzz.Raw/Echo'],
+          [':authority', '127.0.0.1'], ['content-type', 'application/grpc']
+        ]);
+      } else if (op.mode === 'missing') {
+        block = encHpackBlock([
+          [':method', 'POST'], [':scheme', 'http'], [':path', '/x'],
+          [':authority', '127.0.0.1'], ['content-type', 'application/grpc']
+        ]);
+      } else if (op.mode === 'get') {
+        block = encHpackBlock([
+          [':method', 'GET'], [':scheme', 'http'], [':path', '/fuzz.Raw/Echo'],
+          [':authority', '127.0.0.1'], ['content-type', 'application/grpc']
+        ]);
+      } else if (op.mode === 'bad-ct') {
+        block = encHpackBlock([
+          [':method', 'POST'], [':scheme', 'http'], [':path', '/fuzz.Raw/Echo'],
+          [':authority', '127.0.0.1'], ['content-type', 'application/json']
+        ]);
+      } else if (op.mode === 'big-hdr') {
+        block = encHpackBlock([
+          [':method', 'POST'], [':scheme', 'http'], [':path', '/fuzz.Raw/Echo'],
+          [':authority', '127.0.0.1'], ['content-type', 'application/grpc'],
+          ['x-pad', 'a'.repeat(700)]
+        ]);
+      } else {
+        block = Buffer.from(rawArr.slice(0, 64).map((b: number) => b & 0xff));
+      }
+      parts.push(h2Frame(0x01, flags, sid, block));
+    } else if (op.op === 'data') {
+      parts.push(h2Frame(0x00, op.endStream ? 0x01 : 0x00, sid, Buffer.from(rawArr.slice(0, 64).map((b: number) => b & 0xff))));
+    } else if (op.op === 'rst') {
+      const p = Buffer.alloc(4);
+      p.writeUInt32BE(((op as any).code ?? 0) >>> 0, 0);
+      parts.push(h2Frame(0x03, 0x00, sid, p));
+    } else if (op.op === 'goaway') {
+      const dbg = Buffer.from(dbgArr.slice(0, 16).map((b: number) => b & 0xff));
+      const p = Buffer.alloc(8 + dbg.byteLength);
+      p.writeUInt32BE(((op as any).lastSid ?? 0) & 0x7fffffff, 0);
+      p.writeUInt32BE(((op as any).code ?? 0) >>> 0, 4);
+      dbg.copy(p, 8);
+      parts.push(h2Frame(0x07, 0x00, 0, p));
+    } else if (op.op === 'window') {
+      const p = Buffer.alloc(4);
+      p.writeUInt32BE(((op as any).inc ?? 0) >>> 0, 0);
+      parts.push(h2Frame(0x08, 0x00, sid, p));
+    } else {
+      parts.push(h2Frame((op as any).type ?? 0, (op as any).flags ?? 0, sid, Buffer.from(rawArr.slice(0, 64).map((b: number) => b & 0xff))));
+    }
+  }
+  const all = Buffer.concat(parts);
+  return c.cutMid && all.byteLength > 2 ? all.subarray(0, Math.floor(all.byteLength / 2)) : all;
+};
+
+const runRawH2 = async (c: Extract<Case, { kind: 'raw-h2' }>, t: Target): Promise<string[]> => {
+  const G = await t.lib('grpc');
+  const M = G.proto.message({ text: G.proto.string(1) }, 'RawEcho');
+  const srv = G.createGrpcServer({
+    maxHeaderListBytes: 512,
+    maxMessageBytes: 4096,
+    maxRstPerSecond: 20,
+    drainTimeoutMs: 100
+  }).service('fuzz.Raw', {
+    Echo: { request: M, response: M, handler: (x: { text: string }) => ({ text: x.text }) }
+  });
+  const handle = await srv.listen(0, { host: '127.0.0.1' });
+  t.cleanup(() => handle.stop(50));
+
+  const bytes = buildRawH2Bytes(c);
+  await new Promise<void>((resolveOk) => {
+    const sock = net.connect(handle.port, '127.0.0.1');
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      resolveOk();
+    };
+    sock.on('error', done);
+    sock.on('close', done);
+    sock.on('connect', () => {
+      try { sock.write(bytes); } catch {}
+      setTimeout(done, 15);
+    });
+    setTimeout(done, 100);
+  });
+
+  // Server must still accept and answer a normal gRPC call cleanly
+  const session = connectSession(handle.port, t);
+  const res = await callRaw(
+    session,
+    { ':method': 'POST', ':path': '/fuzz.Raw/Echo', 'content-type': 'application/grpc', te: 'trailers' },
+    G.frameGrpcMessage(M.encode({ text: 'alive' })),
+    G.createGrpcFrameDecoder
+  );
+  if (res.status !== G.GrpcStatus.OK || res.frames.length !== 1 || M.decode(res.frames[0]!).text !== 'alive') {
+    fail('grpc: server failed valid call after raw HTTP/2 frame sequence', { c, res });
+  }
+  return [`raw-h2:${c.preface}:${c.ops.length}`];
+};
+
 const area: Area<Case> = {
   id: 18,
   name: 'grpc',
-  title: 'gRPC: Proto3, framing, metadata injection, path confusion, isolation, error exposure, streaming, proxy spoofing, lifecycle',
+  title: 'gRPC: Proto3, framing, metadata injection, path confusion, isolation, error exposure, streaming, proxy spoofing, lifecycle, raw-h2',
   engines: ['bun', 'http'],
-  free: ['raw', 'cuts', 'body', 'payload', 'text', 'num', 'timeout', 'msg', 'metaKey', 'metaVal', 'binVal', 'mapKey', 'partA', 'partB'],
+  free: ['raw', 'cuts', 'body', 'payload', 'text', 'num', 'timeout', 'msg', 'metaKey', 'metaVal', 'binVal', 'mapKey', 'partA', 'partB', 'debug'],
   seeds: [
     { kind: 'proto', raw: [0x22, 0x02, 0xff, 0xfe], maxDepth: 8, text: 'hello', num: -42, slowMode: 'unknown' },
     { kind: 'proto', raw: [0x10, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02], maxDepth: 8, text: 'ລາວ', num: 1, slowMode: 'nested' },
@@ -1057,10 +1215,16 @@ const area: Area<Case> = {
     { kind: 'lifecycle', mode: 'protoc-parity', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
     { kind: 'lifecycle', mode: '1-byte-frames', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
     { kind: 'lifecycle', mode: 'toproto-server', withTimeout: true, mapKey: 'constructor', partA: 5, partB: 7 },
-    { kind: 'lifecycle', mode: 'toproto-server', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 }
+    { kind: 'lifecycle', mode: 'toproto-server', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'headers', sid: 1, endStream: false, mode: 'missing', raw: [] }, { op: 'goaway', lastSid: 0, code: 2, debug: [] }] },
+    { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'headers', sid: 1, endStream: false, mode: 'get', raw: [] }, { op: 'goaway', lastSid: 0, code: 2, debug: [] }] },
+    { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'headers', sid: 1, endStream: false, mode: 'bad-ct', raw: [] }, { op: 'goaway', lastSid: 0, code: 2, debug: [] }] },
+    { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'headers', sid: 1, endStream: false, mode: 'big-hdr', raw: [] }, { op: 'goaway', lastSid: 0, code: 2, debug: [] }] },
+    { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'headers', sid: 1, endStream: false, mode: 'garbage', raw: [0xff, 0xfe, 0x01] }, { op: 'data', sid: 1, endStream: true, raw: [0, 0, 0, 0, 9] }, { op: 'rst', sid: 1, code: 8 }, { op: 'goaway', lastSid: 1, code: 2, debug: [65] }] },
+    { kind: 'raw-h2', preface: 'bad', cutMid: true, ops: [{ op: 'raw-frame', type: 9, flags: 255, sid: 3, raw: [1, 2, 3, 4] }] }
   ],
   gen(r: Rng): Case {
-    const k = r.int(0, 5);
+    const k = r.int(0, 7);
     if (k === 0) {
       return {
         kind: 'proto',
@@ -1119,13 +1283,33 @@ const area: Area<Case> = {
         count: r.int(1, 4)
       };
     }
+    if (k === 5) {
+      return {
+        kind: 'lifecycle',
+        mode: r.pick(['encode-fail-unary', 'encode-fail-cstream', 'long-timeout', 'cancel-interceptor', 'small-chunks', 'protoc-parity', '1-byte-frames', 'toproto-server']),
+        withTimeout: r.bool(0.5),
+        mapKey: r.pick(['constructor', 'prototype', '__proto__', 'normal']),
+        partA: r.int(1, 1000),
+        partB: r.int(1, 1000)
+      };
+    }
+    const opCount = r.int(1, 6);
+    const ops: RawH2Op[] = [];
+    for (let i = 0; i < opCount; i++) {
+      const t = r.int(0, 6);
+      if (t === 0) ops.push({ op: 'settings', ack: r.bool(0.4), raw: Array.from({ length: r.pick([0, 3, 6]) }, () => r.int(0, 255)) });
+      else if (t === 1) ops.push({ op: 'headers', sid: r.pick([0, 1, 2, 3, 5]), endStream: r.bool(0.4), mode: r.pick(['ok', 'missing', 'get', 'bad-ct', 'big-hdr', 'garbage']), raw: Array.from({ length: r.int(0, 16) }, () => r.int(0, 255)) });
+      else if (t === 2) ops.push({ op: 'data', sid: r.pick([0, 1, 3]), endStream: r.bool(0.5), raw: Array.from({ length: r.int(0, 20) }, () => r.int(0, 255)) });
+      else if (t === 3) ops.push({ op: 'rst', sid: r.pick([0, 1, 3, 9]), code: r.pick([0, 1, 2, 8, 11]) });
+      else if (t === 4) ops.push({ op: 'goaway', lastSid: r.pick([0, 1, 3]), code: r.pick([0, 1, 2, 7, 11, 255]), debug: Array.from({ length: r.int(0, 8) }, () => r.int(0, 255)) });
+      else if (t === 5) ops.push({ op: 'window', sid: r.pick([0, 1]), inc: r.pick([0, 1, 65535, 0x80000000]) });
+      else ops.push({ op: 'raw-frame', type: r.int(0, 15), flags: r.int(0, 255), sid: r.pick([0, 1, 2, 3]), raw: Array.from({ length: r.int(0, 16) }, () => r.int(0, 255)) });
+    }
     return {
-      kind: 'lifecycle',
-      mode: r.pick(['encode-fail-unary', 'encode-fail-cstream', 'long-timeout', 'cancel-interceptor', 'small-chunks', 'protoc-parity', '1-byte-frames', 'toproto-server']),
-      withTimeout: r.bool(0.5),
-      mapKey: r.pick(['constructor', 'prototype', '__proto__', 'normal']),
-      partA: r.int(1, 1000),
-      partB: r.int(1, 1000)
+      kind: 'raw-h2',
+      preface: r.pick(['valid', 'valid', 'valid', 'bad', 'short']),
+      ops,
+      cutMid: r.bool(0.15)
     };
   },
   async run(c, t) {
@@ -1134,6 +1318,7 @@ const area: Area<Case> = {
     if (c.kind === 'metadata') return runMetadata(c, t);
     if (c.kind === 'stream') return runStream(c, t);
     if (c.kind === 'lifecycle') return runLifecycle(c, t);
+    if (c.kind === 'raw-h2') return runRawH2(c, t);
     return runServer(c, t);
   }
 };

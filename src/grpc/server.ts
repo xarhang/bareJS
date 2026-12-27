@@ -544,9 +544,12 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         }
       };
 
+      http2Server.on('sessionError', () => {});
+
       http2Server.on('session', (session: http2.ServerHttp2Session) => {
         sessions.add(session);
         session.on('error', () => {});
+        session.socket?.on('error', () => {});
         session.once('close', () => {
           sessions.delete(session);
         });
@@ -556,6 +559,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         stream: http2.ServerHttp2Stream,
         headers: http2.IncomingHttpHeaders
       ): Promise<void> => {
+        stream.on('error', () => {});
         const session = stream.session as http2.ServerHttp2Session | undefined;
         let finished = false;
         let timedOut = false;
@@ -1067,6 +1071,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         if (reusePort) listenConfig.reusePort = true;
         http2Server.listen(listenConfig, () => {
           http2Server.removeListener('error', reject);
+          http2Server.on('error', () => {});
           resolve();
         });
       });

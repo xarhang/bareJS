@@ -1779,4 +1779,149 @@ describeGrpc('barejs/grpc', () => {
       await handle.stop(50);
     }
   });
+
+  it('survives GOAWAY(errorCode=2) on every early-rejected HTTP/2 stream without crashing', async () => {
+    const h2Frame = (type: number, flags: number, streamId: number, payload: Buffer): Buffer => {
+      const hdr = Buffer.alloc(9);
+      hdr.writeUIntBE(payload.byteLength, 0, 3);
+      hdr[3] = type;
+      hdr[4] = flags;
+      hdr.writeUInt32BE(streamId & 0x7fffffff, 5);
+      return Buffer.concat([hdr, payload]);
+    };
+    const encHpackInt = (n: number): Buffer => {
+      if (n < 127) return Buffer.from([n]);
+      const out = [127];
+      let rem = n - 127;
+      while (rem >= 128) {
+        out.push((rem & 0x7f) | 0x80);
+        rem >>>= 7;
+      }
+      out.push(rem);
+      return Buffer.from(out);
+    };
+    const encLit = (name: string, value: string): Buffer => {
+      const nb = Buffer.from(name, 'ascii');
+      const vb = Buffer.from(value, 'ascii');
+      return Buffer.concat([Buffer.from([0x00]), encHpackInt(nb.byteLength), nb, encHpackInt(vb.byteLength), vb]);
+    };
+    const sendHeadersAndGoaway = (port: number, pairs: Array<[string, string]>): Promise<void> =>
+      new Promise((resolveOk) => {
+        let settled = false;
+        const sock = net.connect(port, '127.0.0.1');
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          sock.destroy();
+          resolveOk();
+        };
+        sock.on('error', done);
+        sock.on('close', done);
+        sock.on('connect', () => {
+          const goaway = Buffer.alloc(8);
+          goaway.writeUInt32BE(0, 0); // lastStreamId = 0
+          goaway.writeUInt32BE(2, 4); // INTERNAL_ERROR (2)
+          sock.write(Buffer.concat([
+            Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n', 'ascii'),
+            h2Frame(0x04, 0x00, 0, Buffer.alloc(0)),
+            h2Frame(0x01, 0x04, 1, Buffer.concat(pairs.map(([k, v]) => encLit(k, v)))),
+            h2Frame(0x07, 0x00, 0, goaway)
+          ]));
+          setTimeout(done, 30);
+        });
+      });
+
+    const M = proto.message({ text: proto.string(1) }, 'GoawayEcho');
+    const uncaught: unknown[] = [];
+    const onUncaught = (err: unknown) => { uncaught.push(err); };
+    process.on('uncaughtException', onUncaught);
+
+    const srv = createGrpcServer({ maxHeaderListBytes: 512, drainTimeoutMs: 50 }).service('sec.Goaway', {
+      Echo: { request: M, response: M, handler: (x: any) => x }
+    });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    const session = openSession(handle.port);
+    try {
+      // 1. Missing method (/x)
+      await sendHeadersAndGoaway(handle.port, [
+        [':method', 'POST'], [':scheme', 'http'], [':path', '/x'],
+        [':authority', '127.0.0.1'], ['content-type', 'application/grpc']
+      ]);
+      // 2. Non-POST method (GET)
+      await sendHeadersAndGoaway(handle.port, [
+        [':method', 'GET'], [':scheme', 'http'], [':path', '/sec.Goaway/Echo'],
+        [':authority', '127.0.0.1'], ['content-type', 'application/grpc']
+      ]);
+      // 3. Invalid content-type
+      await sendHeadersAndGoaway(handle.port, [
+        [':method', 'POST'], [':scheme', 'http'], [':path', '/sec.Goaway/Echo'],
+        [':authority', '127.0.0.1'], ['content-type', 'application/json']
+      ]);
+      // 4. Oversized headers
+      await sendHeadersAndGoaway(handle.port, [
+        [':method', 'POST'], [':scheme', 'http'], [':path', '/sec.Goaway/Echo'],
+        [':authority', '127.0.0.1'], ['content-type', 'application/grpc'],
+        ['x-pad', 'a'.repeat(700)]
+      ]);
+
+      // Server must still serve a normal authenticated gRPC call
+      const ok = await sendGrpcCall(session, '/sec.Goaway/Echo', [frameGrpcMessage(M.encode({ text: 'alive' }))]);
+      expect(ok.status).toBe(GrpcStatus.OK);
+      expect(M.decode(ok.messages[0]!).text).toBe('alive');
+    } finally {
+      session.close();
+      await handle.stop(50);
+    }
+
+    // 5. Draining path: open raw HTTP/2 socket before stop(), then hit draining branch with HEADERS + GOAWAY(2)
+    const drainSrv = createGrpcServer({ drainTimeoutMs: 400 }).service('sec.GoawayDrain', {
+      Hold: {
+        request: M,
+        response: M,
+        async handler(_req: any, ctx) {
+          await new Promise((r) => setTimeout(r, 150));
+          if (ctx.signal.aborted) return { text: 'aborted' };
+          return { text: 'done' };
+        }
+      }
+    });
+    const drainHandle = await drainSrv.listen(0, { host: '127.0.0.1' });
+    const holdSession = openSession(drainHandle.port);
+    const drainSock = net.connect(drainHandle.port, '127.0.0.1');
+    drainSock.on('error', () => {});
+    try {
+      await new Promise<void>((resolveOk) => drainSock.once('connect', () => {
+        drainSock.write(Buffer.concat([
+          Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n', 'ascii'),
+          h2Frame(0x04, 0x00, 0, Buffer.alloc(0))
+        ]));
+        resolveOk();
+      }));
+      const holdCall = sendGrpcCall(holdSession, '/sec.GoawayDrain/Hold', [
+        frameGrpcMessage(M.encode({ text: 'wait' }))
+      ]).catch(() => null);
+      await new Promise((r) => setTimeout(r, 30));
+      const stopping = drainHandle.stop(400);
+      const goaway = Buffer.alloc(8);
+      goaway.writeUInt32BE(0, 0);
+      goaway.writeUInt32BE(2, 4);
+      drainSock.write(Buffer.concat([
+        h2Frame(0x01, 0x04, 1, Buffer.concat([
+          [':method', 'POST'], [':scheme', 'http'], [':path', '/sec.GoawayDrain/Hold'],
+          [':authority', '127.0.0.1'], ['content-type', 'application/grpc']
+        ].map(([k, v]) => encLit(k!, v!)))),
+        h2Frame(0x07, 0x00, 0, goaway)
+      ]));
+      await new Promise((r) => setTimeout(r, 30));
+      drainSock.destroy();
+      await stopping;
+      await holdCall;
+    } finally {
+      drainSock.destroy();
+      holdSession.close();
+      process.removeListener('uncaughtException', onUncaught);
+    }
+
+    expect(uncaught).toEqual([]);
+  });
 });

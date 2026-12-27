@@ -203,7 +203,7 @@ const plainRead = async (t: Target, bytes: Buffer, split: number, gap: number): 
         res.onData((part: ArrayBuffer, isLast: boolean) => {
           parts.push(Buffer.from(part.slice(0)));
           if (!isLast) return;
-          if (isMine(url)) body = Buffer.concat(parts).toString();
+          if (isMine(url)) body = new TextDecoder().decode(Buffer.concat(parts));
           res.end('ok');
         });
       });
@@ -214,7 +214,7 @@ const plainRead = async (t: Target, bytes: Buffer, split: number, gap: number): 
     const server = createServer(async (req, res) => {
       const parts: Buffer[] = [];
       try { for await (const part of req) parts.push(part as Buffer); } catch { return; }
-      if (isMine(req.url!)) body = Buffer.concat(parts).toString();
+      if (isMine(req.url!)) body = new TextDecoder().decode(Buffer.concat(parts));
       res.end('ok');
     });
     t.cleanup(() => { server.closeAllConnections(); server.close(); });
@@ -326,7 +326,8 @@ const area: Area<Case> = {
     framed([line('X-A', '1'), line(' ' + CL, '{all}')]),
     framed([line(CL, '{all}', ': ', '\n')], null, true),
     framed([line(CL, '{pre}', ':\r\n ')], null, true),
-    ...[{ size: '0x{n}' }, { size: '10000000000000000{n}' }, { ext: ';a="b"' }, { ext: ';a\nb' }, { e1: '\n' }, { e2: '' }, { last: '0;a', trail: 'X-T: 1\r\n' }].map((o) => framed([line(TE, 'chunked')], { ...plainChunk, ...o }, true))
+    ...[{ size: '0x{n}' }, { size: '10000000000000000{n}' }, { ext: ';a="b"' }, { ext: ';a\nb' }, { e1: '\n' }, { e2: '' }, { last: '0;a', trail: 'X-T: 1\r\n' }].map((o) => framed([line(TE, 'chunked')], { ...plainChunk, ...o }, true)),
+    framed([line(CL, '{all}')], null, true, '\ufeffa=1&')
   ],
   gen(r: Rng): Case {
     if (r.bool(0.5)) return { reqs: [], gap: r.pick([0, 0, 0, 1]), split: r.pick([0, 0, 0, 7, 40]), cut: 0, framing: genFraming(r) };

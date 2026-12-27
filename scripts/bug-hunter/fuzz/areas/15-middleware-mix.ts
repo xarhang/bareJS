@@ -312,6 +312,7 @@ const fetched = async (c: Fetched, t: Target): Promise<string[]> => {
       }
     }
     if (c.declared && !live) s.setHeader('content-length', String(b.length));
+    s.setHeader('connection', 'close');
     s.flushHeaders();
     s.socket?.setNoDelay(true);
     const sizes = [Math.min(first, b.length)];
@@ -343,7 +344,7 @@ const fetched = async (c: Fetched, t: Target): Promise<string[]> => {
     const codes = usable(c, raw);
     const damage = nobody || live || (codes.length === 0 && c.damage !== 'cut') ? 'no' : c.damage;
     const url = `${upstream}?c=${codes.join(',')}&d=${damage}`;
-    const options: any = raw ? { decompress: false } : {};
+    const options: any = { headers: { connection: 'close' }, ...(raw ? { decompress: false } : {}) };
     const get = () => fetch(url, options);
     let through = [...new Set(call.through)].slice(0, 2);
     // A store needs the end of the body, and etag() may hold a body back to hash it

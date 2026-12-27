@@ -66,6 +66,7 @@ app.get('/stream', (ctx) => {
     cancel() { state.cancelled++; }
   });
 });
+app.get('/never', async () => { await new Promise((r) => setTimeout(r, 5_000)); return 'late'; });
 app.get('/defer', (ctx) => {
   ctx.defer(async () => { await sleep(5); state.deferred++; });
   ctx.executionCtx.waitUntil(sleep(20).then(() => { state.waited++; }));

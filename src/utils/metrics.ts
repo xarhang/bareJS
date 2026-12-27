@@ -268,6 +268,10 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
             trackedInFlight.add(req);
             startTimes.set(req, performance.now());
             inFlight++;
+            // Cloudflare Workers stops the handler when the client leaves, and `onResponse()` never runs
+            if (req !== reqOrCtx) req.signal?.addEventListener('abort', () => {
+              if (trackedInFlight.delete(req)) inFlight = Math.max(0, inFlight - 1);
+            }, { once: true });
           }
         });
       }

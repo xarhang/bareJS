@@ -187,6 +187,8 @@
     "@sinclair/typebox": "^0.34.52",
     "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
+    "@valibot/to-json-schema": "^1.8.1",
+    "arktype": "^3.0.11",
     "bcryptjs": "^3.0.3",
     "elysia": "latest",
     "hono": "latest",
@@ -195,6 +197,7 @@
     "typescript": "^7.1.2",
     "typescript5": "npm:typescript@5.9.3",
     "typescript6": "npm:typescript@^6.0.3",
+    "valibot": "^1.6.0",
     "vitest": "^5.1.2",
     "ws": "^8.23.4",
     "zod": "^4.6.7"

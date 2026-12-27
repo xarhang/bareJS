@@ -185,7 +185,7 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
 export const isStandardSchema = (schema: any): schema is StandardSchemaV1 =>
   Boolean(
     schema &&
-    typeof schema === 'object' &&
+    (typeof schema === 'object' || typeof schema === 'function') && // a schema of ArkType is a function
     '~standard' in schema &&
     schema['~standard'] &&
     typeof schema['~standard'].validate === 'function'
@@ -303,8 +303,12 @@ type CheckResult = { ok: boolean; data?: any; error?: any };
 type SchemaChecker = (val: any) => CheckResult | Promise<CheckResult>;
 
 /** BareJS exported `unwrapSchema`. */
-export const unwrapSchema = (schema: any): any =>
-  typeof schema === 'function' && '__schema' in schema ? (schema as any).__schema : schema;
+export const unwrapSchema = (schema: any): any => {
+  if (typeof schema !== 'function') return schema;
+  if ('__schema' in schema) return (schema as any).__schema;
+  // Everything after this expects an object
+  return isStandardSchema(schema) ? { '~standard': schema['~standard'] } : schema;
+};
 
 /** BareJS exported `compileSingleSchema`. `root` is the schema that `rawSchema` is a part of, for its references. */
 export const compileSingleSchema = (rawSchema: any, root?: any): SchemaChecker => {

@@ -103,9 +103,8 @@ const extractSchema = (schema: any): Record<string, any> => {
   if (!schema) return { type: 'object' };
   if (typeof schema === 'function') {
     if ((schema as any).__schema) return extractSchema((schema as any).__schema);
-    return { type: 'object' };
-  }
-  if (typeof schema !== 'object') return { type: 'object' };
+    if (!('~standard' in schema)) return { type: 'object' };
+  } else if (typeof schema !== 'object') return { type: 'object' };
   if ('~standard' in schema) {
     const std = (schema as any)['~standard'];
     if (typeof std?.jsonSchema?.input === 'function') {

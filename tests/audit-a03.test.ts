@@ -240,7 +240,7 @@ describe('audit a03: uWebSockets.js driver', () => {
     const headers: [string, string][] = [['x-role', 'a'], ['cookie', 'a=1'], ['x-role', 'b'], ['cookie', 'b=2']];
     expect(u.call('get /s', { headers }).out.body.toString()).toBe('["a, b","a=1; b=2"]');
     const a = u.call('get /a', { headers });
-    await tick(10);
+    for (let i = 0; i < 200 && !a.out.done; i++) await tick(5);
     expect(a.out.body.toString()).toBe('a, b');
   });
 
@@ -326,10 +326,10 @@ describe('audit a03: uWebSockets.js driver', () => {
     u.call('any /*').abort();
     const big = u.call('get /big', { headers: [['accept-encoding', 'gzip']] });
     const head = u.call('head /head');
-    await tick(40);
+    for (let i = 0; i < 200 && !(big.out.body.byteLength > 1000 && head.out.done && cancelled >= 3); i++) await tick(5);
     expect(big.out.body.byteLength).toBeGreaterThan(1000);
     big.abort();
-    await tick(20);
+    for (let i = 0; i < 200 && cancelled < 4; i++) await tick(5);
     expect(head.out).toMatchObject({ done: true, noLength: true });
     expect([cancelled, aborted]).toEqual([4, 1]);
   });

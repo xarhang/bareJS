@@ -993,25 +993,28 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     };
 
     const app = new BareJS();
-    app.use(idempotency({ ttlMs: 40, store: redisStore(mockRedis) }));
+    app.use(idempotency({ ttlMs: 500, store: redisStore(mockRedis) }));
     let reqCount = 0;
+    const ends = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
     app.post("/pay", async () => {
       const id = ++reqCount;
       if (id === 1) {
-        await Bun.sleep(70); // R1 exceeds 40ms lock TTL and fails (no 2xx cache write)
+        await ends[0]!.promise; // R1 exceeds 500ms lock TTL and fails (no 2xx cache write)
         return Response.json({ id, err: true }, { status: 500 });
       }
-      await Bun.sleep(60); // R2 still in flight when R1 finishes
+      await ends[1]!.promise; // R2 still in flight when R1 finishes
       return { id };
     });
 
     const p1 = app.request("/pay", { method: "POST", headers: { "Idempotency-Key": "k-race" } });
-    await Bun.sleep(50); // Wait for R1's 40ms lock to expire
+    await Bun.sleep(600); // Wait for R1's 500ms lock to expire
     const p2 = app.request("/pay", { method: "POST", headers: { "Idempotency-Key": "k-race" } });
-    await Bun.sleep(30); // R1 has now finished and released; R2 is still running!
-    const p3 = app.request("/pay", { method: "POST", headers: { "Idempotency-Key": "k-race" } });
-
-    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    for (let i = 0; i < 100 && reqCount < 2; i++) await Bun.sleep(1);
+    ends[0]!.resolve();
+    const r1 = await p1; // R1 has now finished and released; R2 is still running!
+    const r3 = await app.request("/pay", { method: "POST", headers: { "Idempotency-Key": "k-race" } });
+    ends[1]!.resolve();
+    const r2 = await p2;
     expect(r1.status).toBe(500);
     expect(r2.status).toBe(200);
     // R3 arrived while R2 was still in flight -> must get 409 (R1 must not delete R2's lock!)

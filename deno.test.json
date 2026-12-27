@@ -8,6 +8,9 @@
     "@sinclair/typebox": "npm:@sinclair/typebox@^0.34.47",
     "zod": "npm:zod@^3.25.76",
     "bcryptjs": "npm:bcryptjs@^2.4.3",
+    "@valibot/to-json-schema": "npm:@valibot/to-json-schema@^1.8.1",
+    "arktype": "npm:arktype@^3.0.11",
+    "valibot": "npm:valibot@^1.6.0",
     "ws": "npm:ws@^8.0.0"
   },
   "nodeModulesDir": "auto"

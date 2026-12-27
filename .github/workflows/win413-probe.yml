@@ -1,0 +1,25 @@
+name: win413-probe
+on:
+  push:
+    branches: ['claude/win413-probe-**']
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ['676c65c', 'ffb68984347eb0815057131072a1f268cf40df6a']
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.sha }}', fetch-depth: 0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: '1.5.0' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: bun install --frozen-lockfile || bun install
+        shell: bash
+      - run: bun run build
+        shell: bash
+      - name: old 413 client harness x5 (text + jsonBody)
+        shell: bash
+        run: node probe/win413.mjs "$PWD" 20200

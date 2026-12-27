@@ -622,7 +622,13 @@ export interface D1DatabaseLike {
  */
 export const d1Store = (db: D1DatabaseLike, options: { tableName?: string } = {}): BareStore => {
   const sql = sqlStatements(options.tableName);
-  let created: Promise<unknown> | undefined;
+  let ready = false;
+  let creating: Promise<void> | undefined;
+  const create = async () => {
+    await db.prepare(sql.create).bind().run();
+    ready = true;
+    await db.prepare(sql.createIndex).bind().run().catch(() => {}); // only makes the sweep faster
+  };
   const sweep = async () => {
     if (!isSweepDue()) return;
     try {
@@ -632,13 +638,18 @@ export const d1Store = (db: D1DatabaseLike, options: { tableName?: string } = {}
     }
   };
   const bind = async (statement: string, ...params: any[]) => {
-    created ??= db.prepare(sql.create).bind().run()
-      .then(() => db.prepare(sql.createIndex).bind().run().catch(() => {})) // only makes the sweep faster
-      .catch((err) => {
-        created = undefined;
-        throw err;
-      });
-    await created;
+    if (!ready) {
+      const other = creating;
+      const made = (creating ??= create());
+      try {
+        await made;
+      } catch (err) {
+        if (creating === made) creating = undefined;
+        if (!other) throw err;
+        // On Workers a promise dies with the request that made it, so this request makes the table itself
+        await create();
+      }
+    }
     return db.prepare(statement).bind(...params);
   };
 

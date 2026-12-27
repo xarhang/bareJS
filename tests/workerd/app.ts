@@ -114,6 +114,14 @@ app.get('/d1/cold/:table', async (ctx) => {
   if (!cold.has(table)) cold.set(table, d1Store(ctx.env.DB, { tableName: table }));
   return cold.get(table)!.incr('n', 60_000);
 });
+// The table takes 150 ms, so that the first client can leave in the middle
+app.get('/d1/slow/:table', async (ctx) => {
+  const { DB } = ctx.env as any;
+  const table = ctx.params.table!;
+  const slow = { prepare: (sql: string) => (/^\s*CREATE TABLE/i.test(sql) ? { bind: () => ({ run: async () => { await sleep(150); return DB.prepare(sql).bind().run(); } }) } : DB.prepare(sql)) };
+  if (!cold.has(table)) cold.set(table, d1Store(slow as any, { tableName: table }));
+  return cold.get(table)!.incr('n', 60_000);
+});
 app.get('/kv', async (ctx) => {
   const kv = kvStore(ctx.env.KV);
   await kv.set('a', { n: 1 });

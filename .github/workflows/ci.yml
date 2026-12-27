@@ -75,6 +75,20 @@ jobs:
       - run: deno test --allow-all --unstable-sloppy-imports --no-check --v8-flags=--expose-gc --config deno.test.json --ignore=tests/playwright.test.ts,tests/production-db.test.ts tests/
       - run: deno run --allow-net --allow-read --allow-write --allow-env tests/deno-smoke.ts
 
+  test-workerd:
+    name: Cloudflare Workers (workerd)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun add -d --no-save miniflare@5.20261217.1
+      - run: bun run test:workerd
+
   test-platforms:
     name: ${{ matrix.os }} (Bun & Node.js)
     runs-on: ${{ matrix.os }}

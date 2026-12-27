@@ -14,7 +14,7 @@ import { findRouteIssues, suggestRoute } from './core/route-diagnostics';
 import { isDevEnv } from './core/env';
 import { openHeadRequest } from './core/head-request';
 import { fixRequestUrl, encodeRoutePath } from './core/route-path';
-import { finishFetchedOnEdge, keepFetched } from './core/fetched';
+import { finishFetchedOnEdge, withHeaders } from './core/fetched';
 import { isRawBody, rawBodyResponse, unshareResponse } from './core/raw-body';
 import { isPolicy } from './utils/cache-check';
 import { readsFormOf } from './utils/form-params';
@@ -375,7 +375,7 @@ export class BareEdge<Env = Record<string, any>> {
         }
         ctx._setCookies = undefined;
       }
-      return keepFetched(res, new Response(res.body, { status: res.status, statusText: res.statusText, headers: h }));
+      return withHeaders(res, h);
     }
   }
 

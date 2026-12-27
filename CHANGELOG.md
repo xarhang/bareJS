@@ -9,6 +9,8 @@ All notable changes to **BareJS** are documented in this file.
 - **`ctx.jsonBody()`** answers malformed JSON with `400`, as routes with a `body` schema and `barejs/edge` do. It returned `null`, so a handler that read a field of it answered `500`. `ctx.jsonBody(maxBytes, false)` returns `null` as before. An empty body and a body that is not sent as JSON still give `null`.
 
 ### Fixed
+- **WebSockets on Cloudflare Workers**: a handler of `barejs/edge` that returns the `101` response of an accepted WebSocket keeps its socket when the app also sets a header or cookie, for example with `securityHeaders()`, `cors()` or `tracing()`. The connection failed.
+- **`metrics()`** on `barejs/edge` no longer stops `cache()` from storing replies.
 - **`healthcheck()`** on Cloudflare Workers: `uptimeMs` counts from the first health check. It was the time since 1970, because Workers have no clock while a module loads.
 - **Bun** and **uWebSockets.js**: of two routes that differ only in the name of a parameter, such as `/u/:id` and `/u/:name`, the one registered last always answers, as in `app.fetch()` and on node:http. Registering the first path again after the second had no effect.
 - **`compress()`**: an `encodings` option that is not a list, such as an empty string from a setting, no longer makes every request answer `500`. One name is taken as a list of one, and unknown names are left out.

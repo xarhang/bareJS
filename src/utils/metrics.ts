@@ -260,8 +260,9 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
         app.onRequest((reqOrCtx: any) => {
           const req: Request = reqOrCtx?.req ?? reqOrCtx;
           if (!req?.url) return;
-          // An accepted WebSocket upgrade has no response, so it would stay in flight forever
-          if (req.method === 'GET' && req.headers.get('upgrade')?.toLowerCase() === 'websocket') return;
+          // An accepted WebSocket upgrade has no response, so it would stay in flight forever. On BareEdge, which passes its
+          // context, it has one, and reading the header there would make `cache()` store nothing.
+          if (req === reqOrCtx && req.method === 'GET' && req.headers.get('upgrade')?.toLowerCase() === 'websocket') return;
           const norm = normalizePath(req.url);
           if (norm !== fullEndpoint && !trackedInFlight.has(req)) {
             trackedInFlight.add(req);

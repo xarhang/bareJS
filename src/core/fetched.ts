@@ -20,6 +20,14 @@ export const keepFetched = (from: Response, copy: Response): Response => {
   return copy;
 };
 
+/** A copy with other headers, for a response whose own cannot be changed. On Workers it keeps the socket of an accepted WebSocket. */
+export const withHeaders = (res: Response, headers: Headers): Response => {
+  const init: ResponseInit & { webSocket?: unknown } = { status: res.status, statusText: res.statusText, headers };
+  const { webSocket } = res as { webSocket?: unknown };
+  if (webSocket) init.webSocket = webSocket;
+  return keepFetched(res, new Response(res.body, init));
+};
+
 /**
  * Brotli and deflate without a zlib header have no magic number, so this decodes the start of the body. Plain text and
  * other formats fail at once. `undefined`: no error yet, but too few bytes to tell.

@@ -222,18 +222,37 @@ function extractMetadata(headers: http2.IncomingHttpHeaders): GrpcMetadata {
   return out;
 }
 
+const RESERVED_METADATA_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'content-type',
+  'grpc-status',
+  'grpc-message',
+  'te',
+  'host',
+  'connection',
+  'transfer-encoding',
+  'keep-alive',
+  'upgrade'
+]);
+const METADATA_KEY_RE = /^[a-z0-9._-]+$/;
+const METADATA_ASCII_VALUE_RE = /^[\x20-\x7e]*$/;
+const METADATA_BIN_VALUE_RE = /^[A-Za-z0-9+/=]*$/;
+
 function applyMetadata(target: http2.OutgoingHttpHeaders, meta: GrpcMetadata): void {
   for (const [key, value] of Object.entries(meta)) {
     const lower = key.toLowerCase();
-    if (
-      lower.startsWith(':') ||
-      lower === 'content-type' ||
-      lower === 'grpc-status' ||
-      lower === 'grpc-message'
-    ) {
+    if (lower.startsWith(':') || RESERVED_METADATA_KEYS.has(lower) || !METADATA_KEY_RE.test(lower)) {
       continue;
     }
-    target[lower] = value;
+    const re = lower.endsWith('-bin') ? METADATA_BIN_VALUE_RE : METADATA_ASCII_VALUE_RE;
+    if (Array.isArray(value)) {
+      const safeValues = value.filter((v): v is string => typeof v === 'string' && re.test(v));
+      if (safeValues.length > 0) target[lower] = safeValues;
+    } else if (typeof value === 'string' && re.test(value)) {
+      target[lower] = value;
+    }
   }
 }
 
@@ -449,12 +468,12 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
     },
 
     service(name: string, definition: GrpcServiceDefinition): GrpcServer {
-      if (!name || typeof name !== 'string') {
-        throw new TypeError('[BareJS gRPC] Service name must be a non-empty string');
+      if (!name || typeof name !== 'string' || name.includes('..') || !/^[A-Za-z0-9_.-]+$/.test(name)) {
+        throw new TypeError(`[BareJS gRPC] Invalid service name "${String(name)}"`);
       }
       services[name] = definition;
       for (const [methodName, def] of Object.entries(definition)) {
-        if (!methodName || !def || typeof def.handler !== 'function') {
+        if (!methodName || !/^[A-Za-z0-9_-]+$/.test(methodName) || !def || typeof def.handler !== 'function') {
           throw new TypeError(`[BareJS gRPC] Invalid method definition "${name}/${methodName}"`);
         }
         routes.set(`/${name}/${methodName}`, { service: name, method: methodName, def });
@@ -497,6 +516,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             key: toPem(listenOpts.tls.key),
             cert: toPem(listenOpts.tls.cert),
             ...(listenOpts.tls.ca !== undefined ? { ca: toCa(listenOpts.tls.ca) } : {}),
+            minVersion: 'TLSv1.2',
             allowHTTP1: false
           })
         : http2.createServer(baseOpts);
@@ -634,7 +654,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
         const route = routes.get(path);
         if (!route) {
-          sendTrailersOnly(GrpcStatus.UNIMPLEMENTED, `Method not found: ${path}`);
+          sendTrailersOnly(GrpcStatus.UNIMPLEMENTED, `Method not found: ${path.slice(0, 128)}`);
           return;
         }
 

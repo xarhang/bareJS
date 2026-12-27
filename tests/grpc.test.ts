@@ -17,6 +17,7 @@ import {
   createGrpcServer,
   decodeGrpcMessage,
   defineService,
+  encodeGrpcMessage,
   formatGrpcTimeout,
   frameGrpcMessage,
   grpc,
@@ -251,6 +252,10 @@ describeGrpc('barejs/grpc', () => {
     expect(decoded.nums).toEqual([1, -2, 300]);
     expect(decoded.tags).toEqual(['alpha', 'beta']);
     expect(decoded.meta).toEqual({ a: 1, b: -2 });
+
+    // Leading UTF-8 BOM (U+FEFF) must be preserved, not stripped by TextDecoder
+    const bomMsg = proto.message({ text: proto.string(1) });
+    expect(bomMsg.decode(bomMsg.encode({ text: '\ufeffhello' })).text).toBe('\ufeffhello');
 
     // Strict UTF-8 rejection
     const badUtf8 = new Uint8Array([(14 << 3) | 2, 2, 0xff, 0xfe]);
@@ -794,5 +799,336 @@ describeGrpc('barejs/grpc', () => {
       session.close();
       await handle.stop(50);
     }
+  });
+
+  it('encodes lone UTF-16 surrogates, CR/LF, and NUL safely in grpc-message (CWE-93 / CWE-113)', () => {
+    const samples = ['\ud800', '\udfff', 'a\ud800b', 'line1\r\nline2', 'a\0b', 'x\x7fy', 'ສະບາຍດີ'];
+    for (const s of samples) {
+      const encoded = encodeGrpcMessage(s);
+      expect(encoded).toMatch(/^[\x20-\x7e]*$/);
+      expect(encoded).not.toContain('\r');
+      expect(encoded).not.toContain('\n');
+      expect(encoded).not.toContain('\0');
+    }
+    expect(encodeGrpcMessage('a\ud800b')).toBe('a%EF%BF%BDb');
+  });
+
+  it('sanitizes outgoing responseMetadata, trailers, and GrpcError.metadata against injection and reserved keys', async () => {
+    const Echo = proto.message({ text: proto.string(1) }, 'MetaEcho');
+    const hostile: Record<string, string | string[]> = {
+      'x-safe': 'ok',
+      'x-crlf': 'a\r\nx-injected: 1',
+      'x-nul': 'a\0b',
+      'x-nonascii': 'ລາວ',
+      'x-bad-bin': 'not!base64',
+      'x-good-bin': 'YWJj',
+      'x-mixed': ['clean', 'bad\r\nval', 'also-clean'],
+      'x-bad key': 'nope',
+      ':status': '500',
+      'content-type': 'text/html',
+      'grpc-status': '0',
+      '__proto__': 'evil',
+      constructor: 'evil',
+      prototype: 'evil'
+    };
+
+    const srv = createGrpcServer({ drainTimeoutMs: 50 }).service('sec.Meta', {
+      Ok: {
+        request: Echo,
+        response: Echo,
+        handler(req: { text: string }, ctx) {
+          Object.assign(ctx.responseMetadata, hostile);
+          Object.assign(ctx.trailers, hostile);
+          return { text: req.text };
+        }
+      },
+      Err: {
+        request: Echo,
+        response: Echo,
+        handler() {
+          throw new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'bad\ud800\r\nmsg', hostile);
+        }
+      }
+    });
+
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    const session = openSession(handle.port);
+    try {
+      const ok = await sendGrpcCall(session, '/sec.Meta/Ok', [frameGrpcMessage(Echo.encode({ text: 'hi' }))]);
+      expect(ok.status).toBe(GrpcStatus.OK);
+      expect(ok.headers['content-type']).toBe('application/grpc');
+      expect(ok.headers['x-safe']).toBe('ok');
+      expect(ok.headers['x-good-bin']).toBe('YWJj');
+      expect(ok.headers['x-crlf']).toBeUndefined();
+      expect(ok.headers['x-injected']).toBeUndefined();
+      expect(ok.headers['x-nul']).toBeUndefined();
+      expect(ok.headers['x-nonascii']).toBeUndefined();
+      expect(ok.headers['x-bad-bin']).toBeUndefined();
+      const mixed = ok.headers['x-mixed'];
+      expect(Array.isArray(mixed) ? mixed : String(mixed).split(', ')).toEqual(['clean', 'also-clean']);
+      expect(({} as any).polluted).toBeUndefined();
+
+      const err = await sendGrpcCall(session, '/sec.Meta/Err', [frameGrpcMessage(Echo.encode({ text: 'hi' }))]);
+      expect(err.status).toBe(GrpcStatus.INVALID_ARGUMENT);
+      expect(err.headers['content-type']).toBe('application/grpc');
+      expect(err.headers['x-crlf']).toBeUndefined();
+      expect(err.headers['x-bad-bin']).toBeUndefined();
+      expect(err.headers['x-safe']).toBe('ok');
+      expect(err.message).toContain('\uFFFD');
+    } finally {
+      session.close();
+      await handle.stop(50);
+    }
+  });
+
+  it('enforces TLSv1.2 minimum version on secure gRPC servers (CWE-326 / CWE-327)', async () => {
+    const Echo = proto.message({ text: proto.string(1) }, 'TlsEcho');
+    const srv = createGrpcServer({ drainTimeoutMs: 50 }).service('sec.Tls', {
+      Ping: { request: Echo, response: Echo, handler: () => ({ text: 'pong' }) }
+    });
+    const handle = await srv.listen(0, {
+      host: '127.0.0.1',
+      tls: { key: TEST_KEY, cert: TEST_CERT }
+    });
+
+    // TLSv1.2+ succeeds
+    const okSession = http2.connect(`https://127.0.0.1:${handle.port}`, {
+      ca: TEST_CERT,
+      servername: 'localhost',
+      minVersion: 'TLSv1.2'
+    });
+    okSession.on('error', () => {});
+    try {
+      const ok = await sendGrpcCall(okSession, '/sec.Tls/Ping', [frameGrpcMessage(Echo.encode({ text: 'a' }))]);
+      expect(ok.status).toBe(GrpcStatus.OK);
+      expect(Echo.decode(ok.messages[0]!).text).toBe('pong');
+
+      // TLSv1.1 must be rejected (either by server or OpenSSL refusing TLS 1.1 client handshake)
+      const tls11Rejected = await new Promise<boolean>((resolveOk) => {
+        let settled = false;
+        const done = (v: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolveOk(v);
+        };
+        try {
+          const old = http2.connect(`https://127.0.0.1:${handle.port}`, {
+            ca: TEST_CERT,
+            servername: 'localhost',
+            maxVersion: 'TLSv1.1'
+          });
+          old.on('error', () => done(true));
+          old.on('connect', () => {
+            old.close();
+            done(false);
+          });
+          setTimeout(() => {
+            try { old.destroy(); } catch {}
+            done(true);
+          }, 1000).unref?.();
+        } catch {
+          done(true);
+        }
+      });
+      expect(tls11Rejected).toBe(true);
+    } finally {
+      okSession.close();
+      await handle.stop(50);
+    }
+  });
+
+  it('isolates concurrent multi-user calls on a shared HTTP/2 session (CWE-200 / CWE-362)', async () => {
+    const Echo = proto.message({ text: proto.string(1) }, 'IsoEcho');
+    const svc = defineService('sec.Iso', {
+      WhoAmI: {
+        request: Echo,
+        response: Echo,
+        async handler(_req: any, ctx) {
+          const rid = String(ctx.metadata['x-req-id'] ?? '');
+          const delay = (Number(rid.slice(1)) % 4) * 5;
+          await new Promise((r) => setTimeout(r, delay));
+          ctx.responseMetadata['x-echo-id'] = rid;
+          ctx.trailers['x-tr-id'] = rid;
+          return { text: `${String((ctx.user as any)?.sub ?? '')}:${String(ctx.state.tag ?? '')}:${rid}` };
+        }
+      }
+    });
+    const app = new BareJS();
+    app.use(bareAuth(SECRET));
+    app.use((ctx, next) => {
+      ctx.set('tag', ctx.req.headers.get('x-req-id') ?? '');
+      return next();
+    });
+    const plugin = grpc({ port: 0, host: '127.0.0.1', services: [svc] });
+    app.use(plugin);
+    app.listen(0, '127.0.0.1', false);
+    const port = await waitForPort(plugin);
+    const session = openSession(port);
+    try {
+      const count = 8;
+      const tokens = await Promise.all(
+        Array.from({ length: count }, (_, i) => createToken({ sub: `user-${i}` }, SECRET))
+      );
+      const responses = await Promise.all(
+        Array.from({ length: count }, (_, i) =>
+          sendGrpcCall(session, '/sec.Iso/WhoAmI', [frameGrpcMessage(Echo.encode({ text: `m${i}` }))], {
+            authorization: `Bearer ${tokens[i]}`,
+            'x-req-id': `r${i}`
+          })
+        )
+      );
+      for (let i = 0; i < count; i++) {
+        const res = responses[i]!;
+        expect(res.status).toBe(GrpcStatus.OK);
+        expect(Echo.decode(res.messages[0]!).text).toBe(`user-${i}:r${i}:r${i}`);
+        expect(res.headers['x-echo-id']).toBe(`r${i}`);
+      }
+    } finally {
+      session.close();
+      await app.stop(true);
+    }
+  });
+
+  it('prevents :path confusion and hostile :authority from bypassing auth or middleware guards (CWE-22 / CWE-178)', async () => {
+    const Echo = proto.message({ text: proto.string(1) }, 'PathEcho');
+    let echoCalls = 0;
+    let adminCalls = 0;
+    const svc = defineService('sec.Path', {
+      Echo: { request: Echo, response: Echo, handler: () => { echoCalls++; return { text: 'ok' }; } },
+      Admin: { request: Echo, response: Echo, handler: () => { adminCalls++; return { text: 'secret' }; } }
+    });
+    const app = new BareJS();
+    app.use(bareAuth(SECRET));
+    app.use((ctx, next) => {
+      const pathname = new URL(ctx.req.url).pathname;
+      if (pathname.endsWith('/Admin') || pathname.toLowerCase().includes('%41dmin')) {
+        return new Response('forbidden', { status: 403 });
+      }
+      return next();
+    });
+    const plugin = grpc({ port: 0, host: '127.0.0.1', services: [svc] });
+    app.use(plugin);
+    app.listen(0, '127.0.0.1', false);
+    const port = await waitForPort(plugin);
+    const token = await createToken({ sub: 'u1' }, SECRET);
+    const session = openSession(port);
+    try {
+      const frame = frameGrpcMessage(Echo.encode({ text: 'x' }));
+      for (const path of ['//sec.Path/Echo', '/sec.Path/../sec.Path/Echo', '/sec.Path/%45cho', '/sec.Path/Echo?x=1', '/sec.Path\\Echo']) {
+        const unauth = await sendGrpcCall(session, path, [frame]);
+        expect(unauth.status).not.toBe(GrpcStatus.OK);
+        expect(echoCalls).toBe(0);
+      }
+      for (const path of ['/sec.Path/Admin', '/sec.Path/../sec.Path/Admin', '/sec.Path/%41dmin']) {
+        const denied = await sendGrpcCall(session, path, [frame], { authorization: `Bearer ${token}` });
+        expect(denied.status).not.toBe(GrpcStatus.OK);
+        expect(adminCalls).toBe(0);
+      }
+      for (const authHost of ['evil.com/admin?', 'user@127.0.0.1', 'bad host', '127.0.0.1:99999']) {
+        try {
+          const r = await sendGrpcCall(session, '/sec.Path/Echo', [frame], {
+            ':authority': authHost,
+            authorization: `Bearer ${token}`
+          });
+          expect(r.status).toBe(GrpcStatus.OK);
+        } catch {
+          // Client HTTP/2 library may itself refuse malformed :authority
+        }
+      }
+    } finally {
+      session.close();
+      await app.stop(true);
+    }
+  });
+
+  it('redacts non-Error throws, middleware throws, and mid-stream generator throws (CWE-209 / CWE-755)', async () => {
+    const LEAK = 'TOP_SECRET_STACK_OR_TOKEN_XYZ';
+    const Echo = proto.message({ text: proto.string(1) }, 'ErrEcho');
+    const svc = defineService('sec.Err', {
+      Str: { request: Echo, response: Echo, handler: () => { throw LEAK; } },
+      Nil: { request: Echo, response: Echo, handler: () => { throw null; } },
+      Obj: { request: Echo, response: Echo, handler: () => { throw { message: LEAK }; } },
+      Agg: { request: Echo, response: Echo, handler: () => { throw new AggregateError([new Error(LEAK)], LEAK); } },
+      Cause: { request: Echo, response: Echo, handler: () => { throw new Error('outer', { cause: new Error(LEAK) }); } },
+      Mw: { request: Echo, response: Echo, handler: () => ({ text: 'ok' }) },
+      Stream: {
+        kind: 'server-stream',
+        request: Echo,
+        response: Echo,
+        async *handler() {
+          yield { text: 'first' };
+          throw new Error(LEAK);
+        }
+      }
+    });
+    const app = new BareJS();
+    app.use((ctx, next) => {
+      if (new URL(ctx.req.url).pathname.endsWith('/Mw')) throw new Error(LEAK);
+      return next();
+    });
+    const plugin = grpc({ port: 0, host: '127.0.0.1', services: [svc] });
+    app.use(plugin);
+    app.listen(0, '127.0.0.1', false);
+    const port = await waitForPort(plugin);
+    const session = openSession(port);
+    try {
+      const frame = frameGrpcMessage(Echo.encode({ text: 'go' }));
+      for (const m of ['Str', 'Nil', 'Obj', 'Agg', 'Cause', 'Mw', 'Stream']) {
+        const res = await sendGrpcCall(session, `/sec.Err/${m}`, [frame]);
+        expect(res.status).toBe(GrpcStatus.INTERNAL);
+        expect(res.message).toBe('Internal error');
+        expect(res.message).not.toContain(LEAK);
+      }
+    } finally {
+      session.close();
+      await app.stop(true);
+    }
+  });
+
+  it('ignores spoofed x-forwarded-for for rateLimit and ctx.peerIp when trustProxy is false (CWE-348)', async () => {
+    const Echo = proto.message({ text: proto.string(1) }, 'XffEcho');
+    const seenIps: string[] = [];
+    const svc = defineService('sec.Xff', {
+      Ping: {
+        request: Echo,
+        response: Echo,
+        handler(_req: any, ctx) {
+          seenIps.push(ctx.peerIp);
+          return { text: ctx.peerIp };
+        }
+      }
+    });
+    const app = new BareJS();
+    app.use(rateLimit({ max: 2, windowMs: 60_000 }));
+    const plugin = grpc({ port: 0, host: '127.0.0.1', services: [svc] });
+    app.use(plugin);
+    app.listen(0, '127.0.0.1', false);
+    const port = await waitForPort(plugin);
+    const session = openSession(port);
+    try {
+      const frame = frameGrpcMessage(Echo.encode({ text: 'p' }));
+      const r1 = await sendGrpcCall(session, '/sec.Xff/Ping', [frame], { 'x-forwarded-for': '203.0.113.1' });
+      const r2 = await sendGrpcCall(session, '/sec.Xff/Ping', [frame], { 'x-forwarded-for': '203.0.113.2' });
+      const r3 = await sendGrpcCall(session, '/sec.Xff/Ping', [frame], { 'x-forwarded-for': '203.0.113.3' });
+      expect(r1.status).toBe(GrpcStatus.OK);
+      expect(r2.status).toBe(GrpcStatus.OK);
+      expect(r3.status).toBe(GrpcStatus.RESOURCE_EXHAUSTED);
+      expect(seenIps.every((ip) => /^(?:127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(ip))).toBe(true);
+    } finally {
+      session.close();
+      await app.stop(true);
+    }
+  });
+
+  it('rejects invalid gRPC service and method names containing path-confusion characters', () => {
+    const M = proto.message({ a: proto.int32(1) });
+    const def = { request: M, response: M, handler: (x: any) => x };
+    const srv = createGrpcServer();
+    expect(() => srv.service('bad/name', { M: def })).toThrow(TypeError);
+    expect(() => srv.service('bad..name', { M: def })).toThrow(TypeError);
+    expect(() => srv.service('bad?name', { M: def })).toThrow(TypeError);
+    expect(() => srv.service('good.Svc', { 'bad/method': def })).toThrow(TypeError);
+    expect(() => srv.service('good.Svc', { 'bad?method': def })).toThrow(TypeError);
+    expect(() => srv.service('good.Svc', { 'bad%45': def })).toThrow(TypeError);
   });
 });

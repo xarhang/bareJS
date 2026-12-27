@@ -60,10 +60,14 @@ function toWebHeaders(raw: http2.IncomingHttpHeaders): Headers {
     if (key.startsWith(':') || value === undefined) continue;
     if (Array.isArray(value)) {
       for (let i = 0; i < value.length; i++) {
-        headers.append(key, value[i]!);
+        try {
+          headers.append(key, value[i]!);
+        } catch {}
       }
     } else {
-      headers.set(key, value);
+      try {
+        headers.set(key, value);
+      } catch {}
     }
   }
   return headers;
@@ -123,12 +127,18 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       ...(app && gate
         ? {
             authorize: async ({ path, headers, peerIp, scheme }) => {
-              const authority =
+              const rawAuthority =
                 typeof headers[':authority'] === 'string'
                   ? headers[':authority']
                   : typeof headers.host === 'string'
                     ? headers.host
-                    : '127.0.0.1';
+                    : '';
+              const portMatch = rawAuthority.match(/:(\d{1,5})$/);
+              const portOk = !portMatch || Number(portMatch[1]) <= 65535;
+              const authority =
+                portOk && /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/.test(rawAuthority)
+                  ? rawAuthority
+                  : '127.0.0.1';
               const safePath = path.startsWith('/') ? path : `/${path}`;
               const req = new Request(`${scheme}://${authority}${safePath}`, {
                 method: 'POST',

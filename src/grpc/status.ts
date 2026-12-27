@@ -75,7 +75,11 @@ export function formatGrpcTimeout(ms: number): string {
 
 /** Encodes a `grpc-message` trailer value per the gRPC over HTTP/2 percent-encoding rules. */
 export function encodeGrpcMessage(message: string): string {
-  return encodeURIComponent(message).replace(/%20/g, ' ');
+  const safe =
+    typeof (message as any).toWellFormed === 'function'
+      ? (message as any).toWellFormed()
+      : message.replace(/[\uD800-\uDFFF]/g, '\uFFFD');
+  return encodeURIComponent(safe).replace(/%20/g, ' ');
 }
 
 /** Decodes a percent-encoded `grpc-message` trailer value safely. */

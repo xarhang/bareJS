@@ -1,67 +1,155 @@
-/** gRPC: Proto3 wire codec, framing, middleware gate, error redaction, and HTTP/2 server limits. */
+/** gRPC: Proto3 wire codec, framing, metadata injection, path confusion, isolation, error redaction, streaming, proxy spoofing, and HTTP/2 limits. */
 import http2 from 'node:http2';
 import type { Rng } from '../../prng.ts';
 import { fail, sleep, type Area, type Target } from '../core.ts';
 
+type FailShape = 'error' | 'string' | 'null' | 'object' | 'aggregate' | 'cause' | 'mw-throw';
+
 type Case =
-  | { kind: 'proto'; raw: number[]; maxDepth: number; text: string; num: number }
+  | { kind: 'proto'; raw: number[]; maxDepth: number; text: string; num: number; slowMode: 'none' | 'unknown' | 'repeated' | 'nested' }
   | { kind: 'framing'; flag: number; len: number; cuts: number[]; body: number[]; maxBytes: number }
+  | { kind: 'metadata'; msg: string; metaKey: string; metaVal: string; binVal: string; throwErr: boolean }
   | {
       kind: 'server';
       auth: 'none' | 'bad' | 'valid';
       method: 'POST' | 'GET';
       ct: 'grpc' | 'grpc+proto' | 'json';
-      path: '/fuzz.Svc/Echo' | '/fuzz.Svc/Fail' | '/fuzz.Svc/Missing';
+      path: string;
+      authority: string;
       payload: number[];
       timeout: string;
       resetFlood: number;
       rawFlag: number;
       rawLen: number;
+      failShape: FailShape;
+      concurrent: boolean;
+      proxyCheck: boolean;
+    }
+  | {
+      kind: 'stream';
+      mode: 'server-stream' | 'client-stream' | 'bidi-stream';
+      action: 'normal' | 'cancel' | 'truncated' | 'oversized' | 'throw';
+      count: number;
     };
 
 const SECRET = 'fuzz-grpc-secret-0123456789abcdef';
+const LEAK = 'SECRET_FUZZ_DETAIL_LEAK_TOKEN';
+const PRINTABLE_ASCII_RE = /^[\x20-\x7e]*$/;
+const LOOPBACK_RE = /^(?:127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/;
+
+const ADVERSARIAL_PATHS = [
+  '/fuzz.Svc/Echo',
+  '/fuzz.Svc/Fail',
+  '/fuzz.Svc/Admin',
+  '/fuzz.Svc/Missing',
+  '//fuzz.Svc/Echo',
+  '/fuzz.Svc/../fuzz.Svc/Echo',
+  '/fuzz.Svc/../fuzz.Svc/Admin',
+  '/fuzz.Svc/%45cho',
+  '/fuzz.Svc/%41dmin',
+  '/fuzz.Svc/Echo?x=1',
+  '/fuzz.Svc\\Echo',
+  '/fuzz.Svc/' + 'x'.repeat(300)
+];
+
+const ADVERSARIAL_AUTHORITIES = [
+  '',
+  '127.0.0.1',
+  'evil.com/admin?',
+  'user@127.0.0.1',
+  'bad host',
+  '127.0.0.1:99999'
+];
+
+const FAIL_SHAPES: FailShape[] = ['error', 'string', 'null', 'object', 'aggregate', 'cause', 'mw-throw'];
+
+interface CallResult {
+  status: number;
+  message: string;
+  frames: Uint8Array[];
+  resHeaders: http2.IncomingHttpHeaders;
+  trailers: http2.IncomingHttpHeaders;
+}
 
 async function callRaw(
   session: http2.ClientHttp2Session,
   headers: http2.OutgoingHttpHeaders,
-  body: Uint8Array,
-  decodeFrame: (max: number, cb: (p: Uint8Array) => void) => any
-): Promise<{ status: number; message: string; frames: Uint8Array[] }> {
+  body: Uint8Array | Uint8Array[],
+  decodeFrame: (max: number, cb: (p: Uint8Array) => void) => any,
+  cancelAfterMs?: number
+): Promise<CallResult> {
   return new Promise((resolve) => {
     let settled = false;
-    const done = (r: { status: number; message: string; frames: Uint8Array[] }) => {
+    const done = (r: CallResult) => {
       if (settled) return;
       settled = true;
       resolve(r);
     };
-    const timer = setTimeout(() => done({ status: -1, message: 'timeout', frames: [] }), 2500);
+    const timer = setTimeout(() => {
+      done({ status: -1, message: 'timeout', frames: [], resHeaders: {}, trailers: {} });
+    }, 2500);
+    let cancelTimer: ReturnType<typeof setTimeout> | undefined;
     let req: http2.ClientHttp2Stream;
     try {
       req = session.request(headers);
     } catch {
       clearTimeout(timer);
-      done({ status: -2, message: 'request-throw', frames: [] });
+      done({ status: -2, message: 'request-throw', frames: [], resHeaders: {}, trailers: {} });
       return;
     }
-    let resH: http2.IncomingHttpHeaders = {};
-    let trH: http2.IncomingHttpHeaders = {};
+    let resHeaders: http2.IncomingHttpHeaders = {};
+    let trailers: http2.IncomingHttpHeaders = {};
     const frames: Uint8Array[] = [];
     const dec = decodeFrame(1024 * 1024, (p) => frames.push(p.slice()));
-    req.on('response', (h) => { resH = h; });
-    req.on('trailers', (t) => { trH = t; });
+    req.on('response', (h) => { resHeaders = h; });
+    req.on('trailers', (t) => { trailers = t; });
     req.on('data', (c: Uint8Array) => { try { dec.push(c); } catch {} });
-    req.on('error', () => { clearTimeout(timer); done({ status: -3, message: 'stream-error', frames }); });
+    req.on('error', () => {
+      clearTimeout(timer);
+      if (cancelTimer) clearTimeout(cancelTimer);
+      done({ status: -3, message: 'stream-error', frames, resHeaders, trailers });
+    });
     req.on('end', () => {
       clearTimeout(timer);
+      if (cancelTimer) clearTimeout(cancelTimer);
       done({
-        status: Number(trH['grpc-status'] ?? resH['grpc-status'] ?? 0),
-        message: String(trH['grpc-message'] ?? resH['grpc-message'] ?? ''),
-        frames
+        status: Number(trailers['grpc-status'] ?? resHeaders['grpc-status'] ?? 0),
+        message: String(trailers['grpc-message'] ?? resHeaders['grpc-message'] ?? ''),
+        frames,
+        resHeaders,
+        trailers
       });
     });
-    if (body.byteLength > 0) req.write(body);
-    req.end();
+    try {
+      if (Array.isArray(body)) {
+        for (const chunk of body) {
+          if (chunk.byteLength > 0) req.write(chunk);
+        }
+      } else if (body.byteLength > 0) {
+        req.write(body);
+      }
+      if (cancelAfterMs !== undefined) {
+        cancelTimer = setTimeout(() => {
+          try { req.close(http2.constants.NGHTTP2_CANCEL); } catch {}
+          clearTimeout(timer);
+          done({ status: -4, message: 'cancelled', frames, resHeaders, trailers });
+        }, cancelAfterMs);
+      } else {
+        req.end();
+      }
+    } catch {
+      clearTimeout(timer);
+      if (cancelTimer) clearTimeout(cancelTimer);
+      done({ status: -3, message: 'write-error', frames, resHeaders, trailers });
+    }
   });
+}
+
+function connectSession(port: number, t: Target): http2.ClientHttp2Session {
+  const session = http2.connect(`http://127.0.0.1:${port}`);
+  session.on('error', () => {});
+  t.cleanup(() => { try { session.close(); } catch {} });
+  return session;
 }
 
 const runProto = async (c: Extract<Case, { kind: 'proto' }>, t: Target): Promise<string[]> => {
@@ -91,14 +179,21 @@ const runProto = async (c: Extract<Case, { kind: 'proto' }>, t: Target): Promise
   const encoded = Msg.encode(sample);
   const decoded = Msg.decode(encoded, { maxDepth: Math.max(1, Math.min(c.maxDepth, 32)) });
   if (decoded.s !== safeText || decoded.a !== sample.a || decoded.u !== sample.u) {
-    fail('grpc: proto round-trip changed valid values', { sample, decoded });
+    fail('grpc: proto round-trip changed valid values', {
+      sample: { ...sample, b: String(sample.b) },
+      decoded: { ...decoded, b: String(decoded.b) }
+    });
   }
 
   // Adversarial raw bytes: must decode safely or throw a regular Error without polluting Object.prototype
   const bytes = Uint8Array.from(c.raw.slice(0, 2048), (b) => b & 0xff);
   try {
     const out = Msg.decode(bytes, { maxDepth: Math.max(1, Math.min(c.maxDepth, 16)) });
-    if (Object.prototype.hasOwnProperty.call(out.m, '__proto__') || Object.prototype.hasOwnProperty.call(out.m, 'constructor')) {
+    if (
+      Object.prototype.hasOwnProperty.call(out.m, '__proto__') ||
+      Object.prototype.hasOwnProperty.call(out.m, 'constructor') ||
+      Object.prototype.hasOwnProperty.call(out.m, 'prototype')
+    ) {
       fail('grpc: prototype-pollution key accepted in proto map', { keys: Object.keys(out.m) });
     }
   } catch {}
@@ -106,7 +201,58 @@ const runProto = async (c: Extract<Case, { kind: 'proto' }>, t: Target): Promise
     fail('grpc: Object.prototype polluted by proto decode', {});
   }
 
-  return [`proto:${bytes.byteLength}`];
+  // Slow-input CPU bound check (CWE-407 / CWE-770): up to 8 KB adversarial payloads must decode in < 200ms
+  if (c.slowMode !== 'none') {
+    let hostile: Uint8Array;
+    if (c.slowMode === 'unknown') {
+      // Many 2-byte unknown varint fields (field 99, wire type 0)
+      const pairs = 2000;
+      hostile = new Uint8Array(pairs * 3);
+      for (let i = 0; i < pairs; i++) {
+        hostile[i * 3] = 0x98; // (99 << 3) | 0 varint low
+        hostile[i * 3 + 1] = 0x06; // varint high
+        hostile[i * 3 + 2] = 0x01;
+      }
+    } else if (c.slowMode === 'repeated') {
+      // Many repeated int32 entries (field 5)
+      const count = 2000;
+      hostile = new Uint8Array(count * 2);
+      for (let i = 0; i < count; i++) {
+        hostile[i * 2] = (5 << 3) | 0;
+        hostile[i * 2 + 1] = i & 0x7f;
+      }
+    } else {
+      // Deeply nested field 7 wire wrapper exceeding maxDepth
+      const depth = 64;
+      let buf = new Uint8Array([0x08, 0x01]);
+      for (let i = 0; i < depth; i++) {
+        const next = new Uint8Array(2 + buf.byteLength);
+        next[0] = (7 << 3) | 2;
+        next[1] = buf.byteLength & 0x7f;
+        if (buf.byteLength > 127) {
+          const capped = new Uint8Array(2 + 4);
+          capped[0] = (7 << 3) | 2;
+          capped[1] = 4;
+          capped.set(buf.subarray(0, 4), 2);
+          buf = capped;
+        } else {
+          next.set(buf, 2);
+          buf = next;
+        }
+      }
+      hostile = buf;
+    }
+    const t0 = performance.now();
+    try {
+      Msg.decode(hostile, { maxDepth: 32 });
+    } catch {}
+    const elapsed = performance.now() - t0;
+    if (elapsed > 200) {
+      fail('grpc: proto decode exceeded 200ms CPU bound', { slowMode: c.slowMode, elapsed, bytes: hostile.byteLength });
+    }
+  }
+
+  return [`proto:${bytes.byteLength}:${c.slowMode}`];
 };
 
 const runFraming = async (c: Extract<Case, { kind: 'framing' }>, t: Target): Promise<string[]> => {
@@ -158,33 +304,162 @@ const runFraming = async (c: Extract<Case, { kind: 'framing' }>, t: Target): Pro
   return [`framing:${header[0]}:${len > maxBytes}`];
 };
 
+const runMetadata = async (c: Extract<Case, { kind: 'metadata' }>, t: Target): Promise<string[]> => {
+  const G = await t.lib('grpc');
+  // Unit fuzz encodeGrpcMessage for lone surrogates, CR/LF, NUL, DEL, Unicode (CWE-93 / CWE-113)
+  let encodedMsg = '';
+  try {
+    encodedMsg = G.encodeGrpcMessage(c.msg);
+  } catch (err) {
+    fail('grpc: encodeGrpcMessage threw on adversarial string', { msg: c.msg, err: String(err) });
+  }
+  if (!PRINTABLE_ASCII_RE.test(encodedMsg)) {
+    fail('grpc: encodeGrpcMessage emitted non-printable or control char', { msg: c.msg, encodedMsg });
+  }
+
+  // Live server test: hostile metadata on responseMetadata, trailers, and GrpcError.metadata
+  const Msg = G.proto.message({ text: G.proto.string(1) }, 'MetaMsg');
+  const hostileMeta: Record<string, string | string[]> = {
+    [c.metaKey]: c.metaVal,
+    'x-bad-bin': c.binVal,
+    'x-crlf': 'a\r\nx-injected: 1',
+    'x-nul': 'a\0b',
+    'x-safe': 'ok',
+    ':status': '500',
+    'grpc-status': '0',
+    'content-type': 'text/html',
+    '__proto__': 'polluted'
+  };
+  const srv = G.createGrpcServer({ drainTimeoutMs: 100 }).service('fuzz.Meta', {
+    Test: {
+      request: Msg,
+      response: Msg,
+      handler(req: { text: string }, ctx: any) {
+        Object.assign(ctx.responseMetadata, hostileMeta);
+        Object.assign(ctx.trailers, hostileMeta);
+        if (c.throwErr) {
+          throw new G.GrpcError(G.GrpcStatus.INVALID_ARGUMENT, c.msg, hostileMeta);
+        }
+        return { text: req.text };
+      }
+    },
+    Ping: {
+      request: Msg,
+      response: Msg,
+      handler: () => ({ text: 'pong' })
+    }
+  });
+  const handle = await srv.listen(0, { host: '127.0.0.1' });
+  t.cleanup(() => handle.stop(50));
+  const session = connectSession(handle.port, t);
+
+  const res = await callRaw(
+    session,
+    { ':method': 'POST', ':path': '/fuzz.Meta/Test', 'content-type': 'application/grpc', te: 'trailers' },
+    G.frameGrpcMessage(Msg.encode({ text: 'hi' })),
+    G.createGrpcFrameDecoder
+  );
+  const expected = c.throwErr ? G.GrpcStatus.INVALID_ARGUMENT : G.GrpcStatus.OK;
+  if (res.status !== expected) {
+    fail('grpc: hostile metadata altered call status or crashed server', { c, expected, res });
+  }
+  if (res.resHeaders['x-injected'] !== undefined || res.trailers['x-injected'] !== undefined) {
+    fail('grpc: CRLF header injection succeeded in metadata', { resHeaders: res.resHeaders, trailers: res.trailers });
+  }
+  if (res.resHeaders['content-type'] === 'text/html') {
+    fail('grpc: reserved content-type header overwritten by metadata', { resHeaders: res.resHeaders });
+  }
+  if (({} as any).polluted !== undefined) {
+    fail('grpc: Object.prototype polluted by metadata', {});
+  }
+
+  const check = await callRaw(
+    session,
+    { ':method': 'POST', ':path': '/fuzz.Meta/Ping', 'content-type': 'application/grpc', te: 'trailers' },
+    G.frameGrpcMessage(Msg.encode({ text: 'ping' })),
+    G.createGrpcFrameDecoder
+  );
+  if (check.status !== G.GrpcStatus.OK) {
+    fail('grpc: server stopped answering after hostile metadata call', { c, check });
+  }
+  return [`metadata:${c.throwErr}:${res.status}`];
+};
+
 const runServer = async (c: Extract<Case, { kind: 'server' }>, t: Target): Promise<string[]> => {
   const main = await t.lib();
   const G = await t.lib('grpc');
   const Msg = G.proto.message({ text: G.proto.string(1) }, 'Msg');
   let echoCalls = 0;
+  let adminCalls = 0;
+  const seenPeerIps: string[] = [];
 
   const svc = G.defineService('fuzz.Svc', {
     Echo: {
       request: Msg,
       response: Msg,
-      handler(req: { text: string }) {
+      async handler(req: { text: string }, ctx: any) {
         echoCalls++;
+        seenPeerIps.push(ctx.peerIp);
+        if (c.concurrent) {
+          const rid = String(ctx.metadata['x-req-id'] ?? '');
+          const delay = Number(rid.replace(/\D/g, '')) % 5;
+          await sleep(delay * 2);
+          ctx.responseMetadata['x-echo-id'] = rid;
+          ctx.trailers['x-tr-id'] = rid;
+          return { text: `${String(ctx.user?.sub ?? '')}:${rid}` };
+        }
         return { text: req.text };
+      }
+    },
+    Admin: {
+      request: Msg,
+      response: Msg,
+      handler() {
+        adminCalls++;
+        return { text: 'admin-secret' };
       }
     },
     Fail: {
       request: Msg,
       response: Msg,
       handler() {
-        throw new Error('SECRET_FUZZ_DETAIL');
+        switch (c.failShape) {
+          case 'string':
+            throw LEAK;
+          case 'null':
+            throw null;
+          case 'object':
+            throw { message: LEAK, stack: LEAK };
+          case 'aggregate':
+            throw new AggregateError([new Error(LEAK)], LEAK);
+          case 'cause':
+            throw new Error('outer', { cause: new Error(LEAK) });
+          default:
+            throw new Error(LEAK);
+        }
       }
     }
   });
 
   const app = new main.BareJS();
   app.use(main.csrf());
+  if (c.proxyCheck) {
+    app.use(main.rateLimit({ max: 2, windowMs: 60_000 }));
+  }
   app.use(main.bareAuth(SECRET));
+  app.use((ctx: any, next: () => any) => {
+    const pathname = new URL(ctx.req.url).pathname;
+    if (pathname.endsWith('/Admin') || pathname.toLowerCase().includes('%41dmin')) {
+      return new Response(JSON.stringify({ message: 'forbidden' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (ctx.req.headers.get('x-trigger-mw-throw') === '1') {
+      throw new Error(LEAK);
+    }
+    return next();
+  });
   const plugin = G.grpc({
     port: 0,
     host: '127.0.0.1',
@@ -200,10 +475,77 @@ const runServer = async (c: Extract<Case, { kind: 'server' }>, t: Target): Promi
   for (let i = 0; i < 200 && !plugin.port; i++) await sleep(5);
   if (!plugin.port) fail('grpc: companion server did not bind', {});
 
+  const session = connectSession(plugin.port, t);
   const token = await main.createToken({ sub: 'fuzz' }, SECRET);
-  const session = http2.connect(`http://127.0.0.1:${plugin.port}`);
-  session.on('error', () => {});
-  t.cleanup(() => { try { session.close(); } catch {} });
+
+  // Proxy / X-Forwarded-For spoofing check (CWE-348)
+  if (c.proxyCheck) {
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const r = await callRaw(
+        session,
+        {
+          ':method': 'POST',
+          ':path': '/fuzz.Svc/Echo',
+          'content-type': 'application/grpc',
+          authorization: `Bearer ${token}`,
+          'x-forwarded-for': `10.0.0.${i + 1}`,
+          te: 'trailers'
+        },
+        G.frameGrpcMessage(Msg.encode({ text: `p${i}` })),
+        G.createGrpcFrameDecoder
+      );
+      statuses.push(r.status);
+    }
+    if (statuses[0] !== G.GrpcStatus.OK || statuses[1] !== G.GrpcStatus.OK || statuses[2] !== G.GrpcStatus.RESOURCE_EXHAUSTED) {
+      fail('grpc: x-forwarded-for spoofed rateLimit bucket when trustProxy is false', { statuses });
+    }
+    for (const ip of seenPeerIps) {
+      if (!LOOPBACK_RE.test(ip)) {
+        fail('grpc: ctx.peerIp forged by x-forwarded-for', { seenPeerIps });
+      }
+    }
+    return ['server:proxy-check:ok'];
+  }
+
+  // Concurrent multi-user isolation on shared HTTP/2 session (CWE-200 / CWE-362)
+  if (c.concurrent) {
+    const count = 6;
+    const tokens = await Promise.all(
+      Array.from({ length: count }, (_, i) => main.createToken({ sub: `u${i}` }, SECRET))
+    );
+    const results = await Promise.all(
+      Array.from({ length: count }, (_, i) =>
+        callRaw(
+          session,
+          {
+            ':method': 'POST',
+            ':path': '/fuzz.Svc/Echo',
+            'content-type': 'application/grpc',
+            authorization: `Bearer ${tokens[i]}`,
+            'x-req-id': `r${i}`,
+            te: 'trailers'
+          },
+          G.frameGrpcMessage(Msg.encode({ text: `msg-${i}` })),
+          G.createGrpcFrameDecoder
+        )
+      )
+    );
+    for (let i = 0; i < count; i++) {
+      const r = results[i]!;
+      if (r.status !== G.GrpcStatus.OK || r.frames.length !== 1) {
+        fail('grpc: concurrent call failed', { i, r });
+      }
+      const decoded = Msg.decode(r.frames[0]!);
+      if (decoded.text !== `u${i}:r${i}`) {
+        fail('grpc: concurrent user/state cross-contamination', { i, expected: `u${i}:r${i}`, got: decoded.text });
+      }
+      if (r.resHeaders['x-echo-id'] !== `r${i}` || r.trailers['x-tr-id'] !== `r${i}`) {
+        fail('grpc: concurrent responseMetadata/trailers cross-contamination', { i, resHeaders: r.resHeaders, trailers: r.trailers });
+      }
+    }
+    return ['server:concurrent:6:ok'];
+  }
 
   if (c.resetFlood > 0) {
     const evil = http2.connect(`http://127.0.0.1:${plugin.port}`);
@@ -225,9 +567,11 @@ const runServer = async (c: Extract<Case, { kind: 'server' }>, t: Target): Promi
     'content-type': c.ct === 'grpc' ? 'application/grpc' : c.ct === 'grpc+proto' ? 'application/grpc+proto' : 'application/json',
     te: 'trailers'
   };
+  if (c.authority) headers[':authority'] = c.authority;
   if (c.auth === 'bad') headers.authorization = 'Bearer bad-token';
   if (c.auth === 'valid') headers.authorization = `Bearer ${token}`;
   if (c.timeout) headers['grpc-timeout'] = c.timeout;
+  if (c.failShape === 'mw-throw' && c.auth === 'valid') headers['x-trigger-mw-throw'] = '1';
 
   let body: Uint8Array;
   if (c.rawFlag !== 0 || c.rawLen >= 0) {
@@ -244,14 +588,36 @@ const runServer = async (c: Extract<Case, { kind: 'server' }>, t: Target): Promi
 
   const res = await callRaw(session, headers, body, G.createGrpcFrameDecoder);
 
-  if (c.method === 'POST' && (c.ct === 'grpc' || c.ct === 'grpc+proto') && c.path !== '/fuzz.Svc/Missing' && c.auth !== 'valid') {
-    if (echoCalls > 0) fail('grpc: unauthenticated call reached handler', { c, res, echoCalls });
+  // Never allow unauthenticated calls to invoke handlers
+  if (c.auth !== 'valid' && (echoCalls > 0 || adminCalls > 0)) {
+    fail('grpc: unauthenticated call reached handler', { c, res, echoCalls, adminCalls });
+  }
+  // Guarded Admin must never invoke handler
+  if (adminCalls > 0) {
+    fail('grpc: guarded Admin handler was invoked', { c, res, adminCalls });
+  }
+  if (c.method === 'POST' && (c.ct === 'grpc' || c.ct === 'grpc+proto') && c.path === '/fuzz.Svc/Admin' && c.auth === 'valid' && c.failShape !== 'mw-throw') {
+    if (res.status !== G.GrpcStatus.PERMISSION_DENIED && res.status >= 0) {
+      fail('grpc: guarded Admin returned wrong status', { c, res });
+    }
+  }
+  if (c.method === 'POST' && (c.ct === 'grpc' || c.ct === 'grpc+proto') && c.path === '/fuzz.Svc/Echo' && c.auth !== 'valid') {
     if (res.status !== G.GrpcStatus.UNAUTHENTICATED && res.status >= 0) {
       fail('grpc: unauthenticated call returned wrong status', { c, res });
     }
   }
-  if (c.path === '/fuzz.Svc/Fail' && c.auth === 'valid' && res.message.includes('SECRET_FUZZ_DETAIL')) {
-    fail('grpc: internal error leaked details', { res });
+  // Error redaction across all shapes (Area 17 style)
+  if (res.message.includes(LEAK) || JSON.stringify(res.trailers).includes(LEAK)) {
+    fail('grpc: internal error leaked details', { failShape: c.failShape, res });
+  }
+  const isRegistered = c.path === '/fuzz.Svc/Echo' || c.path === '/fuzz.Svc/Fail';
+  const badFrame = c.rawFlag !== 0 || c.rawLen > 4096 || (c.rawLen >= 0 && c.rawLen !== Math.min(c.payload.length, 64));
+  if (c.method === 'POST' && (c.ct === 'grpc' || c.ct === 'grpc+proto') && c.auth === 'valid' && isRegistered && res.status >= 0) {
+    if (c.failShape === 'mw-throw' || (c.path === '/fuzz.Svc/Fail' && !badFrame)) {
+      if (res.status !== G.GrpcStatus.INTERNAL) {
+        fail('grpc: unexpected error status for internal throw', { c, res });
+      }
+    }
   }
 
   // Server must still serve valid authenticated call (without Origin, verifying csrf() bypass)
@@ -271,35 +637,150 @@ const runServer = async (c: Extract<Case, { kind: 'server' }>, t: Target): Promi
     fail('grpc: server stopped answering valid calls after adversarial request', { c, check });
   }
 
-  return [`server:${c.auth}:${c.path}:${res.status}`];
+  return [`server:${c.auth}:${c.failShape}:${res.status}`];
+};
+
+const runStream = async (c: Extract<Case, { kind: 'stream' }>, t: Target): Promise<string[]> => {
+  const G = await t.lib('grpc');
+  const Msg = G.proto.message({ data: G.proto.bytes(1), seq: G.proto.int32(2) }, 'StreamMsg');
+  const n = Math.max(1, Math.min(c.count, 5));
+
+  const srv = G.createGrpcServer({ maxMessageBytes: 1024, drainTimeoutMs: 100 }).service('fuzz.Stream', {
+    ServerStream: {
+      kind: 'server-stream',
+      request: Msg,
+      response: Msg,
+      async *handler(_req: any, ctx: any) {
+        for (let i = 0; i < n; i++) {
+          if (ctx.signal.aborted) return;
+          if (c.action === 'throw' && i === 0) throw new Error(LEAK);
+          yield { data: new Uint8Array([i]), seq: i };
+          if (c.action === 'cancel') await sleep(40);
+        }
+      }
+    },
+    ClientStream: {
+      kind: 'client-stream',
+      request: Msg,
+      response: Msg,
+      async handler(stream: AsyncIterable<any>) {
+        let count = 0;
+        for await (const _item of stream) {
+          count++;
+          if (c.action === 'throw') throw new Error(LEAK);
+        }
+        return { data: new Uint8Array([count]), seq: count };
+      }
+    },
+    BidiStream: {
+      kind: 'bidi-stream',
+      request: Msg,
+      response: Msg,
+      async *handler(stream: AsyncIterable<any>, ctx: any) {
+        for await (const item of stream) {
+          if (ctx.signal.aborted) return;
+          if (c.action === 'throw') throw new Error(LEAK);
+          yield item;
+        }
+      }
+    },
+    Ping: {
+      request: Msg,
+      response: Msg,
+      handler: () => ({ data: new Uint8Array([1]), seq: 1 })
+    }
+  });
+  const handle = await srv.listen(0, { host: '127.0.0.1' });
+  t.cleanup(() => handle.stop(50));
+  const session = connectSession(handle.port, t);
+
+  const method =
+    c.mode === 'server-stream' ? '/fuzz.Stream/ServerStream' : c.mode === 'client-stream' ? '/fuzz.Stream/ClientStream' : '/fuzz.Stream/BidiStream';
+
+  let frames: Uint8Array[];
+  if (c.action === 'oversized') {
+    frames = [G.frameGrpcMessage(Msg.encode({ data: new Uint8Array(2048).fill(0x41), seq: 1 }))];
+  } else if (c.action === 'truncated') {
+    frames = [new Uint8Array([0, 0, 0, 0, 10, 0x08, 0x01])];
+  } else if (c.mode === 'server-stream') {
+    frames = [G.frameGrpcMessage(Msg.encode({ data: new Uint8Array([0]), seq: 0 }))];
+  } else {
+    frames = Array.from({ length: n }, (_, i) =>
+      G.frameGrpcMessage(Msg.encode({ data: new Uint8Array([i]), seq: i }))
+    );
+  }
+
+  const res = await callRaw(
+    session,
+    { ':method': 'POST', ':path': method, 'content-type': 'application/grpc', te: 'trailers' },
+    frames,
+    G.createGrpcFrameDecoder,
+    c.action === 'cancel' ? 15 : undefined
+  );
+
+  if (res.message.includes(LEAK) || JSON.stringify(res.trailers).includes(LEAK)) {
+    fail('grpc: streaming error leaked details', { c, res });
+  }
+  if (c.action === 'normal' && res.status !== G.GrpcStatus.OK) {
+    fail('grpc: normal stream call failed', { c, res });
+  }
+  if (c.action === 'throw' && res.status >= 0 && res.status !== G.GrpcStatus.INTERNAL) {
+    fail('grpc: streaming throw returned wrong status', { c, res });
+  }
+  if (c.action === 'oversized' && c.mode !== 'server-stream' && res.status >= 0 && res.status !== G.GrpcStatus.RESOURCE_EXHAUSTED) {
+    fail('grpc: oversized stream frame not rejected with RESOURCE_EXHAUSTED', { c, res });
+  }
+
+  // Health-check unary call (open fresh session if client-side cancel tore it down)
+  const checkSession = session.closed || session.destroyed ? connectSession(handle.port, t) : session;
+  const check = await callRaw(
+    checkSession,
+    { ':method': 'POST', ':path': '/fuzz.Stream/Ping', 'content-type': 'application/grpc', te: 'trailers' },
+    G.frameGrpcMessage(Msg.encode({ data: new Uint8Array([0]), seq: 0 })),
+    G.createGrpcFrameDecoder
+  );
+  if (check.status !== G.GrpcStatus.OK) {
+    fail('grpc: stream server stopped answering after adversarial stream', { c, check });
+  }
+
+  return [`stream:${c.mode}:${c.action}:${res.status}`];
 };
 
 const area: Area<Case> = {
   id: 18,
   name: 'grpc',
-  title: 'gRPC: Proto3 wire codec, framing, middleware gate and HTTP/2 server',
+  title: 'gRPC: Proto3, framing, metadata injection, path confusion, isolation, error exposure, streaming, proxy spoofing',
   engines: ['bun', 'http'],
-  free: ['raw', 'cuts', 'body', 'payload', 'text', 'num', 'timeout'],
+  free: ['raw', 'cuts', 'body', 'payload', 'text', 'num', 'timeout', 'msg', 'metaKey', 'metaVal', 'binVal'],
   seeds: [
-    { kind: 'proto', raw: [0x22, 0x02, 0xff, 0xfe], maxDepth: 8, text: 'hello', num: -42 },
-    { kind: 'proto', raw: [0x10, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02], maxDepth: 8, text: 'ລາວ', num: 1 },
+    { kind: 'proto', raw: [0x22, 0x02, 0xff, 0xfe], maxDepth: 8, text: 'hello', num: -42, slowMode: 'unknown' },
+    { kind: 'proto', raw: [0x10, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02], maxDepth: 8, text: 'ລາວ', num: 1, slowMode: 'nested' },
     { kind: 'framing', flag: 1, len: 4, cuts: [2, 3], body: [1, 2, 3, 4], maxBytes: 1024 },
     { kind: 'framing', flag: 0, len: 5_000_000, cuts: [5], body: [], maxBytes: 4096 },
-    { kind: 'framing', flag: 0, len: 4, cuts: [1, 1, 1, 1, 1, 2, 2], body: [1, 2, 3, 4], maxBytes: 1024 },
-    { kind: 'server', auth: 'none', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Echo', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1 },
-    { kind: 'server', auth: 'bad', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Echo', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1 },
-    { kind: 'server', auth: 'valid', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Fail', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1 },
-    { kind: 'server', auth: 'valid', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Echo', payload: [0xff], timeout: '', resetFlood: 15, rawFlag: 0, rawLen: 999_999 }
+    { kind: 'metadata', msg: 'lone\ud800surrogate\r\n\0', metaKey: 'x-test', metaVal: 'bad\r\nvalue', binVal: 'not!base64', throwErr: true },
+    { kind: 'metadata', msg: 'ok ລາວ', metaKey: 'x-custom', metaVal: 'clean', binVal: 'YWJj', throwErr: false },
+    { kind: 'server', auth: 'none', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Echo', authority: '', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1, failShape: 'error', concurrent: false, proxyCheck: false },
+    { kind: 'server', auth: 'valid', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Admin', authority: 'evil.com/admin?', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1, failShape: 'error', concurrent: false, proxyCheck: false },
+    { kind: 'server', auth: 'valid', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/../fuzz.Svc/Admin', authority: 'user@127.0.0.1', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1, failShape: 'error', concurrent: false, proxyCheck: false },
+    { kind: 'server', auth: 'valid', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Fail', authority: '', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1, failShape: 'aggregate', concurrent: false, proxyCheck: false },
+    { kind: 'server', auth: 'valid', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Echo', authority: '', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1, failShape: 'mw-throw', concurrent: false, proxyCheck: false },
+    { kind: 'server', auth: 'valid', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Echo', authority: '', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1, failShape: 'error', concurrent: true, proxyCheck: false },
+    { kind: 'server', auth: 'valid', method: 'POST', ct: 'grpc', path: '/fuzz.Svc/Echo', authority: '', payload: [], timeout: '', resetFlood: 0, rawFlag: 0, rawLen: -1, failShape: 'error', concurrent: false, proxyCheck: true },
+    { kind: 'stream', mode: 'server-stream', action: 'throw', count: 2 },
+    { kind: 'stream', mode: 'client-stream', action: 'oversized', count: 2 },
+    { kind: 'stream', mode: 'bidi-stream', action: 'cancel', count: 3 },
+    { kind: 'stream', mode: 'bidi-stream', action: 'truncated', count: 1 }
   ],
   gen(r: Rng): Case {
-    const k = r.int(0, 2);
+    const k = r.int(0, 4);
     if (k === 0) {
       return {
         kind: 'proto',
         raw: Array.from({ length: r.int(0, 48) }, () => r.int(0, 255)),
         maxDepth: r.pick([1, 2, 4, 8, 16]),
         text: r.pick(['', 'abc', 'ລາວ', '__proto__', 'a'.repeat(40)]),
-        num: r.int(-100_000, 100_000)
+        num: r.int(-100_000, 100_000),
+        slowMode: r.pick(['none', 'none', 'unknown', 'repeated', 'nested'])
       };
     }
     if (k === 1) {
@@ -313,22 +794,47 @@ const area: Area<Case> = {
         maxBytes: r.pick([16, 1024, 4096])
       };
     }
+    if (k === 2) {
+      return {
+        kind: 'metadata',
+        msg: r.pick(['ok', 'lone\ud800', '\udfffend', 'a\r\nb\0c\x7f', 'ຂໍ້ຜິດພາດ']),
+        metaKey: r.pick(['x-ok', 'x-bad\r\nkey', ':status', 'grpc-status', 'content-type', '__proto__', 'x-bin-bin']),
+        metaVal: r.pick(['hello', 'a\r\nb', 'a\0b', 'non-ascii-ລາວ', '\x7f']),
+        binVal: r.pick(['YWJj', 'bad!b64', 'a\r\nb']),
+        throwErr: r.bool(0.5)
+      };
+    }
+    if (k === 3) {
+      const special = r.int(0, 9);
+      return {
+        kind: 'server',
+        auth: r.pick(['none', 'bad', 'valid']),
+        method: r.pick(['POST', 'POST', 'POST', 'GET']),
+        ct: r.pick(['grpc', 'grpc+proto', 'json']),
+        path: r.pick(ADVERSARIAL_PATHS),
+        authority: r.pick(ADVERSARIAL_AUTHORITIES),
+        payload: Array.from({ length: r.int(0, 16) }, () => r.int(0, 255)),
+        timeout: r.pick(['', '', '500m', 'bad']),
+        resetFlood: r.bool(0.1) ? r.int(11, 16) : 0,
+        rawFlag: r.pick([0, 0, 0, 1, 2]),
+        rawLen: r.pick([-1, -1, 0, 2, 999_999]),
+        failShape: r.pick(FAIL_SHAPES),
+        concurrent: special === 0,
+        proxyCheck: special === 1
+      };
+    }
     return {
-      kind: 'server',
-      auth: r.pick(['none', 'bad', 'valid']),
-      method: r.pick(['POST', 'POST', 'POST', 'GET']),
-      ct: r.pick(['grpc', 'grpc+proto', 'json']),
-      path: r.pick(['/fuzz.Svc/Echo', '/fuzz.Svc/Fail', '/fuzz.Svc/Missing']),
-      payload: Array.from({ length: r.int(0, 16) }, () => r.int(0, 255)),
-      timeout: r.pick(['', '', '500m', 'bad']),
-      resetFlood: r.bool(0.15) ? r.int(11, 18) : 0,
-      rawFlag: r.pick([0, 0, 0, 1, 2]),
-      rawLen: r.pick([-1, -1, 0, 2, 999_999])
+      kind: 'stream',
+      mode: r.pick(['server-stream', 'client-stream', 'bidi-stream']),
+      action: r.pick(['normal', 'cancel', 'truncated', 'oversized', 'throw']),
+      count: r.int(1, 4)
     };
   },
   async run(c, t) {
     if (c.kind === 'proto') return runProto(c, t);
     if (c.kind === 'framing') return runFraming(c, t);
+    if (c.kind === 'metadata') return runMetadata(c, t);
+    if (c.kind === 'stream') return runStream(c, t);
     return runServer(c, t);
   }
 };

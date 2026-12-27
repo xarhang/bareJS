@@ -1,5 +1,5 @@
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder('utf-8', { fatal: true });
+const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const MIN_FIELD_NUMBER = 1;
 const MAX_FIELD_NUMBER = 536_870_911; // 2^29 - 1

@@ -4,72 +4,15 @@ on:
     branches: ['claude/win413-probe-**']
 jobs:
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        sha: ['676c65ca9b278b7ce811087e0053079dae2ed5a0', 'ffb68984347eb0815057131072a1f268cf40df6a']
     runs-on: windows-latest
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-        with: { ref: '${{ matrix.sha }}', fetch-depth: 0 }
+        with: { path: probe }
+      - uses: actions/checkout@v4
+        with: { ref: 'fc2d3813a5711be1e4358c6ce7055f07d6cb999f', path: code }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: '1.5.0' }
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
-      - run: bun install --frozen-lockfile || bun install
-        shell: bash
-      - run: bun run build
-        shell: bash
-      - name: write old 413 client harness (inline, independent of checked-out ref)
-        shell: bash
-        run: |
-          cat > win413.mjs <<'E'
-          import net from 'node:net';
-          import { pathToFileURL } from 'node:url';
-          const { BareJS } = await import(pathToFileURL(process.cwd() + '/dist/index.js').href);
-          const p = 20200;
-          const app = new BareJS();
-          app.post('/text', async c => c.text(String((await c.req.text()).length)));
-          app.post('/json-body', async c => c.text(String((await c.jsonBody(1_000_000)).length)));
-          await app.listen(p, '127.0.0.1', undefined, { engine: 'http', maxRequestBodySize: 100_000 });
-          const old = (path, ct, n) => new Promise(res => {
-            const s = net.connect(p, '127.0.0.1'); let reply = '';
-            s.on('data', d => reply += d.toString('latin1'));
-            s.on('error', () => {});
-            s.on('close', () => res(reply.split('\r\n')[0] || 'NO REPLY/CLOSE'));
-            s.write(`POST ${path} HTTP/1.1\r\nHost: a.test\r\nContent-Type: ${ct}\r\nTransfer-Encoding: chunked\r\n\r\n`);
-            (async () => { const b = Buffer.alloc(n, 120), B = 4096;
-              for (let i = 0; i < b.length; i += B) { const parts = [];
-                for (let j = i; j < Math.min(i+B, b.length); j++) parts.push(Buffer.from(`1\r\n${String.fromCharCode(b[j])}\r\n`, 'latin1'));
-                if (!s.write(Buffer.concat(parts))) await new Promise(r => s.once('drain', r)); }
-              s.end('0\r\n\r\n'); })();
-            setTimeout(() => { if (!reply) { try { s.destroy(); } catch {} res('TIMEOUT/HANG'); } }, 15000);
-          });
-          let pass = 0, fail = 0;
-          for (let i = 0; i < 5; i++) for (const [lab, path, ct] of [['text','/text','text/plain'],['json','/json-body','application/json']]) {
-            const st = await old(path, ct, 120000); const ok = st.startsWith('HTTP/1.1 413');
-            console.log(`run${i} ${lab} => ${st} ${ok ? 'OK' : 'FAIL'}`); ok ? pass++ : fail++;
-          }
-          console.log(`SUMMARY node=${process.version} pass=${pass} fail=${fail}`);
-          process.exit(fail ? 1 : 0);
-          E
-          node win413.mjs || true
-          cat > plain.mjs <<'E'
-          import http from 'node:http';
-          import net from 'node:net';
-          for (const mode of ['plain', 'pause']) {
-            const srv = http.createServer((q, r) => { let n = 0, done = false; q.on('error', () => {}); q.on('data', d => { n += d.length; if (n > 100000 && !done) { done = true; if (mode === 'pause') q.pause(); r.writeHead(413, { connection: 'close' }); r.end('Payload Too Large'); } }); q.on('end', () => { if (!done) r.end('ok'); }); });
-            await new Promise(r => srv.listen(0, '127.0.0.1', r));
-            let got = 0; const errs = new Set();
-            for (let i = 0; i < 10; i++) got += await new Promise(res => {
-              const s = net.connect(srv.address().port, '127.0.0.1'); let o = '';
-              s.on('data', d => o += d); s.on('error', e => errs.add(e.code)); s.on('close', () => res(o.startsWith('HTTP/1.1 413') ? 1 : 0));
-              s.write('POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n');
-              (async () => { const b = Buffer.from('1\r\nx\r\n'.repeat(4096)); for (let k = 0; k < 30; k++) if (!s.write(b)) await new Promise(r => s.once('drain', r)); s.end('0\r\n\r\n'); })();
-              setTimeout(() => s.destroy(), 5000);
-            });
-            console.log('PLAIN NODE', mode, 'got 413:', got, 'of 10', [...errs].join());
-          }
-          process.exit();
-          E
-          node plain.mjs
+      - run: cd code && bun install --frozen-lockfile && node ../probe/patch.mjs && bun run build && cp ../probe/diag.mjs . && export NODE_ENV=production && V=A node diag.mjs && V=B node diag.mjs

@@ -21,75 +21,146 @@ export interface GrpcFrameDecoder {
 }
 
 /**
- * Creates a streaming gRPC frame decoder that handles split TCP chunks and coalesced frames.
+ * Creates a streaming gRPC frame decoder that handles split TCP chunks and coalesced frames
+ * in O(n) time without reallocating pending bytes on each chunk.
  * Rejects compressed frames (`UNIMPLEMENTED`) and oversized frames (`RESOURCE_EXHAUSTED`)
- * before buffering beyond `maxMessageBytes`.
+ * before buffering beyond `maxMessageBytes` or allocating from the length prefix.
  */
 export function createGrpcFrameDecoder(
   maxMessageBytes: number,
   onFrame: (payload: Uint8Array) => void
 ): GrpcFrameDecoder {
-  let pending: Uint8Array = new Uint8Array(0);
+  let chunks: Uint8Array[] = [];
+  let headIndex = 0;
+  let headOffset = 0;
+  let totalBytes = 0;
+  const headerScratch = new Uint8Array(5);
+  const headerView = new DataView(headerScratch.buffer);
+
+  const reset = (): void => {
+    chunks = [];
+    headIndex = 0;
+    headOffset = 0;
+    totalBytes = 0;
+  };
+
+  const compact = (): void => {
+    if (headIndex >= chunks.length) {
+      chunks = [];
+      headIndex = 0;
+      headOffset = 0;
+    } else if (headIndex > 1024 && headIndex * 2 >= chunks.length) {
+      chunks = chunks.slice(headIndex);
+      headIndex = 0;
+    }
+  };
+
+  const peekHeader5 = (): void => {
+    let copied = 0;
+    let idx = headIndex;
+    let off = headOffset;
+    while (copied < 5) {
+      const c = chunks[idx]!;
+      const avail = c.byteLength - off;
+      const take = Math.min(5 - copied, avail);
+      if (take === 1) {
+        headerScratch[copied] = c[off]!;
+      } else {
+        headerScratch.set(c.subarray(off, off + take), copied);
+      }
+      copied += take;
+      off += take;
+      if (off >= c.byteLength) {
+        idx++;
+        off = 0;
+      }
+    }
+  };
+
+  const consume = (n: number): void => {
+    let remaining = n;
+    totalBytes -= n;
+    while (remaining > 0) {
+      const c = chunks[headIndex]!;
+      const avail = c.byteLength - headOffset;
+      if (avail > remaining) {
+        headOffset += remaining;
+        return;
+      }
+      remaining -= avail;
+      headIndex++;
+      headOffset = 0;
+    }
+    compact();
+  };
+
+  const takeBytes = (n: number): Uint8Array => {
+    if (n === 0) return new Uint8Array(0);
+    const first = chunks[headIndex]!;
+    if (first.byteLength - headOffset >= n) {
+      const slice = first.subarray(headOffset, headOffset + n);
+      consume(n);
+      return slice;
+    }
+    // Only allocated after totalBytes >= 5 + n, never preallocated from header.
+    const out = new Uint8Array(n);
+    let written = 0;
+    totalBytes -= n;
+    while (written < n) {
+      const c = chunks[headIndex]!;
+      const avail = c.byteLength - headOffset;
+      const take = Math.min(n - written, avail);
+      out.set(c.subarray(headOffset, headOffset + take), written);
+      written += take;
+      headOffset += take;
+      if (headOffset >= c.byteLength) {
+        headIndex++;
+        headOffset = 0;
+      }
+    }
+    compact();
+    return out;
+  };
 
   return {
     push(chunk: Uint8Array): void {
       if (chunk.byteLength === 0) return;
 
-      if (pending.byteLength === 0) {
-        pending = chunk;
-      } else {
-        const merged = new Uint8Array(pending.byteLength + chunk.byteLength);
-        merged.set(pending, 0);
-        merged.set(chunk, pending.byteLength);
-        pending = merged;
-      }
+      chunks.push(chunk);
+      totalBytes += chunk.byteLength;
 
-      let offset = 0;
-      while (pending.byteLength - offset >= 5) {
-        const compressedFlag = pending[offset];
+      while (totalBytes >= 5) {
+        peekHeader5();
+        const compressedFlag = headerScratch[0];
         if (compressedFlag === 1) {
-          pending = new Uint8Array(0);
+          reset();
           throw new GrpcError(GrpcStatus.UNIMPLEMENTED, 'gRPC message compression is not supported');
         }
         if (compressedFlag !== 0) {
-          pending = new Uint8Array(0);
+          reset();
           throw new GrpcError(GrpcStatus.INTERNAL, 'Invalid gRPC compression flag');
         }
-        const view = new DataView(pending.buffer, pending.byteOffset + offset, 5);
-        const messageLength = view.getUint32(1, false);
+        const messageLength = headerView.getUint32(1, false);
         if (messageLength > maxMessageBytes) {
-          pending = new Uint8Array(0);
+          reset();
           throw new GrpcError(
             GrpcStatus.RESOURCE_EXHAUSTED,
             `gRPC message size ${messageLength} exceeds limit ${maxMessageBytes}`
           );
         }
-        const remaining = pending.byteLength - offset - 5;
-        if (remaining < messageLength) {
+        if (totalBytes - 5 < messageLength) {
           break;
         }
-        const payload = pending.subarray(offset + 5, offset + 5 + messageLength);
-        offset += 5 + messageLength;
+        consume(5);
+        const payload = takeBytes(messageLength);
         onFrame(payload);
-      }
-
-      if (offset === 0) {
-        // Still waiting for the first frame; make sure we own a copy when buffers are small/short
-        return;
-      }
-      if (offset >= pending.byteLength) {
-        pending = new Uint8Array(0);
-      } else {
-        pending = pending.slice(offset);
       }
     },
 
     hasIncomplete(): boolean {
-      return pending.byteLength > 0;
+      return totalBytes > 0;
     },
 
-    reset(): void {
-      pending = new Uint8Array(0);
-    }
+    reset
   };
 }

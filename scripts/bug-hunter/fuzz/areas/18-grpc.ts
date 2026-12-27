@@ -1,9 +1,14 @@
-/** gRPC: Proto3 wire codec, framing, metadata injection, path confusion, isolation, error redaction, streaming, proxy spoofing, and HTTP/2 limits. */
+/** gRPC: Proto3 wire codec, framing, metadata injection, path confusion, isolation, error exposure, streaming, proxy spoofing, lifecycle, and protoc parity. */
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http2 from 'node:http2';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Rng } from '../../prng.ts';
 import { fail, sleep, type Area, type Target } from '../core.ts';
 
 type FailShape = 'error' | 'string' | 'null' | 'object' | 'aggregate' | 'cause' | 'mw-throw';
+type LifecycleMode = 'encode-fail-unary' | 'encode-fail-cstream' | 'long-timeout' | 'cancel-interceptor' | 'small-chunks' | 'protoc-parity';
 
 type Case =
   | { kind: 'proto'; raw: number[]; maxDepth: number; text: string; num: number; slowMode: 'none' | 'unknown' | 'repeated' | 'nested' }
@@ -30,7 +35,20 @@ type Case =
       mode: 'server-stream' | 'client-stream' | 'bidi-stream';
       action: 'normal' | 'cancel' | 'truncated' | 'oversized' | 'throw';
       count: number;
-    };
+    }
+  | { kind: 'lifecycle'; mode: LifecycleMode; withTimeout: boolean; mapKey: string; partA: number; partB: number };
+
+let cachedHasProtoc: boolean | undefined;
+const hasProtoc = (): boolean => {
+  if (cachedHasProtoc === undefined) {
+    try {
+      cachedHasProtoc = spawnSync('protoc', ['--version'], { encoding: 'utf8' }).status === 0;
+    } catch {
+      cachedHasProtoc = false;
+    }
+  }
+  return cachedHasProtoc;
+};
 
 const SECRET = 'fuzz-grpc-secret-0123456789abcdef';
 const LEAK = 'SECRET_FUZZ_DETAIL_LEAK_TOKEN';
@@ -189,16 +207,23 @@ const runProto = async (c: Extract<Case, { kind: 'proto' }>, t: Target): Promise
   const bytes = Uint8Array.from(c.raw.slice(0, 2048), (b) => b & 0xff);
   try {
     const out = Msg.decode(bytes, { maxDepth: Math.max(1, Math.min(c.maxDepth, 16)) });
-    if (
-      Object.prototype.hasOwnProperty.call(out.m, '__proto__') ||
-      Object.prototype.hasOwnProperty.call(out.m, 'constructor') ||
-      Object.prototype.hasOwnProperty.call(out.m, 'prototype')
-    ) {
-      fail('grpc: prototype-pollution key accepted in proto map', { keys: Object.keys(out.m) });
+    if (Object.getPrototypeOf(out.m) !== null) {
+      fail('grpc: decoded proto map did not use null prototype', {});
     }
   } catch {}
   if (({} as any).polluted !== undefined) {
     fail('grpc: Object.prototype polluted by proto decode', {});
+  }
+
+  // Split submessage merge invariant (Bug 7b)
+  const p1 = Msg.encode({ a: 0, b: 0n, u: 0, s: '', r: [], m: {}, sub: { label: 'hi', n: 0 } });
+  const p2 = Msg.encode({ a: 0, b: 0n, u: 0, s: '', r: [], m: {}, sub: { label: '', n: c.num | 0 } });
+  const combined = new Uint8Array(p1.byteLength + p2.byteLength);
+  combined.set(p1, 0);
+  combined.set(p2, p1.byteLength);
+  const merged = Msg.decode(combined, { maxDepth: 8 });
+  if (merged.sub?.label !== 'hi' || merged.sub?.n !== (c.num | 0)) {
+    fail('grpc: split submessage fields were overwritten instead of merged', { merged: merged.sub, num: c.num | 0 });
   }
 
   // Slow-input CPU bound check (CWE-407 / CWE-770): up to 8 KB adversarial payloads must decode in < 200ms
@@ -746,12 +771,174 @@ const runStream = async (c: Extract<Case, { kind: 'stream' }>, t: Target): Promi
   return [`stream:${c.mode}:${c.action}:${res.status}`];
 };
 
+const runLifecycle = async (c: Extract<Case, { kind: 'lifecycle' }>, t: Target): Promise<string[]> => {
+  const G = await t.lib('grpc');
+  const Msg = G.proto.message({ a: G.proto.int32(1) }, 'LifeMsg');
+  const BadReply = G.proto.message({ big: G.proto.int64(1) }, 'LifeBad');
+
+  if (c.mode === 'small-chunks') {
+    const size = 1024 * 1024;
+    const payload = new Uint8Array(size).fill(0x42);
+    const framed = G.frameGrpcMessage(payload);
+    let got: Uint8Array | undefined;
+    const dec = G.createGrpcFrameDecoder(size, (p: Uint8Array) => { got = p; });
+    const t0 = performance.now();
+    for (let off = 0; off < framed.byteLength; off += 64) {
+      dec.push(framed.subarray(off, Math.min(off + 64, framed.byteLength)));
+    }
+    const elapsed = performance.now() - t0;
+    if (!got || got.byteLength !== size) fail('grpc: small-chunk frame decode corrupted payload', { len: got?.byteLength });
+    if (elapsed > 500) fail('grpc: small-chunk frame decode exceeded 500ms', { elapsed });
+    return ['lifecycle:small-chunks:ok'];
+  }
+
+  if (c.mode === 'protoc-parity') {
+    const Enum1 = { UNKNOWN: 0, A: 1 } as const;
+    const Enum2 = { UNKNOWN: 0, B: 1 } as const;
+    const Sub = G.proto.message({ a: G.proto.int32(1), b: G.proto.int32(2) }, 'PSub');
+    const Wrap = G.proto.message({
+      sub: G.proto.nested(1, Sub),
+      labels: G.proto.map(2, G.proto.string(1), G.proto.string(2)),
+      e1: G.proto.enum(3, Enum1),
+      e2: G.proto.enum(4, Enum2)
+    }, 'PWrap');
+
+    const aVal = (c.partA | 0) || 5;
+    const bVal = (c.partB | 0) || 7;
+    const key = /^[A-Za-z0-9_]+$/.test(c.mapKey) ? c.mapKey : 'constructor';
+    const part1 = Wrap.encode({ sub: { a: aVal, b: 0 }, labels: { [key]: 'v1' }, e1: 1, e2: 0 });
+    const part2 = Wrap.encode({ sub: { a: 0, b: bVal }, labels: {}, e1: 0, e2: 1 });
+    const merged = new Uint8Array(part1.byteLength + part2.byteLength);
+    merged.set(part1, 0);
+    merged.set(part2, part1.byteLength);
+    const decoded = Wrap.decode(merged);
+    if (decoded.sub?.a !== aVal || decoded.sub?.b !== bVal || decoded.labels[key] !== 'v1') {
+      fail('grpc: submessage merge or map key failed', { key, aVal, bVal, decoded });
+    }
+    if (hasProtoc()) {
+      const idl = G.toProto([
+        G.defineService('fuzz.Calc', {
+          Op: { request: Wrap, response: Wrap, handler: (x: any) => x }
+        })
+      ]);
+      const dir = mkdtempSync(join(tmpdir(), 'barejs-fuzz-proto-'));
+      try {
+        const pf = join(dir, 'calc.proto');
+        const df = join(dir, 'calc.desc');
+        writeFileSync(pf, idl);
+        const compile = spawnSync('protoc', [`-I${dir}`, `--descriptor_set_out=${df}`, pf], { encoding: 'utf8' });
+        if (compile.status !== 0) {
+          fail('grpc: toProto() rejected by protoc', { stderr: compile.stderr, idl });
+        }
+        const decOut = spawnSync('protoc', [`-I${dir}`, '--decode=fuzz.PWrap', pf], { input: merged });
+        if (decOut.status !== 0) {
+          fail('grpc: protoc could not decode merged wire bytes', { stderr: decOut.stderr?.toString('utf8') });
+        }
+        const txt = decOut.stdout.toString('utf8');
+        if (!txt.includes(`a: ${aVal}`) || !txt.includes(`b: ${bVal}`) || !txt.includes(`key: "${key}"`)) {
+          fail('grpc: decoded message diverged from protoc', { key, aVal, bVal, txt });
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    return ['lifecycle:protoc-parity:ok'];
+  }
+
+  if (c.mode === 'encode-fail-unary' || c.mode === 'encode-fail-cstream') {
+    const origErr = console.error;
+    console.error = () => {};
+    t.cleanup(() => { console.error = origErr; });
+    const srv = G.createGrpcServer({ drainTimeoutMs: 100 }).service('fuzz.Enc', {
+      Unary: { request: Msg, response: BadReply, handler: () => ({ big: 1.5 as any }) },
+      CStream: {
+        kind: 'client-stream',
+        request: Msg,
+        response: BadReply,
+        async handler(stream: AsyncIterable<any>) {
+          for await (const _ of stream) {}
+          return { big: 1.5 as any };
+        }
+      }
+    });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    t.cleanup(() => handle.stop(50));
+    const session = connectSession(handle.port, t);
+    const headers: http2.OutgoingHttpHeaders = {
+      ':method': 'POST',
+      ':path': c.mode === 'encode-fail-unary' ? '/fuzz.Enc/Unary' : '/fuzz.Enc/CStream',
+      'content-type': 'application/grpc',
+      te: 'trailers'
+    };
+    if (c.withTimeout) headers['grpc-timeout'] = '1S';
+    const res = await callRaw(session, headers, G.frameGrpcMessage(Msg.encode({ a: 1 })), G.createGrpcFrameDecoder);
+    if (res.status !== G.GrpcStatus.INTERNAL) {
+      fail('grpc: encode failure did not return INTERNAL promptly', { mode: c.mode, withTimeout: c.withTimeout, res });
+    }
+    return [`lifecycle:${c.mode}:${res.status}`];
+  }
+
+  if (c.mode === 'long-timeout') {
+    const srv = G.createGrpcServer({ defaultTimeoutMs: 30 * 24 * 60 * 60 * 1000, drainTimeoutMs: 100 }).service('fuzz.Long', {
+      Ping: { request: Msg, response: Msg, handler: (req: any) => req }
+    });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    t.cleanup(() => handle.stop(50));
+    const session = connectSession(handle.port, t);
+    const headers: http2.OutgoingHttpHeaders = {
+      ':method': 'POST',
+      ':path': '/fuzz.Long/Ping',
+      'content-type': 'application/grpc',
+      te: 'trailers'
+    };
+    if (c.withTimeout) headers['grpc-timeout'] = '2592000S';
+    const res = await callRaw(session, headers, G.frameGrpcMessage(Msg.encode({ a: 7 })), G.createGrpcFrameDecoder);
+    if (res.status !== G.GrpcStatus.OK) {
+      fail('grpc: >24.8-day timeout triggered prematurely', { withTimeout: c.withTimeout, res });
+    }
+    return [`lifecycle:long-timeout:${c.withTimeout}`];
+  }
+
+  // cancel-interceptor
+  let handlerCalls = 0;
+  const srv = G.createGrpcServer({ drainTimeoutMs: 5000 })
+    .use(async (_ctx: any, next: () => Promise<void>) => {
+      await sleep(15);
+      await next();
+    })
+    .service('fuzz.CancelMw', {
+      Ping: { request: Msg, response: Msg, handler: (req: any) => { handlerCalls++; return req; } }
+    });
+  const handle = await srv.listen(0, { host: '127.0.0.1' });
+  const session = connectSession(handle.port, t);
+  const streams: http2.ClientHttp2Stream[] = [];
+  for (let i = 0; i < 5; i++) {
+    try {
+      const s = session.request({ ':method': 'POST', ':path': '/fuzz.CancelMw/Ping', 'content-type': 'application/grpc', te: 'trailers' });
+      s.on('error', () => {});
+      streams.push(s);
+    } catch {}
+  }
+  await sleep(3);
+  for (const s of streams) {
+    try { s.close(http2.constants.NGHTTP2_CANCEL); } catch {}
+  }
+  await sleep(30);
+  const t0 = performance.now();
+  await handle.stop(5000);
+  const stopMs = performance.now() - t0;
+  if (stopMs > 800 || handlerCalls > 0) {
+    fail('grpc: cancelled call during async interceptor leaked into stop() or ran handler', { stopMs, handlerCalls });
+  }
+  return ['lifecycle:cancel-interceptor:ok'];
+};
+
 const area: Area<Case> = {
   id: 18,
   name: 'grpc',
-  title: 'gRPC: Proto3, framing, metadata injection, path confusion, isolation, error exposure, streaming, proxy spoofing',
+  title: 'gRPC: Proto3, framing, metadata injection, path confusion, isolation, error exposure, streaming, proxy spoofing, lifecycle',
   engines: ['bun', 'http'],
-  free: ['raw', 'cuts', 'body', 'payload', 'text', 'num', 'timeout', 'msg', 'metaKey', 'metaVal', 'binVal'],
+  free: ['raw', 'cuts', 'body', 'payload', 'text', 'num', 'timeout', 'msg', 'metaKey', 'metaVal', 'binVal', 'mapKey', 'partA', 'partB'],
   seeds: [
     { kind: 'proto', raw: [0x22, 0x02, 0xff, 0xfe], maxDepth: 8, text: 'hello', num: -42, slowMode: 'unknown' },
     { kind: 'proto', raw: [0x10, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02], maxDepth: 8, text: 'ລາວ', num: 1, slowMode: 'nested' },
@@ -769,16 +956,22 @@ const area: Area<Case> = {
     { kind: 'stream', mode: 'server-stream', action: 'throw', count: 2 },
     { kind: 'stream', mode: 'client-stream', action: 'oversized', count: 2 },
     { kind: 'stream', mode: 'bidi-stream', action: 'cancel', count: 3 },
-    { kind: 'stream', mode: 'bidi-stream', action: 'truncated', count: 1 }
+    { kind: 'stream', mode: 'bidi-stream', action: 'truncated', count: 1 },
+    { kind: 'lifecycle', mode: 'encode-fail-unary', withTimeout: true, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'lifecycle', mode: 'encode-fail-cstream', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'lifecycle', mode: 'long-timeout', withTimeout: true, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'lifecycle', mode: 'cancel-interceptor', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'lifecycle', mode: 'small-chunks', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
+    { kind: 'lifecycle', mode: 'protoc-parity', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 }
   ],
   gen(r: Rng): Case {
-    const k = r.int(0, 4);
+    const k = r.int(0, 5);
     if (k === 0) {
       return {
         kind: 'proto',
         raw: Array.from({ length: r.int(0, 48) }, () => r.int(0, 255)),
         maxDepth: r.pick([1, 2, 4, 8, 16]),
-        text: r.pick(['', 'abc', 'ລາວ', '__proto__', 'a'.repeat(40)]),
+        text: r.pick(['', 'abc', 'ລາວ', '__proto__', 'constructor', '\ufeffbom', 'a'.repeat(40)]),
         num: r.int(-100_000, 100_000),
         slowMode: r.pick(['none', 'none', 'unknown', 'repeated', 'nested'])
       };
@@ -814,7 +1007,7 @@ const area: Area<Case> = {
         path: r.pick(ADVERSARIAL_PATHS),
         authority: r.pick(ADVERSARIAL_AUTHORITIES),
         payload: Array.from({ length: r.int(0, 16) }, () => r.int(0, 255)),
-        timeout: r.pick(['', '', '500m', 'bad']),
+        timeout: r.pick(['', '', '500m', '2592000S', 'bad']),
         resetFlood: r.bool(0.1) ? r.int(11, 16) : 0,
         rawFlag: r.pick([0, 0, 0, 1, 2]),
         rawLen: r.pick([-1, -1, 0, 2, 999_999]),
@@ -823,11 +1016,21 @@ const area: Area<Case> = {
         proxyCheck: special === 1
       };
     }
+    if (k === 4) {
+      return {
+        kind: 'stream',
+        mode: r.pick(['server-stream', 'client-stream', 'bidi-stream']),
+        action: r.pick(['normal', 'cancel', 'truncated', 'oversized', 'throw']),
+        count: r.int(1, 4)
+      };
+    }
     return {
-      kind: 'stream',
-      mode: r.pick(['server-stream', 'client-stream', 'bidi-stream']),
-      action: r.pick(['normal', 'cancel', 'truncated', 'oversized', 'throw']),
-      count: r.int(1, 4)
+      kind: 'lifecycle',
+      mode: r.pick(['encode-fail-unary', 'encode-fail-cstream', 'long-timeout', 'cancel-interceptor', 'small-chunks', 'protoc-parity']),
+      withTimeout: r.bool(0.5),
+      mapKey: r.pick(['constructor', 'prototype', '__proto__', 'normal']),
+      partA: r.int(1, 1000),
+      partB: r.int(1, 1000)
     };
   },
   async run(c, t) {
@@ -835,6 +1038,7 @@ const area: Area<Case> = {
     if (c.kind === 'framing') return runFraming(c, t);
     if (c.kind === 'metadata') return runMetadata(c, t);
     if (c.kind === 'stream') return runStream(c, t);
+    if (c.kind === 'lifecycle') return runLifecycle(c, t);
     return runServer(c, t);
   }
 };

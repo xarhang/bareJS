@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http2 from 'node:http2';
 import net from 'node:net';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { BareJS } from '../src/core/bare';
 import { bareAuth, createToken } from '../src/security/auth';
 import { csrf } from '../src/security/csrf';
@@ -251,7 +252,8 @@ describeGrpc('barejs/grpc', () => {
     expect(decoded.optInt).toBe(0);
     expect(decoded.nums).toEqual([1, -2, 300]);
     expect(decoded.tags).toEqual(['alpha', 'beta']);
-    expect(decoded.meta).toEqual({ a: 1, b: -2 });
+    expect(Object.getPrototypeOf(decoded.meta)).toBeNull();
+    expect({ ...decoded.meta }).toEqual({ a: 1, b: -2 });
 
     // Leading UTF-8 BOM (U+FEFF) must be preserved, not stripped by TextDecoder
     const bomMsg = proto.message({ text: proto.string(1) });
@@ -275,12 +277,19 @@ describeGrpc('barejs/grpc', () => {
     ]);
     expect(() => Schema.decode(overflow11)).toThrow(/overflow/i);
 
-    // Prototype pollution key filtered in map
+    // Prototype-safe null-prototype map preserves __proto__, constructor, prototype without polluting Object.prototype
     const mapMsg = proto.message({ m: proto.map(1, proto.string(1), proto.string(2)) });
-    const entry = proto.message({ k: proto.string(1), v: proto.string(2) }).encode({ k: '__proto__', v: 'evil' });
-    const encodedMap = new Uint8Array([(1 << 3) | 2, entry.byteLength, ...entry]);
+    const entryCodec = proto.message({ k: proto.string(1), v: proto.string(2) });
+    const e1 = entryCodec.encode({ k: '__proto__', v: 'evil' });
+    const e2 = entryCodec.encode({ k: 'constructor', v: 'ok' });
+    const encodedMap = new Uint8Array([
+      (1 << 3) | 2, e1.byteLength, ...e1,
+      (1 << 3) | 2, e2.byteLength, ...e2
+    ]);
     const parsedMap = mapMsg.decode(encodedMap);
-    expect(Object.prototype.hasOwnProperty.call(parsedMap.m, '__proto__')).toBe(false);
+    expect(Object.getPrototypeOf(parsedMap.m)).toBeNull();
+    expect(parsedMap.m['__proto__']).toBe('evil');
+    expect(parsedMap.m['constructor']).toBe('ok');
     expect(({} as any).polluted).toBeUndefined();
 
     // Nesting depth guard
@@ -1130,5 +1139,408 @@ describeGrpc('barejs/grpc', () => {
     expect(() => srv.service('good.Svc', { 'bad/method': def })).toThrow(TypeError);
     expect(() => srv.service('good.Svc', { 'bad?method': def })).toThrow(TypeError);
     expect(() => srv.service('good.Svc', { 'bad%45': def })).toThrow(TypeError);
+  });
+
+  it('returns INTERNAL (never hangs) when unary or client-stream response fails to encode', async () => {
+    const BadReply = proto.message({ big: proto.int64(1) }, 'BadReply');
+    const srv = createGrpcServer({ drainTimeoutMs: 50 }).service('sec.EncFail', {
+      Unary: {
+        request: SumRequest,
+        response: BadReply,
+        handler: () => ({ big: 1.5 as any })
+      },
+      ClientStream: {
+        kind: 'client-stream',
+        request: SumRequest,
+        response: BadReply,
+        async handler(stream: AsyncIterable<any>) {
+          for await (const _ of stream) {}
+          return { big: 1.5 as any };
+        }
+      },
+      ServerStream: {
+        kind: 'server-stream',
+        request: SumRequest,
+        response: BadReply,
+        async *handler() {
+          yield { big: 1.5 as any };
+        }
+      }
+    });
+    const origErr = console.error;
+    console.error = () => {};
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    const session = openSession(handle.port);
+    try {
+      const frame = frameGrpcMessage(SumRequest.encode({ a: 1, b: 2 }));
+      for (const path of ['/sec.EncFail/Unary', '/sec.EncFail/ClientStream', '/sec.EncFail/ServerStream']) {
+        const res = await sendGrpcCall(session, path, [frame], { 'grpc-timeout': '2S' });
+        expect(res.status).toBe(GrpcStatus.INTERNAL);
+        expect(res.message).toBe('Internal error');
+      }
+      const resNoTimeout = await sendGrpcCall(session, '/sec.EncFail/Unary', [frame]);
+      expect(resNoTimeout.status).toBe(GrpcStatus.INTERNAL);
+      expect(resNoTimeout.message).toBe('Internal error');
+    } finally {
+      console.error = origErr;
+      session.close();
+      await handle.stop(50);
+    }
+  });
+
+  it('decodes large messages split into 64-byte chunks and raw HTTP/2 DATA frames in linear time', async () => {
+    // 1. Unit benchmark: 4 MiB in 64-byte chunks (65,536 chunks)
+    const size4m = 4 * 1024 * 1024;
+    const bigPayload = new Uint8Array(size4m);
+    for (let i = 0; i < size4m; i += 4096) bigPayload[i] = (i >> 12) & 0xff;
+    const framed4m = frameGrpcMessage(bigPayload);
+    let got: Uint8Array | undefined;
+    const dec = createGrpcFrameDecoder(size4m, (p) => { got = p; });
+    const t0 = performance.now();
+    for (let off = 0; off < framed4m.byteLength; off += 64) {
+      dec.push(framed4m.subarray(off, Math.min(off + 64, framed4m.byteLength)));
+    }
+    const unitMs = performance.now() - t0;
+    expect(got).toBeDefined();
+    expect(got!.byteLength).toBe(size4m);
+    expect(got![4096]).toBe(1);
+    expect(unitMs).toBeLessThan(1000);
+
+    // 2. Raw TCP HTTP/2 test: send 256 KB message as 64-byte raw DATA frames
+    const LenReply = proto.message({ len: proto.int32(1) }, 'LenReply');
+    const srv = createGrpcServer({ maxMessageBytes: 4 * 1024 * 1024, drainTimeoutMs: 50 }).service('sec.SmallFrames', {
+      Upload: {
+        request: ChunkMsg,
+        response: LenReply,
+        handler: (req: { data: Uint8Array }) => ({ len: req.data.byteLength })
+      },
+      Ping: {
+        request: SumRequest,
+        response: LenReply,
+        handler: () => ({ len: 1 })
+      }
+    });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    const probeSession = openSession(handle.port);
+    try {
+      const h2Frame = (type: number, flags: number, streamId: number, payload: Buffer): Buffer => {
+        const hdr = Buffer.alloc(9);
+        hdr.writeUIntBE(payload.byteLength, 0, 3);
+        hdr[3] = type;
+        hdr[4] = flags;
+        hdr.writeUInt32BE(streamId & 0x7fffffff, 5);
+        return Buffer.concat([hdr, payload]);
+      };
+      const encLit = (name: string, value: string): Buffer => {
+        const nb = Buffer.from(name, 'ascii');
+        const vb = Buffer.from(value, 'ascii');
+        return Buffer.concat([Buffer.from([0x00, nb.byteLength]), nb, Buffer.from([vb.byteLength]), vb]);
+      };
+
+      const rawResult = await new Promise<{ len: number; elapsedMs: number }>((resolveOk, reject) => {
+        const start = performance.now();
+        const sock = net.connect(handle.port, '127.0.0.1');
+        let inBuf = Buffer.alloc(0);
+        let connWin = 65_535;
+        let streamWin = 65_535;
+        const msg = Buffer.from(frameGrpcMessage(ChunkMsg.encode({ data: new Uint8Array(256 * 1024).fill(0x5a) })));
+        let sendOff = 0;
+        let sentHeaders = false;
+        let done = false;
+        let streamEnded = false;
+        const resData: Buffer[] = [];
+        const timer = setTimeout(() => {
+          if (!done) {
+            done = true;
+            sock.destroy();
+            reject(new Error('raw HTTP/2 small-DATA-frame test timed out'));
+          }
+        }, 5000);
+
+        const finish = (len: number) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          sock.destroy();
+          resolveOk({ len, elapsedMs: performance.now() - start });
+        };
+
+        const pump = () => {
+          if (!sentHeaders || done) return;
+          while (sendOff < msg.byteLength) {
+            const chunkSize = Math.min(64, msg.byteLength - sendOff);
+            if (connWin < chunkSize || streamWin < chunkSize) return;
+            connWin -= chunkSize;
+            streamWin -= chunkSize;
+            const isLast = sendOff + chunkSize >= msg.byteLength;
+            sock.write(h2Frame(0x00, isLast ? 0x01 : 0x00, 1, msg.subarray(sendOff, sendOff + chunkSize)));
+            sendOff += chunkSize;
+            if (isLast) streamEnded = true;
+          }
+        };
+
+        sock.on('error', (err) => { if (!done) { clearTimeout(timer); done = true; reject(err); } });
+        sock.on('connect', () => {
+          sock.write(Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n', 'ascii'));
+          sock.write(h2Frame(0x04, 0x00, 0, Buffer.alloc(0)));
+          const hdrBlock = Buffer.concat([
+            encLit(':method', 'POST'),
+            encLit(':scheme', 'http'),
+            encLit(':path', '/sec.SmallFrames/Upload'),
+            encLit(':authority', '127.0.0.1'),
+            encLit('content-type', 'application/grpc'),
+            encLit('te', 'trailers')
+          ]);
+          sock.write(h2Frame(0x01, 0x04, 1, hdrBlock));
+          sentHeaders = true;
+          pump();
+        });
+        sock.on('data', (chunk: Buffer) => {
+          inBuf = Buffer.concat([inBuf, chunk]);
+          while (inBuf.byteLength >= 9) {
+            const len = inBuf.readUIntBE(0, 3);
+            if (inBuf.byteLength < 9 + len) break;
+            const type = inBuf[3]!;
+            const flags = inBuf[4]!;
+            const sid = inBuf.readUInt32BE(5) & 0x7fffffff;
+            const payload = inBuf.subarray(9, 9 + len);
+            inBuf = inBuf.subarray(9 + len);
+            if (type === 0x04 && (flags & 0x01) === 0) {
+              sock.write(h2Frame(0x04, 0x01, 0, Buffer.alloc(0)));
+            } else if (type === 0x08 && payload.byteLength === 4) {
+              const inc = payload.readUInt32BE(0) & 0x7fffffff;
+              if (sid === 0) connWin += inc;
+              else if (sid === 1) streamWin += inc;
+              pump();
+            } else if (type === 0x00 && sid === 1) {
+              if (payload.byteLength > 0) resData.push(Buffer.from(payload));
+              if ((flags & 0x01) !== 0) {
+                const combined = Buffer.concat(resData);
+                const msgLen = combined.readUInt32BE(1);
+                finish(LenReply.decode(combined.subarray(5, 5 + msgLen)).len);
+              }
+            } else if (type === 0x01 && sid === 1 && streamEnded && (flags & 0x01) !== 0) {
+              const combined = Buffer.concat(resData);
+              if (combined.byteLength >= 5) {
+                const msgLen = combined.readUInt32BE(1);
+                finish(LenReply.decode(combined.subarray(5, 5 + msgLen)).len);
+              } else {
+                finish(-1);
+              }
+            }
+          }
+        });
+      });
+
+      expect(rawResult.len).toBe(256 * 1024);
+      expect(rawResult.elapsedMs).toBeLessThan(3000);
+
+      const pingStart = performance.now();
+      const ping = await sendGrpcCall(probeSession, '/sec.SmallFrames/Ping', [
+        frameGrpcMessage(SumRequest.encode({ a: 1, b: 1 }))
+      ]);
+      expect(ping.status).toBe(GrpcStatus.OK);
+      expect(performance.now() - pingStart).toBeLessThan(200);
+    } finally {
+      probeSession.close();
+      await handle.stop(50);
+    }
+  });
+
+  it('supports deadlines longer than 24.8 days (2^31-1 ms) for grpc-timeout and defaultTimeoutMs', async () => {
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    const srv = createGrpcServer({ defaultTimeoutMs: thirtyDaysMs, drainTimeoutMs: 50 }).service('sec.LongTimeout', {
+      Add: {
+        request: SumRequest,
+        response: SumReply,
+        handler: (req: { a: number; b: number }) => ({ result: req.a + req.b, user: '' })
+      }
+    });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    const session = openSession(handle.port);
+    try {
+      const frame = frameGrpcMessage(SumRequest.encode({ a: 3, b: 4 }));
+      const rDefault = await sendGrpcCall(session, '/sec.LongTimeout/Add', [frame]);
+      expect(rDefault.status).toBe(GrpcStatus.OK);
+      expect(SumReply.decode(rDefault.messages[0]!).result).toBe(7);
+
+      const rHeader = await sendGrpcCall(session, '/sec.LongTimeout/Add', [frame], {
+        'grpc-timeout': '2592000S'
+      });
+      expect(rHeader.status).toBe(GrpcStatus.OK);
+      expect(SumReply.decode(rHeader.messages[0]!).result).toBe(7);
+    } finally {
+      session.close();
+      await handle.stop(50);
+    }
+  });
+
+  it('finishes cancelled calls cleanly during async interceptors so stop() does not stall', async () => {
+    let handlerCalls = 0;
+    const srv = createGrpcServer({ drainTimeoutMs: 5000 })
+      .use(async (_ctx, next) => {
+        await new Promise((r) => setTimeout(r, 30));
+        await next();
+      })
+      .service('sec.CancelMw', {
+        Unary: {
+          request: SumRequest,
+          response: SumReply,
+          handler: () => { handlerCalls++; return { result: 1, user: '' }; }
+        },
+        ClientStream: {
+          kind: 'client-stream',
+          request: SumRequest,
+          response: SumReply,
+          async handler(stream: AsyncIterable<any>) {
+            handlerCalls++;
+            for await (const _ of stream) {}
+            return { result: 1, user: '' };
+          }
+        }
+      });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    const session = openSession(handle.port);
+    try {
+      const streams: http2.ClientHttp2Stream[] = [];
+      for (let i = 0; i < 20; i++) {
+        const s = session.request({
+          ':method': 'POST',
+          ':path': i % 2 === 0 ? '/sec.CancelMw/Unary' : '/sec.CancelMw/ClientStream',
+          'content-type': 'application/grpc',
+          te: 'trailers'
+        });
+        s.on('error', () => {});
+        streams.push(s);
+      }
+      await new Promise((r) => setTimeout(r, 5));
+      for (const s of streams) {
+        try { s.close(http2.constants.NGHTTP2_CANCEL); } catch {}
+      }
+      await new Promise((r) => setTimeout(r, 60));
+      const t0 = performance.now();
+      await handle.stop(5000);
+      const elapsed = performance.now() - t0;
+      expect(elapsed).toBeLessThan(1000);
+      expect(handlerCalls).toBe(0);
+    } finally {
+      session.close();
+    }
+  });
+
+  it('logs unhandled non-GrpcError exceptions server-side while keeping GrpcError quiet', async () => {
+    const logged: unknown[][] = [];
+    const origErr = console.error;
+    console.error = (...args: unknown[]) => { logged.push(args); };
+    const srv = createGrpcServer({ drainTimeoutMs: 50 }).service('sec.Log', {
+      Bug: {
+        request: SumRequest,
+        response: SumReply,
+        handler: () => { throw new Error('my bug'); }
+      },
+      Expected: {
+        request: SumRequest,
+        response: SumReply,
+        handler: () => { throw new GrpcError(GrpcStatus.NOT_FOUND, 'missing item'); }
+      }
+    });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    const session = openSession(handle.port);
+    try {
+      const frame = frameGrpcMessage(SumRequest.encode({ a: 1, b: 1 }));
+      const r1 = await sendGrpcCall(session, '/sec.Log/Bug', [frame]);
+      expect(r1.status).toBe(GrpcStatus.INTERNAL);
+      expect(r1.message).toBe('Internal error');
+      expect(logged.length).toBe(1);
+      expect(String(logged[0]![1])).toContain('my bug');
+
+      const r2 = await sendGrpcCall(session, '/sec.Log/Expected', [frame]);
+      expect(r2.status).toBe(GrpcStatus.NOT_FOUND);
+      expect(r2.message).toBe('missing item');
+      expect(logged.length).toBe(1);
+    } finally {
+      console.error = origErr;
+      session.close();
+      await handle.stop(50);
+    }
+  });
+
+  it('validates proto.enum first value is 0 and emits protoc-valid toProto() output', () => {
+    expect(() => proto.enum(1, { ONE: 1, TWO: 2 })).toThrow(RangeError);
+    expect(() => proto.enum(1, {})).toThrow(RangeError);
+
+    const EnumA = { UNKNOWN: 0, ALPHA: 1 } as const;
+    const EnumB = { UNKNOWN: 0, BETA: 1 } as const;
+    const MsgA = proto.message({ e: proto.enum(1, EnumA) }, 'MsgA');
+    const MsgB = proto.message({ e: proto.enum(1, EnumB) }, 'MsgB');
+    const idl = toProto([
+      defineService('calc.Calculator', {
+        Call: { request: MsgA, response: MsgB, handler: () => ({ e: 0 }) }
+      })
+    ]);
+    expect(idl).toContain('package calc;');
+    expect(idl).toContain('service Calculator {');
+    expect(idl).toContain('UNKNOWN = 0;');
+    expect(idl).toContain('ENUM_1_2_UNKNOWN = 0;');
+
+    const hasProtoc = spawnSync('protoc', ['--version'], { encoding: 'utf8' }).status === 0;
+    if (hasProtoc) {
+      const dir = mkdtempSync(join(tmpdir(), 'barejs-proto-'));
+      try {
+        const protoPath = join(dir, 'calc.proto');
+        const descPath = join(dir, 'calc.desc');
+        writeFileSync(protoPath, idl);
+        const res = spawnSync('protoc', [`-I${dir}`, `--descriptor_set_out=${descPath}`, protoPath], { encoding: 'utf8' });
+        expect(res.status).toBe(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('merges split submessages and preserves map key "constructor" matching protoc', () => {
+    const Sub = proto.message({ a: proto.int32(1), b: proto.int32(2) }, 'Sub');
+    const Wrapper = proto.message({
+      sub: proto.nested(1, Sub),
+      labels: proto.map(2, proto.string(1), proto.string(2))
+    }, 'Wrapper');
+
+    const labels2 = Object.create(null) as Record<string, string>;
+    labels2.prototype = 'p-val';
+    labels2['__proto__'] = 'pp-val';
+    const part1 = Wrapper.encode({ sub: { a: 5, b: 0 }, labels: { constructor: 'c-val' } });
+    const part2 = Wrapper.encode({ sub: { a: 0, b: 7 }, labels: labels2 });
+    const mergedBytes = new Uint8Array(part1.byteLength + part2.byteLength);
+    mergedBytes.set(part1, 0);
+    mergedBytes.set(part2, part1.byteLength);
+
+    const decoded = Wrapper.decode(mergedBytes);
+    expect(decoded.sub).toEqual({ a: 5, b: 7 });
+    expect(Object.getPrototypeOf(decoded.labels)).toBeNull();
+    expect(decoded.labels['constructor']).toBe('c-val');
+    expect(decoded.labels['prototype']).toBe('p-val');
+    expect(decoded.labels['__proto__']).toBe('pp-val');
+    expect(({} as any).polluted).toBeUndefined();
+
+    const hasProtoc = spawnSync('protoc', ['--version'], { encoding: 'utf8' }).status === 0;
+    if (hasProtoc) {
+      const dir = mkdtempSync(join(tmpdir(), 'barejs-parity-'));
+      try {
+        const protoPath = join(dir, 'w.proto');
+        writeFileSync(
+          protoPath,
+          'syntax = "proto3";\npackage p;\nmessage Sub { int32 a = 1; int32 b = 2; }\nmessage Wrapper { Sub sub = 1; map<string, string> labels = 2; }\n'
+        );
+        const out = spawnSync('protoc', [`-I${dir}`, '--decode=p.Wrapper', protoPath], { input: mergedBytes });
+        expect(out.status).toBe(0);
+        const text = out.stdout.toString('utf8');
+        expect(text).toContain('a: 5');
+        expect(text).toContain('b: 7');
+        expect(text).toContain('key: "constructor"');
+        expect(text).toContain('value: "c-val"');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
   });
 });

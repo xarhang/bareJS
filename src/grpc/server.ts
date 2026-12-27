@@ -130,6 +130,7 @@ const DEFAULT_MAX_HEADER_LIST_BYTES = 16_384;
 const DEFAULT_MAX_RST_PER_SECOND = 100;
 const DEFAULT_DRAIN_TIMEOUT_MS = 5000;
 const MAX_QUEUED_ITEMS = 16;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** Verifies the current runtime supports `barejs/grpc` (Node.js or Bun 1.5+). */
 export function assertGrpcRuntime(
@@ -603,7 +604,13 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           } catch {}
         };
 
+        let errorLogged = false;
         const failStream = (err: unknown): void => {
+          if (!errorLogged && !(err instanceof GrpcError)) {
+            errorLogged = true;
+            const label = typeof headers[':path'] === 'string' ? headers[':path'].slice(0, 128) : '<unknown>';
+            console.error(`[BareJS gRPC] Unhandled error in ${label}:`, err);
+          }
           const norm = normalizeError(err);
           if (!responseStarted && !stream.headersSent) {
             sendTrailersOnly(norm.status, norm.message, norm.metadata);
@@ -717,9 +724,28 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           failStream(err);
         };
 
-        if (timeoutMs !== undefined) {
-          deadlineTimer = setTimeout(abortByDeadline, timeoutMs);
+        const scheduleDeadline = (): void => {
+          if (finished || deadline === undefined) return;
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            abortByDeadline();
+            return;
+          }
+          const step = Math.min(remaining, MAX_TIMEOUT_MS);
+          deadlineTimer = setTimeout(() => {
+            deadlineTimer = undefined;
+            if (finished) return;
+            if (Date.now() >= deadline) {
+              abortByDeadline();
+            } else {
+              scheduleDeadline();
+            }
+          }, step);
           deadlineTimer.unref?.();
+        };
+
+        if (deadline !== undefined) {
+          scheduleDeadline();
         }
 
         const abortByCancel = (): void => {
@@ -744,7 +770,6 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
         const writeReplyMessage = async (reply: any): Promise<boolean> => {
           if (finished || stream.closed || stream.destroyed || ac.signal.aborted) return false;
-          ensureResponseStarted();
           const encoded = route.def.response.encode(reply);
           if (encoded.byteLength > maxMessageBytes) {
             throw new GrpcError(
@@ -752,28 +777,34 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
               `Response message size ${encoded.byteLength} exceeds limit ${maxMessageBytes}`
             );
           }
-          return writeWithBackpressure(stream, frameGrpcMessage(encoded), ac.signal);
+          const framed = frameGrpcMessage(encoded);
+          ensureResponseStarted();
+          return writeWithBackpressure(stream, framed, ac.signal);
         };
 
         const finishOk = (reply?: any): void => {
           if (finished || stream.closed || stream.destroyed) return;
-          ensureResponseStarted();
-          finished = true;
-          cleanupTimer();
           if (reply !== undefined) {
+            // Encode and validate size BEFORE committing response headers or setting finished = true
+            // so encoder failures propagate cleanly to failStream() as INTERNAL.
             const encoded = route.def.response.encode(reply);
             if (encoded.byteLength > maxMessageBytes) {
-              trailerState.status = GrpcStatus.RESOURCE_EXHAUSTED;
-              trailerState.message = `Response message size ${encoded.byteLength} exceeds limit ${maxMessageBytes}`;
-              try {
-                stream.end();
-              } catch {}
-              return;
+              throw new GrpcError(
+                GrpcStatus.RESOURCE_EXHAUSTED,
+                `Response message size ${encoded.byteLength} exceeds limit ${maxMessageBytes}`
+              );
             }
+            const framed = frameGrpcMessage(encoded);
+            ensureResponseStarted();
+            finished = true;
+            cleanupTimer();
             try {
-              stream.end(frameGrpcMessage(encoded));
+              stream.end(framed);
             } catch {}
           } else {
+            ensureResponseStarted();
+            finished = true;
+            cleanupTimer();
             try {
               stream.end();
             } catch {}
@@ -781,6 +812,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         };
 
         const executeHandler = async (): Promise<void> => {
+          if (finished || ac.signal.aborted || stream.closed || stream.destroyed) return;
+
           if (kind === 'bidi-stream') {
             ensureResponseStarted();
             const reqQueue = new AsyncQueue<any>(
@@ -823,6 +856,15 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
                 reqQueue.end();
               }
             });
+            stream.once('close', () => {
+              if (!stream.readableEnded) {
+                reqQueue.fail(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
+              }
+            });
+            if (ac.signal.aborted || stream.closed || stream.destroyed) {
+              reqQueue.fail(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
+              return;
+            }
             ac.signal.addEventListener('abort', () => reqQueue.fail(ac.signal.reason), { once: true });
 
             const result = await route.def.handler(reqQueue, ctx);
@@ -885,6 +927,15 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
                 reqQueue.end();
               }
             });
+            stream.once('close', () => {
+              if (!stream.readableEnded) {
+                reqQueue.fail(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
+              }
+            });
+            if (ac.signal.aborted || stream.closed || stream.destroyed) {
+              reqQueue.fail(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
+              return;
+            }
             ac.signal.addEventListener('abort', () => reqQueue.fail(ac.signal.reason), { once: true });
 
             const reply = await route.def.handler(reqQueue, ctx);
@@ -902,6 +953,10 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
               settled = true;
               reject(err);
             };
+            if (finished || ac.signal.aborted || stream.closed || stream.destroyed) {
+              settleErr(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
+              return;
+            }
             const decoder = createGrpcFrameDecoder(maxMessageBytes, (payload) => {
               if (received !== undefined) {
                 settleErr(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Expected a single request message'));
@@ -926,9 +981,15 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
               settled = true;
               resolve(received);
             });
+            stream.once('close', () => {
+              if (!settled) {
+                settleErr(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
+              }
+            });
             ac.signal.addEventListener('abort', () => settleErr(ac.signal.reason), { once: true });
           });
 
+          if (finished || ac.signal.aborted || stream.closed || stream.destroyed) return;
           const reqObj = decodeProtoSafe(route.def.request, singlePayload, maxDepth);
 
           if (kind === 'server-stream') {
@@ -971,10 +1032,11 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             if (auth.state) Object.assign(ctx.state, auth.state);
           }
 
-          if (finished || ac.signal.aborted) return;
+          if (finished || ac.signal.aborted || stream.closed || stream.destroyed) return;
 
           let index = 0;
           const runNext = async (): Promise<void> => {
+            if (finished || ac.signal.aborted || stream.closed || stream.destroyed) return;
             if (index < interceptors.length) {
               const fn = interceptors[index++]!;
               await fn(ctx, runNext);

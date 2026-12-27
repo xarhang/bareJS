@@ -434,7 +434,7 @@ function defaultValueFor(field: ProtoFieldDef<any>): any {
     case 'repeated':
       return [];
     case 'map':
-      return {};
+      return Object.create(null);
     case 'optional':
     case 'message':
       return undefined;
@@ -640,15 +640,18 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
   byNumber: Map<number, { name: string; field: ProtoFieldDef<any> }>,
   bytes: Uint8Array,
   maxDepth: number,
-  depth: number
+  depth: number,
+  target?: Record<string, any>
 ): ProtoMessageType<F> {
   if (depth > maxDepth) {
     throw new Error(`[BareJS gRPC] Protobuf nesting depth exceeds maxDepth (${maxDepth})`);
   }
-  const out: Record<string, any> = {};
-  for (let i = 0; i < entries.length; i++) {
-    const [name, field] = entries[i]!;
-    out[name] = defaultValueFor(field);
+  const out: Record<string, any> = target ?? {};
+  if (target === undefined) {
+    for (let i = 0; i < entries.length; i++) {
+      const [name, field] = entries[i]!;
+      out[name] = defaultValueFor(field);
+    }
   }
 
   const reader = new ByteReader(bytes);
@@ -725,7 +728,7 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
           k = readScalarValue(entryReader, keyField.kind);
         } else if (eNum === 2) {
           if (valueField.kind === 'message' && eWire === 2) {
-            v = decodeWithDepth(valueField.messageCodec!, entryReader.readLengthDelimited(), maxDepth, depth + 1);
+            v = decodeWithDepth(valueField.messageCodec!, entryReader.readLengthDelimited(), maxDepth, depth + 1, v);
           } else if (eWire === wireTypeFor(valueField)) {
             v = readScalarValue(entryReader, valueField.kind);
           } else {
@@ -736,9 +739,10 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
         }
       }
       const keyStr = String(k);
-      if (keyStr !== '__proto__' && keyStr !== 'constructor' && keyStr !== 'prototype') {
-        out[name][keyStr] = v;
+      if (Object.getPrototypeOf(out[name]) !== null) {
+        out[name] = Object.assign(Object.create(null), out[name]);
       }
+      out[name][keyStr] = v;
       continue;
     }
 
@@ -748,7 +752,7 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
         continue;
       }
       const slice = reader.readLengthDelimited();
-      out[name] = decodeWithDepth(effective.messageCodec!, slice, maxDepth, depth + 1);
+      out[name] = decodeWithDepth(effective.messageCodec!, slice, maxDepth, depth + 1, out[name]);
       continue;
     }
 
@@ -765,16 +769,23 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
 const INTERNAL_DECODE = Symbol('barejs.grpc.decode');
 
 interface InternalCodec<T> extends ProtoCodec<T> {
-  [INTERNAL_DECODE]?: (bytes: Uint8Array, maxDepth: number, depth: number) => T;
+  [INTERNAL_DECODE]?: (bytes: Uint8Array, maxDepth: number, depth: number, target?: Record<string, any>) => T;
 }
 
-function decodeWithDepth(codec: ProtoCodec<any>, bytes: Uint8Array, maxDepth: number, depth: number): any {
+function decodeWithDepth(
+  codec: ProtoCodec<any>,
+  bytes: Uint8Array,
+  maxDepth: number,
+  depth: number,
+  target?: Record<string, any>
+): any {
   const internal = (codec as InternalCodec<any>)[INTERNAL_DECODE];
-  if (internal) return internal(bytes, maxDepth, depth);
+  if (internal) return internal(bytes, maxDepth, depth, target);
   if (depth > maxDepth) {
     throw new Error(`[BareJS gRPC] Protobuf nesting depth exceeds maxDepth (${maxDepth})`);
   }
-  return codec.decode(bytes, { maxDepth: maxDepth - depth });
+  const decoded = codec.decode(bytes, { maxDepth: maxDepth - depth });
+  return target && decoded && typeof decoded === 'object' ? Object.assign(target, decoded) : decoded;
 }
 
 function scalarField<T>(kind: ProtoScalarKind, fieldNumber: number): ProtoFieldDef<T> {
@@ -860,7 +871,25 @@ export const proto: ProtoBuilder = {
   },
   enum<E extends Record<string, number>>(fieldNumber: number, values: E): ProtoFieldDef<E[keyof E]> {
     validateFieldNumber(fieldNumber);
-    return { kind: 'enum', fieldNumber, enumValues: values };
+    const numericEntries = Object.entries(values).filter(([, v]) => typeof v === 'number');
+    if (numericEntries.length === 0) {
+      throw new RangeError('[BareJS gRPC] Proto3 enum must define at least one numeric value starting with 0');
+    }
+    for (const [k, v] of numericEntries) {
+      if (!Number.isInteger(v) || v < -2147483648 || v > 2147483647) {
+        throw new RangeError(`[BareJS gRPC] Proto3 enum value "${k}" must be a 32-bit signed integer (got ${v})`);
+      }
+    }
+    if (numericEntries[0]![1] !== 0) {
+      throw new RangeError(
+        `[BareJS gRPC] Proto3 enum first value must be 0 (got "${numericEntries[0]![0]}" = ${numericEntries[0]![1]})`
+      );
+    }
+    const cleanValues: Record<string, number> = {};
+    for (const [k, v] of numericEntries) {
+      cleanValues[k] = v;
+    }
+    return { kind: 'enum', fieldNumber, enumValues: cleanValues };
   },
   nested<T>(fieldNumber: number, messageCodec: ProtoCodec<T>): ProtoFieldDef<T | undefined> {
     validateFieldNumber(fieldNumber);
@@ -912,8 +941,13 @@ export const proto: ProtoBuilder = {
       byNumber.set(field.fieldNumber, { name: propName, field });
     }
 
-    const decodeInternal = (bytes: Uint8Array, maxDepth: number, depth: number): ProtoMessageType<F> =>
-      decodeMessageInternal<F>(entries, byNumber, bytes, maxDepth, depth);
+    const decodeInternal = (
+      bytes: Uint8Array,
+      maxDepth: number,
+      depth: number,
+      target?: Record<string, any>
+    ): ProtoMessageType<F> =>
+      decodeMessageInternal<F>(entries, byNumber, bytes, maxDepth, depth, target);
 
     const codec: InternalCodec<ProtoMessageType<F>> = {
       ...(name ? { name } : {}),
@@ -1018,8 +1052,16 @@ export function toProto(
     }
   }
 
+  // Auto-infer package when omitted and all dotted service names share a single prefix.
+  const prefixes = new Set<string>();
+  for (const [svcName] of entries) {
+    const dot = svcName.lastIndexOf('.');
+    if (dot > 0) prefixes.add(svcName.slice(0, dot));
+  }
+  const effectivePackage = packageName || (prefixes.size === 1 ? [...prefixes][0] : undefined);
+
   const lines: string[] = ['syntax = "proto3";'];
-  if (packageName) lines.push(`package ${packageName};`);
+  if (effectivePackage) lines.push(`package ${effectivePackage};`);
   lines.push('');
 
   for (const codec of messageOrder) {
@@ -1044,19 +1086,50 @@ export function toProto(
     lines.push('');
   }
 
-  for (const [enumName, values] of enumDefs.entries()) {
+  const usedEnumValueNames = new Set<string>();
+  for (const [enumName, rawValues] of enumDefs.entries()) {
+    const numEntries = Object.entries(rawValues).filter(([, v]) => typeof v === 'number');
+    const seenNums = new Set<number>();
+    let hasAlias = false;
+    for (const [, v] of numEntries) {
+      if (seenNums.has(v)) {
+        hasAlias = true;
+        break;
+      }
+      seenNums.add(v);
+    }
     lines.push(`enum ${enumName} {`);
-    for (const [k, v] of Object.entries(values)) {
-      lines.push(`  ${k} = ${v};`);
+    if (hasAlias) lines.push('  option allow_alias = true;');
+    for (const [k, v] of numEntries) {
+      const baseName = k.replace(/[^A-Za-z0-9_]/g, '_') || 'VALUE';
+      let emitName = baseName;
+      if (usedEnumValueNames.has(emitName)) {
+        const prefixed = `${enumName.toUpperCase()}_${baseName}`;
+        emitName = prefixed;
+        let suffix = 2;
+        while (usedEnumValueNames.has(emitName)) {
+          emitName = `${prefixed}_${suffix++}`;
+        }
+      }
+      usedEnumValueNames.add(emitName);
+      lines.push(`  ${emitName} = ${v};`);
     }
     lines.push('}');
     lines.push('');
   }
 
+  const usedServiceNames = new Set<string>();
   for (const [svcName, svc] of entries) {
-    const shortName = packageName && svcName.startsWith(`${packageName}.`)
-      ? svcName.slice(packageName.length + 1)
+    const rawShort = effectivePackage && svcName.startsWith(`${effectivePackage}.`)
+      ? svcName.slice(effectivePackage.length + 1)
       : svcName;
+    const baseShort = rawShort.replace(/[^A-Za-z0-9_]/g, '_') || 'Service';
+    let shortName = baseShort;
+    let suffix = 2;
+    while (usedServiceNames.has(shortName)) {
+      shortName = `${baseShort}_${suffix++}`;
+    }
+    usedServiceNames.add(shortName);
     lines.push(`service ${shortName} {`);
     for (const [methodName, spec] of Object.entries(svc)) {
       const kind = spec.kind ?? 'unary';

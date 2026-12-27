@@ -1,22 +1,36 @@
 # When to use BareJS
 
-BareJS is a framework for APIs and servers in TypeScript. This page helps you decide before you start: what it does well, where another tool is the better choice, and what its design costs you.
+BareJS is a framework for APIs, servers and AI apps in TypeScript. This page helps you decide before you start: what it does well, where another tool is the better choice, and what its design costs you.
+
+## What stands out
+
+**Made for AI, in the same package.**
+
+- **AI can use your API.** One line, [`mcp()`](guide.md#offer-your-routes-to-an-ai-mcp), offers your routes as tools to Claude, Cursor, ChatGPT and other MCP clients. A call goes through the same middleware and checks as a request, and users can [sign in with OAuth](guide.md#logins-for-the-mcp-endpoint).
+- **You can build your own agent.** [`createAgent()`](guide.md#agents-and-memory) works with OpenAI, Anthropic or a compatible model. It can use your routes as tools, stop at a token limit, ask a person before a dangerous step, and go on after a crash.
+- **The agent can remember.** `createMemory()` keeps notes apart for each user and finds them in many languages, also in those without spaces between words, such as Lao, Thai and Chinese.
+- **Your chat page gets the text as it is written.** [`aiStream()` and `aiDataStream()`](guide.md#stream-text-to-the-browser) stream it, also to the Vercel AI SDK.
+- **Your coding assistant knows BareJS.** The package contains `llms.txt`, and there is a [skill](guide.md#teach-your-ai-assistant) for Claude Code, Cursor, Codex and OpenCode.
+
+**One schema, many uses.** Write a schema once: it checks the request, gives the types in the handler and in the client, makes the API docs, describes the AI tool, and removes fields that must not leave the server. TypeBox and Zod come with BareJS.
+
+**Built in, with no other packages.** Logins, rate limits, uploads, WebSocket, jobs, workflows, metrics and a [page to inspect requests](guide.md#logs-metrics-and-health) install as one package without dependencies.
+
+**The same code on Bun, Node.js and Deno.** Every change is tested on all three. On Linux it can use [all CPU cores](guide.md#several-cpu-cores), and it also runs on [AWS Lambda](deploy.md#6-aws-lambda).
 
 ## A good fit
 
 | Your project | What BareJS brings |
 | :--- | :--- |
-| A JSON API for a web or mobile app | One schema checks the request, gives the types in the handler, and makes the API docs. A `response` schema also removes fields that must not leave the server. |
+| An AI chat, an agent or an MCP server | [Tools, agents, memory and streamed text](guide.md#ai-tools-agents-and-memory). A [demo](https://github.com/xarhang/bareJS/tree/main/examples/ai-fullstack-app) runs without an API key. |
+| A JSON API for a web or mobile app | Routes, checked input, clear errors and API docs with [one line](guide.md#typed-client-openapi-and-json-rpc). |
 | The backend of a React, Vue or Svelte app | The app calls your routes with [`bareRpc`](guide.md#typed-client-openapi-and-json-rpc), a client that knows their types without generated code. [`staticFile()` with `spa: true`](integrations.md#10-frontend-ssr-spa--full-stack-patterns) serves the built files from the same server, and every page address opens the app. |
 | Logins and protection | [Passwords, tokens, cookies, roles](guide.md#logins-and-security), CSRF, security headers and [rate limits](guide.md#limits-and-repeated-requests) are built in. With `idempotency()`, a payment request that is sent twice runs once. |
 | Chat, live updates, notifications | [WebSocket and SSE](guide.md#websocket-and-sse) are in the core, with types on both ends. |
 | Uploads and downloads | [Files](guide.md#files) have limits on size, number and type. Large uploads can be streamed to disk, and a stopped download can continue. |
-| An API that AI assistants should use | [`mcp()`](guide.md#offer-your-routes-to-an-ai-mcp) offers the routes as tools. A call goes through the same middleware and checks as a request. |
-| Your own AI chat or agent | [Agents with tools, memory and streamed text](guide.md#ai-tools-agents-and-memory), with OpenAI, Anthropic or a compatible model. |
 | Work after the reply, or in many steps | [Jobs, signed webhooks](guide.md#work-after-the-reply-and-webhooks), and [workflows that survive a restart](guide.md#workflows-that-survive-a-restart), such as an order that is paid, packed and sent. |
 | Simple web pages without a front end framework | [HTML templates, JSX on the server and static sites](guide.md#html-jsx-and-static-sites) made at build time. |
 | A server that you must watch | [Logs, health checks, Prometheus metrics](guide.md#logs-metrics-and-health) and OpenTelemetry traces. |
-| The same app on Bun, Node.js and Deno | The code stays the same, and every change is tested on all three. On Linux it can use [all CPU cores](guide.md#several-cpu-cores). It also runs on [AWS Lambda](deploy.md#6-aws-lambda). |
 
 ## Not a good fit
 

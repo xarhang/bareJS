@@ -14,6 +14,25 @@ const chromiumPath = process.env.CI
       "/usr/bin/google-chrome"
     ].find((p): p is string => Boolean(p && existsSync(p)));
 
+const scalarStub = readFileSync(join(import.meta.dir, "fixtures/scalar-stub.js"), "utf8");
+
+const newOfflineContext = async (b: Browser) => {
+  const context = await b.newContext();
+  await context.route("**/*", (route) => {
+    const url = route.request().url();
+    if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(url)) return route.continue();
+    if (url.startsWith("https://cdn.jsdelivr.net/npm/@scalar/api-reference")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/javascript; charset=utf-8",
+        body: scalarStub
+      });
+    }
+    return route.abort("blockedbyclient");
+  });
+  return context;
+};
+
 describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E & Security Tests", () => {
   let browser: Browser;
   let server: any;
@@ -88,7 +107,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
   });
 
   test("Browser renders HTML, verifies security headers & HttpOnly cookie isolation", async () => {
-    const context = await browser.newContext();
+    const context = await newOfflineContext(browser);
     const page = await context.newPage();
 
     const response = await page.goto(`${baseUrl}/app`);
@@ -120,7 +139,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
   });
 
   test("Browser EventSource (SSE) and WebSocket work end-to-end", async () => {
-    const context = await browser.newContext();
+    const context = await newOfflineContext(browser);
     const page = await context.newPage();
     await page.goto(`${baseUrl}/app`);
 
@@ -161,12 +180,16 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
   });
 
   test("Browser loads /docs OpenAPI UI and blocks XSS/invalid JSON validation", async () => {
-    const context = await browser.newContext();
+    const context = await newOfflineContext(browser);
     const page = await context.newPage();
+    const pageErrors: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(String(e)));
 
     await page.goto(`${baseUrl}/docs`);
     const dataUrl = await page.getAttribute("#api-reference", "data-url");
     expect(dataUrl).toBe("/docs/json");
+    await page.waitForFunction(() => document.documentElement.dataset.scalarLoaded === "Playwright API Docs");
+    expect(pageErrors).toEqual([]);
 
     // Validation check from browser
     const valRes = await page.evaluate(async () => {
@@ -193,7 +216,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
       .get("/docs/:file", (ctx) => send(`docs/${ctx.params.file}`))
       .get("/:file", (ctx) => send(`docs/${ctx.params.file}`));
     const siteServer: any = await site.listen(await freePort(), "127.0.0.1");
-    const context = await browser.newContext();
+    const context = await newOfflineContext(browser);
     try {
       const page = await context.newPage();
       const failures: string[] = [];

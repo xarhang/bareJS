@@ -4,6 +4,7 @@
  */
 import type { IncomingMessage } from 'node:http';
 import { Context, TRUSTED_FRAMING } from './context';
+import { ChunkList } from './read-body';
 
 const { versions } = (globalThis as any).process ?? {};
 /** The engine of Deno has its own `node:http`, for which none of this was measured. */
@@ -160,23 +161,36 @@ export class LazyRequest {
     const { incoming } = this;
     return new Promise((resolve, reject) => {
       let first: Buffer | undefined;
-      let rest: Buffer[] | undefined;
-      let total = 0;
+      let chunks: ChunkList | undefined;
       let failed = false;
       incoming.on('data', (chunk: Buffer) => {
         if (failed) return;
-        total += chunk.byteLength;
-        if (total > this._maxBody) {
+        if (chunks !== undefined) {
+          if (chunks.size + chunk.byteLength > this._maxBody) {
+            failed = true;
+            chunks = undefined;
+            reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
+          } else chunks.add(chunk);
+        } else if (first === undefined) {
+          if (chunk.byteLength > this._maxBody) {
+            failed = true;
+            reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
+          } else first = chunk;
+        } else if (first.byteLength + chunk.byteLength > this._maxBody) {
           failed = true;
-          first = rest = undefined;
+          first = undefined;
           reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
-        } else if (first === undefined) first = chunk;
-        else (rest ??= [first]).push(chunk);
+        } else {
+          chunks = new ChunkList();
+          chunks.add(first);
+          chunks.add(chunk);
+          first = undefined;
+        }
       });
       incoming.on('end', () => {
         if (failed) return;
         try {
-          resolve(convert(rest ? Buffer.concat(rest, total) : first ?? new Uint8Array(0)));
+          resolve(convert(chunks !== undefined ? chunks.bytes() : first ?? new Uint8Array(0)));
         } catch (err) {
           // For example text that is longer than a string can be
           reject(err);

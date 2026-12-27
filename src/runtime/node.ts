@@ -17,6 +17,7 @@ import { serveUws, tryLoadUws } from './uws';
 import { createWsRelay } from '../core/ws-relay';
 import { attachNodeWebSocket, shouldUpgradeCallback, WS_CLOSE } from './node-ws';
 import { readsForm } from '../utils/form-params';
+import { readsWholeBody } from '../core/whole-body';
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -256,7 +257,7 @@ function makeRequest(url: string, method: string, headers: Headers, body: Readab
     init.duplex = 'half';
   }
   const webReq = new Request(url, init);
-  if (body) readsForm(webReq);
+  if (body) readsWholeBody(readsForm(webReq));
   (webReq as any)[TRUSTED_FRAMING] = true;
   return webReq;
 }

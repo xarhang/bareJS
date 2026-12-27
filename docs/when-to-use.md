@@ -12,7 +12,7 @@ BareJS is a framework for APIs, servers and AI apps in TypeScript. This page hel
 - **Your chat page gets the text as it is written.** [`aiStream()` and `aiDataStream()`](guide.md#stream-text-to-the-browser) stream it, also to the Vercel AI SDK.
 - **Your coding assistant knows BareJS.** The package contains `llms.txt`, and there is a [skill](guide.md#teach-your-ai-assistant) for Claude Code, Cursor, Codex and OpenCode.
 
-**One schema, many uses.** Write a schema once: it checks the request, gives the types in the handler and in the client, makes the API docs, describes the AI tool, and removes fields that must not leave the server. TypeBox and Zod come with BareJS.
+**One schema, many uses.** Write a schema once: it checks the request, gives the types in the handler and in the client, makes the API docs, describes the AI tool, and removes fields that must not leave the server. TypeBox and Zod come with BareJS, and [Valibot and ArkType](guide.md#validation) work too.
 
 **Built in, with no other packages.** Logins, rate limits, uploads, WebSocket, jobs, workflows, metrics and a [page to inspect requests](guide.md#logs-metrics-and-health) install as one package without dependencies.
 

@@ -10,6 +10,7 @@
         "group": "Documentation",
         "pages": [
           "start",
+          "when-to-use",
           "guide",
           "reference",
           "errors",

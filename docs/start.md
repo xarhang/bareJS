@@ -245,6 +245,7 @@ There is no build step. `Ctrl+C` or a `SIGTERM` lets running requests finish bef
 | To do this | Read |
 | :--- | :--- |
 | Logins, cookies, uploads, WebSocket, SSE | [Guide](guide.md) |
+| See whether BareJS fits your project | [When to use BareJS](when-to-use.md) |
 | Look up a method or an option | [Reference](reference.md) |
 | Find out what an error means | [Error codes](errors.md) |
 | Copy a complete recipe | [Cookbook](cookbook.md) |

@@ -992,6 +992,7 @@ An error reply is JSON with a `code`. Compare `code`, not `message`.
 
 - [llms-full.txt](https://xarhang.github.io/bareJS/llms-full.txt): this file, all pages below and the examples in one file.
 - [Getting started](https://xarhang.github.io/bareJS/docs/start.md): a small API step by step.
+- [When to use BareJS](https://xarhang.github.io/bareJS/docs/when-to-use.md): which projects it fits, where another tool is better, and what its design costs.
 - [Guide](https://xarhang.github.io/bareJS/docs/guide.md): every task with more explanation.
 - [Reference](https://xarhang.github.io/bareJS/docs/reference.md) and [error codes](https://xarhang.github.io/bareJS/docs/errors.md): part 3 with example replies.
 - [Cookbook](https://xarhang.github.io/bareJS/docs/cookbook.md): complete recipes, such as logins with roles, webhooks and an outbox.

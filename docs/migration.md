@@ -162,6 +162,17 @@ app.post('/import', async (ctx) => {
 
 An empty body, and a body that is not sent as JSON, still give `null`.
 
+`ctx.setCookie()` throws when the name, path or domain has a character that a cookie cannot have: a control character, a letter outside ASCII, `;`, and in a name also a space or `=`. `barejs/edge` left these out before. Percent-encode a path in another language, and use the ASCII form of a domain (`xn--…`). Values may still hold any text.
+
+In JSX, a `style` property is left out when its value would end its own declaration. Write each declaration as its own property:
+
+```typescript
+const before = { color: 'red; margin: 0' }; // color is left out now
+const after = { color: 'red', margin: 0 };
+```
+
+`app.useLog()` prints the path without the query.
+
 ### Upgrading to 0.3.12
 
 `0.3.12` fixes security problems in most modules, so upgrade even if some of these changes affect you.

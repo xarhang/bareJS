@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sha: ['676c65c', 'ffb68984347eb0815057131072a1f268cf40df6a']
+        sha: ['676c65ca9b278b7ce811087e0053079dae2ed5a0', 'ffb68984347eb0815057131072a1f268cf40df6a']
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,4 +53,23 @@ jobs:
           console.log(`SUMMARY node=${process.version} pass=${pass} fail=${fail}`);
           process.exit(fail ? 1 : 0);
           E
-          node win413.mjs
+          node win413.mjs || true
+          cat > plain.mjs <<'E'
+          import http from 'node:http';
+          import net from 'node:net';
+          for (const mode of ['plain', 'pause']) {
+            const srv = http.createServer((q, r) => { let n = 0, done = false; q.on('error', () => {}); q.on('data', d => { n += d.length; if (n > 100000 && !done) { done = true; if (mode === 'pause') q.pause(); r.writeHead(413, { connection: 'close' }); r.end('Payload Too Large'); } }); q.on('end', () => { if (!done) r.end('ok'); }); });
+            await new Promise(r => srv.listen(0, '127.0.0.1', r));
+            let got = 0; const errs = new Set();
+            for (let i = 0; i < 10; i++) got += await new Promise(res => {
+              const s = net.connect(srv.address().port, '127.0.0.1'); let o = '';
+              s.on('data', d => o += d); s.on('error', e => errs.add(e.code)); s.on('close', () => res(o.startsWith('HTTP/1.1 413') ? 1 : 0));
+              s.write('POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n');
+              (async () => { const b = Buffer.from('1\r\nx\r\n'.repeat(4096)); for (let k = 0; k < 30; k++) if (!s.write(b)) await new Promise(r => s.once('drain', r)); s.end('0\r\n\r\n'); })();
+              setTimeout(() => s.destroy(), 5000);
+            });
+            console.log('PLAIN NODE', mode, 'got 413:', got, 'of 10', [...errs].join());
+          }
+          process.exit();
+          E
+          node plain.mjs

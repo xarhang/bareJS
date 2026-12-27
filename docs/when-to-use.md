@@ -16,7 +16,7 @@ BareJS is a framework for APIs and servers in TypeScript. This page helps you de
 
 | Your project | Why, and what to use |
 | :--- | :--- |
-| React, Vue or Svelte pages rendered on the server (SSR) | BareJS works well behind such a front end, but it does not render its components on the server. Leave that to Next.js, Nuxt or SvelteKit, and [mount BareJS inside them](integrations.md#7-meta-frameworks-nextjs-astro-sveltekit-nuxt-remix-solidstart-tanstack-start) as the API. |
+| React, Vue or Svelte pages made on the server (SSR) | With SSR, the server sends each page as finished HTML, so it shows sooner and search engines can read it; then the browser makes it interactive. BareJS does not do this for React, Vue or Svelte. If you need it, use Next.js, Nuxt or SvelteKit for the pages, and [put BareJS inside as the API](integrations.md#7-meta-frameworks-nextjs-astro-sveltekit-nuxt-remix-solidstart-tanstack-start). If your app is built in the browser, as with Vite, you do not need SSR and BareJS fits well. |
 | Background jobs that several machines share | A job is work done after the reply, such as sending an email. On one machine, [`barejs/queue`](guide.md#background-queue-barejsqueue-signed-webhooks-barejswebhooks-prometheus-barejsmetrics--ai-streaming-barejsai) does this well, with retries, and with a store the jobs survive a restart. With several machines, each has its own list: a free machine cannot take jobs from a busy one. If you need that, use BullMQ, SQS or QStash for the jobs, and keep BareJS for the API. |
 
 ## Good to know before you start

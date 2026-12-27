@@ -417,6 +417,53 @@ const genValue = (r: Rng, s: S, defs: S[], depth = 0, plantExtra = false): any =
   }
 };
 
+const genInvalidValue = (r: Rng, s: S, defs: S[], depth = 0): any => {
+  if (depth >= 3) return r.pick([1.5, '__invalid__', null]);
+  switch (s.t) {
+    case 'int': return r.pick([1.5, -0.25, '42', null, true]);
+    case 'number': return r.pick(['1', true, null, {}]);
+    case 'string': return r.pick([123, false, null, []]);
+    case 'bool': return r.pick(['true', 1, 0, null]);
+    case 'null': return r.pick([false, 0, '']);
+    case 'const':
+    case 'enum': return r.pick(['__invalid__', 999999, false]);
+    case 'arr': return r.bool(0.4)
+      ? r.pick(['not-arr', {}])
+      : [genInvalidValue(r, s.s ?? { t: 'int' }, defs, depth + 1)];
+    case 'tuple': return r.bool(0.5) ? 'not-tuple' : [genInvalidValue(r, (s.list ?? [{ t: 'int' }])[0]!, defs, depth + 1)];
+    case 'obj': {
+      const props = s.props ?? [];
+      const reqProps = props.filter((p) => !p.opt);
+      const choices: Array<'missing' | 'wrongProp' | 'extra' | 'wrongType'> = ['wrongType'];
+      if (reqProps.length > 0) choices.push('missing');
+      if (props.length > 0) choices.push('wrongProp');
+      if (s.strict) choices.push('extra');
+      const mode = r.pick(choices);
+      if (mode === 'wrongType') return r.pick([123, 'not-obj', [], null]);
+      const out = genValue(r, s, defs, depth + 1, false);
+      if (!out || typeof out !== 'object' || Array.isArray(out)) return 'not-obj';
+      if (mode === 'missing') {
+        delete out[r.pick(reqProps).name];
+      } else if (mode === 'wrongProp') {
+        const p = r.pick(props);
+        out[p.name] = genInvalidValue(r, p.s, defs, depth + 1);
+      } else {
+        out[EXTRA_FIELD] = EXTRA_VAL;
+      }
+      return out;
+    }
+    case 'rec': return r.bool(0.5) ? r.pick([[], 'x']) : { k: genInvalidValue(r, s.s ?? { t: 'int' }, defs, depth + 1) };
+    case 'pats': return r.bool(0.4)
+      ? r.pick([[], 'x'])
+      : s.strict ? { 'bad_key!': 1 } : { '12': genInvalidValue(r, s.s ?? { t: 'int' }, defs, depth + 1) };
+    case 'names': return { 'bad_key!': 1 };
+    case 'union':
+    case 'inter': return r.pick([1.5, '__invalid__', [], null]);
+    case 'ref': return defs[s.ref ?? 0] ? genInvalidValue(r, defs[s.ref ?? 0]!, defs, depth + 1) : 1.5;
+    default: return 1.5;
+  }
+};
+
 const compileSchema = (lib: any, engine: SchemaEngine, root: S, defs: S[]): any => {
   if (engine === 'typebox' && lib.Type) {
     if (defs.length === 0) return toTypeBoxSchema(lib.Type, root);
@@ -450,7 +497,7 @@ const runSchema = async (c: Extract<Case, { kind: 'schema' }>, t: Target): Promi
 
   const oldPort = await t.serve(build(oldLib));
   const newPort = await t.serve(build(newLib));
-  for (const doc of c.docs.slice(0, 4)) {
+  for (const doc of c.docs.slice(0, 6)) {
     const oldRes = await sendReq(oldPort, 'POST', '/s', { 'content-type': 'application/json' }, doc.json);
     const newRes = await sendReq(newPort, 'POST', '/s', { 'content-type': 'application/json' }, doc.json);
     compareResponses('schema', 'POST', '/s', oldRes, newRes, { engine: c.engine, mode: c.mode, schema: toFullJsonSchema(c.schema, c.defs) });
@@ -474,7 +521,7 @@ const runRouting = async (c: Extract<Case, { kind: 'routing' }>, t: Target): Pro
       const fn = (ctx: any) => {
         switch (rt.reply) {
           case 'text': return ctx.text(`ok:${ctx.params.id ?? ctx.params.name ?? ''}`);
-          case 'json': return ctx.json({ p: ctx.params, q: ctx.query });
+          case 'json': return ctx.json({ p: ctx.params, q: ctx.query, ...(typeof ctx.queryAll === 'function' ? { qa: ctx.queryAll('a') } : {}) });
           case 'html': return ctx.html('<p>hello</p>');
           case 'bytes': return ctx.bytes(new Uint8Array([1, 2, 3, 4]), 'application/octet-stream');
           case 'redirect': return ctx.redirect('/target', 302);
@@ -503,7 +550,7 @@ const runRouting = async (c: Extract<Case, { kind: 'routing' }>, t: Target): Pro
 
   const oldPort = await t.serve(build(oldLib));
   const newPort = await t.serve(build(newLib));
-  for (const req of c.reqs.slice(0, 6)) {
+  for (const req of c.reqs.slice(0, 8)) {
     const oldRes = await sendReq(oldPort, req.method, req.path);
     const newRes = await sendReq(newPort, req.method, req.path);
     compareResponses('routing', req.method, req.path, oldRes, newRes);
@@ -538,15 +585,21 @@ const runMiddleware = async (c: Extract<Case, { kind: 'middleware' }>, t: Target
     return app;
   };
 
-  let token = '';
+  const tokens: Record<string, string> = {};
   if (c.auth === 'jwt' && newLib.createToken) {
-    token = await newLib.createToken({ sub: 'u1', role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 }, FIXED_SECRET);
+    const now = Math.floor(Date.now() / 1000);
+    tokens.JWT_TOKEN = await newLib.createToken({ sub: 'u1', role: 'admin', exp: now + 3600 }, FIXED_SECRET);
+    tokens.JWT_WRONG_ROLE = await newLib.createToken({ sub: 'u2', role: 'user', exp: now + 3600 }, FIXED_SECRET);
+    tokens.JWT_EXPIRED = await newLib.createToken({ sub: 'u1', role: 'admin', exp: now - 3600 }, FIXED_SECRET);
+    tokens.JWT_BAD_SIG = await newLib.createToken({ sub: 'u1', role: 'admin', exp: now + 3600 }, `${FIXED_SECRET}-wrong`);
   }
   const oldPort = await t.serve(build(oldLib));
   const newPort = await t.serve(build(newLib));
-  for (const req of c.reqs.slice(0, 4)) {
+  for (const req of c.reqs.slice(0, 6)) {
     const hdrs: Record<string, string> = { ...req.headers };
-    if (hdrs.authorization === 'JWT_TOKEN') hdrs.authorization = `Bearer ${token}`;
+    if (hdrs.authorization && Object.hasOwn(tokens, hdrs.authorization)) {
+      hdrs.authorization = `Bearer ${tokens[hdrs.authorization]}`;
+    }
     const oldRes = await sendReq(oldPort, req.method, req.path, hdrs, req.method === 'POST' ? req.body : undefined);
     const newRes = await sendReq(newPort, req.method, req.path, hdrs, req.method === 'POST' ? req.body : undefined);
     compareResponses('middleware', req.method, req.path, oldRes, newRes);
@@ -716,6 +769,32 @@ const area: Area<Case> = {
       docs: [{ json: '{"id":7,"name":"ok","Zextra":"S3CRET-MARK"}' }]
     },
     {
+      kind: 'schema',
+      engine: 'plain',
+      mode: 'body',
+      defs: [],
+      schema: { t: 'obj', strict: true, props: [{ name: 'id', opt: false, s: { t: 'int' } }, { name: 'name', opt: true, s: { t: 'string' } }] },
+      docs: [
+        { json: '{"id":7,"name":"ok"}' },
+        { json: '{"id":1.5,"name":"ok"}' },
+        { json: '{"name":"ok"}' },
+        { json: '{"id":"7"}' },
+        { json: '{"id":7,"Zextra":"x"}' }
+      ]
+    },
+    {
+      kind: 'schema',
+      engine: 'native',
+      mode: 'body',
+      defs: [],
+      schema: { t: 'obj', strict: true, props: [{ name: 'count', opt: false, s: { t: 'int' } }] },
+      docs: [
+        { json: '{"count":3}' },
+        { json: '{"count":1.5}' },
+        { json: '{}' }
+      ]
+    },
+    {
       kind: 'routing',
       routes: [
         { method: 'GET', path: '/items/:id', reply: 'json' },
@@ -732,6 +811,26 @@ const area: Area<Case> = {
         { method: 'GET', path: '/sub/item/7' },
         { method: 'GET', path: '/missing' },
         { method: 'POST', path: '/items/42' }
+      ]
+    },
+    {
+      kind: 'routing',
+      routes: [
+        { method: 'GET', path: '/items/:id', reply: 'json' },
+        { method: 'GET', path: '/files/*', reply: 'json' },
+        { method: 'GET', path: '/h', reply: 'json' }
+      ],
+      useRouter: false,
+      dupParam: false,
+      reqs: [
+        { method: 'GET', path: '/items/%41?a=%41' },
+        { method: 'GET', path: '/items/a%2Fb?a=x%2Fy' },
+        { method: 'GET', path: '/items/%E0%BA%A5?a=%E0%BA%A5&%E0%BA%A5=1' },
+        { method: 'GET', path: '/items/a+b?a=hello+world&k+1=v+2' },
+        { method: 'GET', path: '/h?a=1&a=2&a=%41' },
+        { method: 'GET', path: '/items/bad%2?a=1%2&b=%ZZ' },
+        { method: 'GET', path: '/h?a=%&b=%E0%BA' },
+        { method: 'GET', path: '/files/a%2Fb/%E0%BA%A5' }
       ]
     },
     {
@@ -752,6 +851,43 @@ const area: Area<Case> = {
         { method: 'POST', path: '/act', headers: { origin: 'https://app.example.com', 'idempotency-key': 'k-1', authorization: 'JWT_TOKEN' }, body: 'hi' }
       ]
     },
+    {
+      kind: 'middleware',
+      cors: false,
+      securityHeaders: false,
+      compress: false,
+      etag: false,
+      csrf: false,
+      rateLimit: false,
+      idempotency: false,
+      auth: 'jwt',
+      role: true,
+      reqs: [
+        { method: 'GET', path: '/admin', headers: { authorization: 'JWT_TOKEN' }, body: '' },
+        { method: 'GET', path: '/admin', headers: { authorization: 'JWT_WRONG_ROLE' }, body: '' },
+        { method: 'GET', path: '/open', headers: { authorization: 'JWT_EXPIRED' }, body: '' },
+        { method: 'GET', path: '/open', headers: { authorization: 'JWT_BAD_SIG' }, body: '' },
+        { method: 'GET', path: '/open', headers: {}, body: '' }
+      ]
+    },
+    {
+      kind: 'middleware',
+      cors: false,
+      securityHeaders: false,
+      compress: false,
+      etag: false,
+      csrf: false,
+      rateLimit: false,
+      idempotency: false,
+      auth: 'basic',
+      role: false,
+      reqs: [
+        { method: 'GET', path: '/open', headers: { authorization: 'Basic ' + Buffer.from('admin:pass').toString('base64') }, body: '' },
+        { method: 'GET', path: '/open', headers: { authorization: 'Basic ' + Buffer.from('admin:wrong').toString('base64') }, body: '' },
+        { method: 'GET', path: '/open', headers: { authorization: 'Basic ' + Buffer.from('other:pass').toString('base64') }, body: '' },
+        { method: 'GET', path: '/open', headers: {}, body: '' }
+      ]
+    },
     { kind: 'body', reader: 'req.text', payloadKind: 'utf8-bom', maxBytes: 1024, salt: 1 },
     { kind: 'body', reader: 'req.formData', payloadKind: 'form-valueless', maxBytes: 1024, salt: 2 },
     { kind: 'body', reader: 'upload', payloadKind: 'multipart', maxBytes: 4096, salt: 3 },
@@ -762,39 +898,60 @@ const area: Area<Case> = {
     const k = r.int(0, 3);
     if (k === 0) {
       const engine = r.pick<SchemaEngine>(['plain', 'plain', 'typebox', 'native']);
-      const mode = r.pick<SchemaMode>(['response-return', 'response-json', 'strip', 'body']);
+      const mode = engine === 'native' ? 'body' : r.pick<SchemaMode>(['response-return', 'response-json', 'strip', 'body']);
       const defCount = engine === 'plain' && r.bool(0.5) ? r.int(1, 2) : 0;
       const defs = Array.from({ length: defCount }, () => genSchema(r, 0, 0));
       const schema = genSchema(r, 0, defCount);
-      const docCount = r.int(1, 3);
-      const docs = Array.from({ length: docCount }, (_, i) => ({
-        json: JSON.stringify(genValue(r, schema, defs, 0, i > 0 && mode !== 'body' && r.bool(0.65)))
-      }));
+      const docCount = r.int(2, 4);
+      const docs = Array.from({ length: docCount }, (_, i) => {
+        const makeInvalid = (mode === 'body' || mode === 'strip') && r.bool(1 / 3);
+        const val = makeInvalid
+          ? genInvalidValue(r, schema, defs)
+          : genValue(r, schema, defs, 0, i > 0 && mode !== 'body' && r.bool(0.65));
+        return { json: JSON.stringify(val) };
+      });
       return { kind: 'schema', engine, mode, defs, schema, docs };
     }
     if (k === 1) {
       const replyTypes: Array<'text' | 'json' | 'html' | 'bytes' | 'redirect' | 'cookie' | 'header' | 'status' | 'error'> = [
-        'text', 'json', 'html', 'bytes', 'redirect', 'cookie', 'header', 'status', 'error'
+        'json', 'json', 'json', 'text', 'html', 'bytes', 'redirect', 'cookie', 'header', 'status', 'error'
       ];
       const routes = [
         { method: r.pick(['GET', 'POST', 'PUT', 'DELETE']), path: '/p/:id', reply: r.pick(replyTypes) },
         { method: 'GET', path: '/w/*', reply: r.pick(replyTypes) },
         { method: 'GET', path: '/h', reply: r.pick(replyTypes) }
       ];
-      const reqs = Array.from({ length: r.int(1, 4) }, () => ({
+      const reqs = Array.from({ length: r.int(1, 5) }, () => ({
         method: r.pick(['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS']),
-        path: r.pick(['/p/1?x=y', '/w/a/b', '/h', '/u/42', '/sub/ping', '/sub/item/5', '/nope'])
+        path: r.pick([
+          '/p/1?a=1&b=2',
+          '/p/%41?a=%41',
+          '/p/a%2Fb?a=x%2Fy',
+          '/p/%E0%BA%A5?a=%E0%BA%A5&%E0%BA%A5=1',
+          '/p/a+b?a=hello+world&k+1=v+2',
+          '/p/1?a=1&a=2&a=%41',
+          '/p/bad%2?a=1%2&b=%ZZ',
+          '/h?a=%&b=%E0%BA',
+          '/w/a%2Fb/%E0%BA%A5',
+          '/u/%41',
+          '/sub/item/%E0%BA%A5',
+          '/nope'
+        ])
       }));
       return { kind: 'routing', routes, useRouter: r.bool(0.6), dupParam: r.bool(0.5), reqs };
     }
     if (k === 2) {
       const auth = r.pick<'none' | 'jwt' | 'basic'>(['none', 'jwt', 'basic']);
-      const reqs = Array.from({ length: r.int(1, 3) }, () => {
+      const reqs = Array.from({ length: r.int(2, 5) }, () => {
         const hdrs: Record<string, string> = {};
         if (r.bool(0.6)) hdrs.origin = r.pick(['https://app.example.com', 'https://evil.test']);
         if (r.bool(0.5)) hdrs['accept-encoding'] = 'gzip';
-        if (auth === 'jwt' && r.bool(0.6)) hdrs.authorization = 'JWT_TOKEN';
-        if (auth === 'basic' && r.bool(0.6)) hdrs.authorization = 'Basic ' + Buffer.from('admin:pass').toString('base64');
+        if (auth === 'jwt' && r.bool(0.8)) {
+          hdrs.authorization = r.pick(['JWT_TOKEN', 'JWT_WRONG_ROLE', 'JWT_EXPIRED', 'JWT_BAD_SIG']);
+        }
+        if (auth === 'basic' && r.bool(0.8)) {
+          hdrs.authorization = 'Basic ' + Buffer.from(r.pick(['admin:pass', 'admin:wrong', 'other:pass'])).toString('base64');
+        }
         if (r.bool(0.3)) hdrs['idempotency-key'] = `ik-${r.int(1, 2)}`;
         return {
           method: r.pick(['GET', 'POST', 'OPTIONS']),

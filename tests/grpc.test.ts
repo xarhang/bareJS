@@ -5,6 +5,7 @@ import http2 from 'node:http2';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { BareJS } from '../src/core/bare';
 import { bareAuth, createToken } from '../src/security/auth';
 import { csrf } from '../src/security/csrf';
@@ -1924,4 +1925,125 @@ describeGrpc('barejs/grpc', () => {
 
     expect(uncaught).toEqual([]);
   });
+
+  it('closes session outside the stream event on HEADERS+DATA+RST_STREAM bursts (nodejs/node#64850)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'barejs-grpc-rr-'));
+    const srvFile = join(dir, 'srv.mjs');
+    const distGrpc = resolve(process.cwd(), 'dist', 'grpc.js');
+    const grpcSpecifier = existsSync(distGrpc)
+      ? pathToFileURL(distGrpc).href
+      : pathToFileURL(resolve(process.cwd(), 'src', 'grpc', 'index.ts')).href;
+    writeFileSync(
+      srvFile,
+      `
+import { proto, createGrpcServer } from ${JSON.stringify(grpcSpecifier)};
+const M = proto.message({ t: proto.string(1) }, 'M');
+let calls = 0;
+const srv = createGrpcServer({ maxRstPerSecond: 100, drainTimeoutMs: 100 }).service('test.S', {
+  Echo: { request: M, response: M, handler: (r) => { calls++; return { t: r.t }; } },
+  Stats: { request: M, response: M, handler: () => ({ t: String(calls) }) }
 });
+const h = await srv.listen(0, { host: '127.0.0.1' });
+console.log('READY ' + h.port);
+`
+    );
+
+    const child = spawn(process.execPath, [srvFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (d) => { stderr += d.toString(); });
+    let sock: net.Socket | undefined;
+    let session: http2.ClientHttp2Session | undefined;
+    try {
+      const port = await new Promise<number>((resolvePort, rejectPort) => {
+        let out = '';
+        const timer = setTimeout(() => rejectPort(new Error(`Server child did not start. stderr=${stderr}`)), 10_000);
+        child.stdout.on('data', (d) => {
+          out += d.toString();
+          const m = /READY (\d+)/.exec(out);
+          if (m) {
+            clearTimeout(timer);
+            resolvePort(Number(m[1]));
+          }
+        });
+        child.once('exit', (code, signal) => {
+          clearTimeout(timer);
+          rejectPort(new Error(`Server child exited early code=${code} signal=${signal} stderr=${stderr}`));
+        });
+      });
+
+      const h2Frame = (type: number, flags: number, id: number, payload: Buffer): Buffer => {
+        const hdr = Buffer.alloc(9);
+        hdr.writeUIntBE(payload.length, 0, 3);
+        hdr[3] = type;
+        hdr[4] = flags;
+        hdr.writeUInt32BE(id >>> 0, 5);
+        return Buffer.concat([hdr, payload]);
+      };
+      const encLit = (name: string, value: string): Buffer => {
+        const nb = Buffer.from(name, 'ascii');
+        const vb = Buffer.from(value, 'ascii');
+        return Buffer.concat([Buffer.from([0, nb.length]), nb, Buffer.from([vb.length]), vb]);
+      };
+      const hd = Buffer.concat([
+        encLit(':method', 'POST'),
+        encLit(':scheme', 'http'),
+        encLit(':path', '/test.S/Echo'),
+        encLit(':authority', '127.0.0.1'),
+        encLit('content-type', 'application/grpc')
+      ]);
+      const data = Buffer.from([0, 0, 0, 0, 2, 0x0a, 0x00]);
+      const rst = Buffer.from([0, 0, 0, 8]);
+
+      sock = net.connect(port, '127.0.0.1');
+      sock.on('error', () => {});
+      await new Promise<void>((resolveConn) => sock!.once('connect', resolveConn));
+      sock.write(Buffer.concat([
+        Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n', 'ascii'),
+        h2Frame(0x04, 0x00, 0, Buffer.alloc(0))
+      ]));
+
+      let sid = 1;
+      for (let batch = 0; batch < 4; batch++) {
+        const frames: Buffer[] = [];
+        for (let i = 0; i < 50; i++) {
+          frames.push(
+            h2Frame(0x01, 0x04, sid, hd),
+            h2Frame(0x00, 0x00, sid, data),
+            h2Frame(0x03, 0x00, sid, rst)
+          );
+          sid += 2;
+        }
+        sock.write(Buffer.concat(frames));
+        await new Promise((r) => setTimeout(r, 10));
+      }
+
+      await new Promise((r) => setTimeout(r, 250));
+      expect(child.exitCode).toBeNull();
+      expect(child.signalCode).toBeNull();
+
+      const M = proto.message({ t: proto.string(1) }, 'M');
+      session = openSession(port);
+      const stats = await sendGrpcCall(session, '/test.S/Stats', [frameGrpcMessage(M.encode({ t: '' }))]);
+      expect(stats.status).toBe(GrpcStatus.OK);
+      const echoCalls = Number(M.decode(stats.messages[0]!).t);
+      expect(echoCalls).toBeLessThanOrEqual(105);
+
+      const ok = await sendGrpcCall(session, '/test.S/Echo', [frameGrpcMessage(M.encode({ t: 'alive' }))]);
+      expect(ok.status).toBe(GrpcStatus.OK);
+      expect(M.decode(ok.messages[0]!).t).toBe('alive');
+    } finally {
+      sock?.destroy();
+      session?.close();
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects __proto__ field name in proto.message()', () => {
+    expect(() => proto.message({ ['__proto__']: proto.string(1) } as any)).toThrow(/__proto__/);
+    expect(() => proto.message({ __proto__: proto.string(1) } as any)).toThrow(/__proto__/);
+  });
+});
+

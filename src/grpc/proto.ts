@@ -929,6 +929,13 @@ export const proto: ProtoBuilder = {
     return { kind: 'map', fieldNumber, keyField, valueField };
   },
   message<F extends ProtoFieldMap>(fields: F, name?: string): ProtoCodec<ProtoMessageType<F>> {
+    const protoOf = Object.getPrototypeOf(fields);
+    if (
+      Object.prototype.hasOwnProperty.call(fields, '__proto__') ||
+      (protoOf !== null && protoOf !== Object.prototype && typeof protoOf === 'object' && 'fieldNumber' in protoOf)
+    ) {
+      throw new Error('[BareJS gRPC] Proto3 message field name "__proto__" is not allowed');
+    }
     const entries = Object.entries(fields);
     const byNumber = new Map<number, { name: string; field: ProtoFieldDef<any> }>();
     for (const [propName, field] of entries) {

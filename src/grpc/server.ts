@@ -535,12 +535,21 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         }
         state.count++;
         if (state.count > maxRstPerSecond) {
+          // Close the session outside the stream event loop so nghttp2 finishes walking its
+          // receive buffer before the JS stream wrappers are torn down (nodejs/node#64850, #66515).
           try {
             session.goaway(http2.constants.NGHTTP2_ENHANCE_YOUR_CALM);
           } catch {}
           try {
-            session.destroy();
+            session.close();
           } catch {}
+          setImmediate(() => {
+            if (!session.destroyed) {
+              try {
+                session.destroy();
+              } catch {}
+            }
+          });
         }
       };
 
@@ -561,6 +570,12 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       ): Promise<void> => {
         stream.on('error', () => {});
         const session = stream.session as http2.ServerHttp2Session | undefined;
+        if (session?.closed || session?.destroyed) {
+          try {
+            stream.close();
+          } catch {}
+          return;
+        }
         let finished = false;
         let timedOut = false;
         let deadlineTimer: ReturnType<typeof setTimeout> | undefined;

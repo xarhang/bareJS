@@ -16,6 +16,7 @@ type RawH2Op =
   | { op: 'headers'; sid: number; endStream: boolean; mode: 'ok' | 'missing' | 'get' | 'bad-ct' | 'big-hdr' | 'garbage'; raw: number[] }
   | { op: 'data'; sid: number; endStream: boolean; raw: number[] }
   | { op: 'rst'; sid: number; code: number }
+  | { op: 'rst-burst'; count: number; withData: boolean; code: number }
   | { op: 'goaway'; lastSid: number; code: number; debug: number[] }
   | { op: 'window'; sid: number; inc: number }
   | { op: 'raw-frame'; type: number; flags: number; sid: number; raw: number[] };
@@ -1117,6 +1118,22 @@ const buildRawH2Bytes = (c: Extract<Case, { kind: 'raw-h2' }>): Buffer => {
       const p = Buffer.alloc(4);
       p.writeUInt32BE(((op as any).code ?? 0) >>> 0, 0);
       parts.push(h2Frame(0x03, 0x00, sid, p));
+    } else if (op.op === 'rst-burst') {
+      const hd = encHpackBlock([
+        [':method', 'POST'], [':scheme', 'http'], [':path', '/fuzz.Raw/Echo'],
+        [':authority', '127.0.0.1'], ['content-type', 'application/grpc']
+      ]);
+      const data = Buffer.from([0, 0, 0, 0, 2, 0x0a, 0x00]);
+      const rst = Buffer.alloc(4);
+      rst.writeUInt32BE((op.code ?? 8) >>> 0, 0);
+      const count = Math.max(1, Math.min(80, op.count | 0));
+      let nextSid = 1;
+      for (let i = 0; i < count; i++) {
+        parts.push(h2Frame(0x01, 0x04, nextSid, hd));
+        if (op.withData) parts.push(h2Frame(0x00, 0x00, nextSid, data));
+        parts.push(h2Frame(0x03, 0x00, nextSid, rst));
+        nextSid += 2;
+      }
     } else if (op.op === 'goaway') {
       const dbg = Buffer.from(dbgArr.slice(0, 16).map((b: number) => b & 0xff));
       const p = Buffer.alloc(8 + dbg.byteLength);
@@ -1221,7 +1238,8 @@ const area: Area<Case> = {
     { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'headers', sid: 1, endStream: false, mode: 'bad-ct', raw: [] }, { op: 'goaway', lastSid: 0, code: 2, debug: [] }] },
     { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'headers', sid: 1, endStream: false, mode: 'big-hdr', raw: [] }, { op: 'goaway', lastSid: 0, code: 2, debug: [] }] },
     { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'headers', sid: 1, endStream: false, mode: 'garbage', raw: [0xff, 0xfe, 0x01] }, { op: 'data', sid: 1, endStream: true, raw: [0, 0, 0, 0, 9] }, { op: 'rst', sid: 1, code: 8 }, { op: 'goaway', lastSid: 1, code: 2, debug: [65] }] },
-    { kind: 'raw-h2', preface: 'bad', cutMid: true, ops: [{ op: 'raw-frame', type: 9, flags: 255, sid: 3, raw: [1, 2, 3, 4] }] }
+    { kind: 'raw-h2', preface: 'bad', cutMid: true, ops: [{ op: 'raw-frame', type: 9, flags: 255, sid: 3, raw: [1, 2, 3, 4] }] },
+    { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'rst-burst', count: 40, withData: true, code: 8 }] }
   ],
   gen(r: Rng): Case {
     const k = r.int(0, 7);
@@ -1296,13 +1314,14 @@ const area: Area<Case> = {
     const opCount = r.int(1, 6);
     const ops: RawH2Op[] = [];
     for (let i = 0; i < opCount; i++) {
-      const t = r.int(0, 6);
+      const t = r.int(0, 7);
       if (t === 0) ops.push({ op: 'settings', ack: r.bool(0.4), raw: Array.from({ length: r.pick([0, 3, 6]) }, () => r.int(0, 255)) });
       else if (t === 1) ops.push({ op: 'headers', sid: r.pick([0, 1, 2, 3, 5]), endStream: r.bool(0.4), mode: r.pick(['ok', 'missing', 'get', 'bad-ct', 'big-hdr', 'garbage']), raw: Array.from({ length: r.int(0, 16) }, () => r.int(0, 255)) });
       else if (t === 2) ops.push({ op: 'data', sid: r.pick([0, 1, 3]), endStream: r.bool(0.5), raw: Array.from({ length: r.int(0, 20) }, () => r.int(0, 255)) });
       else if (t === 3) ops.push({ op: 'rst', sid: r.pick([0, 1, 3, 9]), code: r.pick([0, 1, 2, 8, 11]) });
       else if (t === 4) ops.push({ op: 'goaway', lastSid: r.pick([0, 1, 3]), code: r.pick([0, 1, 2, 7, 11, 255]), debug: Array.from({ length: r.int(0, 8) }, () => r.int(0, 255)) });
       else if (t === 5) ops.push({ op: 'window', sid: r.pick([0, 1]), inc: r.pick([0, 1, 65535, 0x80000000]) });
+      else if (t === 6) ops.push({ op: 'rst-burst', count: r.int(25, 60), withData: r.bool(0.85), code: r.pick([0, 8, 11]) });
       else ops.push({ op: 'raw-frame', type: r.int(0, 15), flags: r.int(0, 255), sid: r.pick([0, 1, 2, 3]), raw: Array.from({ length: r.int(0, 16) }, () => r.int(0, 255)) });
     }
     return {

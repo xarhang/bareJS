@@ -473,22 +473,27 @@ describe('idempotency() with timeout()', () => {
           let live = 0;
           let most = 0;
           let charged = 0;
-          app.post('/pay', async () => { charged++; most = Math.max(most, ++live); await sleep(70); live--; return { charged }; });
+          // The handlers end when the test says so: with sleeps, a slow machine asks again too late
+          const [paid, failed, last] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+          app.post('/pay', async () => { charged++; most = Math.max(most, ++live); await paid.promise; live--; return { charged }; });
           let fails = 0;
-          app.post('/fail', async () => { fails++; await sleep(40); if (fails === 1) throw new Error('x'); return { fails }; });
+          app.post('/fail', async () => { fails++; if (fails === 1) { await failed.promise; throw new Error('x'); } await last.promise; return { fails }; });
           expect((await pay(app)).status).toBe(408);
           expect((await pay(app)).status).toBe(409);
-          await sleep(80);
+          paid.resolve();
+          await sleep(20);
           const again = await pay(app);
           expect([again.status, again.headers.get('x-idempotent-replayed'), await again.json()]).toEqual([200, 'true', { charged: 1 }]);
           expect([charged, most]).toEqual([1, 1]);
           // An error later on frees the key
           expect((await pay(app, 'f', '/fail')).status).toBe(408);
           expect((await pay(app, 'f', '/fail')).status).toBe(409);
-          await sleep(50);
+          failed.resolve();
+          await sleep(20);
           expect((await pay(app, 'f', '/fail')).status).toBe(408);
           expect(fails).toBe(2);
-          await sleep(50);
+          last.resolve();
+          await sleep(20);
         });
       }
 

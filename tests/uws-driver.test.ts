@@ -1041,6 +1041,8 @@ describe.skipIf(!ONLY_NODE)('the slow path of uWebSockets.js without a web Reque
     return { srv, start };
   };
   const settle = async (res: any) => {
+    // Not only a timer: on Windows, one takes about 16 ms, and there are 2,800 requests
+    for (let i = 0; i < 100 && !res._result().ended; i++) await new Promise((r) => setImmediate(r));
     for (let i = 0; i < 200 && !res._result().ended; i++) await new Promise((r) => setTimeout(r, 2));
     return res._result();
   };

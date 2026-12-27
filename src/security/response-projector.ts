@@ -461,18 +461,24 @@ const objectMember = (schema: any): ObjectMember | undefined => {
   return { props: isMap(schema.properties) ? schema.properties : {}, patterns, rest };
 };
 
-/** Whether the field `name` is declared, and the schemas of all `members` for it together: each of them applies to its value. */
+/**
+ * Whether the field `name` is declared, and its schema. The members that name it decide, together. Only when none does,
+ * the patterns that match it and the `additionalProperties` of the members without such a pattern apply, together.
+ */
 const fieldOf = (members: ObjectMember[], name: string, root: any): { isDeclared: boolean; sub: any } => {
   let isDeclared = false;
   let sub: any;
-  for (const { props, patterns, rest } of members) {
-    const isNamed = Object.hasOwn(props, name);
+  for (const { props } of members) {
+    if (!Object.hasOwn(props, name)) continue;
+    isDeclared = true;
+    sub = bothSchemas(sub, props[name], root);
+  }
+  if (isDeclared) return { isDeclared, sub };
+  for (const { patterns, rest } of members) {
     const matching = patternsFor(patterns, name);
-    if (isNamed) sub = bothSchemas(sub, props[name], root);
     for (const p of matching) sub = bothSchemas(sub, p.sub, root);
-    const isRest = !isNamed && matching.length === 0 && rest !== undefined;
-    if (isRest) sub = bothSchemas(sub, rest, root);
-    isDeclared ||= isNamed || matching.length > 0 || isRest;
+    if (matching.length === 0 && rest !== undefined) sub = bothSchemas(sub, rest, root);
+    isDeclared ||= matching.length > 0 || rest !== undefined;
   }
   return { isDeclared, sub };
 };

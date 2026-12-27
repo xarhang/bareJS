@@ -255,9 +255,13 @@ export class RouterCore {
     return Array.from(new Set(paths));
   }
 
+  private httpRoutes(): { method: string; path: string }[] {
+    return this.routes.map((r) => ({ method: r.method, path: r.path || "/" }));
+  }
+
   /** Returns every registered route as `{ method, path }` (read-only snapshot, for inspection/debugging). */
   public listRoutes(): { method: string; path: string }[] {
-    return this.routes.map((r) => ({ method: r.method, path: r.path || "/" }));
+    return this.httpRoutes();
   }
 
   /**
@@ -266,7 +270,7 @@ export class RouterCore {
    * routes that use different param names at the same position (e.g. `/u/:id` vs `/u/:userId/x`).
    */
   public findRouteIssues(): string[] {
-    return findRouteIssues(this.listRoutes());
+    return findRouteIssues(this.httpRoutes());
   }
 
   /** @internal Keys accepted in a route options object. */

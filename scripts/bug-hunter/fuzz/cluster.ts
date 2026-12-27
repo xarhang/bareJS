@@ -167,7 +167,7 @@ const get = async (port: number, path: string, headers: Array<[string, string]> 
 const many = (n: number, one: (i: number) => Promise<Reply>): Promise<Reply[]> => Promise.all(Array.from({ length: n }, (_, i) => one(i)));
 const distinct = (list: Array<{ pid: number }>): number => new Set(list.map((r) => r.pid).filter((p) => p > 0)).size;
 const json = (r: Reply): any => { try { return JSON.parse(r.body); } catch { return {}; } };
-const clip = (s: string): string => s.slice(0, 60).toWellFormed();
+const clip = (s = ''): string => s.slice(0, 60).toWellFormed();
 const param = (s: string): string => encodeURIComponent(clip(s));
 /** Waits until `count` different workers have answered. */
 const workersUp = async (kid: Kid, count: number, ms: number, not = 0): Promise<Set<number>> => {

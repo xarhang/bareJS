@@ -342,6 +342,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
 
       (ctx as any)._idempotencyKey = key;
       ctx._idemCommit = (mw as any).__idempotencyCommit;
+      ctx._idemRelease = (mw as any).__idempotencyRelease;
       (ctx as any)._idemTags = tags;
       (ctx as any)._idemExtToken = lockToken;
       (ctx as any)._idemReleasePromise = undefined;
@@ -519,6 +520,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
     inFlight.set(key, { token, expiresAt: now + ttlMs });
     (ctx as any)._idempotencyKey = key;
     ctx._idemCommit = (mw as any).__idempotencyCommit;
+    ctx._idemRelease = (mw as any).__idempotencyRelease;
     (ctx as any)._idemToken = token;
     (ctx as any)._idemTags = tags;
     (ctx as any)._idemCallers = callers;

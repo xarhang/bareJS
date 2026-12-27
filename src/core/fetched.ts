@@ -87,8 +87,9 @@ const repair = async (res: Response, encoding: string): Promise<Response> => {
   let start: Uint8Array = new Uint8Array(0);
   let encoded: boolean | undefined;
   try {
-    // The first chunk can be as short as one byte. Plain text is known by its first byte, so a live stream does not wait.
-    while (encoded === undefined && start.byteLength < 64) {
+    // The first chunk can be as short as one byte. Text is known by its first few bytes, so a live stream does not wait.
+    // Brotli can start with tables of a few hundred bytes, and gives no text before their end.
+    while (encoded === undefined && start.byteLength < 1024) {
       const read = await reader.read();
       if (read.done) break;
       if (!read.value.byteLength) continue;

@@ -605,12 +605,17 @@ export class BareJS<
     return base;
   };
 
+  /** Returns every registered route as `{ method, path }`. The method of a WebSocket route is `WS`. */
+  public override listRoutes(): { method: string; path: string }[] {
+    return [...super.listRoutes(), ...Array.from(this.wsRoutes.keys(), (path) => ({ method: 'WS', path }))];
+  }
+
   /**
    * Dev helper: explains a miss. Returns a "did you mean" hint when the path exists under
    * another HTTP method, or when a static route path is within a small edit distance.
    */
   public suggestRoute(method: string, path: string): string | undefined {
-    return suggestRoute(this.listRoutes(), method, path);
+    return suggestRoute(super.listRoutes(), method, path);
   }
 
   public setNotFound(
@@ -1337,11 +1342,13 @@ export class BareJS<
     const rFilterMw = pipeline.find((fn) => fn?.__responseFilter);
     // With middleware of the app, the filters of all schemas that ran are on `ctx`
     const rFilter = app ? undefined : rFilterMw?.__responseFilter;
-    const idemMw = pipeline.find((fn) => fn?.__idempotencyCommit);
-    const idemCommit = app
+    const idemMws = pipeline.filter((fn) => fn?.__idempotencyCommit);
+    const idemMw = idemMws[0];
+    // Middleware of the app can hold the key with an `idempotency()` of its own, and so can each of two on a route
+    const idemCommit = app || idemMws.length > 1
       ? (ctx: Context, res: any, status: number) => (ctx._idemCommit === undefined ? undefined : ctx._idemCommit(ctx, res, status))
       : idemMw?.__idempotencyCommit;
-    const idemRelease = idemMw?.__idempotencyRelease;
+    const idemRelease = idemMw && ((ctx: Context) => ctx._idemRelease?.(ctx));
 
     // Static ResponseInit for 200 OK (Zero Allocation)
     const json200 = { status: 200, headers: { "content-type": "application/json" } };

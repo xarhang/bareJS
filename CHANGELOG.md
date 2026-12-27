@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.3.17] - 2026-12-27
 
 ### Changed
 - **`barejs/edge`**: `app.use()` covers only the routes that come after it, as on `barejs`. It covered every route. **Check your edge apps:** a login check that stands below some routes no longer protects these. See the [migration guide](docs/migration.md#upgrading-from-0316).
@@ -13,6 +13,8 @@ All notable changes to **BareJS** are documented in this file.
 - **`useLog()`** no longer prints the query of a request. It can hold a token, for example the one of a WebSocket.
 
 ### Fixed
+- **Standard Schema (ArkType)**: routes, `standard()`, OpenAPI docs, and MCP tools accept function-based Standard Schemas (such as ArkType) that expose `~standard` on a callable function rather than a plain object.
+- **`metrics()` on Cloudflare Workers**: in-flight request counts now decrement properly when a client disconnects before the response completes.
 - **Cookies**: a no-break space is part of a cookie name, as in browsers. A page on a sibling domain could set a cookie that was read as `__Host-` or as another cookie of the app.
 - **`idempotency({ scopeCookies })`** uses the last of several cookies with one name, as `ctx.cookies` does. It used the first, so two users could share a scope and get each other's reply.
 - **Logs**: JSON lines escape control characters above `0x7f`, and `ctx.requestId` takes only printable ASCII from `X-Request-Id`.

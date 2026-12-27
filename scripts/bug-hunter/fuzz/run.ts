@@ -35,7 +35,7 @@ const hasDeno = deno !== undefined && existsSync(deno);
 mkdirSync(out, { recursive: true });
 
 /** Areas that also run on Deno, so that area files do not have to name it. */
-const DENO_AREAS = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+const DENO_AREAS = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21]);
 const enginesOf = (area: Area): Engine[] => (DENO_AREAS.has(area.id) ? [...area.engines, 'deno' as const] : area.engines);
 
 export interface Finding {

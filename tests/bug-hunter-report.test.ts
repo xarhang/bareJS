@@ -181,4 +181,13 @@ describe.skipIf(process.platform === 'win32')('fuzz issue reporter', () => {
     expect(read().calls).toEqual([]);
     expect(lines.join('\n')).toContain('would open or update');
   });
+
+  it('includes case and reproduce steps for non-contiguous Area 21 findings', () => {
+    write('a', [finding({ area: 21, name: 'chunked-body', rule: 'chunked-body: parity differs', case: { kind: 'text', mode: 'parity' } })]);
+    const [p] = collect([join(dir, 'in')]);
+    const body = issueBody(p!, { repository: 'o/r', commit: '', runUrl: '', date: '' });
+    expect(body).toContain('### Case');
+    expect(body).toContain('"area": 21');
+    expect(body).toContain('### Steps to reproduce');
+  });
 });

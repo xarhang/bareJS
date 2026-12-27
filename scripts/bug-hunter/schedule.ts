@@ -8,12 +8,13 @@
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { areaIds } from './fuzz/areas/index.ts';
 
 /** Fuzzing time of one area: every night, after a change of `src/` on `main`, and by hand when no time is given. */
 export const MINUTES: Record<string, number> = { schedule: 10, push: 5, workflow_dispatch: 45 };
 /** Longest time that can be asked for by hand. A GitHub job ends after 360 minutes. */
 export const MAX_MINUTES = 300;
-export const TOTAL_AREAS = 17;
+export const TOTAL_AREAS = areaIds.length;
 /** Fuzz jobs that run at the same time. Fewer when nobody waits for them, so that the CI of a pull request finds free runners. */
 export const MAX_PARALLEL: Record<string, number> = { schedule: 8, push: 8, workflow_dispatch: 16 };
 /** Time of a fuzz job for setup and upload, on top of the fuzzing time. */
@@ -21,7 +22,7 @@ export const EXTRA_JOB_MINUTES = 15;
 /** The optional uWebSockets.js engine, installed into its own folder. */
 export const UWS_PACKAGE = 'uWebSockets.js@https://codeload.github.com/uNetworking/uWebSockets.js/tar.gz/refs/tags/v20.72.0';
 
-const allAreas = (): number[] => Array.from({ length: TOTAL_AREAS }, (_, i) => i + 1);
+const allAreas = (): number[] => [...areaIds];
 
 export interface Inputs { areas?: string; minutes?: string }
 
@@ -29,7 +30,7 @@ const parseAreas = (text: string): number[] => {
   if (text === '' || text === 'all') return allAreas();
   const ids = text.split(',').map((part) => {
     const id = part.trim();
-    if (!/^\d{1,2}$/.test(id) || Number(id) < 1 || Number(id) > TOTAL_AREAS) throw new Error(`areas: "${id}" is not a number from 1 to ${TOTAL_AREAS}`);
+    if (!/^\d{1,2}$/.test(id) || !areaIds.includes(Number(id))) throw new Error(`areas: "${id}" is not a known area (${areaIds.join(', ')})`);
     return Number(id);
   });
   return [...new Set(ids)];

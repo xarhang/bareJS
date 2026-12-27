@@ -26,10 +26,10 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 | `cache` | 32 | A private answer is stored, or a cache key is too short | Areas 7, 15; `audit-fuzz-cache` |
 | `isolation` | 13 | Data of one request shows up in another | Areas 2, 15; `never-forget` |
 | `validation` | 16 | An odd `Content-Type`, header case or body shape goes around the schema | Areas 4, 8; `security-catalogue` |
-| `dos` | 76 | A small request that uses much memory or time, or stops the process | Areas 4, 13, 14 |
+| `dos` | 76 | A small request that uses much memory or time, or stops the process | Areas 4, 13, 14, 21 |
 | `redos` | 32 | A regular expression that is slow for some text | Area 13. A `pattern` in your schema: App |
-| `upload` | 20 | Too many or strangely named parts, uploads that stop halfway | Area 4; `multipart-many-chunks`. BareJS writes no temporary files |
-| `websocket` | 35 | Broken frames, floods, a socket that closes during the upgrade | Areas 3, 14; `security-catalogue` |
+| `upload` | 20 | Too many or strangely named parts, uploads that stop halfway | Areas 4, 21; `multipart-many-chunks`. BareJS writes no temporary files |
+| `websocket` | 35 | Broken frames, floods, a socket that closes during the upgrade | Areas 3, 14, 21; `security-catalogue` |
 | `proxy` | 12 | `X-Forwarded-*` from an unknown client, one IP in several spellings | Area 11 |
 | `adapters` | 6 | AWS Lambda: lost or merged headers, a false length or client address | Area 11 |
 | `redirect` | 30 | `//host` or `\host` where a local path was meant | Areas 5, 11. `ctx.redirect()` sends the address that you give: App |
@@ -70,7 +70,7 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 | API1 Object level authorization | App |
 | API2 Authentication | Areas 9, 11 |
 | API3 Object property level authorization | Area 8: undeclared fields stay out of `ctx.body` with `stripUnknown`, and out of replies with a response schema |
-| API4 Resource consumption | Areas 4, 11, 13, 14 |
+| API4 Resource consumption | Areas 4, 11, 13, 14, 21 |
 | API5 Function level authorization | Area 1 for guards and `hasRole()`; which role may do what: App |
 | API6 Sensitive business flows | App, with `rateLimit()` and `idempotency()` (areas 10, 11) |
 | API7 Server side request forgery | Area 12 |
@@ -89,7 +89,7 @@ By section. The single requirements in a section are not listed here.
 | V1.1, V1.2 Encoding, injection | Areas 5, 7, 17; `phase12-sql-redteam-audit`. LDAP, XPath, shell commands: n/a |
 | V1.3 Sanitization | Areas 7, 12, 17. Cleaning of HTML from users: App, there is no sanitizer |
 | V1.4 Memory, strings | n/a: JavaScript |
-| V1.5 Deserialization | Areas 4, 8, 16 |
+| V1.5 Deserialization | Areas 4, 8, 16, 21 |
 | V2.1, V2.3 Business logic | App. Repeated requests: area 10 |
 | V2.2 Input validation | Areas 4, 8 |
 | V2.4 Automation | Area 11 (`rateLimit()`) |
@@ -98,10 +98,10 @@ By section. The single requirements in a section are not listed here.
 | V3.4 Browser headers | Area 17 |
 | V3.5 Origins | Areas 1, 3, 15 |
 | V3.1, V3.6, V3.7 Frontend documents, external resources | App |
-| V4.1, V4.2 HTTP | Areas 5, 6, 16; HTTP/2 in `security-catalogue` |
+| V4.1, V4.2 HTTP | Areas 5, 6, 16, 21; HTTP/2 in `security-catalogue` |
 | V4.3 GraphQL | n/a |
-| V4.4 WebSocket | Areas 3, 16 |
-| V5.2 Upload | Area 4. Virus scan: App |
+| V4.4 WebSocket | Areas 3, 16, 21 |
+| V5.2 Upload | Areas 4, 21. Virus scan: App |
 | V5.4 Download | Area 7 |
 | V5.1, V5.3 File storage | App |
 | V6.2, V6.3 Passwords, login | Area 9 (`Hash`, `basicAuth()`), area 11 (limits). Password rules: App |
@@ -158,7 +158,7 @@ The 163 CWE numbers of the advisories above, and the CWE Top 25. A number stands
 | 128, 190, 191, 670, 681, 682, 704 numbers and logic | Areas 7, 8 |
 | 185, 407, 1333 slow patterns | Area 13 |
 | 248, 252, 392, 476, 617, 636, 703, 754, 755 errors that nobody handles | Areas 3, 14, 17 |
-| 400, 401, 404, 405, 409, 440, 459, 460, 674, 770, 772, 789, 799, 834, 835, 1050 memory and time | Areas 4, 13, 14 |
+| 400, 401, 404, 405, 409, 440, 459, 460, 674, 770, 772, 789, 799, 834, 835, 1050 memory and time | Areas 4, 13, 14, 21 |
 | 200, 201, 203, 204, 209, 212, 226, 497, 524, 525, 532, 538, 540 leaks | Areas 2, 7, 8, 17 |
 | 208, 385 timing | Secrets are compared in constant time (`advanced`, `core`). The time itself is not measured |
 | 287, 288, 289, 290, 294, 302, 303, 304, 305, 306, 307, 639, 807, 862, 863 login and access | Areas 1, 9, 10, 11, 15. 639: App |
@@ -168,7 +168,7 @@ The 163 CWE numbers of the advisories above, and the CWE Top 25. A number stands
 | 348, 349, 451, 639 proxies, false origin | Areas 7, 11 |
 | 352, 359, 453, 668, 669, 693, 829, 942, 1188, 1385 browsers and defaults | Areas 1, 15, 17 |
 | 362, 366, 367, 488, 821 several requests at once | Areas 2, 10; `static-symlink-swap` |
-| 434, 616, 1284 uploads | Area 4. What the file may be: App |
+| 434, 616, 1284 uploads | Areas 4, 21. What the file may be: App |
 | 640, 620, 521, 1391 accounts and passwords | App |
 | 119, 120, 121, 122, 125, 126, 127, 131, 416, 787, 908 memory of the process | n/a: JavaScript. Faults of Bun, Node.js and uWebSockets.js belong to them |
 | 183, 187, 323, 358, 364, 471, 494, 484, 506, 565, 641, 644, 683, 694, 696, 706, 749, 757, 759, 760, 792, 838, 913, 922, 940, 1022, 1113, 1259, 1295, 1395, 1471 single cases | Each belongs to one or two advisories: the group of the advisory above says what covers it |

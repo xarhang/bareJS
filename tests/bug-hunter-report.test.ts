@@ -3,10 +3,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { areasFor, minutesFor, plan } from '../scripts/bug-hunter/schedule';
+import { areaIds } from '../scripts/bug-hunter/fuzz/areas/index';
 import { collect, fingerprint, issueBody, main, title } from '../scripts/bug-hunter/report-issues';
 
 describe('fuzz schedule', () => {
-  const all = Array.from({ length: 17 }, (_, i) => i + 1);
+  const all = [...areaIds];
 
   it('takes all areas, for 10 minutes at night and 5 after a push, and leaves runners free', () => {
     for (const [event, seconds] of [['schedule', '600'], ['push', '300']] as const) {
@@ -25,7 +26,7 @@ describe('fuzz schedule', () => {
   });
 
   it('refuses bad input', () => {
-    for (const areas of ['0', '18', '1,,2', '1-4', 'x', '1.5', '-1', '1;echo']) expect(() => areasFor('workflow_dispatch', { areas })).toThrow();
+    for (const areas of ['0', '99', '1,,2', '1-4', 'x', '1.5', '-1', '1;echo']) expect(() => areasFor('workflow_dispatch', { areas })).toThrow();
     for (const minutes of ['0', '-5', '1.5', '999', 'x']) expect(() => minutesFor('workflow_dispatch', { minutes })).toThrow();
     expect(() => areasFor('pull_request')).toThrow();
   });
@@ -179,5 +180,14 @@ describe.skipIf(process.platform === 'win32')('fuzz issue reporter', () => {
     expect(await run(0, ['--dry-run'])).toBe(0);
     expect(read().calls).toEqual([]);
     expect(lines.join('\n')).toContain('would open or update');
+  });
+
+  it('includes case and reproduce steps for non-contiguous Area 21 findings', () => {
+    write('a', [finding({ area: 21, name: 'chunked-body', rule: 'chunked-body: parity differs', case: { kind: 'text', mode: 'parity' } })]);
+    const [p] = collect([join(dir, 'in')]);
+    const body = issueBody(p!, { repository: 'o/r', commit: '', runUrl: '', date: '' });
+    expect(body).toContain('### Case');
+    expect(body).toContain('"area": 21');
+    expect(body).toContain('### Steps to reproduce');
   });
 });

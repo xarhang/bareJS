@@ -12,7 +12,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TOTAL_AREAS, UWS_PACKAGE } from './schedule.ts';
+import { areaIds } from './fuzz/areas/index.ts';
+import { UWS_PACKAGE } from './schedule.ts';
 
 const LABEL = 'bug-hunter';
 const MAX_NEW_ISSUES = 10;
@@ -122,7 +123,7 @@ const steps = (p: Problem, run: RunInfo): string => {
 
 /** The case and how to run it again, cut so that the text with `head` stays short enough. */
 const withCase = (head: string, p: Problem, run: RunInfo): string => {
-  const known = Number.isInteger(p.area) && p.area >= 1 && p.area <= TOTAL_AREAS && ENGINES.includes(p.engine);
+  const known = Number.isInteger(p.area) && areaIds.includes(p.area) && ENGINES.includes(p.engine);
   const replay = known ? safeJson({ area: p.area, engine: p.engine, case: p.case }) : '';
   const how = !known ? '' : ['', '', '### Steps to reproduce', 'Needs Bun, Node.js 24 for the engines `http` and `uws`, and Deno for `deno`.', steps(p, run)].join('\n');
   const block = replay ? `\n\n### Case\n${fenced(replay, 'json')}` : '';

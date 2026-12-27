@@ -10,7 +10,7 @@ import area15 from '../scripts/bug-hunter/fuzz/areas/15-middleware-mix.ts';
 import area16 from '../scripts/bug-hunter/fuzz/areas/16-engines.ts';
 
 const root = resolve('.');
-const isBun = typeof (globalThis as any).Bun !== 'undefined';
+const isBun = typeof (globalThis as any).Bun?.version === 'string';
 const isDeno = typeof (globalThis as any).Deno !== 'undefined';
 const hasDist = existsSync(resolve(root, 'dist/index.js')) && existsSync(resolve(root, 'dist/node.js'));
 const engine: Engine = isDeno ? 'deno' : isBun ? 'bun' : 'http';
@@ -73,6 +73,25 @@ describe('Fuzzer false alarms (#113)', () => {
         target
       );
       expect(seen.length).toBeGreaterThan(0);
+
+      // RFC-invalid chunk extension (;=1) is still delivered by Bun/Node/Deno,
+      // forcing isRuntime() -> plainRead() and comparing its BOM decoding against Request.text().
+      const seenRuntime = await area5.run(
+        {
+          reqs: [],
+          gap: 0,
+          split: 0,
+          cut: 0,
+          framing: {
+            head: [{ h: 'Transfer-Encoding', c: ': ', v: 'chunked', e: '\r\n' }],
+            pre: '\ufeffa=1&',
+            chunked: { inside: true, size: '{n}', ext: ';=1', e1: '\r\n', e2: '\r\n', last: '0', trail: '' },
+            read: true
+          }
+        },
+        target
+      );
+      expect(seenRuntime).toEqual(['framing:runtime']);
     } finally {
       await cleanup();
     }

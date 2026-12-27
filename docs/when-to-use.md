@@ -17,11 +17,18 @@ BareJS is a framework for APIs and servers in TypeScript. This page helps you de
 | Your project | Why, and what to use |
 | :--- | :--- |
 | React, Vue or Svelte pages rendered on the server (SSR) | BareJS works well behind such a front end, but it does not render its components on the server. Leave that to Next.js, Nuxt or SvelteKit, and [mount BareJS inside them](integrations.md#7-meta-frameworks-nextjs-astro-sveltekit-nuxt-remix-solidstart-tanstack-start) as the API. |
-| A large app on Cloudflare Workers or Vercel Edge | `barejs/edge` is smaller: no schemas on routes, and no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. You check the input in the handler. It is good for a small API; see [what it leaves out](guide.md#what-barejsedge-leaves-out). |
-| An Express app with much middleware | Express middleware, `(req, res, next)`, does not run in BareJS. Each one needs a replacement, often a [built-in one](migration.md#1-migrating-from-expressjs). |
 | A job queue for several machines | `barejs/queue` works inside one app. Use BullMQ, SQS or QStash. `app.cron()` takes an interval in milliseconds, not a time such as "every Monday at 9". |
-| Software that must not change for years | BareJS is below 1.0. A small release can change behaviour when a fix needs it; the [migration guide](migration.md) names each case. |
-| A team that relies on many plugins and answers online | BareJS is young. There are few plugins, articles and examples from other people yet. |
+
+## Good to know before you start
+
+BareJS works in these cases. Each has a limit that is better known early.
+
+| Your project | What to know |
+| :--- | :--- |
+| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. It has no schemas on routes, so you check the input in the handler, and no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
+| An app that moves from Express | The [migration guide](migration.md#1-migrating-from-expressjs) shows the code side by side. Express middleware, `(req, res, next)`, does not run in BareJS; replace it, often with a built-in one. |
+| An app that runs for years | BareJS is below 1.0, so a new version can change behaviour when a fix needs it. Keep an exact version in `package.json`, and read the [migration guide](migration.md) before you update. |
+| A team that uses many plugins | Much is built in, but BareJS is young: there are few plugins, articles and examples from other people yet. |
 
 BareJS needs Bun 1.4.4, Node.js 20 or Deno 2, or a later version. It serves HTTP/2 and HTTP/3 itself only on Bun 1.5 or later; elsewhere, put a proxy such as Caddy in front.
 

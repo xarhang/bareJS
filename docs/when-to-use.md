@@ -8,9 +8,15 @@ BareJS is a framework for APIs and servers in TypeScript. This page helps you de
 | :--- | :--- |
 | A JSON API for a web or mobile app | One schema checks the request, gives the types in the handler, and makes the API docs. A `response` schema also removes fields that must not leave the server. |
 | The backend of a React, Vue or Svelte app | The app calls your routes with [`bareRpc`](guide.md#typed-client-openapi-and-json-rpc), a client that knows their types without generated code. [`staticFile()` with `spa: true`](integrations.md#10-frontend-ssr-spa--full-stack-patterns) serves the built files from the same server, and every page address opens the app. |
-| A server with more than routes | Logins, rate limits, uploads, WebSocket, jobs and metrics are in the same package and work together. |
-| The same app on Bun, Node.js and Deno | The code stays the same, and every change is tested on all three. |
+| Logins and protection | [Passwords, tokens, cookies, roles](guide.md#logins-and-security), CSRF, security headers and [rate limits](guide.md#limits-and-repeated-requests) are built in. With `idempotency()`, a payment request that is sent twice runs once. |
+| Chat, live updates, notifications | [WebSocket and SSE](guide.md#websocket-and-sse) are in the core, with types on both ends. |
+| Uploads and downloads | [Files](guide.md#files) have limits on size, number and type. Large uploads can be streamed to disk, and a stopped download can continue. |
 | An API that AI assistants should use | [`mcp()`](guide.md#offer-your-routes-to-an-ai-mcp) offers the routes as tools. A call goes through the same middleware and checks as a request. |
+| Your own AI chat or agent | [Agents with tools, memory and streamed text](guide.md#ai-tools-agents-and-memory), with OpenAI, Anthropic or a compatible model. |
+| Work after the reply, or in many steps | [Jobs, signed webhooks](guide.md#work-after-the-reply-and-webhooks), and [workflows that survive a restart](guide.md#workflows-that-survive-a-restart), such as an order that is paid, packed and sent. |
+| Simple web pages without a front end framework | [HTML templates, JSX on the server and static sites](guide.md#html-jsx-and-static-sites) made at build time. |
+| A server that you must watch | [Logs, health checks, Prometheus metrics](guide.md#logs-metrics-and-health) and OpenTelemetry traces. |
+| The same app on Bun, Node.js and Deno | The code stays the same, and every change is tested on all three. On Linux it can use [all CPU cores](guide.md#several-cpu-cores). It also runs on [AWS Lambda](deploy.md#6-aws-lambda). |
 
 ## Not a good fit
 

@@ -302,9 +302,9 @@ const KINDS: Record<string, Kind> = {
       return socket(t, frames, 65_536);
     }
   },
-  // Not on Deno: its asynchronous zlib functions do their work on the event loop, also without BareJS
+  // Not on Deno or Bun: their asynchronous zlib functions can block the event loop past 50 ms on large inputs without BareJS
   compress: {
-    max: 4_000_000, block: 50, engines: ['bun', 'http', 'uws'], dict: ['{"i":«i»,"n":"name«i»"},', 'a', '«i» ', '\n'],
+    max: 4_000_000, block: 50, engines: ['http', 'uws'], dict: ['{"i":«i»,"n":"name«i»"},', 'a', '«i» ', '\n'],
     async prepare(input, c, t) {
       const { app, main } = await appOf({ ...c, edge: false }, t);
       app.get('/', main.compress(), () => new Response(input, { headers: { 'content-type': 'application/json' } }));

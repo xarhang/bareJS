@@ -554,9 +554,14 @@ const runQueue = async (c: Extract<Case, { kind: 'queue' }>, t: Target): Promise
     if (life.wait > 0) await sleep(Math.min(life.wait, 10));
     if (life.again && !p.dead) try { await q.restore(opts); } catch {}
     if (last) {
-      for (let k = 0; k < 400; k++) {
+      let lastDone = -1;
+      let stalled = 0;
+      const expectedLong = [...recs.values()].filter((r) => LONG[r.job.due] > 1000).length;
+      for (let k = 0; k < 1200 && stalled < 400; k++) {
         const s = mine.stats();
-        if (s.pending + s.active === 0 && s.delayed <= [...recs.values()].filter((r) => LONG[r.job.due] > 1000).length) break;
+        if (s.pending + s.active === 0 && s.delayed <= expectedLong) break;
+        const finished = [...recs.values()].reduce((sum, r) => sum + r.done, 0) + s.deadLetter;
+        if (finished !== lastDone) { lastDone = finished; stalled = 0; } else stalled++;
         await sleep(k < 20 ? 1 : 5);
       }
       await sleep(4);
@@ -584,6 +589,10 @@ const runQueue = async (c: Extract<Case, { kind: 'queue' }>, t: Target): Promise
   for (const d of q.deadLetter()) dead.set(d.payload.n, (dead.get(d.payload.n) ?? 0) + 1);
   const waiting = q.stats().delayed;
   const missing: Rec[] = [];
+  const inSnapshot = (id: number) =>
+    ['delayed', 'active', 'pending'].some((k) =>
+      (snapshot?.[k] ?? []).some((x: any) => (x.job ?? x)?.payload?.n === id)
+    );
   let long = 0;
   for (const r of recs.values()) {
     if ((dead.get(r.id) ?? 0) > 1) fail('queue: a dead letter is stored twice', { r, count: dead.get(r.id) });
@@ -593,8 +602,8 @@ const runQueue = async (c: Extract<Case, { kind: 'queue' }>, t: Target): Promise
     // Nobody can keep a job when the process ended before its first save
     if (unsafe && !kept.has(r.id)) continue;
     if (LONG[r.job.due] > 1000) long++;
-    // Between two tries, when the wait above ended early
-    else if (!snapshot?.delayed?.some((d: any) => d.job?.payload?.n === r.id)) missing.push(r);
+    // Between two tries or still running when the snapshot was taken
+    else if (!inSnapshot(r.id)) missing.push(r);
   }
   // A store that failed on the last save cannot have the job, and nothing could be done about it
   const cause = causes.size === 1 ? [...causes][0]! : causes.size > 1 || unsafe ? '' : 'no failure';

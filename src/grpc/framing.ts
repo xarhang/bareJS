@@ -47,12 +47,18 @@ export function createGrpcFrameDecoder(
       let offset = 0;
       while (pending.byteLength - offset >= 5) {
         const compressedFlag = pending[offset];
-        if (compressedFlag !== 0) {
+        if (compressedFlag === 1) {
+          pending = new Uint8Array(0);
           throw new GrpcError(GrpcStatus.UNIMPLEMENTED, 'gRPC message compression is not supported');
+        }
+        if (compressedFlag !== 0) {
+          pending = new Uint8Array(0);
+          throw new GrpcError(GrpcStatus.INTERNAL, 'Invalid gRPC compression flag');
         }
         const view = new DataView(pending.buffer, pending.byteOffset + offset, 5);
         const messageLength = view.getUint32(1, false);
         if (messageLength > maxMessageBytes) {
+          pending = new Uint8Array(0);
           throw new GrpcError(
             GrpcStatus.RESOURCE_EXHAUSTED,
             `gRPC message size ${messageLength} exceeds limit ${maxMessageBytes}`

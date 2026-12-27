@@ -33,7 +33,11 @@ export {
 } from './proto';
 
 export {
+  assertGrpcRuntime,
   createGrpcServer,
+  httpStatusToGrpcStatus,
+  type GrpcAuthorizeRequest,
+  type GrpcAuthorizeResult,
   type GrpcContext,
   type GrpcListenOptions,
   type GrpcListeningServer,
@@ -47,12 +51,9 @@ export {
 } from './server';
 
 export {
-  createGrpcClient,
-  type GrpcBidiStream,
-  type GrpcCallOptions,
-  type GrpcClient,
-  type GrpcClientOptions,
-  type GrpcClientStream,
-  type GrpcClientTlsOptions,
-  type GrpcServiceClient
-} from './client';
+  defineService,
+  grpc,
+  type GrpcPlugin,
+  type GrpcPluginOptions,
+  type GrpcService
+} from './plugin';

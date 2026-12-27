@@ -14,6 +14,9 @@ check(
       'GrpcError.metadata',
       'DEFAULT_MAX_MESSAGE_BYTES',
       'DEFAULT_MAX_PROTO_DEPTH',
+      'assertGrpcRuntime',
+      'httpStatusToGrpcStatus',
+      'defineService',
       'proto',
       'proto.{int32,int64,uint32,uint64,sint32,sint64,fixed32,fixed64,sfixed32,sfixed64,float,double,bool,string,bytes,enum,nested,optional,repeated,map,message}()',
       'ProtoDecodeOptions.maxDepth',
@@ -33,6 +36,9 @@ check(
       GrpcError,
       DEFAULT_MAX_MESSAGE_BYTES,
       DEFAULT_MAX_PROTO_DEPTH,
+      assertGrpcRuntime,
+      httpStatusToGrpcStatus,
+      defineService,
       proto,
       toProto,
       frameGrpcMessage,
@@ -42,6 +48,10 @@ check(
       encodeGrpcMessage,
       decodeGrpcMessage
     } = lib;
+    assertGrpcRuntime();
+    is(httpStatusToGrpcStatus(401), GrpcStatus.UNAUTHENTICATED);
+    is(httpStatusToGrpcStatus(403), GrpcStatus.PERMISSION_DENIED);
+    is(httpStatusToGrpcStatus(429), GrpcStatus.RESOURCE_EXHAUSTED);
     is(GrpcStatus.OK, 0);
     ok(DEFAULT_MAX_MESSAGE_BYTES > 0);
     ok(DEFAULT_MAX_PROTO_DEPTH > 0);
@@ -90,77 +100,76 @@ check(
     is(frames.length, 1);
     is(parseGrpcTimeout(formatGrpcTimeout(250)), 250);
     is(decodeGrpcMessage(encodeGrpcMessage('hello world')), 'hello world');
-    const idl = toProto({ 'test.Svc': { Call: { request: Req, response: Req } } }, 'test');
+    const svc = defineService('test.Svc', { Call: { request: Req, response: Req, handler: (x: any) => x } });
+    const idl = toProto([svc], 'test');
     ok(idl.includes('service Svc'));
   }
 );
 
 check(
   {
-    name: 'createGrpcServer and createGrpcClient unary round-trip with all options',
+    name: 'grpc() plugin and createGrpcServer() lifecycle with all options',
     kind: 'basic',
     covers: [
+      'grpc',
+      'grpc.{port,services,host,reusePort,tls,maxMessageBytes,maxDepth,maxConcurrentStreams,maxSessionMemory,maxHeaderListPairs,maxHeaderListBytes,maxRstPerSecond,defaultTimeoutMs,drainTimeoutMs,interceptors}',
+      'grpc.tls.{key,cert,ca}',
+      'grpc().toProto()',
       'createGrpcServer',
-      'createGrpcServer.{maxMessageBytes,maxDepth,maxConcurrentStreams,defaultTimeoutMs}',
+      'createGrpcServer.{maxMessageBytes,maxDepth,maxConcurrentStreams,maxSessionMemory,maxHeaderListPairs,maxHeaderListBytes,maxRstPerSecond,defaultTimeoutMs,drainTimeoutMs,authorize,shutdownSignal}',
       'createGrpcServer().{use,service,toProto,listen,stop}()',
       'createGrpcServer().listen.{host,reusePort,tls}',
-      'createGrpcServer().listen.tls.{key,cert,ca}',
-      'createGrpcClient',
-      'createGrpcClient.{timeoutMs,metadata,maxMessageBytes,maxDepth,tls,services}',
-      'createGrpcClient.tls.{ca,cert,key,servername,rejectUnauthorized}',
-      'createGrpcClient().{unary,serverStream,clientStream,bidiStream,close}()',
-      'createGrpcClient().services',
-      'createGrpcClient().unary.{metadata,timeoutMs,signal}',
-      'createGrpcClient().serverStream.{metadata,timeoutMs,signal}',
-      'createGrpcClient().clientStream.{metadata,timeoutMs,signal}',
-      'createGrpcClient().bidiStream.{metadata,timeoutMs,signal}'
+      'createGrpcServer().listen.tls.{key,cert,ca}'
     ]
   },
   async ({ lib, cleanup }) => {
-    const { createGrpcServer, createGrpcClient, proto } = lib;
+    const { grpc, defineService, createGrpcServer, proto } = lib;
     const Msg = proto.message({ n: proto.int32(1) }, 'Msg');
-    const svc = {
+    const svcMethods = {
       Echo: { request: Msg, response: Msg, handler: ({ n }: { n: number }) => ({ n }) },
       Stream: { kind: 'server-stream' as const, request: Msg, response: Msg, handler: async function* ({ n }: { n: number }) { yield { n }; } },
       CS: { kind: 'client-stream' as const, request: Msg, response: Msg, handler: async (s: AsyncIterable<{ n: number }>) => { let sum = 0; for await (const m of s) sum += m.n; return { n: sum }; } },
       Bidi: { kind: 'bidi-stream' as const, request: Msg, response: Msg, handler: async function* (s: AsyncIterable<{ n: number }>) { for await (const m of s) yield m; } }
     };
+    const svc = defineService('test.Echo', svcMethods);
+    const plugin = grpc({
+      port: 0,
+      host: '127.0.0.1',
+      reusePort: false,
+      services: [svc],
+      maxMessageBytes: 1024 * 1024,
+      maxDepth: 16,
+      maxConcurrentStreams: 100,
+      maxSessionMemory: 10 * 1024 * 1024,
+      maxHeaderListPairs: 128,
+      maxHeaderListBytes: 16384,
+      maxRstPerSecond: 100,
+      defaultTimeoutMs: 5000,
+      drainTimeoutMs: 1000,
+      interceptors: [async (_ctx: any, next: () => Promise<void>) => next()]
+    });
+    ok(plugin.toProto('test').includes('service Echo'));
+
     const server = createGrpcServer({
       maxMessageBytes: 1024 * 1024,
       maxDepth: 16,
       maxConcurrentStreams: 100,
-      defaultTimeoutMs: 5000
+      maxSessionMemory: 10 * 1024 * 1024,
+      maxHeaderListPairs: 128,
+      maxHeaderListBytes: 16384,
+      maxRstPerSecond: 100,
+      defaultTimeoutMs: 5000,
+      drainTimeoutMs: 1000,
+      authorize: () => ({ ok: true }),
+      shutdownSignal: () => undefined
     });
     server.use(async (_ctx: any, next: () => Promise<void>) => next());
-    server.service('test.Echo', svc);
+    server.service('test.Echo', svcMethods);
     ok(server.toProto('test').includes('service Echo'));
     const listening = await server.listen(0, { host: '127.0.0.1', reusePort: false });
-    cleanup(() => listening.stop());
-    const client = createGrpcClient(`http://127.0.0.1:${listening.port}`, {
-      timeoutMs: 3000,
-      metadata: { 'x-test': '1' },
-      maxMessageBytes: 1024 * 1024,
-      maxDepth: 16,
-      tls: { rejectUnauthorized: true, servername: 'localhost' },
-      services: { 'test.Echo': svc }
-    });
-    cleanup(() => client.close());
-    const callOpts = { metadata: { 'x-c': '1' }, timeoutMs: 2000, signal: new AbortController().signal };
-    eq(await client.unary('/test.Echo/Echo', Msg, Msg, { n: 42 }, callOpts), { n: 42 });
-    ok(client.services['test.Echo']);
-    const ss: number[] = [];
-    for await (const m of client.serverStream('/test.Echo/Stream', Msg, Msg, { n: 7 }, callOpts)) ss.push(m.n);
-    eq(ss, [7]);
-    const cs = client.clientStream('/test.Echo/CS', Msg, Msg, callOpts);
-    cs.send({ n: 3 });
-    eq(await cs.end(), { n: 3 });
-    const bidi = client.bidiStream('/test.Echo/Bidi', Msg, Msg, callOpts);
-    bidi.send({ n: 9 });
-    bidi.end();
-    const bs: number[] = [];
-    for await (const m of bidi) bs.push(m.n);
-    eq(bs, [9]);
-    await server.stop();
+    cleanup(() => listening.stop(50));
+    ok(listening.port > 0);
+    await server.stop(50);
   }
 );
 
@@ -168,11 +177,11 @@ check(
   {
     name: 'rejects invalid options and oversized frames',
     kind: 'wrong-input',
-    covers: ['createGrpcServer', 'createGrpcClient', 'createGrpcFrameDecoder']
+    covers: ['createGrpcServer', 'createGrpcFrameDecoder', 'assertGrpcRuntime']
   },
   async ({ lib }) => {
     await failsWith(() => lib.createGrpcServer({ maxMessageBytes: NaN }), /positive integer/);
-    await failsWith(() => lib.createGrpcClient('ftp://127.0.0.1:1'), /Unsupported target protocol/);
+    await failsWith(() => lib.assertGrpcRuntime('1.2.14', '22.0.0'), /Bun 1\.5\.0/);
     await failsWith(() => lib.createGrpcFrameDecoder(4, () => {}).push(new Uint8Array([0, 0, 0, 0, 99])), /exceeds limit/);
   }
 );

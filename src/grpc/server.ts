@@ -24,9 +24,11 @@ export interface GrpcContext {
   readonly responseMetadata: GrpcMetadata;
   readonly trailers: GrpcMetadata;
   readonly signal: AbortSignal;
+  readonly shutdownSignal?: AbortSignal;
   readonly deadline?: number;
   readonly peerIp: string;
   readonly state: Record<string, unknown>;
+  user?: unknown;
 }
 
 /** Interceptor wrapping a gRPC call (auth, logging, metrics, rate limits). */
@@ -49,16 +51,43 @@ export interface GrpcMethodDef<TReq = any, TRes = any> {
 /** Map of RPC method names to definitions for a single gRPC service. */
 export type GrpcServiceDefinition = Record<string, GrpcMethodDef<any, any>>;
 
+/** Result returned by the optional `authorize` gate hook on `GrpcServerOptions`. */
+export type GrpcAuthorizeResult =
+  | { ok: true; user?: unknown; state?: Record<string, unknown> }
+  | { ok: false; status: number; message?: string };
+
+/** Request descriptor passed to the `authorize` gate hook before decoding or calling the handler. */
+export interface GrpcAuthorizeRequest {
+  readonly path: string;
+  readonly headers: http2.IncomingHttpHeaders;
+  readonly peerIp: string;
+  readonly scheme: 'http' | 'https';
+}
+
 /** Options for `createGrpcServer()`. */
 export interface GrpcServerOptions {
   /** Maximum decoded/buffered gRPC message payload size in bytes (default: `4 MiB`). */
   maxMessageBytes?: number;
   /** Maximum nested Proto3 message decoding depth (default: `32`). */
   maxDepth?: number;
-  /** Maximum concurrent HTTP/2 streams per connection (default: `1000`). */
+  /** Maximum concurrent HTTP/2 streams per connection (default: `100`). */
   maxConcurrentStreams?: number;
+  /** Maximum memory in bytes allocated per HTTP/2 session (default: `10 MiB`). */
+  maxSessionMemory?: number;
+  /** Maximum number of header pairs accepted per request (default: `128`). */
+  maxHeaderListPairs?: number;
+  /** Maximum total header list size in bytes accepted per request (default: `16384`). */
+  maxHeaderListBytes?: number;
+  /** Maximum stream resets (`RST_STREAM`) allowed per second per connection before closing (default: `100`). */
+  maxRstPerSecond?: number;
   /** Default call timeout in milliseconds when `grpc-timeout` is absent. */
   defaultTimeoutMs?: number;
+  /** Graceful shutdown drain timeout in milliseconds before forcing active calls closed (default: `5000`). */
+  drainTimeoutMs?: number;
+  /** Optional authorization gate invoked before body decoding or handler execution. */
+  authorize?: (req: GrpcAuthorizeRequest) => GrpcAuthorizeResult | Promise<GrpcAuthorizeResult>;
+  /** Optional getter returning the host application's `shutdownSignal`. */
+  shutdownSignal?: () => AbortSignal | undefined;
 }
 
 /** TLS certificate and key configuration for `GrpcServer.listen()`. */
@@ -94,10 +123,69 @@ export interface GrpcServer {
   stop(timeoutMs?: number): Promise<void>;
 }
 
+const DEFAULT_MAX_CONCURRENT_STREAMS = 100;
+const DEFAULT_MAX_SESSION_MEMORY_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_HEADER_LIST_PAIRS = 128;
+const DEFAULT_MAX_HEADER_LIST_BYTES = 16_384;
+const DEFAULT_MAX_RST_PER_SECOND = 100;
+const DEFAULT_DRAIN_TIMEOUT_MS = 5000;
+const MAX_QUEUED_ITEMS = 16;
+
+/** Verifies the current runtime supports `barejs/grpc` (Node.js or Bun 1.5+). */
+export function assertGrpcRuntime(
+  bunVersion?: string | null,
+  nodeVersion?: string | null
+): void {
+  const bv = arguments.length >= 1 ? bunVersion : (globalThis as any).Bun?.version;
+  const nv = arguments.length >= 2 ? nodeVersion : (globalThis as any).process?.versions?.node;
+  if (typeof bv === 'string') {
+    const match = /^(\d+)\.(\d+)/.exec(bv);
+    const major = match ? Number(match[1]) : 0;
+    const minor = match ? Number(match[2]) : 0;
+    if (major < 1 || (major === 1 && minor < 5)) {
+      throw new Error(
+        `[BareJS gRPC] barejs/grpc requires Bun 1.5.0 or newer (found Bun ${bv}) because earlier versions have an HTTP/2 flow-control bug.`
+      );
+    }
+    return;
+  }
+  if (!nv) {
+    throw new Error(
+      '[BareJS gRPC] barejs/grpc requires Node.js or Bun 1.5+ (node:http2 is not available in edge runtimes).'
+    );
+  }
+}
+
+/** Maps an HTTP status code returned by BareJS middleware to a gRPC status code. */
+export function httpStatusToGrpcStatus(httpStatus: number): GrpcStatusCode {
+  switch (httpStatus) {
+    case 400: return GrpcStatus.INVALID_ARGUMENT;
+    case 401: return GrpcStatus.UNAUTHENTICATED;
+    case 403: return GrpcStatus.PERMISSION_DENIED;
+    case 404: return GrpcStatus.NOT_FOUND;
+    case 408:
+    case 504: return GrpcStatus.DEADLINE_EXCEEDED;
+    case 409: return GrpcStatus.ABORTED;
+    case 413:
+    case 429: return GrpcStatus.RESOURCE_EXHAUSTED;
+    case 501: return GrpcStatus.UNIMPLEMENTED;
+    case 503: return GrpcStatus.UNAVAILABLE;
+    default: return httpStatus >= 500 ? GrpcStatus.INTERNAL : GrpcStatus.UNKNOWN;
+  }
+}
+
 function assertPositiveInt(name: string, value: number | undefined, fallback: number): number {
   if (value === undefined) return fallback;
   if (!Number.isInteger(value) || value <= 0) {
     throw new RangeError(`[BareJS gRPC] ${name} must be a positive integer (got ${value})`);
+  }
+  return value;
+}
+
+function assertNonNegativeInt(name: string, value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError(`[BareJS gRPC] ${name} must be a non-negative integer (got ${value})`);
   }
   return value;
 }
@@ -107,6 +195,22 @@ function isGrpcContentType(header: string | string[] | undefined): boolean {
   const semi = header.indexOf(';');
   const media = (semi === -1 ? header : header.slice(0, semi)).trim().toLowerCase();
   return media === 'application/grpc' || media === 'application/grpc+proto';
+}
+
+function estimateHeaderBytes(headers: http2.IncomingHttpHeaders): number {
+  let bytes = 0;
+  for (const [key, value] of Object.entries(headers)) {
+    if (value === undefined) continue;
+    bytes += key.length + 32;
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        bytes += value[i]!.length;
+      }
+    } else {
+      bytes += value.length;
+    }
+  }
+  return bytes;
 }
 
 function extractMetadata(headers: http2.IncomingHttpHeaders): GrpcMetadata {
@@ -141,24 +245,40 @@ function isIterable<T>(value: unknown): value is Iterable<T> {
   return value !== null && typeof value === 'object' && Symbol.iterator in (value as object);
 }
 
-/** Simple push-to-AsyncIterable queue for incremental client/bidi streaming. */
+/** Bounded push-to-AsyncIterable queue with stream pause/resume backpressure. */
 class AsyncQueue<T> implements AsyncIterable<T> {
-  private readonly buffer: T[] = [];
+  private readonly buffer: Array<{ item: T; bytes: number }> = [];
   private readonly waiters: Array<{
     resolve: (res: IteratorResult<T>) => void;
     reject: (err: unknown) => void;
   }> = [];
+  private queuedBytes = 0;
+  private paused = false;
   private ended = false;
   private error: unknown = undefined;
   private hasError = false;
+  private readonly maxQueuedBytes: number;
+  private readonly onPause?: () => void;
+  private readonly onResume?: () => void;
 
-  public push(item: T): void {
+  public constructor(maxQueuedBytes: number, onPause?: () => void, onResume?: () => void) {
+    this.maxQueuedBytes = maxQueuedBytes;
+    this.onPause = onPause;
+    this.onResume = onResume;
+  }
+
+  public push(item: T, bytes = 0): void {
     if (this.ended || this.hasError) return;
     const waiter = this.waiters.shift();
     if (waiter) {
       waiter.resolve({ value: item, done: false });
-    } else {
-      this.buffer.push(item);
+      return;
+    }
+    this.buffer.push({ item, bytes });
+    this.queuedBytes += bytes;
+    if (!this.paused && (this.buffer.length >= MAX_QUEUED_ITEMS || this.queuedBytes >= this.maxQueuedBytes)) {
+      this.paused = true;
+      this.onPause?.();
     }
   }
 
@@ -174,6 +294,8 @@ class AsyncQueue<T> implements AsyncIterable<T> {
     if (this.ended || this.hasError) return;
     this.hasError = true;
     this.error = err;
+    this.buffer.length = 0;
+    this.queuedBytes = 0;
     while (this.waiters.length > 0) {
       this.waiters.shift()!.reject(err);
     }
@@ -183,7 +305,17 @@ class AsyncQueue<T> implements AsyncIterable<T> {
     return {
       next: (): Promise<IteratorResult<T>> => {
         if (this.buffer.length > 0) {
-          return Promise.resolve({ value: this.buffer.shift()!, done: false });
+          const entry = this.buffer.shift()!;
+          this.queuedBytes = Math.max(0, this.queuedBytes - entry.bytes);
+          if (
+            this.paused &&
+            this.buffer.length <= MAX_QUEUED_ITEMS >> 1 &&
+            this.queuedBytes <= this.maxQueuedBytes >> 1
+          ) {
+            this.paused = false;
+            this.onResume?.();
+          }
+          return Promise.resolve({ value: entry.item, done: false });
         }
         if (this.hasError) {
           return Promise.reject(this.error);
@@ -194,10 +326,6 @@ class AsyncQueue<T> implements AsyncIterable<T> {
         return new Promise<IteratorResult<T>>((resolve, reject) => {
           this.waiters.push({ resolve, reject });
         });
-      },
-      return: (): Promise<IteratorResult<T>> => {
-        this.end();
-        return Promise.resolve({ value: undefined as T, done: true });
       }
     };
   }
@@ -212,37 +340,104 @@ function normalizeError(err: unknown): {
     return {
       status: err.status,
       message: err.details,
-      ...(err.metadata ? { metadata: err.metadata } : {})
+      ...(err.metadata !== undefined ? { metadata: err.metadata } : {})
     };
   }
-  const isProd = typeof process !== 'undefined' && process.env?.NODE_ENV === 'production';
-  const message = isProd
-    ? 'Internal error'
-    : err instanceof Error
-      ? err.message
-      : 'Internal error';
-  return { status: GrpcStatus.INTERNAL, message };
+  return {
+    status: GrpcStatus.INTERNAL,
+    message: 'Internal error'
+  };
+}
+
+function writeWithBackpressure(
+  stream: http2.ServerHttp2Stream,
+  frame: Uint8Array,
+  signal: AbortSignal
+): Promise<boolean> {
+  if (stream.closed || stream.destroyed || signal.aborted) {
+    return Promise.resolve(false);
+  }
+  let ok: boolean;
+  try {
+    ok = stream.write(frame);
+  } catch {
+    return Promise.resolve(false);
+  }
+  if (ok) return Promise.resolve(true);
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (result: boolean): void => {
+      if (settled) return;
+      settled = true;
+      stream.removeListener('drain', onDrain);
+      stream.removeListener('close', onStop);
+      stream.removeListener('error', onStop);
+      signal.removeEventListener('abort', onStop);
+      resolve(result);
+    };
+    const onDrain = (): void => finish(true);
+    const onStop = (): void => finish(false);
+    stream.once('drain', onDrain);
+    stream.once('close', onStop);
+    stream.once('error', onStop);
+    signal.addEventListener('abort', onStop, { once: true });
+  });
+}
+
+function decodeProtoSafe<T>(codec: ProtoCodec<T>, payload: Uint8Array, maxDepth: number): T {
+  try {
+    return codec.decode(payload, { maxDepth });
+  } catch (err) {
+    if (err instanceof GrpcError) throw err;
+    throw new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Invalid protobuf message');
+  }
 }
 
 /**
  * Creates a zero-dependency gRPC server backed by `node:http2`.
- * Supports unary, server-streaming, client-streaming, and bidirectional streaming RPCs
- * over cleartext HTTP/2 (h2c) or TLS (`h2` ALPN).
+ * Supports unary, server-streaming, client-streaming, and full-duplex bidirectional streaming.
  */
 export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
+  assertGrpcRuntime();
+
   const maxMessageBytes = assertPositiveInt('maxMessageBytes', options.maxMessageBytes, DEFAULT_MAX_MESSAGE_BYTES);
   const maxDepth = assertPositiveInt('maxDepth', options.maxDepth, DEFAULT_MAX_PROTO_DEPTH);
-  const maxConcurrentStreams = assertPositiveInt('maxConcurrentStreams', options.maxConcurrentStreams, 1000);
-  const defaultTimeoutMs = options.defaultTimeoutMs !== undefined
-    ? assertPositiveInt('defaultTimeoutMs', options.defaultTimeoutMs, 30_000)
-    : undefined;
+  const maxConcurrentStreams = assertPositiveInt(
+    'maxConcurrentStreams',
+    options.maxConcurrentStreams,
+    DEFAULT_MAX_CONCURRENT_STREAMS
+  );
+  const maxSessionMemory = assertPositiveInt(
+    'maxSessionMemory',
+    options.maxSessionMemory,
+    DEFAULT_MAX_SESSION_MEMORY_BYTES
+  );
+  const maxHeaderListPairs = assertPositiveInt(
+    'maxHeaderListPairs',
+    options.maxHeaderListPairs,
+    DEFAULT_MAX_HEADER_LIST_PAIRS
+  );
+  const maxHeaderListBytes = assertPositiveInt(
+    'maxHeaderListBytes',
+    options.maxHeaderListBytes,
+    DEFAULT_MAX_HEADER_LIST_BYTES
+  );
+  const maxRstPerSecond = assertPositiveInt(
+    'maxRstPerSecond',
+    options.maxRstPerSecond,
+    DEFAULT_MAX_RST_PER_SECOND
+  );
+  const drainTimeoutMs = assertNonNegativeInt('drainTimeoutMs', options.drainTimeoutMs, DEFAULT_DRAIN_TIMEOUT_MS);
+  const defaultTimeoutMs = options.defaultTimeoutMs;
+  if (defaultTimeoutMs !== undefined && (!Number.isFinite(defaultTimeoutMs) || defaultTimeoutMs <= 0)) {
+    throw new RangeError(`[BareJS gRPC] defaultTimeoutMs must be a positive finite number (got ${defaultTimeoutMs})`);
+  }
 
   const interceptors: GrpcServerInterceptor[] = [];
-  const services: Record<string, GrpcServiceDefinition> = {};
   const routes = new Map<string, { service: string; method: string; def: GrpcMethodDef<any, any> }>();
-  const servers = new Set<http2.Http2Server | http2.Http2SecureServer>();
-  const sessions = new Set<http2.ServerHttp2Session>();
-  const inFlight = new Set<Promise<void>>();
+  const services: Record<string, GrpcServiceDefinition> = Object.create(null) as Record<string, GrpcServiceDefinition>;
+  const activeHandles = new Set<{ stop(timeoutMs?: number): Promise<void> }>();
 
   const serverApi: GrpcServer = {
     use(interceptor: GrpcServerInterceptor): GrpcServer {
@@ -272,10 +467,23 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
     },
 
     async listen(port: number, listenOpts: GrpcListenOptions = {}): Promise<GrpcListeningServer> {
+      assertGrpcRuntime();
       const host = listenOpts.host ?? '0.0.0.0';
       const reusePort = listenOpts.reusePort === true;
+      const scheme: 'http' | 'https' = listenOpts.tls ? 'https' : 'http';
+      const sessions = new Set<http2.ServerHttp2Session>();
+      const inFlight = new Set<Promise<void>>();
+      const activeControllers = new Set<AbortController>();
+      let draining = false;
+      let stopped = false;
+
       const baseOpts: http2.ServerOptions = {
-        settings: { maxConcurrentStreams }
+        maxSessionMemory: Math.max(1, Math.ceil(maxSessionMemory / (1024 * 1024))),
+        maxHeaderListPairs,
+        settings: {
+          maxConcurrentStreams,
+          maxHeaderListSize: maxHeaderListBytes
+        }
       };
 
       const toPem = (v: string | Uint8Array): string | Buffer =>
@@ -293,6 +501,28 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           })
         : http2.createServer(baseOpts);
 
+      const resetState = new WeakMap<http2.ServerHttp2Session, { count: number; windowStart: number }>();
+
+      const recordReset = (session: http2.ServerHttp2Session | undefined): void => {
+        if (!session || session.closed || session.destroyed) return;
+        const now = Date.now();
+        let state = resetState.get(session);
+        if (!state || now - state.windowStart >= 1000) {
+          state = { count: 1, windowStart: now };
+          resetState.set(session, state);
+          return;
+        }
+        state.count++;
+        if (state.count > maxRstPerSecond) {
+          try {
+            session.goaway(http2.constants.NGHTTP2_ENHANCE_YOUR_CALM);
+          } catch {}
+          try {
+            session.destroy();
+          } catch {}
+        }
+      };
+
       http2Server.on('session', (session: http2.ServerHttp2Session) => {
         sessions.add(session);
         session.on('error', () => {});
@@ -301,28 +531,25 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         });
       });
 
-      http2Server.on('stream', (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
-        const task = handleStream(stream, headers);
-        inFlight.add(task);
-        task.finally(() => {
-          inFlight.delete(task);
-        });
-      });
-
       const handleStream = async (
         stream: http2.ServerHttp2Stream,
         headers: http2.IncomingHttpHeaders
       ): Promise<void> => {
-        const path = typeof headers[':path'] === 'string' ? headers[':path'] : '';
-        const httpMethod = typeof headers[':method'] === 'string' ? headers[':method'] : '';
-
+        const session = stream.session as http2.ServerHttp2Session | undefined;
         let finished = false;
         let timedOut = false;
         let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
         let responseStarted = false;
+        let rstCounted = false;
         const trailerState: { status: GrpcStatusCode; message: string; metadata?: GrpcMetadata } = {
           status: GrpcStatus.OK,
           message: ''
+        };
+
+        const countRstOnce = (): void => {
+          if (rstCounted) return;
+          rstCounted = true;
+          recordReset(session);
         };
 
         const cleanupTimer = (): void => {
@@ -373,6 +600,29 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           } catch {}
         };
 
+        // Track premature resets even on rejected streams (Rapid Reset mitigation)
+        stream.once('aborted', () => {
+          countRstOnce();
+        });
+        stream.once('close', () => {
+          if (!stream.writableEnded && stream.rstCode !== 0) {
+            countRstOnce();
+          }
+        });
+
+        if (draining) {
+          sendTrailersOnly(GrpcStatus.UNAVAILABLE, 'Server is shutting down');
+          return;
+        }
+
+        if (estimateHeaderBytes(headers) > maxHeaderListBytes) {
+          sendTrailersOnly(GrpcStatus.RESOURCE_EXHAUSTED, 'Header list exceeds limit');
+          return;
+        }
+
+        const path = typeof headers[':path'] === 'string' ? headers[':path'] : '';
+        const httpMethod = typeof headers[':method'] === 'string' ? headers[':method'] : '';
+
         if (httpMethod !== 'POST') {
           sendTrailersOnly(GrpcStatus.UNIMPLEMENTED, 'gRPC requires HTTP POST');
           return;
@@ -390,9 +640,12 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
         const kind: GrpcMethodKind = route.def.kind ?? 'unary';
         const ac = new AbortController();
+        activeControllers.add(ac);
+        const peerIp = session?.socket?.remoteAddress ?? '0.0.0.0';
         const rawTimeout = typeof headers['grpc-timeout'] === 'string' ? headers['grpc-timeout'] : undefined;
         const timeoutMs = parseGrpcTimeout(rawTimeout) ?? defaultTimeoutMs;
         const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
+        const hostShutdown = options.shutdownSignal?.();
 
         const ctx: GrpcContext = {
           service: route.service,
@@ -403,8 +656,9 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           responseMetadata: Object.create(null) as GrpcMetadata,
           trailers: Object.create(null) as GrpcMetadata,
           signal: ac.signal,
+          ...(hostShutdown ? { shutdownSignal: hostShutdown } : {}),
           ...(deadline !== undefined ? { deadline } : {}),
-          peerIp: stream.session?.socket?.remoteAddress ?? '0.0.0.0',
+          peerIp,
           state: {}
         };
 
@@ -430,18 +684,22 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             'content-type': 'application/grpc'
           };
           applyMetadata(outHeaders, ctx.responseMetadata);
-          stream.respond(outHeaders, { waitForTrailers: true });
+          try {
+            stream.respond(outHeaders, { waitForTrailers: true });
+          } catch {}
         };
 
         const abortByDeadline = (): void => {
           if (finished) return;
           timedOut = true;
-          ac.abort(new GrpcError(GrpcStatus.DEADLINE_EXCEEDED, 'Deadline exceeded'));
-          failStream(new GrpcError(GrpcStatus.DEADLINE_EXCEEDED, 'Deadline exceeded'));
+          const err = new GrpcError(GrpcStatus.DEADLINE_EXCEEDED, 'Deadline exceeded');
+          ac.abort(err);
+          failStream(err);
         };
 
         if (timeoutMs !== undefined) {
           deadlineTimer = setTimeout(abortByDeadline, timeoutMs);
+          deadlineTimer.unref?.();
         }
 
         const abortByCancel = (): void => {
@@ -451,7 +709,10 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           ac.abort(new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
         };
 
-        stream.on('error', abortByCancel);
+        stream.on('error', () => {
+          countRstOnce();
+          abortByCancel();
+        });
         stream.on('aborted', abortByCancel);
         stream.on('close', () => {
           if (!finished && !stream.writableEnded) {
@@ -461,8 +722,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           }
         });
 
-        const writeReplyMessage = (reply: any): void => {
-          if (finished || stream.closed || stream.destroyed) return;
+        const writeReplyMessage = async (reply: any): Promise<boolean> => {
+          if (finished || stream.closed || stream.destroyed || ac.signal.aborted) return false;
           ensureResponseStarted();
           const encoded = route.def.response.encode(reply);
           if (encoded.byteLength > maxMessageBytes) {
@@ -471,7 +732,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
               `Response message size ${encoded.byteLength} exceeds limit ${maxMessageBytes}`
             );
           }
-          stream.write(frameGrpcMessage(encoded));
+          return writeWithBackpressure(stream, frameGrpcMessage(encoded), ac.signal);
         };
 
         const finishOk = (reply?: any): void => {
@@ -484,23 +745,41 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             if (encoded.byteLength > maxMessageBytes) {
               trailerState.status = GrpcStatus.RESOURCE_EXHAUSTED;
               trailerState.message = `Response message size ${encoded.byteLength} exceeds limit ${maxMessageBytes}`;
-              stream.end();
+              try {
+                stream.end();
+              } catch {}
               return;
             }
-            stream.end(frameGrpcMessage(encoded));
+            try {
+              stream.end(frameGrpcMessage(encoded));
+            } catch {}
           } else {
-            stream.end();
+            try {
+              stream.end();
+            } catch {}
           }
         };
 
         const executeHandler = async (): Promise<void> => {
           if (kind === 'bidi-stream') {
             ensureResponseStarted();
-            const reqQueue = new AsyncQueue<any>();
+            const reqQueue = new AsyncQueue<any>(
+              maxMessageBytes,
+              () => {
+                try {
+                  if (!stream.closed && !stream.destroyed) stream.pause();
+                } catch {}
+              },
+              () => {
+                try {
+                  if (!stream.closed && !stream.destroyed) stream.resume();
+                } catch {}
+              }
+            );
             let streamError: unknown;
             const decoder = createGrpcFrameDecoder(maxMessageBytes, (payload) => {
               try {
-                reqQueue.push(route.def.request.decode(payload, { maxDepth }));
+                reqQueue.push(decodeProtoSafe(route.def.request, payload, maxDepth), payload.byteLength);
               } catch (err) {
                 streamError = err;
                 reqQueue.fail(err);
@@ -519,7 +798,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             stream.on('end', () => {
               if (streamError !== undefined) return;
               if (decoder.hasIncomplete()) {
-                reqQueue.fail(new GrpcError(GrpcStatus.INTERNAL, 'Incomplete gRPC frame'));
+                reqQueue.fail(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Incomplete gRPC frame'));
               } else {
                 reqQueue.end();
               }
@@ -530,24 +809,39 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             if (isAsyncIterable<any>(result)) {
               for await (const item of result) {
                 if (finished || ac.signal.aborted) break;
-                writeReplyMessage(item);
+                const ok = await writeReplyMessage(item);
+                if (!ok) break;
               }
             } else if (isIterable<any>(result)) {
               for (const item of result) {
                 if (finished || ac.signal.aborted) break;
-                writeReplyMessage(item);
+                const ok = await writeReplyMessage(item);
+                if (!ok) break;
               }
             }
+            if (streamError !== undefined) throw streamError;
             finishOk();
             return;
           }
 
           if (kind === 'client-stream') {
-            const reqQueue = new AsyncQueue<any>();
+            const reqQueue = new AsyncQueue<any>(
+              maxMessageBytes,
+              () => {
+                try {
+                  if (!stream.closed && !stream.destroyed) stream.pause();
+                } catch {}
+              },
+              () => {
+                try {
+                  if (!stream.closed && !stream.destroyed) stream.resume();
+                } catch {}
+              }
+            );
             let streamError: unknown;
             const decoder = createGrpcFrameDecoder(maxMessageBytes, (payload) => {
               try {
-                reqQueue.push(route.def.request.decode(payload, { maxDepth }));
+                reqQueue.push(decodeProtoSafe(route.def.request, payload, maxDepth), payload.byteLength);
               } catch (err) {
                 streamError = err;
                 reqQueue.fail(err);
@@ -566,7 +860,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             stream.on('end', () => {
               if (streamError !== undefined) return;
               if (decoder.hasIncomplete()) {
-                reqQueue.fail(new GrpcError(GrpcStatus.INTERNAL, 'Incomplete gRPC frame'));
+                reqQueue.fail(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Incomplete gRPC frame'));
               } else {
                 reqQueue.end();
               }
@@ -606,7 +900,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             stream.on('end', () => {
               if (settled) return;
               if (decoder.hasIncomplete() || received === undefined) {
-                settleErr(new GrpcError(GrpcStatus.INTERNAL, 'Incomplete gRPC request frame'));
+                settleErr(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Incomplete gRPC request frame'));
                 return;
               }
               settled = true;
@@ -615,7 +909,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             ac.signal.addEventListener('abort', () => settleErr(ac.signal.reason), { once: true });
           });
 
-          const reqObj = route.def.request.decode(singlePayload, { maxDepth });
+          const reqObj = decodeProtoSafe(route.def.request, singlePayload, maxDepth);
 
           if (kind === 'server-stream') {
             ensureResponseStarted();
@@ -623,12 +917,14 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             if (isAsyncIterable<any>(result)) {
               for await (const item of result) {
                 if (finished || ac.signal.aborted) break;
-                writeReplyMessage(item);
+                const ok = await writeReplyMessage(item);
+                if (!ok) break;
               }
             } else if (isIterable<any>(result)) {
               for (const item of result) {
                 if (finished || ac.signal.aborted) break;
-                writeReplyMessage(item);
+                const ok = await writeReplyMessage(item);
+                if (!ok) break;
               }
             }
             finishOk();
@@ -640,6 +936,23 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         };
 
         try {
+          // Run BareJS middleware gate (if mounted via grpc() plugin) before decoding body or calling handler
+          if (options.authorize) {
+            const auth = await options.authorize({ path, headers, peerIp, scheme });
+            if (!auth.ok) {
+              const mapped = httpStatusToGrpcStatus(auth.status);
+              const msg = auth.status >= 500 && mapped === GrpcStatus.INTERNAL
+                ? 'Internal error'
+                : (auth.message ?? '');
+              sendTrailersOnly(mapped, msg);
+              return;
+            }
+            if (auth.user !== undefined) ctx.user = auth.user;
+            if (auth.state) Object.assign(ctx.state, auth.state);
+          }
+
+          if (finished || ac.signal.aborted) return;
+
           let index = 0;
           const runNext = async (): Promise<void> => {
             if (index < interceptors.length) {
@@ -651,13 +964,20 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           };
           await runNext();
         } catch (err) {
-          if (err instanceof GrpcError) {
-            failStream(err);
-          } else {
-            failStream(err);
-          }
+          failStream(err);
+        } finally {
+          cleanupTimer();
+          activeControllers.delete(ac);
         }
       };
+
+      http2Server.on('stream', (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
+        const task = handleStream(stream, headers);
+        inFlight.add(task);
+        task.finally(() => {
+          inFlight.delete(task);
+        });
+      });
 
       await new Promise<void>((resolve, reject) => {
         http2Server.once('error', reject);
@@ -669,69 +989,32 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         });
       });
 
-      servers.add(http2Server);
       const addr = http2Server.address() as AddressInfo;
       const actualPort = addr.port;
       const actualHost = addr.address;
 
-      const stopOne = async (timeoutMs: number = 5000): Promise<void> => {
-        if (!servers.has(http2Server)) return;
-        servers.delete(http2Server);
-        const closePromise = new Promise<void>((resolve) => {
-          http2Server.close(() => resolve());
-        });
-        for (const session of sessions) {
-          try {
-            if (!session.closed && !session.destroyed) {
-              session.close();
-            }
-          } catch {}
-        }
-        if (inFlight.size > 0) {
-          await Promise.race([
-            Promise.allSettled([...inFlight]),
-            new Promise<void>((resolve) => {
-              const t = setTimeout(resolve, timeoutMs);
-              t.unref?.();
-            })
-          ]);
-        }
-        for (const session of sessions) {
-          try {
-            session.destroy();
-          } catch {}
-        }
-        sessions.clear();
-        await Promise.race([
-          closePromise,
-          new Promise<void>((resolve) => {
-            const t = setTimeout(resolve, 200);
-            t.unref?.();
-          })
-        ]);
-      };
-
-      return {
+      const handle: GrpcListeningServer = {
         port: actualPort,
         host: actualHost,
-        stop: stopOne
-      };
-    },
+        async stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
+          if (stopped) return;
+          stopped = true;
+          draining = true;
+          activeHandles.delete(handle);
 
-    async stop(timeoutMs: number = 5000): Promise<void> {
-      const list = [...servers];
-      servers.clear();
-      await Promise.all(
-        list.map(async (srv) => {
           const closePromise = new Promise<void>((resolve) => {
-            srv.close(() => resolve());
+            http2Server.close(() => resolve());
           });
+
           for (const session of sessions) {
             try {
-              if (!session.closed && !session.destroyed) session.close();
+              if (!session.closed && !session.destroyed) {
+                session.close();
+              }
             } catch {}
           }
-          if (inFlight.size > 0) {
+
+          if (inFlight.size > 0 && timeoutMs > 0) {
             await Promise.race([
               Promise.allSettled([...inFlight]),
               new Promise<void>((resolve) => {
@@ -740,12 +1023,21 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
               })
             ]);
           }
+
+          for (const ac of activeControllers) {
+            if (!ac.signal.aborted) {
+              ac.abort(new GrpcError(GrpcStatus.UNAVAILABLE, 'Server shutting down'));
+            }
+          }
+          activeControllers.clear();
+
           for (const session of sessions) {
             try {
               session.destroy();
             } catch {}
           }
           sessions.clear();
+
           await Promise.race([
             closePromise,
             new Promise<void>((resolve) => {
@@ -753,8 +1045,17 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
               t.unref?.();
             })
           ]);
-        })
-      );
+        }
+      };
+
+      activeHandles.add(handle);
+      return handle;
+    },
+
+    async stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
+      const list = [...activeHandles];
+      activeHandles.clear();
+      await Promise.all(list.map((h) => h.stop(timeoutMs)));
     }
   };
 

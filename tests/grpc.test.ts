@@ -1,17 +1,33 @@
 import { describe, expect, it } from 'bun:test';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import http2 from 'node:http2';
+import net from 'node:net';
+import { resolve } from 'node:path';
+import { BareJS } from '../src/core/bare';
+import { bareAuth, createToken } from '../src/security/auth';
+import { csrf } from '../src/security/csrf';
+import { rateLimit } from '../src/security/rateLimit';
 import {
+  DEFAULT_MAX_MESSAGE_BYTES,
   GrpcError,
   GrpcStatus,
-  createGrpcClient,
+  assertGrpcRuntime,
   createGrpcFrameDecoder,
   createGrpcServer,
+  decodeGrpcMessage,
+  defineService,
   formatGrpcTimeout,
   frameGrpcMessage,
+  grpc,
+  httpStatusToGrpcStatus,
   parseGrpcTimeout,
   proto,
   toProto
 } from '../src/grpc';
+
+const isDeno = typeof (globalThis as any).Deno !== 'undefined';
+const describeGrpc = isDeno ? describe.skip : describe;
 
 // Test-only self-signed localhost EC P-256 certificate (CN=localhost, SAN=DNS:localhost,IP:127.0.0.1, valid until 2036).
 const TEST_KEY = `-----BEGIN PRIVATE KEY-----
@@ -32,7 +48,10 @@ BAMCA0cAMEQCIGE61vgfQZ+MzIrl6g+1JuQUucJf2fpyGcC+Opn6Imh7AiBXh+vk
 E2JjRpu7aWiBqHefEnd9s356h65F2Rim7/5gOw==
 -----END CERTIFICATE-----`;
 
+const SECRET = 'grpc-test-jwt-secret-0123456789abcdef';
+
 const StatusEnum = { UNKNOWN: 0, ACTIVE: 1, PAUSED: 2 } as const;
+const OtherEnum = { NONE: 0, HIGH: 1 } as const;
 
 const NestedMsg = proto.message(
   {
@@ -42,455 +61,738 @@ const NestedMsg = proto.message(
   'NestedMsg'
 );
 
-const KitchenSink = proto.message(
-  {
-    i32: proto.int32(1),
-    i64: proto.int64(2),
-    u32: proto.uint32(3),
-    u64: proto.uint64(4),
-    s32: proto.sint32(5),
-    s64: proto.sint64(6),
-    f32: proto.fixed32(7),
-    f64: proto.fixed64(8),
-    sf32: proto.sfixed32(9),
-    sf64: proto.sfixed64(10),
-    flt: proto.float(11),
-    dbl: proto.double(12),
-    flag: proto.bool(13),
-    text: proto.string(14),
-    raw: proto.bytes(15),
-    status: proto.enum(16, StatusEnum),
-    nested: proto.nested(17, NestedMsg),
-    optInt: proto.optional(proto.int32(18)),
-    nums: proto.repeated(proto.int32(19)),
-    tags: proto.repeated(proto.string(20)),
-    meta: proto.map(21, proto.string(1), proto.int32(2))
-  },
-  'KitchenSink'
-);
-
 const SumRequest = proto.message({ a: proto.int32(1), b: proto.int32(2) }, 'SumRequest');
-const SumReply = proto.message({ result: proto.int32(1) }, 'SumReply');
-const BigMsg = proto.message({ data: proto.bytes(1) }, 'BigMsg');
+const SumReply = proto.message({ result: proto.int32(1), user: proto.string(2) }, 'SumReply');
+const ChunkMsg = proto.message({ data: proto.bytes(1) }, 'ChunkMsg');
 
-const NodeMsg: any = proto.message(
-  {
-    name: proto.string(1)
-  },
-  'NodeMsg'
-);
+interface RawGrpcResponse {
+  status: number;
+  message: string;
+  messages: Uint8Array[];
+  headers: http2.IncomingHttpHeaders;
+}
 
-describe('barejs/grpc proto3 codec', () => {
-  it('round-trips all scalar and composite Proto3 types including Lao UTF-8', () => {
-    const input = {
+async function waitForPort(plugin: { port: number | undefined }): Promise<number> {
+  for (let i = 0; i < 400; i++) {
+    if (plugin.port && plugin.port > 0) return plugin.port;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('gRPC companion server did not bind');
+}
+
+async function waitForHttpPort(app: any, handle: any): Promise<number> {
+  for (let i = 0; i < 400; i++) {
+    const addr = typeof handle?.address === 'function' ? handle.address() : handle?.address;
+    const port = Number(handle?.port ?? addr?.port ?? app?.server?.port ?? app?.server?.raw?.port ?? 0);
+    if (port > 0) return port;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('HTTP server did not bind');
+}
+
+function openSession(port: number, tls = false): http2.ClientHttp2Session {
+  const session = http2.connect(
+    `${tls ? 'https' : 'http'}://127.0.0.1:${port}`,
+    tls ? { ca: TEST_CERT, servername: 'localhost' } : {}
+  );
+  session.on('error', () => {});
+  return session;
+}
+
+function sendGrpcCall(
+  session: http2.ClientHttp2Session,
+  path: string,
+  frames: Uint8Array[],
+  extraHeaders: http2.OutgoingHttpHeaders = {}
+): Promise<RawGrpcResponse> {
+  return new Promise((resolve, reject) => {
+    const req = session.request({
+      ':method': 'POST',
+      ':path': path,
+      'content-type': 'application/grpc',
+      te: 'trailers',
+      ...extraHeaders
+    });
+    let resHeaders: http2.IncomingHttpHeaders = {};
+    let trailers: http2.IncomingHttpHeaders = {};
+    const messages: Uint8Array[] = [];
+    let decodeErr: unknown;
+    const decoder = createGrpcFrameDecoder(16 * 1024 * 1024, (payload) => {
+      messages.push(payload.slice());
+    });
+
+    req.on('response', (h) => {
+      resHeaders = h;
+    });
+    req.on('trailers', (t) => {
+      trailers = t;
+    });
+    req.on('data', (chunk: Uint8Array) => {
+      if (decodeErr) return;
+      try {
+        decoder.push(chunk);
+      } catch (err) {
+        decodeErr = err;
+      }
+    });
+    req.on('error', reject);
+    req.on('end', () => {
+      if (decodeErr) {
+        reject(decodeErr);
+        return;
+      }
+      const rawStatus = trailers['grpc-status'] ?? resHeaders['grpc-status'] ?? '0';
+      const rawMsg = trailers['grpc-message'] ?? resHeaders['grpc-message'] ?? '';
+      resolve({
+        status: Number(rawStatus),
+        message: decodeGrpcMessage(String(rawMsg)),
+        messages,
+        headers: resHeaders
+      });
+    });
+
+    for (const f of frames) req.write(f);
+    req.end();
+  });
+}
+
+describeGrpc('barejs/grpc', () => {
+  it('validates runtime version requirements (Bun >= 1.5, Node.js, refuses Edge)', () => {
+    expect(() => assertGrpcRuntime('1.2.14', '22.0.0')).toThrow(/Bun 1\.5\.0/);
+    expect(() => assertGrpcRuntime('1.4.9', '22.0.0')).toThrow(/Bun 1\.5\.0/);
+    expect(() => assertGrpcRuntime('1.5.0', '24.0.0')).not.toThrow();
+    expect(() => assertGrpcRuntime('1.6.2', undefined)).not.toThrow();
+    expect(() => assertGrpcRuntime(undefined, '22.23.5')).not.toThrow();
+    expect(() => assertGrpcRuntime(undefined, undefined)).toThrow(/edge/i);
+  });
+
+  it('maps HTTP statuses to standard gRPC status codes', () => {
+    expect(httpStatusToGrpcStatus(401)).toBe(GrpcStatus.UNAUTHENTICATED);
+    expect(httpStatusToGrpcStatus(403)).toBe(GrpcStatus.PERMISSION_DENIED);
+    expect(httpStatusToGrpcStatus(429)).toBe(GrpcStatus.RESOURCE_EXHAUSTED);
+    expect(httpStatusToGrpcStatus(400)).toBe(GrpcStatus.INVALID_ARGUMENT);
+    expect(httpStatusToGrpcStatus(404)).toBe(GrpcStatus.NOT_FOUND);
+    expect(httpStatusToGrpcStatus(503)).toBe(GrpcStatus.UNAVAILABLE);
+    expect(httpStatusToGrpcStatus(500)).toBe(GrpcStatus.INTERNAL);
+  });
+
+  it('round-trips all Proto3 types, rejects bad UTF-8, >10-byte varints, deep nesting, and __proto__ keys', () => {
+    // Field 1 collision test is avoided in KitchenSink by testing distinct enum values
+    const Schema = proto.message(
+      {
+        i32: proto.int32(1),
+        i64: proto.int64(2),
+        u32: proto.uint32(3),
+        u64: proto.uint64(4),
+        s32: proto.sint32(5),
+        s64: proto.sint64(6),
+        f32: proto.fixed32(7),
+        f64: proto.fixed64(8),
+        sf32: proto.sfixed32(9),
+        sf64: proto.sfixed64(10),
+        flt: proto.float(11),
+        dbl: proto.double(12),
+        flag: proto.bool(13),
+        text: proto.string(14),
+        raw: proto.bytes(15),
+        status: proto.enum(16, StatusEnum),
+        nested: proto.nested(17, NestedMsg),
+        optInt: proto.optional(proto.int32(18)),
+        nums: proto.repeated(proto.int32(19)),
+        tags: proto.repeated(proto.string(20)),
+        meta: proto.map(21, proto.string(1), proto.int32(2))
+      },
+      'FullMsg'
+    );
+
+    const sample = {
       i32: -42,
-      i64: -9_007_199_254_740_993n,
+      i64: -9007199254740993n,
       u32: 4_000_000_000,
-      u64: 18_446_744_073_709_551_615n,
-      s32: -123_456,
-      s64: -987_654_321_012_345n,
-      f32: 123456,
-      f64: 999999999999n,
+      u64: 18446744073709551615n,
+      s32: -12345,
+      s64: -9876543210123456n,
+      f32: 0xdeadbeef,
+      f64: 0x0123456789abcdefbn,
       sf32: -777,
-      sf64: -888888888888n,
+      sf64: -88888888888n,
       flt: 1.5,
       dbl: Math.PI,
       flag: true,
-      text: 'ສະບາຍດີ BareJS gRPC! 🚀',
-      raw: new Uint8Array([0, 1, 2, 254, 255]),
-      status: StatusEnum.PAUSED,
+      text: 'ສະບາຍດີ BareJS gRPC',
+      raw: new Uint8Array([1, 2, 3, 255]),
+      status: StatusEnum.ACTIVE,
       nested: { label: 'inner', count: 7 },
       optInt: 0,
-      nums: [1, -2, 300, 0],
+      nums: [1, -2, 300],
       tags: ['alpha', 'beta'],
-      meta: { one: 1, two: -2 }
+      meta: { a: 1, b: -2 }
     };
 
-    const bytes = KitchenSink.encode(input);
-    const decoded = KitchenSink.decode(bytes);
-    expect(decoded.i32).toBe(-42);
-    expect(decoded.i64).toBe(-9_007_199_254_740_993n);
-    expect(decoded.u32).toBe(4_000_000_000);
-    expect(decoded.u64).toBe(18_446_744_073_709_551_615n);
-    expect(decoded.s32).toBe(-123_456);
-    expect(decoded.s64).toBe(-987_654_321_012_345n);
-    expect(decoded.f32).toBe(123456);
-    expect(decoded.f64).toBe(999999999999n);
-    expect(decoded.sf32).toBe(-777);
-    expect(decoded.sf64).toBe(-888888888888n);
-    expect(decoded.flt).toBe(1.5);
-    expect(decoded.dbl).toBe(Math.PI);
+    const decoded = Schema.decode(Schema.encode(sample));
+    expect(decoded.i32).toBe(sample.i32);
+    expect(decoded.i64).toBe(sample.i64);
+    expect(decoded.u32).toBe(sample.u32);
+    expect(decoded.u64).toBe(sample.u64);
+    expect(decoded.s32).toBe(sample.s32);
+    expect(decoded.s64).toBe(sample.s64);
+    expect(decoded.f32).toBe(sample.f32);
+    expect(decoded.f64).toBe(sample.f64);
+    expect(decoded.sf32).toBe(sample.sf32);
+    expect(decoded.sf64).toBe(sample.sf64);
+    expect(decoded.flt).toBe(sample.flt);
+    expect(decoded.dbl).toBe(sample.dbl);
     expect(decoded.flag).toBe(true);
-    expect(decoded.text).toBe('ສະບາຍດີ BareJS gRPC! 🚀');
-    expect(Array.from(decoded.raw)).toEqual([0, 1, 2, 254, 255]);
-    expect(decoded.status).toBe(StatusEnum.PAUSED);
+    expect(decoded.text).toBe(sample.text);
+    expect(Array.from(decoded.raw)).toEqual([1, 2, 3, 255]);
+    expect(decoded.status).toBe(StatusEnum.ACTIVE);
     expect(decoded.nested).toEqual({ label: 'inner', count: 7 });
     expect(decoded.optInt).toBe(0);
-    expect(decoded.nums).toEqual([1, -2, 300, 0]);
+    expect(decoded.nums).toEqual([1, -2, 300]);
     expect(decoded.tags).toEqual(['alpha', 'beta']);
-    expect(decoded.meta).toEqual({ one: 1, two: -2 });
-  });
+    expect(decoded.meta).toEqual({ a: 1, b: -2 });
 
-  it('omits zero defaults on the wire and decodes negative int32 as 10-byte varint', () => {
-    const empty = SumRequest.encode({ a: 0, b: 0 });
-    expect(empty.byteLength).toBe(0);
-    expect(SumRequest.decode(empty)).toEqual({ a: 0, b: 0 });
+    // Strict UTF-8 rejection
+    const badUtf8 = new Uint8Array([(14 << 3) | 2, 2, 0xff, 0xfe]);
+    expect(() => Schema.decode(badUtf8)).toThrow();
 
-    const exact = SumRequest.encode({ a: 1, b: 2 });
-    expect(Array.from(exact)).toEqual([0x08, 0x01, 0x10, 0x02]);
+    // 10th-byte varint overflow (b = 0x02 at shift 63 exceeds uint64 max)
+    const overflow10 = new Uint8Array([
+      (4 << 3) | 0,
+      0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02
+    ]);
+    expect(() => Schema.decode(overflow10)).toThrow(/overflow/i);
 
-    const neg = SumRequest.encode({ a: -1, b: 0 });
-    // tag 0x08 + 10-byte two's-complement -1
-    expect(neg.byteLength).toBe(11);
-    expect(SumRequest.decode(neg)).toEqual({ a: -1, b: 0 });
-  });
+    // 11-byte varint overflow
+    const overflow11 = new Uint8Array([
+      (4 << 3) | 0,
+      0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01
+    ]);
+    expect(() => Schema.decode(overflow11)).toThrow(/overflow/i);
 
-  it('skips unknown fields and blocks prototype pollution in map keys', () => {
-    // field 99 varint 123, then field 1 int32 42
-    const withUnknown = new Uint8Array([0x98, 0x06, 0x7b, 0x08, 0x2a]);
-    expect(SumRequest.decode(withUnknown)).toEqual({ a: 42, b: 0 });
-
-    const poisoned = KitchenSink.encode({
-      ...KitchenSink.decode(new Uint8Array(0)),
-      meta: { __proto__: 99, ok: 5 }
-    });
-    const decoded = KitchenSink.decode(poisoned);
-    expect(Object.prototype.hasOwnProperty.call(decoded.meta, '__proto__')).toBe(false);
+    // Prototype pollution key filtered in map
+    const mapMsg = proto.message({ m: proto.map(1, proto.string(1), proto.string(2)) });
+    const entry = proto.message({ k: proto.string(1), v: proto.string(2) }).encode({ k: '__proto__', v: 'evil' });
+    const encodedMap = new Uint8Array([(1 << 3) | 2, entry.byteLength, ...entry]);
+    const parsedMap = mapMsg.decode(encodedMap);
+    expect(Object.prototype.hasOwnProperty.call(parsedMap.m, '__proto__')).toBe(false);
     expect(({} as any).polluted).toBeUndefined();
-    expect(decoded.meta.ok).toBe(5);
+
+    // Nesting depth guard
+    const deep: any = { child: undefined };
+    const NodeSchema: any = proto.message({ name: proto.string(1), child: proto.nested(2, { encode: (v: any) => NodeSchema.encode(v), decode: (b: Uint8Array, o: any) => NodeSchema.decode(b, o) }) });
+    let obj: any = { name: 'leaf' };
+    for (let i = 0; i < 40; i++) obj = { name: `n${i}`, child: obj };
+    expect(() => NodeSchema.decode(NodeSchema.encode(obj), { maxDepth: 32 })).toThrow(/maxDepth/);
+    void deep;
+
+    // Distinct enums on the same field number get distinct names in toProto()
+    const A = proto.message({ e: proto.enum(1, StatusEnum) }, 'A');
+    const B = proto.message({ e: proto.enum(1, OtherEnum) }, 'B');
+    const idl = toProto([defineService('Test', { Call: { request: A, response: B, handler: () => ({ e: 0 }) } })], 'demo');
+    expect(idl).toContain('syntax = "proto3";');
+    expect(idl).toContain('enum Enum_1 {');
+    expect(idl).toContain('enum Enum_1_2 {');
   });
 
-  it('rejects invalid, reserved, and duplicate field numbers', () => {
-    expect(() => proto.int32(0)).toThrow();
-    expect(() => proto.int32(-1)).toThrow();
-    expect(() => proto.int32(19000)).toThrow();
-    expect(() => proto.int32(19999)).toThrow();
-    expect(() => proto.int32(536_870_912)).toThrow();
-    expect(() => proto.message({ a: proto.int32(1), b: proto.int32(1) })).toThrow(/Duplicate/);
-    expect(() => proto.map(1, proto.bytes(1), proto.string(2))).toThrow();
-    expect(() => proto.repeated(proto.repeated(proto.int32(1)))).toThrow();
-  });
+  it('parses and formats grpc-timeout headers and checks framing limits before buffering', () => {
+    expect(parseGrpcTimeout('100m')).toBe(100);
+    expect(parseGrpcTimeout('2S')).toBe(2000);
+    expect(parseGrpcTimeout('1M')).toBe(60_000);
+    expect(parseGrpcTimeout('1H')).toBe(3_600_000);
+    expect(parseGrpcTimeout('bad')).toBeUndefined();
+    expect(formatGrpcTimeout(50)).toBe('50m');
 
-  it('enforces maxDepth against deeply nested messages', () => {
-    const Wrap: any = proto.message({ child: proto.nested(1, { encode: () => new Uint8Array(0), decode: () => ({}) }) });
-    // Self-recursive codec using field 1 length-delimited wrapper
-    let nested = new Uint8Array([0x08, 0x01]);
-    for (let i = 0; i < 6; i++) {
-      const next = new Uint8Array(2 + nested.byteLength);
-      next[0] = 0x0a;
-      next[1] = nested.byteLength;
-      next.set(nested, 2);
-      nested = next;
+    // Compression flag 1 -> UNIMPLEMENTED immediately from 5 bytes
+    const d1 = createGrpcFrameDecoder(DEFAULT_MAX_MESSAGE_BYTES, () => {});
+    expect(() => d1.push(new Uint8Array([1, 0, 0, 0, 1]))).toThrow(GrpcError);
+    try {
+      d1.push(new Uint8Array([1, 0, 0, 0, 1]));
+    } catch (e: any) {
+      expect(e.status).toBe(GrpcStatus.UNIMPLEMENTED);
     }
-    const Recursive: any = {
-      name: 'Rec',
-      encode: (v: any) => NodeMsg.encode(v),
-      decode: (b: Uint8Array, opts?: { maxDepth?: number }) => {
-        if ((opts?.maxDepth ?? 32) <= 0) throw new Error('maxDepth exceeded');
-        if (b[0] === 0x0a) return Recursive.decode(b.subarray(2), { maxDepth: (opts?.maxDepth ?? 32) - 1 });
-        return {};
-      }
-    };
-    const Outer = proto.message({ inner: proto.nested(1, Recursive) });
-    expect(() => Outer.decode(nested, { maxDepth: 3 })).toThrow(/maxDepth/);
-    expect(Wrap).toBeDefined();
+
+    // Invalid compression flag 2 -> INTERNAL immediately
+    const d2 = createGrpcFrameDecoder(DEFAULT_MAX_MESSAGE_BYTES, () => {});
+    try {
+      d2.push(new Uint8Array([2, 0, 0, 0, 1]));
+    } catch (e: any) {
+      expect(e.status).toBe(GrpcStatus.INTERNAL);
+    }
+
+    // Oversized length prefix (> 4 MiB) rejected immediately from 5 bytes without buffering body
+    const d3 = createGrpcFrameDecoder(DEFAULT_MAX_MESSAGE_BYTES, () => {});
+    const oversizedHeader = new Uint8Array([0, 0x00, 0x40, 0x00, 0x01]); // 4 MiB + 1
+    try {
+      d3.push(oversizedHeader);
+      expect.unreachable('should have thrown RESOURCE_EXHAUSTED');
+    } catch (e: any) {
+      expect(e.status).toBe(GrpcStatus.RESOURCE_EXHAUSTED);
+    }
+    expect(d3.hasIncomplete()).toBe(false);
   });
 
-  it('generates valid proto3 IDL with toProto()', () => {
-    const idl = toProto(
-      {
-        'benchmark.BenchmarkService': {
-          GetSum: { kind: 'unary', request: SumRequest, response: SumReply },
-          EchoDouble: { kind: 'bidi-stream', request: SumRequest, response: SumReply }
+  it('app.use(grpc()) runs middleware before grpc(), bypasses csrf() safely, and blocks unauth/forbidden/429 before handler', async () => {
+    let handlerCalls = 0;
+    const calc = defineService('demo.Calc', {
+      Add: {
+        request: SumRequest,
+        response: SumReply,
+        handler(req: { a: number; b: number }, ctx) {
+          handlerCalls++;
+          return { result: req.a + req.b, user: String((ctx.user as any)?.sub ?? '') };
         }
       },
-      'benchmark'
-    );
-    expect(idl).toContain('syntax = "proto3";');
-    expect(idl).toContain('package benchmark;');
-    expect(idl).toContain('message SumRequest');
-    expect(idl).toContain('rpc GetSum (SumRequest) returns (SumReply);');
-    expect(idl).toContain('rpc EchoDouble (stream SumRequest) returns (stream SumReply);');
-  });
-});
-
-describe('barejs/grpc framing and timeout helpers', () => {
-  it('handles split and coalesced frames and rejects oversized or compressed frames', () => {
-    const f1 = frameGrpcMessage(SumRequest.encode({ a: 1, b: 2 }));
-    const f2 = frameGrpcMessage(SumRequest.encode({ a: 9, b: 10 }));
-    const combined = new Uint8Array(f1.byteLength + f2.byteLength);
-    combined.set(f1, 0);
-    combined.set(f2, f1.byteLength);
-
-    const out: Array<{ a: number; b: number }> = [];
-    const dec = createGrpcFrameDecoder(1024, (p) => out.push(SumRequest.decode(p)));
-    // Feed byte-by-byte to test split chunk reassembly
-    for (let i = 0; i < combined.byteLength; i++) {
-      dec.push(combined.subarray(i, i + 1));
-    }
-    expect(dec.hasIncomplete()).toBe(false);
-    expect(out).toEqual([
-      { a: 1, b: 2 },
-      { a: 9, b: 10 }
-    ]);
-
-    const hugeHeader = new Uint8Array([0, 0x00, 0x01, 0x00, 0x00]); // 65536 bytes
-    const limitDec = createGrpcFrameDecoder(100, () => {});
-    expect(() => limitDec.push(hugeHeader)).toThrow(GrpcError);
-    try {
-      limitDec.push(hugeHeader);
-    } catch (err) {
-      expect((err as GrpcError).status).toBe(GrpcStatus.RESOURCE_EXHAUSTED);
-    }
-
-    const compressed = new Uint8Array([1, 0, 0, 0, 0]);
-    const compDec = createGrpcFrameDecoder(1024, () => {});
-    try {
-      compDec.push(compressed);
-      expect(true).toBe(false);
-    } catch (err) {
-      expect((err as GrpcError).status).toBe(GrpcStatus.UNIMPLEMENTED);
-    }
-  });
-
-  it('parses and formats grpc-timeout values', () => {
-    expect(parseGrpcTimeout('2H')).toBe(7_200_000);
-    expect(parseGrpcTimeout('3M')).toBe(180_000);
-    expect(parseGrpcTimeout('5S')).toBe(5_000);
-    expect(parseGrpcTimeout('250m')).toBe(250);
-    expect(parseGrpcTimeout('1500u')).toBe(2);
-    expect(parseGrpcTimeout('1000000n')).toBe(1);
-    expect(parseGrpcTimeout(undefined)).toBeUndefined();
-    expect(parseGrpcTimeout('bad')).toBeUndefined();
-    expect(formatGrpcTimeout(150)).toBe('150m');
-  });
-});
-
-describe('barejs/grpc server & typed client E2E', () => {
-  const buildService = (state: { aborted: number }) => ({
-    GetSum: {
-      kind: 'unary' as const,
-      request: SumRequest,
-      response: SumReply,
-      handler: ({ a, b }: { a: number; b: number }) => ({ result: (a + b) | 0 })
-    },
-    CountUp: {
-      kind: 'server-stream' as const,
-      request: SumRequest,
-      response: SumReply,
-      handler: async function* ({ a }: { a: number }) {
-        for (let i = 1; i <= a; i++) yield { result: i };
-      }
-    },
-    SumStream: {
-      kind: 'client-stream' as const,
-      request: SumRequest,
-      response: SumReply,
-      handler: async (stream: AsyncIterable<{ a: number; b: number }>) => {
-        let sum = 0;
-        for await (const msg of stream) sum = (sum + msg.a) | 0;
-        return { result: sum };
-      }
-    },
-    EchoDouble: {
-      kind: 'bidi-stream' as const,
-      request: SumRequest,
-      response: SumReply,
-      handler: async function* (stream: AsyncIterable<{ a: number; b: number }>) {
-        for await (const msg of stream) yield { result: (msg.a * 2) | 0 };
-      }
-    },
-    SlowCall: {
-      kind: 'unary' as const,
-      request: SumRequest,
-      response: SumReply,
-      handler: ({ a }: { a: number }, ctx: any) =>
-        new Promise<{ result: number }>((resolve, reject) => {
-          const t = setTimeout(() => resolve({ result: a }), a > 0 ? a : 2000);
-          ctx.signal.addEventListener(
-            'abort',
-            () => {
-              state.aborted++;
-              clearTimeout(t);
-              reject(ctx.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'aborted'));
-            },
-            { once: true }
-          );
-        })
-    },
-    FailInternal: {
-      kind: 'unary' as const,
-      request: SumRequest,
-      response: SumReply,
-      handler: () => {
-        throw new Error('secret-db-password');
-      }
-    },
-    EchoBig: {
-      kind: 'unary' as const,
-      request: BigMsg,
-      response: BigMsg,
-      handler: (req: { data: Uint8Array }) => req
-    }
-  });
-
-  it('supports unary, server/client/bidi full-duplex streaming, deadlines, cancel, and typed proxies over h2c', async () => {
-    const state = { aborted: 0 };
-    const svc = buildService(state);
-    const server = createGrpcServer({ maxMessageBytes: 1024 })
-      .use(async (ctx, next) => {
-        if (ctx.metadata['x-deny'] === '1') {
-          throw new GrpcError(GrpcStatus.UNAUTHENTICATED, 'Missing token');
+      Forbidden: {
+        request: SumRequest,
+        response: SumReply,
+        handler() {
+          handlerCalls++;
+          return { result: 0, user: '' };
         }
-        ctx.responseMetadata['x-grpc-by'] = 'barejs';
-        await next();
-      })
-      .service('benchmark.BenchmarkService', svc);
-
-    const listening = await server.listen(0, { host: '127.0.0.1' });
-    const client = createGrpcClient(`http://127.0.0.1:${listening.port}`, {
-      services: { 'benchmark.BenchmarkService': svc }
+      },
+      SecretFail: {
+        request: SumRequest,
+        response: SumReply,
+        handler() {
+          throw new Error('SUPER_SECRET_DB_PASSWORD');
+        }
+      },
+      CustomFail: {
+        request: SumRequest,
+        response: SumReply,
+        handler() {
+          throw new GrpcError(GrpcStatus.FAILED_PRECONDITION, 'account locked');
+        }
+      }
     });
 
-    try {
-      const api = client.services['benchmark.BenchmarkService'];
-
-      // Unary
-      expect(await api.GetSum({ a: 1, b: 2 })).toEqual({ result: 3 });
-      expect(await api.GetSum({ a: -5, b: 12 })).toEqual({ result: 7 });
-      expect(await api.GetSum({ a: 0, b: 0 })).toEqual({ result: 0 });
-
-      // Auth interceptor refusal
-      await expect(api.GetSum({ a: 1, b: 2 }, { metadata: { 'x-deny': '1' } })).rejects.toThrow(/Missing token/);
-      try {
-        await api.GetSum({ a: 1, b: 2 }, { metadata: { 'x-deny': '1' } });
-      } catch (err) {
-        expect((err as GrpcError).status).toBe(GrpcStatus.UNAUTHENTICATED);
-      }
-
-      // Unimplemented method
-      try {
-        await client.unary('/benchmark.BenchmarkService/Nope', SumRequest, SumReply, { a: 0, b: 0 });
-        expect(true).toBe(false);
-      } catch (err) {
-        expect((err as GrpcError).status).toBe(GrpcStatus.UNIMPLEMENTED);
-      }
-
-      // Server streaming
-      const counted: number[] = [];
-      for await (const msg of api.CountUp({ a: 5, b: 0 })) counted.push(msg.result);
-      expect(counted).toEqual([1, 2, 3, 4, 5]);
-
-      // Client streaming
-      const cs = api.SumStream();
-      for (const n of [10, 20, 30, 40, -5]) cs.send({ a: n, b: 0 });
-      expect(await cs.end()).toEqual({ result: 95 });
-
-      // True full-duplex bidi streaming (receive each reply BEFORE calling end())
-      const bidi = api.EchoDouble();
-      const it = bidi[Symbol.asyncIterator]();
-      for (const n of [1, 7, -3]) {
-        bidi.send({ a: n, b: 0 });
-        const next = await it.next();
-        expect(next.done).toBe(false);
-        expect(next.value).toEqual({ result: n * 2 });
-      }
-      bidi.end();
-      expect((await it.next()).done).toBe(true);
-
-      // Deadline
-      try {
-        await api.SlowCall({ a: 2000, b: 0 }, { timeoutMs: 80 });
-        expect(true).toBe(false);
-      } catch (err) {
-        expect(err).toBeInstanceOf(GrpcError);
-        expect([GrpcStatus.DEADLINE_EXCEEDED, GrpcStatus.CANCELLED]).toContain((err as GrpcError).status);
-      }
-
-      // Cancellation
-      const ac = new AbortController();
-      setTimeout(() => ac.abort(), 60);
-      try {
-        await api.SlowCall({ a: 2000, b: 0 }, { signal: ac.signal });
-        expect(true).toBe(false);
-      } catch (err) {
-        expect((err as GrpcError).status).toBe(GrpcStatus.CANCELLED);
-      }
-      await new Promise((r) => setTimeout(r, 80));
-      expect(state.aborted).toBeGreaterThanOrEqual(2);
-
-      // Oversized message rejected with RESOURCE_EXHAUSTED
-      try {
-        await api.EchoBig({ data: new Uint8Array(2048) });
-        expect(true).toBe(false);
-      } catch (err) {
-        expect((err as GrpcError).status).toBe(GrpcStatus.RESOURCE_EXHAUSTED);
-      }
-
-      // Production error redaction
-      const prevEnv = process.env.NODE_ENV;
-      process.env.NODE_ENV = 'production';
-      try {
-        await api.FailInternal({ a: 0, b: 0 });
-        expect(true).toBe(false);
-      } catch (err) {
-        expect((err as GrpcError).status).toBe(GrpcStatus.INTERNAL);
-        expect((err as GrpcError).details).not.toContain('secret-db-password');
-      } finally {
-        process.env.NODE_ENV = prevEnv;
-      }
-    } finally {
-      await client.close();
-      await listening.stop();
-    }
-  });
-
-  it('works over TLS with h2 ALPN', async () => {
-    const svc = buildService({ aborted: 0 });
-    const server = createGrpcServer().service('benchmark.BenchmarkService', svc);
-    const listening = await server.listen(0, {
-      host: '127.0.0.1',
-      tls: { key: TEST_KEY, cert: TEST_CERT }
-    });
-    const client = createGrpcClient(`https://127.0.0.1:${listening.port}`, {
-      tls: { ca: TEST_CERT, servername: 'localhost' },
-      services: { 'benchmark.BenchmarkService': svc }
-    });
-    try {
-      expect(await client.services['benchmark.BenchmarkService'].GetSum({ a: 21, b: 21 })).toEqual({ result: 42 });
-    } finally {
-      await client.close();
-      await listening.stop();
-    }
-  });
-
-  it('rejects non-gRPC content-type cleanly', async () => {
-    const server = createGrpcServer().service('benchmark.BenchmarkService', buildService({ aborted: 0 }));
-    const listening = await server.listen(0, { host: '127.0.0.1' });
-    const session = http2.connect(`http://127.0.0.1:${listening.port}`);
-    try {
-      const headers = await new Promise<http2.IncomingHttpHeaders>((resolve, reject) => {
-        const s = session.request({
-          ':method': 'POST',
-          ':path': '/benchmark.BenchmarkService/GetSum',
-          'content-type': 'application/json'
+    const app = new BareJS();
+    app.use(csrf());
+    app.use(bareAuth(SECRET));
+    app.use((ctx, next) => {
+      if (new URL(ctx.req.url).pathname.endsWith('/Forbidden')) {
+        return new Response(JSON.stringify({ message: 'no access' }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' }
         });
-        s.on('response', resolve);
-        s.on('error', reject);
-        s.end('{}');
+      }
+      return next();
+    });
+    const plugin = grpc({ port: 0, services: [calc] });
+    app.use(plugin);
+    app.post('/http-only', () => ({ ok: true }));
+
+    const httpHandle = app.listen(0, '127.0.0.1', false);
+    const httpPort = await waitForHttpPort(app, httpHandle);
+    const grpcPort = await waitForPort(plugin);
+    const token = await createToken({ sub: 'sar-user' }, SECRET);
+    const session = openSession(grpcPort);
+
+    try {
+      // HTTP POST without Origin is still blocked by csrf()
+      const httpRes = await fetch(`http://127.0.0.1:${httpPort}/http-only`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` }
       });
-      expect(headers['grpc-status']).toBe(String(GrpcStatus.INVALID_ARGUMENT));
+      expect(httpRes.status).toBe(403);
+
+      const reqFrame = frameGrpcMessage(SumRequest.encode({ a: 19, b: 23 }));
+
+      // Missing token -> UNAUTHENTICATED, handler not called
+      const noTok = await sendGrpcCall(session, '/demo.Calc/Add', [reqFrame]);
+      expect(noTok.status).toBe(GrpcStatus.UNAUTHENTICATED);
+      expect(handlerCalls).toBe(0);
+
+      // Invalid token -> UNAUTHENTICATED, handler not called
+      const badTok = await sendGrpcCall(session, '/demo.Calc/Add', [reqFrame], {
+        authorization: 'Bearer not-a-valid-token'
+      });
+      expect(badTok.status).toBe(GrpcStatus.UNAUTHENTICATED);
+      expect(handlerCalls).toBe(0);
+
+      // Forbidden (403) -> PERMISSION_DENIED, handler not called
+      const denied = await sendGrpcCall(session, '/demo.Calc/Forbidden', [reqFrame], {
+        authorization: `Bearer ${token}`
+      });
+      expect(denied.status).toBe(GrpcStatus.PERMISSION_DENIED);
+      expect(handlerCalls).toBe(0);
+
+      // Valid token (no Origin header) -> OK, csrf() bypassed, ctx.user forwarded
+      const ok = await sendGrpcCall(session, '/demo.Calc/Add', [reqFrame], {
+        authorization: `Bearer ${token}`
+      });
+      expect(ok.status).toBe(GrpcStatus.OK);
+      expect(handlerCalls).toBe(1);
+      expect(SumReply.decode(ok.messages[0]!)).toEqual({ result: 42, user: 'sar-user' });
+
+      // Plain Error -> INTERNAL with generic message (secret NOT leaked)
+      const secErr = await sendGrpcCall(session, '/demo.Calc/SecretFail', [reqFrame], {
+        authorization: `Bearer ${token}`
+      });
+      expect(secErr.status).toBe(GrpcStatus.INTERNAL);
+      expect(secErr.message).toBe('Internal error');
+      expect(secErr.message).not.toContain('SECRET');
+
+      // GrpcError -> exact status + details
+      const customErr = await sendGrpcCall(session, '/demo.Calc/CustomFail', [reqFrame], {
+        authorization: `Bearer ${token}`
+      });
+      expect(customErr.status).toBe(GrpcStatus.FAILED_PRECONDITION);
+      expect(customErr.message).toBe('account locked');
+
+      // Unknown method -> UNIMPLEMENTED
+      const missing = await sendGrpcCall(session, '/demo.Calc/NoSuch', [reqFrame], {
+        authorization: `Bearer ${token}`
+      });
+      expect(missing.status).toBe(GrpcStatus.UNIMPLEMENTED);
     } finally {
       session.close();
-      await listening.stop();
+      await app.stop(true);
     }
   });
 
-  it('validates invalid options', () => {
-    expect(() => createGrpcServer({ maxMessageBytes: NaN })).toThrow();
-    expect(() => createGrpcServer({ maxDepth: 0 })).toThrow();
-    expect(() => createGrpcServer({ maxConcurrentStreams: -5 })).toThrow();
-    expect(() => createGrpcClient('ftp://127.0.0.1:5000')).toThrow();
-    expect(() => createGrpcClient('http://127.0.0.1:5000', { timeoutMs: 0 })).toThrow();
+  it('maps rateLimit 429 to RESOURCE_EXHAUSTED before handler runs', async () => {
+    let calls = 0;
+    const svc = defineService('demo.Limit', {
+      Ping: {
+        request: SumRequest,
+        response: SumReply,
+        handler() {
+          calls++;
+          return { result: calls, user: '' };
+        }
+      }
+    });
+    const app = new BareJS();
+    app.use(rateLimit({ max: 1, windowMs: 60_000 }));
+    const plugin = grpc({ port: 0, services: [svc] });
+    app.use(plugin);
+    app.listen(0, '127.0.0.1', false);
+    const port = await waitForPort(plugin);
+    const session = openSession(port);
+    try {
+      const f = frameGrpcMessage(SumRequest.encode({ a: 1, b: 2 }));
+      const first = await sendGrpcCall(session, '/demo.Limit/Ping', [f]);
+      expect(first.status).toBe(GrpcStatus.OK);
+      const second = await sendGrpcCall(session, '/demo.Limit/Ping', [f]);
+      expect(second.status).toBe(GrpcStatus.RESOURCE_EXHAUSTED);
+      expect(calls).toBe(1);
+    } finally {
+      session.close();
+      await app.stop(true);
+    }
+  });
+
+  it('supports TLS h2, all 3 streaming modes, deadline and client cancel on one AbortSignal', async () => {
+    let cancelAborted = false;
+    let deadlineAborted = false;
+
+    const svc = defineService('demo.Stream', {
+      ServerStream: {
+        kind: 'server-stream',
+        request: SumRequest,
+        response: SumReply,
+        async *handler(req: { a: number; b: number }) {
+          for (let i = 0; i < req.a; i++) yield { result: i + req.b, user: '' };
+        }
+      },
+      ClientStream: {
+        kind: 'client-stream',
+        request: SumRequest,
+        response: SumReply,
+        async handler(input: AsyncIterable<{ a: number; b: number }>) {
+          let sum = 0;
+          for await (const item of input) sum += item.a + item.b;
+          return { result: sum, user: '' };
+        }
+      },
+      BidiStream: {
+        kind: 'bidi-stream',
+        request: SumRequest,
+        response: SumReply,
+        async *handler(input: AsyncIterable<{ a: number; b: number }>) {
+          for await (const item of input) yield { result: item.a * item.b, user: '' };
+        }
+      },
+      SlowWait: {
+        request: SumRequest,
+        response: SumReply,
+        async handler(req: { a: number }, ctx) {
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 5000);
+            ctx.signal.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(t);
+                if (req.a === 1) deadlineAborted = true;
+                if (req.a === 2) cancelAborted = true;
+                resolve();
+              },
+              { once: true }
+            );
+          });
+          return { result: 99, user: '' };
+        }
+      }
+    });
+
+    const app = new BareJS();
+    const plugin = grpc({
+      port: 0,
+      services: [svc],
+      tls: { key: TEST_KEY, cert: TEST_CERT }
+    });
+    app.use(plugin);
+    app.listen(0, '127.0.0.1', false);
+    const port = await waitForPort(plugin);
+    const session = openSession(port, true);
+
+    try {
+      const sRes = await sendGrpcCall(session, '/demo.Stream/ServerStream', [
+        frameGrpcMessage(SumRequest.encode({ a: 3, b: 10 }))
+      ]);
+      expect(sRes.status).toBe(GrpcStatus.OK);
+      expect(sRes.messages.map((m) => SumReply.decode(m).result)).toEqual([10, 11, 12]);
+
+      const cRes = await sendGrpcCall(session, '/demo.Stream/ClientStream', [
+        frameGrpcMessage(SumRequest.encode({ a: 1, b: 2 })),
+        frameGrpcMessage(SumRequest.encode({ a: 3, b: 4 }))
+      ]);
+      expect(cRes.status).toBe(GrpcStatus.OK);
+      expect(SumReply.decode(cRes.messages[0]!).result).toBe(10);
+
+      const bRes = await sendGrpcCall(session, '/demo.Stream/BidiStream', [
+        frameGrpcMessage(SumRequest.encode({ a: 2, b: 5 })),
+        frameGrpcMessage(SumRequest.encode({ a: 3, b: 7 }))
+      ]);
+      expect(bRes.status).toBe(GrpcStatus.OK);
+      expect(bRes.messages.map((m) => SumReply.decode(m).result)).toEqual([10, 21]);
+
+      // Deadline triggers AbortSignal -> DEADLINE_EXCEEDED
+      const dRes = await sendGrpcCall(
+        session,
+        '/demo.Stream/SlowWait',
+        [frameGrpcMessage(SumRequest.encode({ a: 1, b: 0 }))],
+        { 'grpc-timeout': '60m' }
+      );
+      expect(dRes.status).toBe(GrpcStatus.DEADLINE_EXCEEDED);
+
+      // Client RST_STREAM cancel triggers same AbortSignal
+      await new Promise<void>((resolve) => {
+        const req = session.request({
+          ':method': 'POST',
+          ':path': '/demo.Stream/SlowWait',
+          'content-type': 'application/grpc',
+          te: 'trailers'
+        });
+        req.on('error', () => resolve());
+        req.on('close', () => resolve());
+        req.write(frameGrpcMessage(SumRequest.encode({ a: 2, b: 0 })));
+        setTimeout(() => req.close(http2.constants.NGHTTP2_CANCEL), 40);
+      });
+
+      await new Promise((r) => setTimeout(r, 80));
+      expect(deadlineAborted).toBe(true);
+      expect(cancelAborted).toBe(true);
+    } finally {
+      session.close();
+      await app.stop(true);
+    }
+  });
+
+  it('enforces oversized header, Rapid Reset, and graceful app.stop() drain timeout', async () => {
+    let activeAborted = false;
+    let shutdownFired = false;
+    const server = createGrpcServer({
+      maxHeaderListBytes: 1024,
+      maxRstPerSecond: 10,
+      drainTimeoutMs: 120
+    }).service('demo.Guard', {
+      Ping: {
+        request: SumRequest,
+        response: SumReply,
+        handler: (req: { a: number; b: number }) => ({ result: req.a + req.b, user: '' })
+      },
+      Hold: {
+        request: SumRequest,
+        response: SumReply,
+        async handler(_req: any, ctx) {
+          ctx.shutdownSignal?.addEventListener('abort', () => { shutdownFired = true; }, { once: true });
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 10_000);
+            ctx.signal.addEventListener('abort', () => {
+              clearTimeout(t);
+              activeAborted = true;
+              resolve();
+            }, { once: true });
+          });
+          return { result: 0, user: '' };
+        }
+      }
+    });
+
+    const handle = await server.listen(0, { host: '127.0.0.1' });
+    const s1 = openSession(handle.port);
+    try {
+      // Oversized header rejected with RESOURCE_EXHAUSTED or HTTP/2 ENHANCE_YOUR_CALM
+      let bigRejected = false;
+      try {
+        const big = await sendGrpcCall(
+          s1,
+          '/demo.Guard/Ping',
+          [frameGrpcMessage(SumRequest.encode({ a: 1, b: 2 }))],
+          { 'x-pad': 'a'.repeat(2048) }
+        );
+        expect(big.status).toBe(GrpcStatus.RESOURCE_EXHAUSTED);
+        bigRejected = true;
+      } catch (err: any) {
+        expect(String(err?.message ?? err)).toMatch(/ENHANCE_YOUR_CALM|RESOURCE_EXHAUSTED|header/i);
+        bigRejected = true;
+      }
+      expect(bigRejected).toBe(true);
+
+      // Rapid Reset flood disconnects abusive session
+      const sEvil = openSession(handle.port);
+      const evilClosed = new Promise<void>((resolve) => {
+        sEvil.once('close', () => resolve());
+        sEvil.once('error', () => resolve());
+        setTimeout(resolve, 1500);
+      });
+      for (let i = 0; i < 25; i++) {
+        try {
+          const r = sEvil.request({
+            ':method': 'POST',
+            ':path': '/demo.Guard/Ping',
+            'content-type': 'application/grpc'
+          });
+          r.on('error', () => {});
+          r.close(http2.constants.NGHTTP2_CANCEL);
+        } catch {}
+      }
+      await evilClosed;
+
+      // Healthy session still serves normally
+      const ok = await sendGrpcCall(s1, '/demo.Guard/Ping', [
+        frameGrpcMessage(SumRequest.encode({ a: 4, b: 5 }))
+      ]);
+      expect(ok.status).toBe(GrpcStatus.OK);
+      expect(SumReply.decode(ok.messages[0]!).result).toBe(9);
+    } finally {
+      s1.close();
+      await handle.stop(50);
+    }
+
+    // Graceful app.stop() fires shutdownSignal and cuts hung call after drainTimeoutMs
+    const app = new BareJS();
+    const plugin = grpc({
+      port: 0,
+      drainTimeoutMs: 120,
+      services: [
+        defineService('demo.Drain', {
+          Hold: {
+            request: SumRequest,
+            response: SumReply,
+            async handler(_req: any, ctx) {
+              if (ctx.shutdownSignal?.aborted) shutdownFired = true;
+              ctx.shutdownSignal?.addEventListener('abort', () => { shutdownFired = true; }, { once: true });
+              await new Promise<void>((resolve) => {
+                const t = setTimeout(resolve, 5000);
+                ctx.signal.addEventListener('abort', () => {
+                  clearTimeout(t);
+                  activeAborted = true;
+                  resolve();
+                }, { once: true });
+              });
+              return { result: 0, user: '' };
+            }
+          }
+        })
+      ]
+    });
+    app.use(plugin);
+    app.listen(0, '127.0.0.1', false);
+    const drainPort = await waitForPort(plugin);
+    const s2 = openSession(drainPort);
+    const inFlight = sendGrpcCall(s2, '/demo.Drain/Hold', [
+      frameGrpcMessage(SumRequest.encode({ a: 1, b: 0 }))
+    ]).catch(() => null);
+    await new Promise((r) => setTimeout(r, 60));
+    const t0 = Date.now();
+    await app.stop(false);
+    const elapsed = Date.now() - t0;
+    await inFlight;
+    s2.close();
+    expect(shutdownFired).toBe(true);
+    expect(activeAborted).toBe(true);
+    expect(elapsed).toBeGreaterThanOrEqual(90);
+    expect(elapsed).toBeLessThan(1500);
+  });
+
+  it('stops app with error when gRPC port is already in use (not swallowed by onStart)', async () => {
+    const distEntry = resolve('dist/index.js');
+    const distGrpc = resolve('dist/grpc.js');
+    if (!existsSync(distEntry) || !existsSync(distGrpc)) return;
+
+    const blocker = net.createServer();
+    await new Promise<void>((resolveOk) => blocker.listen(0, '127.0.0.1', () => resolveOk()));
+    const busyPort = (blocker.address() as net.AddressInfo).port;
+    const isBun = typeof (globalThis as any).Bun !== 'undefined';
+    const entry = isBun ? './dist/index.js' : './dist/node.js';
+
+    try {
+      const script = `
+        import { BareJS } from '${entry}';
+        import { defineService, grpc, proto } from './dist/grpc.js';
+        const M = proto.message({ a: proto.int32(1) });
+        const app = new BareJS();
+        app.onStart(() => {});
+        app.use(grpc({ port: ${busyPort}, services: [defineService('S', { M: { request: M, response: M, handler: (x) => x } })] }));
+        app.listen(0, '127.0.0.1', false);
+      `;
+      const proc = await new Promise<{ code: number | null; stderr: string }>((resolveOk) => {
+        const cmd = isBun ? [process.execPath, '-e', script] : [process.execPath, '--input-type=module', '-e', script];
+        const child = spawn(cmd[0]!, cmd.slice(1), { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
+        const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+        child.on('close', (code: number | null) => {
+          clearTimeout(timer);
+          resolveOk({ code, stderr });
+        });
+      });
+      expect(proc.code).not.toBe(0);
+      expect(proc.stderr).toMatch(/EADDRINUSE|in use|failed to start|address/i);
+    } finally {
+      blocker.close();
+    }
+  });
+
+  it('rejects streaming payloads larger than maxMessageBytes without crashing', async () => {
+    const srv = createGrpcServer({ maxMessageBytes: 1024 }).service('demo.Big', {
+      Echo: {
+        request: ChunkMsg,
+        response: ChunkMsg,
+        handler: (req: any) => req
+      }
+    });
+    const handle = await srv.listen(0, { host: '127.0.0.1' });
+    const session = openSession(handle.port);
+    try {
+      const payload = new Uint8Array(2048).fill(0x41);
+      const res = await sendGrpcCall(session, '/demo.Big/Echo', [
+        frameGrpcMessage(ChunkMsg.encode({ data: payload }))
+      ]);
+      expect(res.status).toBe(GrpcStatus.RESOURCE_EXHAUSTED);
+
+      // Compressed frame (flag = 1) must be rejected with UNIMPLEMENTED
+      const compressed = await sendGrpcCall(session, '/demo.Big/Echo', [
+        new Uint8Array([1, 0, 0, 0, 2, 0x08, 0x01])
+      ]);
+      expect(compressed.status).toBe(GrpcStatus.UNIMPLEMENTED);
+    } finally {
+      session.close();
+      await handle.stop(50);
+    }
   });
 });

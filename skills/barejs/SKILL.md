@@ -265,7 +265,7 @@ export default app; // Cloudflare Workers, Vercel Edge, Deno Deploy
 | `barejs/ssg` | `toSSG`: writes pages at build time |
 | `barejs/queue` | `createQueue`: jobs in the background |
 | `barejs/workflow` | `defineWorkflow`: steps that survive a restart |
-| `barejs/grpc` | `createGrpcServer`, `createGrpcClient`, `proto`, `toProto`: gRPC over `node:http2` (Bun 1.5+, Node 20+) |
+| `barejs/grpc` | `grpc`, `defineService`, `createGrpcServer`, `proto`, `toProto`: gRPC server over `node:http2` (Bun 1.5+, Node 20+, separate port) |
 | `barejs/webhooks` | `verifyWebhook`, `sendWebhook`, `signWebhookPayload` |
 | `barejs/mcp` | `mcp`, `getMcpAuth` |
 | `barejs/agent` | `createAgent`, `openaiModel`, `anthropicModel`, `toolsFromApp`, `toolsFromMcp`, `tokenBudgetInterceptor`, `toolApprovalInterceptor` |

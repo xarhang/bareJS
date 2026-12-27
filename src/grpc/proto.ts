@@ -298,6 +298,9 @@ class ByteReader {
     let shift = 0n;
     while (this.pos < this.end) {
       const b = this.buf[this.pos++]!;
+      if (shift === 63n && b > 1) {
+        throw new Error('[BareJS gRPC] Protobuf varint overflow');
+      }
       result |= BigInt(b & 0x7f) << shift;
       if ((b & 0x80) === 0) return result;
       shift += 7n;
@@ -708,9 +711,16 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
       let k: any = defaultValueFor(keyField);
       let v: any = defaultValueFor(valueField);
       while (entryReader.hasMore()) {
-        const eTag = Number(entryReader.readVarint64());
+        const eTagBig = entryReader.readVarint64();
+        if (eTagBig > 0xffffffffn) {
+          throw new Error('[BareJS gRPC] Invalid protobuf tag');
+        }
+        const eTag = Number(eTagBig);
         const eNum = eTag >>> 3;
         const eWire = eTag & 7;
+        if (eNum === 0) {
+          throw new Error('[BareJS gRPC] Invalid protobuf field number 0');
+        }
         if (eNum === 1 && eWire === wireTypeFor(keyField)) {
           k = readScalarValue(entryReader, keyField.kind);
         } else if (eNum === 2) {
@@ -933,18 +943,25 @@ export const proto: ProtoBuilder = {
 function protoTypeName(
   field: ProtoFieldDef<any>,
   messageNames: Map<ProtoCodec<any>, string>,
+  enumNames: Map<Record<string, number>, string>,
   enumDefs: Map<string, Record<string, number>>
 ): string {
   switch (field.kind) {
     case 'optional':
-      return protoTypeName(field.inner!, messageNames, enumDefs);
+      return protoTypeName(field.inner!, messageNames, enumNames, enumDefs);
     case 'message':
       return messageNames.get(field.messageCodec!) ?? 'bytes';
     case 'enum': {
-      const enumName = `Enum_${field.fieldNumber}`;
-      if (field.enumValues && !enumDefs.has(enumName)) {
-        enumDefs.set(enumName, field.enumValues);
+      const values = field.enumValues ?? {};
+      const existing = enumNames.get(values);
+      if (existing) return existing;
+      let enumName = `Enum_${field.fieldNumber}`;
+      let idx = 2;
+      while (enumDefs.has(enumName)) {
+        enumName = `Enum_${field.fieldNumber}_${idx++}`;
       }
+      enumNames.set(values, enumName);
+      enumDefs.set(enumName, values);
       return enumName;
     }
     default:
@@ -955,9 +972,16 @@ function protoTypeName(
 /**
  * Generates a `syntax = "proto3";` IDL string from registered gRPC service definitions.
  */
-export function toProto(services: Record<string, ProtoServiceLike>, packageName?: string): string {
+export function toProto(
+  services: Record<string, ProtoServiceLike> | ReadonlyArray<{ readonly name: string; readonly methods: ProtoServiceLike }>,
+  packageName?: string
+): string {
+  const entries: Array<[string, ProtoServiceLike]> = Array.isArray(services)
+    ? services.map((s) => [s.name, s.methods])
+    : Object.entries(services);
   const messageNames = new Map<ProtoCodec<any>, string>();
   const messageOrder: ProtoCodec<any>[] = [];
+  const enumNames = new Map<Record<string, number>, string>();
   const enumDefs = new Map<string, Record<string, number>>();
   let autoIndex = 1;
 
@@ -987,7 +1011,7 @@ export function toProto(services: Record<string, ProtoServiceLike>, packageName?
     return finalName;
   };
 
-  for (const [, svc] of Object.entries(services)) {
+  for (const [, svc] of entries) {
     for (const [methodName, spec] of Object.entries(svc)) {
       ensureName(spec.request, `${methodName}Request`);
       ensureName(spec.response, `${methodName}Reply`);
@@ -1004,15 +1028,15 @@ export function toProto(services: Record<string, ProtoServiceLike>, packageName?
     if (codec.fields) {
       for (const [propName, field] of Object.entries(codec.fields)) {
         if (field.kind === 'optional') {
-          lines.push(`  optional ${protoTypeName(field.inner!, messageNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
+          lines.push(`  optional ${protoTypeName(field.inner!, messageNames, enumNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
         } else if (field.kind === 'repeated') {
-          lines.push(`  repeated ${protoTypeName(field.inner!, messageNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
+          lines.push(`  repeated ${protoTypeName(field.inner!, messageNames, enumNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
         } else if (field.kind === 'map') {
-          const kType = protoTypeName(field.keyField!, messageNames, enumDefs);
-          const vType = protoTypeName(field.valueField!, messageNames, enumDefs);
+          const kType = protoTypeName(field.keyField!, messageNames, enumNames, enumDefs);
+          const vType = protoTypeName(field.valueField!, messageNames, enumNames, enumDefs);
           lines.push(`  map<${kType}, ${vType}> ${propName} = ${field.fieldNumber};`);
         } else {
-          lines.push(`  ${protoTypeName(field, messageNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
+          lines.push(`  ${protoTypeName(field, messageNames, enumNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
         }
       }
     }
@@ -1029,7 +1053,7 @@ export function toProto(services: Record<string, ProtoServiceLike>, packageName?
     lines.push('');
   }
 
-  for (const [svcName, svc] of Object.entries(services)) {
+  for (const [svcName, svc] of entries) {
     const shortName = packageName && svcName.startsWith(`${packageName}.`)
       ? svcName.slice(packageName.length + 1)
       : svcName;

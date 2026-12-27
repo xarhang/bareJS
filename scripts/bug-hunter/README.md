@@ -6,13 +6,13 @@ Looks for bugs with random input, changed code and wrong options. It runs in Git
 | --- | --- | --- |
 | `bun run test:hunt` | Layers 1 to 4: differential, property, chaos and concurrency tests | every night |
 | `bun run test:mutate` | Layer 5: changes the source and checks that the tests notice | every night |
-| `bun run test:fuzz` | Area fuzzer: 16 areas, each on Bun, `node:http`, uWebSockets.js and Deno | every night, and when `src/` changes on `main` |
+| `bun run test:fuzz` | Area fuzzer: 17 areas, each on Bun, `node:http`, uWebSockets.js and Deno | every night, and when `src/` changes on `main` |
 | `bun run test:package` | Installs the npm package on the oldest and newest Bun and Node.js | every night |
 | `bun run test:coverage-table` | One basic check for each export and option. Fails when a new one has no check | as part of `test:package` |
 
 ## Area fuzzer
 
-Every night, each of the 16 areas runs for 10 minutes. After a change of `src/` on `main` it is 5 minutes. For a longer look, for example before a larger release, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes (45 when left empty). The settings are in `schedule.ts`.
+Every night, each of the 17 areas runs for 10 minutes. After a change of `src/` on `main` it is 5 minutes. For a longer look, for example before a larger release, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes (45 when left empty). The settings are in `schedule.ts`.
 
 ```sh
 bun scripts/bug-hunter/fuzz/run.ts --areas=1,6 --seconds=60
@@ -21,6 +21,8 @@ bun scripts/bug-hunter/fuzz/run.ts --areas=1,6 --seconds=60
 uWebSockets.js and Deno are skipped unless they are there. Give their place with `--uws=<dir>` and `--deno=<path>`. The other options are at the top of `fuzz/run.ts`, and the areas are in `fuzz/areas/`.
 
 A problem is reported only if the same input breaks again in a new process, in at least 2 of 3 tries. The input is made as small as possible first.
+
+[SECURITY-COVERAGE.md](./SECURITY-COVERAGE.md) says which area or test covers each part of OWASP, CWE and the advisories of other frameworks.
 
 ## Issues
 

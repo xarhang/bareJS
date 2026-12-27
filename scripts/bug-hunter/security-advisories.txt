@@ -1,0 +1,324 @@
+# Advisories from the npm advisory database (2026-12-27), sorted by cause. SECURITY-COVERAGE.md says what covers each cause.
+# Sorted by title, so an advisory with two causes is in one group only. Details: https://github.com/advisories/<id>
+
+[adapters]
+hono fchq-xxfc-3c5m j6c9-x7qj-28xf rv63-4mwf-qqc2 wgpf-jwqj-8h8p xgm2-5f3f-mvvc xh87-mx6m-69f3
+
+[cache]
+@astrojs/node c57f-mm3j-27q9
+@sveltejs/kit 27mw-82g8-phjj
+fast-jwt 687g-22h4-j4w4 rp9m-7r4c-75qg x937-hj6v-793p
+find-my-way jgrh-5m3h-9c5f
+hono 6wqw-2p9w-4vw4 crvj-82cr-hjcx
+http-cache-semantics f27v-pv5m-c5g6
+next 3g8h-86w9-wvmq 3w37-wq28-93x7 3x4c-7xq6-9pq8 4633-3j49-mh5q 4jqv-mc3x-m676 673q-mjm6-r5xr 67rr-84xm-4c7r 68g3-v927-f742 c59h-r6p8-q9wc g5qg-72qw-gw5v h694-7cp9-m8p3 mfr8-8qww-v76h mg66-mrh9-m8jx qpjv-v59x-3qc4 rhh4-g77r-r9qj vc7v-qv4w-wrv8 vfv6-92ff-j949 vvgp-ww4w-46vf wfc6-r584-vfw7
+nuxt g8wj-3cr3-6w7v jvhm-gjrh-3h93 wm8w-6qjm-cv43
+react-router f46r-rw29-r322
+
+[code]
+@nestjs/core 36xv-jgw5-4q75
+body-parser v422-hmwv-36x6
+devalue 33hq-fvwr-56pm 77vg-94rm-hx3p 9rgm-9g3h-6x36 g2pg-6438-jwpf hx4r-w6wj-j8fg j22f-vq7h-c4qm mcm9-63f2-9j32 r9w8-h9r3-54w4 vw5p-8cq8-m7mv wf3x-273g-mvxv x5rw-q4pp-hg5g
+morgan gwg9-rgvj-4h5j
+preact 36hm-qxxp-pg3m
+qs q8mj-m7cp-5q26
+seroval 3j22-8qj3-26mx 3rxj-6cgf-8cfw 66fc-rw6m-c2q6 7rv5-mrxv-xcr9 97r2-qh9m-474h f86p-h4j2-7qgj jp82-f5mq-hwhp mv8w-475r-vwqw p6vx-979v-rg4c wp97-x4hv-qvhp
+
+[cookies]
+cookie pxg6-pf52-xh8x
+csrf-csrf jjmg-x456-w976
+elysia 8vch-m3f4-q8jf
+hono 26pp-8wgv-hjvm 3hrh-pfw6-9m5x 5pq2-9x2x-5p6w r5rp-j6wh-rvv4
+
+[cors]
+@koa/cors qxrj-hx23-xp82
+hono 88fw-hqm2-52qc
+socket.io fxwf-4rqh-v8g3
+
+[csrf]
+@elysiajs/cors f9qj-4c5x-cpcw
+@fastify/csrf-protection qrgf-9gpc-vrxw
+@sveltejs/kit 5p75-vc5g-8rv2 gv7g-x59x-wf8f
+astro c4pw-33h3-35xw
+fastify 3fjj-p79j-c9hh
+hono 2234-fmw7-43wr 46wx-v44x-9hh2 rpfr-3m35-5vx5
+next mq59-m269-xvcx
+react-router 84g9-w2xq-vcv6 8wpx-2pj4-ggvx h5cw-625j-3rxh qwww-vcr4-c8h2
+
+[devtools]
+@nestjs/devtools-integration 85cg-cmq5-qjm7
+@sveltejs/kit m9j8-jcmv-hp69
+astro 49w6-73cw-chjr w2vj-39qv-7vh7
+fresh 9qj9-36jm-prpv
+miniflare fwvg-2739-22v7
+next 39w2-rjm5-chcv 3h52-269p-cp9r jcc7-9wpm-mj36
+nuxt 534h-c3cw-v3h9 7c4v-fwgw-9rf7 rq7w-g337-39qq
+vite 353f-5xf4-qw67 356w-63v5-8wf4 4r4m-qw57-chr8 4w7w-66w2-5vf9 587h-7wmj-h5pm 64vr-g452-qvp3 698v-4r3x-3vcv 859w-5945-r5v3 8g5g-mxqh-grgj 8jhw-289h-jh2g 92r3-m2mg-pj97 93m4-6634-74q7 9cwx-2883-4wfx 9jrq-w75r-8gcw c24v-8rfc-w8vw c27g-q93r-2cwf fx2h-pf6j-xcff g4jq-h2w9-997c jqfw-vq24-v9c3 mv48-hcvh-8jj8 p4f5-76q4-ffq7 p9ff-h696-f583 r825-w8mm-5pxw rq7h-c2jc-7f22 v2wj-q39q-566r v6wh-96g9-6wx3 vfpm-58rq-9qcg vg6x-rcgg-rjx6 x574-m823-4x7w xcj6-pq6g-qj4x
+wrangler 36p8-mvp6-cv38 8c93-4hch-xgxp cfph-4qqh-w828 f8mp-x433-5wpf
+
+[dos]
+@astrojs/node 3rmj-9m5h-8fpv
+@fastify/multipart hpp2-2cr5-pf6g
+@hapi/hapi 23vw-mhv5-grv5
+@modelcontextprotocol/sdk 46jr-4wx8-v453 f897-62hf-6gxq
+@sveltejs/adapter-node rqw3-x7hx-mm3p
+@sveltejs/kit 2crg-3p73-43xp g5m6-hxpp-fc49 mw6w-2fmv-pvw3
+astro vj59-8hwv-xxmv
+body-parser 27r3-jxmh-p828 qwcr-r2fm-qrc7 wqch-xfxh-vrr4
+compression vc2v-76pw-4v95
+dicer wm7h-9275-46v2
+directus 6q22-g298-grjh 77qm-wvqq-fg79 cph6-524f-3hgr fm3h-p9wm-h74h ph52-67fq-75wj
+engine.io 273r-mgr4-v34f q9mw-68c2-j6m5 r7qp-cfhv-p84w
+fastify 455w-c45v-86rg 4mh8-r7rc-xpvc mq6c-fh97-4gwv mrq3-vjjr-p77c xw5p-hw6r-2j98
+fastify-multipart qh73-qc3p-rjv2
+find-my-way c96f-x56v-gq3h
+h3 q5pr-72pq-83v3
+hono 92vj-g62v-jqhh g6gw-c38x-mqfc
+next 25mp-g6fv-mqxx 5f7q-jpqc-wp7h 5j59-xgg2-r9c4 8h8q-6873-q5fj 9g9p-9gw9-jx7f fq54-2j52-jc42 g77x-44xx-532m h27x-g6w4-24gq h64f-5h5j-jqjh mwv6-3258-q52c q4gf-8mx6-v5v3 q8wf-6r8g-63ch wr66-vrwm-5g5x
+node-jose 5h4j-qrvg-9xhw
+nuxt 96x6-fvhx-49hg 9pgf-384g-p7mv hxcr-hm88-mpq6 r9jc-w898-3fv6
+parse-server 2479-qvv7-47qq 6qh5-m6g3-xhq6 775h-3xrc-c228 97pr-9hgg-3p8r 9fjp-q3c4-6w3j 9xp9-j92r-p88v cgxm-vr2f-6fj8 cmj3-wx7h-ffvg h29g-q5c2-9h4f h423-w6qv-2wj3 qf8x-vqjv-92gr xqp8-w826-hh6x xw6g-jjvf-wwf9
+qs 4mjr-xmp4-gh2g 6rw7-vpxm-498p f9cm-p3w6-xvr3 jjv7-qpx3-h62q w7fw-mjwx-w883 x5fp-wj9c-mxmx
+react-router 2rq8-3rm6-2w8f 8x6r-g9mw-2r78 chx6-hx7r-mcp5 rxv8-25v2-qmq8
+zod m95q-7qp3-xv42 mrhx-c7xc-m3w5
+
+[engine]
+bun v9mx-4pqq-h232 xp39-vp6q-phvj
+workerd 8vx6-69vg-c46f
+
+[exposure]
+@nestjs/core 4jpv-8r57-pv7j
+send jgqf-hwc5-hh37
+serve 686g-3xr3-x4x6
+
+[files]
+@fastify/middie 8p85-9qpw-fwgw
+@fastify/static 83w8-p2f5-377r pr96-94w5-mx2h
+@hono/node-server frvp-7c67-39w9 jpvv-r467-5p4w wc8c-qw6v-h7f6
+@remix-run/node 9583-h5hc-x8cw
+@sveltejs/kit 3r8g-jcqq-3p5j 6cf5-gc4q-fm3x fpg4-jhqr-589c j2f3-wq62-6q46 wqjv-9729-c5q2
+astro r3h5-4585-7x3w x3h8-62x9-952g
+directus 393c-p46r-7c95 qqmv-5p3g-px89
+express-fileupload w4m6-x6c2-j5c9
+fastify-multipart p9f8-gqjf-m75j
+h3 72gr-qfp7-vwhw wr4h-v87w-p3r7
+hono 3mpf-rcc7-5347 gqvv-2mrq-wpjv q5qw-h33p-qvwr wwfh-h76j-fc44 xf4j-xp2r-rqqx
+jsonwebtoken hjrf-2m68-5959
+next 3f5c-4qxj-vmpf 955p-x3mx-jcvp fq77-7p7r-83rj m34x-wgrh-g897
+nitropack 5w89-w975-hf9q
+nuxt f3x9-2chm-73c8 p6jq-8vc4-79f6
+parse-server 6hh7-46r2-vf29 7wqv-xjf3-x35v g4cf-xj29-wqqr hm3f-q6rw-m6wh mfj6-6p54-m98c q342-9w2p-57fp
+qs 6pq8-jhm2-2vcw
+send xwg4-93c6-3h42
+serve 48gc-5j93-5cfq 5rc4-8qqh-vq7f q2qh-cgc2-qhr3 v588-qcp3-jv46 xg75-3277-gvvj
+validator 9965-vmph-33xx
+
+[headers]
+@astrojs/node qq67-mvv5-fw3g
+fastify 389g-gv7q-r4x8 9q9j-q6p8-xq58
+h3 22cc-p3c6-wpvm 4hxc-9384-m385
+hono p6xx-57qc-3wxr q7jf-gf43-6x6p
+koa 7gcc-r8m5-44qm hmmp-q352-cg4j
+morgan 4vj7-5mj6-jm8m
+nuxt jjm6-p2m9-9w4x
+sse-channel 84hm-wfh8-c5pg
+
+[html]
+@sveltejs/kit 6q87-84jw-cjhp mh2x-fcqh-fmqv rjjv-87mx-6x3h
+apollo-server-core 2fvv-qxrq-7jq6
+astro 4g3v-8h47-v7g6 7pw4-f3q4-r2p2 8hv8-536x-4wqp 98hj-9722-w3j8 f48w-9m4c-m7f5 fvmw-cj7j-j39q j687-52p2-xcff jrpj-wcv7-9fh9 m85w-3h95-hcf9 mh32-jxcr-mh9f mpr7-6m5w-76rw wrwg-2hg8-v723
+connect 3fw8-66wf-pr7m 6w62-83g6-rfhj rch9-xh7r-mqgw
+directus 22rr-f3p8-5gf8 4hmq-ggrm-qfc6 9qrm-48qf-r2rw mv33-9f6j-pfmc r6wx-627v-gh2f vv2v-pw69-8crf xmjj-3c76-5w84
+hono 3gg2-335m-rxc6 458j-xx4x-4375 69xw-7hcm-h432 9r54-q6cx-xmh5 hxh3-vqpv-xpqv qp7p-654g-cw7p w62v-xxxg-mg59
+morgan 9f6g-j8ch-79g4 jxfw-x594-9x9m
+next 9gr3-7897-pp7m ffhc-5mcf-pf4q gx5p-jg67-6x7h
+nuxt 934w-87qh-qr26 m3q2-p4fw-w38m vf6r-87q4-2vjf
+parse-server 42ph-pf9q-cr72 7m6r-fhh7-r47c hcj7-6gxh-24ww jhgf-2h8h-ggxv r899-h629-j84r v5hf-f4c3-m5rv v8x7-r927-cc93
+preact cg48-9hh2-x6mx
+react-router 3cgp-3xvw-98x8 8v8x-cx79-35w7 h8fp-f39c-q6mh mjj8-rxh9-q8f5
+restify qw3g-35hc-fcrh
+send m6fv-jmcg-4jfg
+serve cpgr-wmr9-qxv4 xw79-hhv6-578c
+serve-static cm22-4g7w-348p
+strapi mcqm-6ff4-53qx
+svelte 6738-r8g5-qwp3 8266-84wp-wv5c f3cj-j4f6-wq85 f7gr-6p89-r883 gw32-9rmw-qwww h7h7-mm68-gmrc m56q-vw4c-c2cp phwv-c562-gvmh pr6f-5x2q-rwfp qgvg-pr8v-6rr3 rcqx-6q8c-2c42 wv8q-r932-8hc7
+swagger-ui 22q9-hqm5-mhmc 388g-jwpg-x6j4 4f9m-pxwh-68hg 7f59-x49p-v8mq c427-hjc3-wrfw g336-c7wv-8hp3 mrx7-8hxf-f853 p239-93f7-h6xf vp93-gcx5-4w52 w992-2gmj-9xxj
+validator 79mx-88w7-8f7q q4qq-fm7q-cwp5
+
+[isolation]
+@modelcontextprotocol/sdk 22jm-h49p-29qw 345p-7cg4-v4c7
+@sveltejs/kit hgv7-v322-mmgr rqp5-r3wg-vg35
+hono f23p-vx2j-j53r hvrm-45r6-mjfj p77w-8qqv-26rm
+next mcj8-r9mp-w47p
+undici 2jfj-6hjv-fm6j 4cwx-7wf7-3272 4w7w-5xrc-9h26 jr45-8vmc-qm54 pr7r-676h-xcf6
+
+[outgoing]
+@fastify/reply-from 2q7r-29rg-6m5h gwhp-pf74-vj37 v2v2-hph8-q5xp
+@modelcontextprotocol/sdk 6qxp-vccf-f47h
+axios 26pv-57r2-4g6r 35jp-ww65-95wh 3g43-6gmg-66jw 3p68-rc4w-qgx5 3pq3-5fj3-cg6v 3w6x-2g7m-8v23 42h9-826w-cgv3 42xw-2xvc-qx8m 43fc-jf86-j433 445q-vr5w-6q77 44g4-m2mj-wpvx 4hjh-wcwx-xvwj 4hqw-qxg8-jxx2 4w2v-q235-vp99 542g-h47m-68v8 5c9x-8gcm-mpgx 62hf-57xw-28j9 654m-c8p4-x5fp 6746-99mh-37fc 6chq-wfr3-2hj9 777c-7fjr-54vf 7q8q-rj6j-mhjq 898c-q2cr-xwhg 8hc4-vh64-cxmj 9fr6-4gfg-395g c29m-xwm3-cm6r cph5-m8f7-6c5x f4gw-2p7v-4548 fvcv-3m26-pcqx gcfj-64vw-6mp9 hcpx-6fm6-wx23 hfxv-24rg-xrqf j5f8-grm9-p9fc j8rh-479h-cp32 jqh4-m9w3-8hp9 jr5f-v2jv-69x6 m7pr-hjqh-92cm m8m8-qj5v-23w3 mghh-pgcx-3jjj mmx7-hfxf-jppx mwf2-3pr3-8698 p92q-9vqr-4j8v pf86-5x62-jrwf pjwm-pj3p-43mv pmv8-rq9r-6j72 pmwg-cvhr-8vh7 q8qp-cvcw-x6jj qj83-cq47-w5f8 r4gj-5m52-g5wh vf2m-468p-8v99 vh66-26gq-q6x8 w9j2-pvgh-6h63 wf5p-g6vw-rhxx x97p-jq2g-jp4f xhjh-pmcv-23jw xj6q-8x83-jv6g xx6v-rp6x-q39c
+eventsource 6h5x-7c5m-7cr7
+follow-redirects 74fj-2j2h-c42q 8r9p-f939-6h3c cxjh-pqwp-8mfp jchw-25xp-jwwc mrwp-f3q8-3g9p pw2r-vq6v-hr8c q3jh-wrc6-jgq8 r4q5-vmmm-2653
+got pfrx-2q88-qq97
+hono 79qm-7rj5-m7r9
+http-proxy 6x33-pw7p-hmpq 9xw9-pvgv-6p76
+http-proxy-middleware 4www-5p9h-95mh 64mm-vxmg-q3vj 9gqv-wp59-fq42 c7qv-q95q-8v27 gcq2-9pq2-cxqm hvp5-3mrg-q5hg
+mcp-remote 4gh6-j99c-x6g2 5wmf-76f4-cg47 6xpm-ggf7-wc3p
+node-fetch r683-j2x4-v87g vp56-6g26-6827 w7rc-rwvf-8q5r
+undici 2gqq-gqf2-x968 2m5v-pch6-74hx 2mjp-6q6p-2qxm 35p6-xmwp-9g52 3787-6prv-h9w3 3cvr-822r-rqcc 3g92-w8c5-73pq 3xpg-4rpp-hhhm 4992-7rv2-5pvq 4qv8-2p9j-2685 55wc-3pg8-jfw6 5r9g-qh6m-jxff 8436-99hf-9mmv 8qr4-xgw6-wmr3 8xcm-r25x-g524 9f24-jqhm-jfcw 9qxr-qj54-h672 c76h-2ccp-4975 cxrh-j4jr-qwg3 f72v-6w45-q472 f772-66g8-q5h3 g8m3-5g58-fq7m g9mf-h72j-4rw9 hm92-r4w5-c3mj m4v8-wqvr-p9f7 m8rv-5g2x-5cg5 p88m-4jfj-68fv pgw7-wx7w-2w33 phc3-fgpg-7m6h pmjh-fq2x-6v4x q768-x9m6-m9qp qrxm-fqhp-jwvm r53p-7pc4-xj5r r6ch-mqf9-qc9w rx4f-c7p8-82vq v3r7-h72x-cjcm vmh5-mc38-953g vp8m-p9jh-q5pm w293-vg96-wgc3 wqq4-5wpv-mx2g xjj6-f33q-929c
+
+[pages]
+@astrojs/node jm64-8m5q-4qh8
+@sveltejs/kit 88qp-p4qg-rqm6 vrhm-gvg7-fpcf
+astro 26w7-cxv4-gfx2 376h-93r7-7g6f 8mv7-9c27-98vc g735-7g2w-hh3f ggxq-hp9w-j794 hr2q-hp5q-x767 whqg-ppgf-wp8c xf8x-j4p2-f749 xr5h-phrj-8vxv
+next 2464-fhr4-w9xw 267c-6grr-h53f 26hh-7cqf-hhc6 2xp9-vwfh-vxw4 36qx-fr4f-26g5 492v-c6pp-mqqv 4c39-4ccg-62r3 5vj8-3v2h-h38v 6gpp-xcg3-4w24 7gfc-8cq8-jh5f 7m27-7ghc-44w9 7qx7-33qx-rqx2 9qr9-h5gf-34mp f3mh-rxg3-f5g2 f82v-jwr5-mffw fmvm-x8mv-47mj h25m-26qc-wcjf m99w-x7hq-7vfj p293-qw3h-jr36 p3m5-59mp-jv5r pc58-hwjq-p385 vcvr-r3jv-pc5j w37m-7fhw-fmv9 xv57-4mr9-wg8v
+nuxt 48hr-524c-v5w3 6gq8-jgmh-3ffp 9473-5f9j-94wq 9v7c-q64q-vv33 gc34-5v43-h7v8 hf59-9xwc-2g4p hg3f-28rg-4jxj hxvh-4h3w-prp9 mm7m-92g8-7m47 v784-fjjh-f8r4 xfq5-w38q-pc2x
+react-router 337j-9hxr-rhxg 49rj-9fvp-4h2h
+
+[path]
+@fastify/express 6hw5-45gm-fj88 g6q3-96cp-5r5m hrwm-hgmj-7p9c
+@fastify/middie 72c6-fx6q-fr5w cxrg-g7r8-w69p v9ww-2j6r-98q6
+@fastify/static 8pvw-jcv7-9cmj x428-ghpx-8j92
+@hono/node-server 92pp-h63x-v22m rjq5-w47x-x359 rmxm-3fg6-px4f
+@koa/router 47p6-69vm-vw6v
+express cm5g-3pgc-8rg4
+fastify p68q-wchp-6fh7
+h3 2j6q-whv2-gh6w 3vj8-jmxq-cgj5
+hono 2gcr-mfcq-wcc3 4m76-xfj5-7975 5r4p-p66f-jhc7 f6gv-hh8j-q8vq m732-5p4w-x69g w332-q679-j88p wmmm-f939-6g9c
+jsonwebtoken c7hr-j4mj-j2w6
+
+[product]
+@fastify/oauth2 g8x5-p9qc-cf95
+@fastify/passport 2ccf-ffrj-m4qw 4m3m-ppvx-xgw9
+@fastify/secure-session 9wwp-q7wq-jx35
+@fastify/session pj27-2xvp-4qxg
+@fastify/swagger-ui 62jr-84gf-wmg4
+apollo-server-core 8r69-3cvp-wxc3 9q82-xgwf-vj6h j5g3-5c8r-7qfx w42g-7vfc-xf37
+better-auth 2vg6-77g8-24mp 36rg-gfq2-3h56 392p-2q2v-4372 44jh-23m7-hpcf 569q-mpph-wgww 7w99-5wm4-3g79 86j7-9j95-vpqj 8jhw-6pjj-8723 965c-763c-88jm 99h5-pjcv-gr6v 9h47-pqcx-hjr4 9x4v-xfq5-m8x5 cq3f-vc6p-68fh fmh4-wcc4-5jm3 g38m-r43w-p2q7 hjpm-7mrm-26w8 p6v2-xcpg-h6xw pw9m-5jxm-xr6h q747-mqgr-4gh7 q84f-53jg-9ppm qq9h-g4jm-xgf3 r4xp-prcw-77qf vp58-j275-797x wmjr-v86c-m9jj wxw3-q3m9-c3jr x732-6j76-qmhm xg6x-h9c9-2m83
+directus 2ccr-g2rv-h677 3573-4c68-g8cc 38hg-ww64-rrwc 3fff-gqw3-vj86 56p6-qw3c-fq2g 5h75-pvq4-82c9 5mhg-wv8w-p59j 632p-p495-25m5 68g8-c275-xf2m 7cvf-pxgp-42fc 7h45-q5jx-7r87 7wq3-jr35-275c 8jpw-gpr4-8cmh 8m32-p958-jg99 8vg2-wf3q-mwv7 99vm-5v2h-h6r6 9x5g-62gj-wqf2 c6w9-5g5j-jh2p cf45-hxwj-4cfj cff8-x7jv-4fm8 f24x-rm6g-3w5v fr3w-2p22-6w7p g27j-74fp-xfpr g65h-35f3-x2w3 gggm-66rh-pp98 hxgm-ghmv-xjjm j3rg-3rgm-537h j5h6-vqc3-phqh j8xj-7jff-46mx jgf4-vwc3-r46v jr94-gj3h-c8rf m5q3-8wgf-x8xf mvv8-v4jj-g47j p8v3-m643-4xqx pmf4-v838-29hg q75c-4gmv-mg9x qw9g-7549-7wg5 rmjh-cf9q-pv7q rv78-qqrq-73m5 wv3h-5fx7-966h wxwm-3fxv-mrvx x3vm-88hf-gpxp
+next-auth 5jpx-9hw9-2fx4 7r7x-4c4q-c4qf 7rqj-j65f-68wh 8fpg-xm3f-6cx3 f9wg-5f46-cjmw g5fm-jp9v-2432 p6mm-27gq-9v3p pg53-56cg-4m8q pgjx-7f9g-9463 q2mx-j4x2-2h74 v64w-49xw-qq89 x445-f3h2-j279 xmf8-cvqr-rfgj xv97-c62v-4587
+parse-server 2299-ghjr-6vjp 236h-rqv8-8q73 23r4-5mxp-c7g5 2cjm-2gwv-m892 2m6g-crv8-p3c6 2xm2-xj2q-qgpj 37mj-c2wf-cx96 3f5f-xgrj-97pf 48mh-j4p5-7j9v 48q3-prgv-gm4w 4hf6-3x24-c9m8 4q3h-vp4r-prv2 4w46-w44m-3jq3 593v-wcqx-hq2w 5f92-jrq3-28rc 5fw2-8jcv-xh87 5hmj-jcgp-6hff 5v7g-9h8f-8pgg 69xg-f649-w5g2 6r2j-cxgf-495f 6w4q-23cf-j9jp 72hp-qff8-4pvv 75v4-m273-5j49 792q-q67h-w579 79wj-8rqv-jvp5 7ch5-98q2-7289 7cx5-254x-cgrq 7pr3-p5fm-8r9x 7xg7-rqf6-pw6c 837q-jhwx-cmpv 8cph-rgr4-g5vj 8w3j-g983-8jh5 8xq9-g7ch-35hg 9prm-jqwx-45x9 c442-97qw-j6c6 crrq-vr9j-fxxh f6j3-w9v3-cq22 fcv6-fg5r-jm9q fph2-r4qg-9576 fr88-w35c-r596 g4v2-qx3q-4p64 gqpp-xgvh-9h7h h4mf-75hf-67w4 hpm8-9qx6-jvwv hwx8-q9cg-mqmc j7mm-f4rv-6q6q jc39-686j-wp6q jpq4-7fmq-q5fj m983-v2ff-wq65 mmg8-87c5-jrc2 mmpq-5hcv-hf2v p2w6-rmh7-w8q3 p84r-h6rx-f2xr pfj7-wv7c-22pr q3p6-g7c4-829c q3vj-96h2-gwvg q5q9-2rhp-33qw qpc3-fg4j-8hgm qpr4-jrj4-6f27 r2m8-pxm9-9c4g r3xq-68wh-gwvh r657-33vp-gp22 rh9j-f5f8-rvgc vc89-5g3r-cmhh vgjh-hmwf-c588 vm5r-c87r-pf6x vr5f-2r24-w5hc w54v-hf9p-8856 w73w-g5xw-rwhf wjqw-r9x4-j59v wmwx-jr2p-4j4r wp76-gg32-8258 x4qj-2f4q-r4rx x6fw-778m-wr9v xfh7-phr7-gr2x
+passport v923-w3x8-wh69
+strapi 37hx-4mcq-wc3h 4phg-hpqm-c3j4 65wv-528r-m892 6xc2-mj39-q599 7frv-9phw-vrvr 85vg-grr5-pw42 9p2w-rmx4-9mw7 9qgm-w87q-hx89 f6fm-r26q-p747 vgj7-895j-gpr6 xrjf-phvv-r4vr
+swagger-ui cr3q-pqgq-m8c2 h8wp-wgcq-qhrf qrmm-w75w-3wpx x9p2-fxq6-2m5f
+
+[prototype]
+@sveltejs/kit 866w-xmhq-wj7x
+@trpc/server 43p4-m455-4f4j
+ajv v88g-cgmw-v5xw
+devalue 4q55-j62x-fr9h 8qm3-746x-r74r cfw5-2vxh-hr84 mwv9-gp5h-frr4 vj54-72f3-p5jv
+elysia 8hq9-phh3-p2wp hxj9-33pp-j2cc
+express-fileupload 9wcg-jrwf-8gg7
+hono v8w9-8mx6-g223
+parse-server 4263-jgmp-7pf4 462x-c3jw-7vr6 5j86-7r7m-p8h6 93vw-8fm5-p2jf 9ccr-fpp6-78qf p6h4-93qp-jhcm prm5-8g2m-24gg vpj2-qq7w-5qq6 xprv-wvh7-qqqx
+qs gqgv-6jq5-jjj9 hrpp-h998-j3pp
+react-router qhgm-jj2j-75wj
+seroval hj76-42vx-jwp4
+superjson 5888-ffcr-r425
+svelte crpf-4hrx-3jrp
+
+[proxy]
+@astrojs/node qh8j-hqjv-7m4x
+@hono/node-server hgxw-5xg3-69jx
+astro 5ff5-9fcw-vg88
+express-rate-limit 46wh-pxpv-q5gq
+fastify 3m5p-2c4r-xxw2 444r-cwp2-x5xf
+forwarded mpcf-4gmh-23w8
+hono r354-f388-2fhh xpcf-pg52-r92g xrhx-7g5j-rcj5
+proxy-addr jqcg-44mw-7w3h
+react-router cpj6-fhp6-mr6j
+
+[redirect]
+@astrojs/node 9x9c-ghc5-jhw9 r557-wffq-wvrc
+@modelcontextprotocol/sdk 6prh-2h8m-c8cw
+@remix-run/router 2j2x-hqr9-3h42 2w69-qvjg-hvjx
+@sveltejs/kit 3f6h-2hrp-w5wx pfhg-q3qv-9q6r
+astro cq8c-xv66-36gw
+express jj78-5fmv-mv28 qw6h-vgh9-j6wx rv95-896h-c2vc
+fastify-static p6vg-p826-qp3v pgh6-m65r-2rhq
+h3 fp4x-ggrf-wmc6
+koa g8mr-fgfg-5qpc jgmv-j7ww-jx2x x2rg-q646-7m2v
+next 4342-x723-ch2f vxf5-wxwp-m7g9
+nitropack 9phm-9p8f-hw5m
+nuxt c9cv-mq2m-ppp3 fx6j-w5w5-h468 vjh5-4x84-xrqp
+react-router 7m2v-44vx-v55w 8646-j5j9-6r62 9jcx-v3wj-wh4m f22v-gfqf-p8f3 jjmj-jmhj-qwj2 wrjc-x8rr-h8h6
+serve-static c3x7-gjmx-r2ff
+
+[redos]
+@modelcontextprotocol/sdk 8r9q-7v3j-jr4g
+@sveltejs/kit 29g2-3rmr-qm68
+ajv 2g4f-4pwh-qvx6
+elysia f45g-68q3-5w8x
+fast-jwt 3j8v-cgw4-2g6q cjw9-ghj4-fwxf
+find-my-way rrr8-f88r-h8q6
+hono 8j4g-w8fx-2239 h7mg-cq63-vhpq
+http-cache-semantics rc47-6667-2j5j
+koa 593f-38f6-jp5m
+method-override qx2f-477c-35rq
+negotiator 7mc5-chhp-fmc3
+parse-server 38m6-82c8-4xfm 6927-3vr9-fxf2 827p-g5x5-h86c 9cp7-3q5w-j92g c2hr-cqg6-8j6r mf3j-86qx-cq5j
+path-to-regexp 27v5-c462-wpq7 37ch-88jc-xwx2 9wv6-86v2-598j j3q9-mxjg-w52f rhx6-c78j-4q9w
+react-router x8j4-g9rr-8j87
+seroval 9wx9-5pv9-3349 hx9m-jf43-8ffr
+svelte 9rmh-mm8f-r9h6
+validator f5w6-r7rg-mcgq qgmg-gppg-76g5 xx4c-jj58-r7x6
+ws 6fc8-4gx4-v693
+
+[smuggling]
+h3 mp2g-9vg9-f4cg
+hono 9vqf-7f2p-gf9v
+http-proxy-middleware vp89-2qrg-8fwc
+next 77r5-gw3j-2mpf ggv3-7p47-pfv8
+
+[ssrf-ip]
+@astrojs/node cj9f-h6r6-4cx2
+@modelcontextprotocol/sdk w48q-cv73-mx4w
+@sveltejs/kit j62c-4x62-9r35
+astro 2pvr-wf23-7pc7 qcpr-679q-rhm2
+ip 2p57-rm9w-gvfp 78xj-cgh5-2h22
+next 89xv-2m56-2m9x c4j6-fc7j-m34r cjq9-62q9-8jv4 f87g-xv8r-7p7x fr5h-rqp8-mj6g p9j2-gv94-2wf4
+private-ip 43ch-2h55-2vj7 9h3q-32c7-r533
+ssrf-agent 6gww-qpm6-mc2g
+ssrfcheck j4rj-2jr5-m439 p4hc-9pjh-55c8
+
+[tokens]
+@fastify/bearer-auth 376v-xgjx-7mfr
+@modelcontextprotocol/sdk rvq5-wwqv-78pq
+basic-auth-connect 7p89-p6hx-q4fw
+elysia 9643-4qgh-g8mx
+express-jwt 6g6m-m6h5-w9gf
+fast-jwt 5hjw-83fp-phq9 8wpc-h4q6-8fxv c2ff-88x2-x9pg g3jj-5cmm-3hxx gm45-q3v2-6cf8 gmvf-9v4p-v8jc hm7r-c7qw-ghp6 mvf2-f6gm-w987 ww5h-9m49-7xx4
+h3 26f5-8h2x-34xh
+hono 3vhc-576x-3qv4 54fx-42gc-7vw4 f577-qrjj-4474 f67f-6cw9-8mq4 gq3j-xvxp-8hrf hm8q-7f3q-5f36
+jose 58f5-hfqc-jgch hhhv-q57g-882q jv3g-j58f-9mq9
+jsonwebtoken 8cf7-32gw-wr33 qwph-4952-7xr6
+jws 869p-cjfg-cm3x gjcw-v447-2w7q
+jwt-simple 8v5f-hp78-jgxq vgrx-w6rg-8fqf
+node-jose jfxm-w8g2-4rcv
+
+[upload]
+@fastify/multipart 27c6-mcxv-x3fh
+ai rwvc-j5jr-mgvh
+express-fileupload q3w9-g74q-vp5f
+formidable 75v8-2h7p-7m2m
+hono 4h7h-rv7c-7m2v
+multer 3p4h-7m6x-2hcm 3pph-fpjx-jg34 44fp-w29j-9vj5 4pg4-qvpc-4q3h 535w-7cp7-47q4 5528-5vmv-3xc2 72gw-mp4g-v24j fjgf-rc76-4x9p g5hg-p3ph-g8qg q7qp-rjg7-q26m qfvm-cv95-jqjf qvfw-j98x-7q72 v52c-386h-88mc wc9g-mqfw-jrwm xf7r-hgr6-v32p
+
+[validation]
+@nestjs/common cj7v-w2c7-cp7c
+express gpvr-g6gh-9mc2
+fastify 247c-9743-5963 573f-x89g-hqp9 667r-xxjv-c9mm hwr6-493r-vm6h jx2c-rxcm-jvmq mg2h-6x62-wpwc w2qp-rph6-63g4
+hono 9hp6-4448-45g2
+node-jose rvj9-8cvx-3vq9
+serve wm7q-rxch-43mx
+validator 552w-rqg8-gxxm qpjp-7rp2-9c3f rh6c-q938-3r9q vghf-hv5q-vc2g
+
+[websocket]
+@hono/node-server 9mqv-5hh9-4cgg qv5m-9pm6-hqp3
+@trpc/server pj3v-9cm8-gvj8
+directus 849r-qrwj-8rv4 hmgw-9jrg-hf2m
+engine.io 2gc4-cqfq-p2gv c8pq-854x-25q2 gr94-w7qr-f4j3 j4f2-536g-r55m r635-g3xr-vw7x v775-f652-7rv6
+parse-server p2x3-8689-cwpg
+socket.io 25hc-qcg6-38wj qv2v-m59f-v5fw
+socket.io-parser 2m8v-j782-fhvr 677m-j7p3-52f9 cqmj-92xf-r6r9 qm95-pgcg-qqfq xfhh-g9f5-x4m4
+undici 38rv-x7px-6hhq 3wwx-pv8p-q78v 9fm3-97px-rjf6 f269-vfmq-vjvj qq8j-7v2v-3rwp rfgv-xxqx-mfg5 v9p9-hfj2-hcw8 vrm6-8vpv-qv8q vxpw-j846-p89q
+ws 2mhh-w6q8-5hxw 37g9-w4hg-h9qr 3h5v-q93c-6h6q 58qx-3vcg-4xpx 5v72-xg48-5rpm 6663-c963-2gqg 96hv-2xvq-fx4p

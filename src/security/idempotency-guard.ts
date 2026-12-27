@@ -3,6 +3,7 @@
  */
 import type { CachedIdempotentEntry } from './store';
 import { checkLimits } from '../core/check-limit';
+import { trimSpace } from '../core/cookie-text';
 import { discardReply } from '../core/discard-reply';
 import { isFetched, isStillEncoded, toWeakTag } from '../core/fetched';
 import { callerHeaders } from '../core/known-headers';
@@ -65,8 +66,9 @@ export const pickScopeCookies = (header: string, names: string[]): string => {
   for (const part of header.split(';')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
-    const name = part.slice(0, eq).trim();
-    if (names.includes(name) && !found.has(name)) found.set(name, part.slice(eq + 1).trim());
+    const name = trimSpace(part.slice(0, eq));
+    // The last one counts, as in `ctx.cookies`: with another choice, two users could share one scope
+    if (names.includes(name)) found.set(name, trimSpace(part.slice(eq + 1)));
   }
   return names.filter((n) => found.has(n)).map((n) => `${n}=${found.get(n)}`).join(';');
 };

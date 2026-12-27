@@ -38,6 +38,18 @@ main({ covers: ['staticFile', 'staticFile.{maxAge,etag,spa,spaFallback}'], kind:
   is(await (await app({ spa: true, spaFallback: 'app.html' }).request('/some/page')).text(), 'spa');
   is((await app({ spa: true }).request('/some/page', get({}, 'POST'))).status, 404);
 });
+main({ covers: ['staticFile.precompressed'], kind: 'basic', name: 'sends the .br or .gz file only to a client that accepts it' }, async (t) => {
+  const root = t.tmp();
+  for (const [name, text] of [['a.txt', TEXT], ['a.txt.br', 'as br'], ['a.txt.gz', 'as gz']] as const) writeFileSync(join(root, name), text);
+  const send = async (o: any, accept: string) => {
+    const r = await new t.App().use(t.lib.staticFile(root, o)).request('/a.txt', { headers: { 'accept-encoding': accept } });
+    return [r.headers.get('content-encoding'), await r.text()];
+  };
+  eq(await send({ precompressed: true }, 'gzip, br'), ['br', 'as br']);
+  eq(await send({ precompressed: true }, 'gzip'), ['gzip', 'as gz']);
+  eq(await send({ precompressed: true }, 'identity'), [null, TEXT]);
+  eq(await send({}, 'gzip, br'), [null, TEXT]);
+});
 main({ covers: ['staticFile.cacheMetadata', 'staticFile.cacheMetadata.{maxEntries,ttlMs}'], kind: 'basic', name: 'a changed file is seen after the time to live' }, async (t) => {
   const root = site(t);
   const app = new t.App().use(t.lib.staticFile(root, { cacheMetadata: { ttlMs: 60, maxEntries: 1 } }));

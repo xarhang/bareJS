@@ -7,7 +7,7 @@ import { devtools } from '../src/utils/devtools';
 
 describe('Edge Security, Healthcheck, Derive Isolation & Lifecycle Audit', () => {
   // ── 1. BareEdge CRLF Injection & Malformed JSON (400 vs 500) ──
-  test('BareEdge strips CRLF in setCookie/redirect and returns 400 on malformed JSON body', async () => {
+  test('BareEdge refuses CRLF in setCookie, strips it in redirect and returns 400 on malformed JSON body', async () => {
     const app = new BareEdge()
       .get('/edge-cookie', (ctx) => {
         ctx.setCookie('sid', 'val', { path: '/\r\nX-Injected: 1', domain: 'example.com\r\nX-Bad: 1' });
@@ -20,10 +20,8 @@ describe('Edge Security, Healthcheck, Derive Isolation & Lifecycle Audit', () =>
       });
 
     const r1 = await app.request('/edge-cookie');
-    expect(r1.status).toBe(200);
-    const sc = r1.headers.get('set-cookie') || '';
-    expect(sc).not.toContain('\r');
-    expect(sc).not.toContain('\n');
+    expect(r1.status).toBe(500);
+    expect(r1.headers.get('set-cookie')).toBeNull();
     expect(r1.headers.get('x-injected')).toBeNull();
 
     const r2 = await app.request('/edge-redir');

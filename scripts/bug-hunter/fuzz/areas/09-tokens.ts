@@ -55,14 +55,16 @@ const twin = (token: string, alg: string): string | null => {
 };
 const make = (alg: string, body: any, who = 'right', head: any = {}): string => { const d = `${b64(JSON.stringify({ alg, typ: 'JWT', ...head }))}.${b64(JSON.stringify(body))}`; return `${d}.${b64(signature(alg, d, who))}`; };
 const line = (s: string): string => headerSafe(s).replace(/[^\x20-\x7e]/g, '').trim();
+/** Only spaces and tabs are not part of a name, a no-break space is. */
+const ows = (s: string): string => s.replace(/^[ \t]+/, '').replace(/[ \t]+$/, '');
 /** Cookie header as RFC 6265 servers read it: the last one of a name wins. */
 const cookiesOf = (header: string): Record<string, string> => {
   const out: Record<string, string> = Object.create(null);
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    const k = part.slice(0, i).trim();
+    const k = ows(part.slice(0, i));
     if (i === -1 || !k || UNSAFE.has(k)) continue;
-    const v = part.slice(i + 1).trim();
+    const v = ows(part.slice(i + 1));
     try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
   }
   return out;

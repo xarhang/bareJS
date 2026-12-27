@@ -6,7 +6,7 @@ import { areasFor, minutesFor, plan } from '../scripts/bug-hunter/schedule';
 import { collect, fingerprint, issueBody, main, title } from '../scripts/bug-hunter/report-issues';
 
 describe('fuzz schedule', () => {
-  const all = Array.from({ length: 16 }, (_, i) => i + 1);
+  const all = Array.from({ length: 17 }, (_, i) => i + 1);
 
   it('takes all areas, for 10 minutes at night and 5 after a push, and leaves runners free', () => {
     for (const [event, seconds] of [['schedule', '600'], ['push', '300']] as const) {
@@ -25,7 +25,7 @@ describe('fuzz schedule', () => {
   });
 
   it('refuses bad input', () => {
-    for (const areas of ['0', '17', '1,,2', '1-4', 'x', '1.5', '-1', '1;echo']) expect(() => areasFor('workflow_dispatch', { areas })).toThrow();
+    for (const areas of ['0', '18', '1,,2', '1-4', 'x', '1.5', '-1', '1;echo']) expect(() => areasFor('workflow_dispatch', { areas })).toThrow();
     for (const minutes of ['0', '-5', '1.5', '999', 'x']) expect(() => minutesFor('workflow_dispatch', { minutes })).toThrow();
     expect(() => areasFor('pull_request')).toThrow();
   });

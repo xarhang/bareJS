@@ -7,8 +7,15 @@ All notable changes to **BareJS** are documented in this file.
 ### Changed
 - **`staticFile({ precompressed: true })`** is faster: it opens only the `.br` or `.gz` file that it sends, and no longer the original too. With or without the option, it no longer makes a file object for each request to find the type.
 - **`ctx.jsonBody()`** answers malformed JSON with `400`, as routes with a `body` schema and `barejs/edge` do. It returned `null`, so a handler that read a field of it answered `500`. `ctx.jsonBody(maxBytes, false)` returns `null` as before. An empty body and a body that is not sent as JSON still give `null`.
+- **`ctx.setCookie()`** throws for a name, path or domain with characters that no cookie can have, such as control characters or letters outside ASCII. Some browsers and proxies read them as something else. On `barejs/edge` it left such characters out and set a cookie with another name.
+- **JSX**: a property of a `style` object is left out when its value or name would add another CSS declaration, such as `color: 'red; position: fixed'`.
+- **`useLog()`** no longer prints the query of a request. It can hold a token, for example the one of a WebSocket.
 
 ### Fixed
+- **Cookies**: a no-break space is part of a cookie name, as in browsers. A page on a sibling domain could set a cookie that was read as `__Host-` or as another cookie of the app.
+- **`idempotency({ scopeCookies })`** uses the last of several cookies with one name, as `ctx.cookies` does. It used the first, so two users could share a scope and get each other's reply.
+- **Logs**: JSON lines escape control characters above `0x7f`, and `ctx.requestId` takes only printable ASCII from `X-Request-Id`.
+- **uWebSockets.js**: an error whose `status` is a text such as `'404'` is answered with that status and not with `500`.
 - **`healthcheck()`** on Cloudflare Workers: `uptimeMs` counts from the first health check. It was the time since 1970, because Workers have no clock while a module loads.
 - **Bun** and **uWebSockets.js**: of two routes that differ only in the name of a parameter, such as `/u/:id` and `/u/:name`, the one registered last always answers, as in `app.fetch()` and on node:http. Registering the first path again after the second had no effect.
 - **`compress()`**: an `encodings` option that is not a list, such as an empty string from a setting, no longer makes every request answer `500`. One name is taken as a list of one, and unknown names are left out.

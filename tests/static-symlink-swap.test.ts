@@ -26,7 +26,7 @@ const get = (mw: any, path: string, headers: Record<string, string> = {}, method
 };
 
 beforeAll(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'bare-swap-')));
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'bare-swap-')));
   root = join(dir, 'root');
   mkdirSync(join(root, 'sub'), { recursive: true });
   mkdirSync(join(dir, 'outside'));

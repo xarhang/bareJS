@@ -103,7 +103,7 @@ for (const [name, command, entry, store, isReady] of [
     afterAll(async () => {
       if (main.exitCode === null && main.signalCode === null) {
         const ended = new Promise((r) => main.once('exit', r));
-        main.kill('SIGCONT');
+        if (process.platform !== 'win32') main.kill('SIGCONT');
         main.kill('SIGTERM');
         await Promise.race([ended, wait(6000)]);
         main.kill('SIGKILL');

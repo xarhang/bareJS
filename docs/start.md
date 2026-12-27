@@ -240,6 +240,22 @@ There is no build step. `Ctrl+C` or a `SIGTERM` lets running requests finish bef
 
 ---
 
+## 9. Why BareJS is built this way
+
+Nothing in the eight steps above needs a build step, a plugin, or a second package. That is the point of the design, and it decides which projects fit.
+
+| Design choice | What it gives you | What it costs |
+| :--- | :--- | :--- |
+| One package, no dependencies | `npm install barejs` is the whole install. Nothing can break your app from below, and every subpath (`barejs/edge`, `barejs/mcp`, `barejs/client`) is part of the same version | A peer dependency you skip is a feature you skip: Zod, Valibot, ArkType and `@sinclair/typebox` are optional, so schemas need one of them or the bundled `Type` |
+| Routes, schemas and handlers compiled at startup | A small route table, matched in one lookup instead of one branch per route, and a handler pipeline built once | Work belongs in the handlers, not on the request path. When `new Function` is blocked (a strict CSP, `--disallow-code-generation-from-strings`), BareJS falls back to interpreted routing and keeps running |
+| `barejs/edge` with no `node:*` imports | The same routing and router code deployed to Workers, Vercel Edge, Deno Deploy and Netlify, at a small bundle size | Server-only features stay out of it: `app.listen()`, `app.ws()`, `app.docs()` and route schemas are in `barejs`, so the edge app checks the body in the handler |
+
+Reach for BareJS when you want one small, dependency-free core that covers routing, validation, security and docs together, on a server runtime and on an edge runtime from the same app. It fits APIs and services that deploy to both places, and projects that would rather not assemble a dozen packages.
+
+It is a weaker fit if you need a templating language with a compiler of its own, a large plugin ecosystem, or code you cannot run through `new Function` and cannot afford the interpreted path. [Migration](migration.md) shows the equivalents for Express, Hono and ElysiaJS, so you can compare against what you already run.
+
+---
+
 ## Where to go next
 
 | To do this | Read |

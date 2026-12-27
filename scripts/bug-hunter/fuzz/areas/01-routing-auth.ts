@@ -157,7 +157,7 @@ const csrfRun = async (c: CsrfCase, t: any): Promise<string[]> => {
   if (!source && referer) { try { source = new URL(referer).origin; } catch { source = 'invalid'; } }
   let host = 'http://localhost';
   try { host = new URL(`http://${headers.get('host') ?? 'localhost'}`).origin; } catch {}
-  const fine = source === host || source === 'http://localhost' || (c.list && source === GOOD) || (!source && headers.get('sec-fetch-site') === 'same-origin');
+  const fine = source === host || source === 'http://localhost' || (c.list && source === GOOD) || (!source && request.headers.get('sec-fetch-site') === 'same-origin');
   if (ran && !fine) fail('csrf: request from another site reached the handler', { headers: [...headers], method, app: c.app });
   if (!ran && source === 'http://localhost' && !headers.has('host') && !headers.has('sec-fetch-site')) fail('csrf: same-origin request is refused', { headers: [...headers], app: c.app });
   return [`csrf:${ran}:${source === null}:${c.list}`];

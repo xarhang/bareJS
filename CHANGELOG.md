@@ -5,6 +5,7 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Changed
+- **`barejs/edge`**: `app.use()` covers only the routes that come after it, as on `barejs`. It covered every route. **Check your edge apps:** a login check that stands below some routes no longer protects these. See the [migration guide](docs/migration.md#upgrading-from-0316).
 - **`staticFile({ precompressed: true })`** is faster: it opens only the `.br` or `.gz` file that it sends, and no longer the original too. With or without the option, it no longer makes a file object for each request to find the type.
 - **`ctx.jsonBody()`** answers malformed JSON with `400`, as routes with a `body` schema and `barejs/edge` do. It returned `null`, so a handler that read a field of it answered `500`. `ctx.jsonBody(maxBytes, false)` returns `null` as before. An empty body and a body that is not sent as JSON still give `null`.
 
@@ -18,6 +19,11 @@ All notable changes to **BareJS** are documented in this file.
 - **`compress()`**: an `encodings` option that is not a list, such as an empty string from a setting, no longer makes every request answer `500`. One name is taken as a list of one, and unknown names are left out.
 - **Validation**: a schema that has only `not` or `if`, such as `Type.Not(Type.String())`, no longer refuses arrays and other values that are not objects.
 - **Response schemas**: in an intersection or union, a field whose name fits a pattern of one member no longer loses what `additionalProperties` of another member declares for it.
+- **Bun**: a `fetch()` reply taken with `decompress: false` and passed on keeps its `Content-Encoding: br` when the Brotli data starts with long tables. Clients got compressed bytes without the header.
+- **`idempotency()`** twice on one route, with one called from the app's own middleware or with another header name: when the handler fails, a retry runs again. It got `409` until the key expired. A reply is now always stored by the one that holds the key.
+- **uWebSockets.js**: a request with an unusable `Host` and a body over the limit gets `400` on every route. It was `413` on some.
+- **`app.listRoutes()`** and `--routes` list WebSocket routes too, with the method `WS`.
+- **`barejs/edge`**: `ctx` and `next` of inline middleware on a route have types.
 
 ## [0.3.16] - 2026-12-26
 

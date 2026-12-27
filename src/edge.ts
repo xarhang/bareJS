@@ -167,15 +167,15 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
-  private registeredRoutes: Array<{ method: string; path: string; middlewares: EdgeMiddleware<Env>[]; handler: EdgeHandler<Env> }> = [];
+  private registeredRoutes: Array<{ method: string; path: string; middlewares: EdgeMiddleware<Env>[]; handler: EdgeHandler<Env>; covered: number }> = [];
 
   /** Mounts a sub-BareEdge router under `prefix`, inheriting its routes, middlewares, request/response hooks and `onError()`. */
   public route(prefix: string, subApp: BareEdge<Env>): this {
     const cleanPrefix = ('/' + prefix).replace(/\/+/g, '/').replace(/\/$/, '');
     const { requestHooks, responseHooks, errorHandler } = subApp;
-    const subMws = subApp.middlewares.slice();
+    const hooks: EdgeMiddleware<Env>[] = [];
     if (requestHooks.length > 0 || responseHooks.length > 0 || errorHandler) {
-      subMws.unshift(async (ctx, next) => {
+      hooks.push(async (ctx, next) => {
         (ctx._mountedHooks ??= []).push(responseHooks);
         try {
           for (let i = 0; i < requestHooks.length; i++) {
@@ -192,7 +192,7 @@ export class BareEdge<Env = Record<string, any>> {
     for (let i = 0; i < subApp.registeredRoutes.length; i++) {
       const r = subApp.registeredRoutes[i]!;
       const joined = (cleanPrefix + '/' + r.path).replace(/\/+/g, '/');
-      this.add(r.method, joined, ...subMws, ...r.middlewares, r.handler as any);
+      this.add(r.method, joined, ...hooks, ...subApp.middlewares.slice(0, r.covered), ...r.middlewares, r.handler as any);
     }
     return this;
   }
@@ -237,8 +237,10 @@ export class BareEdge<Env = Record<string, any>> {
     const middlewares = fns.slice(0, -1) as EdgeMiddleware<Env>[];
     const joined = encodeRoutePath((this.prefix + '/' + path).replace(/\/+/g, '/'));
     const cleanPath = joined.length > 1 && joined.endsWith('/') ? joined.slice(0, -1) : (joined || '/');
-    this.registeredRoutes.push({ method, path: cleanPath, middlewares, handler });
-    const entry: EdgeRouteEntry<Env> = { middlewares, handler };
+    // `use()` covers the routes that come after it, as on `BareJS`
+    const covered = this.middlewares.length;
+    this.registeredRoutes.push({ method, path: cleanPath, middlewares, handler, covered });
+    const entry: EdgeRouteEntry<Env> = { middlewares, handler, covered };
 
     // Expand optional `:param?` segments anywhere in the path (e.g. `/:lang?/docs` -> `/docs` and `/:lang/docs`)
     const expandOptional = (p: string): string[] => {
@@ -267,34 +269,42 @@ export class BareEdge<Env = Record<string, any>> {
   }
 
   public get(path: string, handler: EdgeHandler<Env>): this;
+  public get(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
   public get(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
   public get(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('GET', path, ...fns); }
 
   public post(path: string, handler: EdgeHandler<Env>): this;
+  public post(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
   public post(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
   public post(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('POST', path, ...fns); }
 
   public put(path: string, handler: EdgeHandler<Env>): this;
+  public put(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
   public put(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
   public put(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('PUT', path, ...fns); }
 
   public patch(path: string, handler: EdgeHandler<Env>): this;
+  public patch(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
   public patch(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
   public patch(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('PATCH', path, ...fns); }
 
   public delete(path: string, handler: EdgeHandler<Env>): this;
+  public delete(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
   public delete(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
   public delete(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('DELETE', path, ...fns); }
 
   public options(path: string, handler: EdgeHandler<Env>): this;
+  public options(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
   public options(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
   public options(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('OPTIONS', path, ...fns); }
 
   public head(path: string, handler: EdgeHandler<Env>): this;
+  public head(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
   public head(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
   public head(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this { return this.add('HEAD', path, ...fns); }
 
   public all(path: string, handler: EdgeHandler<Env>): this;
+  public all(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
   public all(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
   public all(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>): this {
     for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']) {
@@ -485,7 +495,8 @@ export class BareEdge<Env = Record<string, any>> {
     try {
       // `cache()` watches what the code before it reads
       const isCache = (mw: any) => mw.__trackReads !== undefined;
-      const cacheMw: any = entry && (this.middlewares.find(isCache) ?? entry.middlewares.find(isCache));
+      const appMws = entry && entry.covered < this.middlewares.length ? this.middlewares.slice(0, entry.covered) : this.middlewares;
+      const cacheMw: any = entry && (appMws.find(isCache) ?? entry.middlewares.find(isCache));
       if (cacheMw) cacheMw.__trackReads(ctx);
       let raw: any;
       for (let i = 0; i < this.requestHooks.length && raw === undefined; i++) {
@@ -495,12 +506,12 @@ export class BareEdge<Env = Record<string, any>> {
 
       if (raw !== undefined) {
         // A request hook already answered
-      } else if (entry && this.middlewares.length === 0 && entry.middlewares.length === 0) {
+      } else if (entry && appMws.length === 0 && entry.middlewares.length === 0) {
         raw = await entry.handler(ctx);
       } else {
         const chain: EdgeMiddleware<Env>[] = entry
           ? [
-              ...this.middlewares,
+              ...appMws,
               ...entry.middlewares,
               (c) => {
                 const out = entry!.handler(c);
@@ -509,7 +520,7 @@ export class BareEdge<Env = Record<string, any>> {
                   : this.normalizeResponse(c, out);
               }
             ]
-          : [...this.middlewares, (c) => {
+          : [...appMws, (c) => {
               if (this.notFoundHandler) {
                 const finalizeNotFound = (c: EdgeContext<Env>, v: any): Response => {
                   if (!(v instanceof Response) && c._status === 200) {

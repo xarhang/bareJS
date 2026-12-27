@@ -261,7 +261,7 @@ const storeName = (key: unknown): string => (key === 'user' ? 'ctx.user' : `ctx.
 /** Fields that the framework itself keeps on a context. Anything else on it comes from the app. */
 const OWN_FIELDS = new Set((
   'req res params env executionCtx body _acceptEnc _around _abortCleanup _abortController _aborted _compressRaw _compressResponse _cookies ' +
-  '_defers _detached _headers _idemCallers _idemCommit _idemExpiresAt _idemExtToken _idemInFlight _idemReleasePromise _idemTags _idemToken _idempotencyKey _inPipeline _inSync ' +
+  '_defers _detached _headers _idemCallers _idemCommit _idemExpiresAt _idemExtToken _idemInFlight _idemRelease _idemReleasePromise _idemTags _idemToken _idempotencyKey _inPipeline _inSync ' +
   '_isStaticFallback _isTls _late _jsonCache _jsonParsed _keepRawJson _lazy _method _mountedHooks _onCloudflare _peerIp _peerIpVal _peerSource ' +
   '_poolDetached _query _queryStr _rFilter _rawBody _rawJson _readLog _req _reqHeadersObj _requestId _schemaFilter _setCookies _status _store _subError ' +
   '_trustProxy _url _uwsReq ip cookies jsonBodySyncOrAsync'

@@ -362,6 +362,7 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3 19h18zM12 10v4M12 16.8v.2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.8 2.8L16 9.5"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-2-1.5-5-2-8-1.5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5v-13c-3-.5-6 0-8 1.5zM12 6v13"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></symbol>
@@ -390,6 +391,7 @@
       <div class="group">
         <a class="side-link row" data-doc="start" href="#start"><svg class="ico" style="--c:#34d399" aria-hidden="true"><use href="#i-bolt"/></svg>Getting Started</a>
         <nav id="toc-wrap" class="toc-wrap" aria-label="On this page" hidden></nav>
+        <a class="side-link row" data-doc="when-to-use" href="#when-to-use"><svg class="ico" style="--c:#c084fc" aria-hidden="true"><use href="#i-check"/></svg>When to Use BareJS</a>
         <a class="side-link row" data-doc="guide" href="#guide"><svg class="ico" style="--c:#38bdf8" aria-hidden="true"><use href="#i-book"/></svg>Comprehensive Guide</a>
         <a class="side-link row" data-doc="reference" href="#reference"><svg class="ico" style="--c:#f5b942" aria-hidden="true"><use href="#i-list"/></svg>API &amp; Config Reference</a>
         <a class="side-link row" data-doc="errors" href="#errors"><svg class="ico" style="--c:#fb7185" aria-hidden="true"><use href="#i-alert"/></svg>Error Codes</a>
@@ -416,6 +418,7 @@
           <li><a href="./llms-full.txt">Complete AI Documentation (llms-full.txt)</a> — single-file bundle of all docs and runnable examples</li>
           <li><a href="./llms.txt">AI Quick Reference (llms.txt)</a></li>
           <li><a href="./docs/start.md">Getting Started (start.md)</a></li>
+          <li><a href="./docs/when-to-use.md">When to Use BareJS (when-to-use.md)</a></li>
           <li><a href="./docs/guide.md">Comprehensive Guide (guide.md)</a></li>
           <li><a href="./docs/reference.md">API &amp; Config Reference (reference.md)</a></li>
           <li><a href="./docs/errors.md">Error Codes (errors.md)</a></li>
@@ -432,6 +435,7 @@
   <script>
     const DOCS = {
       start: { file: './docs/start.md', title: 'Getting Started — BareJS', label: 'Start' },
+      'when-to-use': { file: './docs/when-to-use.md', title: 'When to Use BareJS — BareJS', label: 'When to use' },
       guide: { file: './docs/guide.md', title: 'Comprehensive Guide — BareJS', label: 'Guide' },
       reference: { file: './docs/reference.md', title: 'API & Config Reference — BareJS', label: 'Reference' },
       errors: { file: './docs/errors.md', title: 'Error Codes & Troubleshooting — BareJS', label: 'Errors' },

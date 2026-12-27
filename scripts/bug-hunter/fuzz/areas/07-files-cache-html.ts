@@ -422,7 +422,8 @@ const BOOLS = ['disabled', 'checked', 'hidden', 'required'];
 /** What a browser runs as a script URL (WHATWG URL parser: leading control characters and spaces, tab and newline anywhere). */
 const isScriptUrl = (v: string): boolean => /^javascript:/i.test(v.replace(/^[\0-\x20]+/, '').replace(/[\t\n\r]/g, ''));
 
-const attrValue = (a: Attr): any => (a.type === 'true' ? true : a.type === 'false' ? false : a.type === 'null' ? null : a.type === 'number' ? a.value.length : a.type === 'style' ? { color: a.value, backgroundColor: 'red' } : a.value);
+/** Style values that could end their declaration are the subject of area 17. */
+const attrValue = (a: Attr): any => (a.type === 'true' ? true : a.type === 'false' ? false : a.type === 'null' ? null : a.type === 'number' ? a.value.length : a.type === 'style' ? { color: a.value.replace(/[^\w #%.,+-]/g, ''), backgroundColor: 'red' } : a.value);
 /** Two spellings of one name would be one prop, so the last one counts, as in an object literal. */
 const propsOf = (attrs: Attr[]): Map<string, any> => {
   const m = new Map<string, any>();

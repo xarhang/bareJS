@@ -1032,7 +1032,8 @@ function sendOrFail(res: any, watch: AbortWatch | undefined, onComplete: (() => 
 }
 
 function writeUwsError(res: any, err: any, ctx?: UwsContext | null): void {
-  const code = Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+  // As in `Response.json(…, { status })`, which also takes the text '404'
+  const code = err?.status >= 400 && err.status < 500 ? Math.trunc(Number(err.status)) : 500;
   const msg =
     code === 500
       ? (isDevEnv() ? (err?.message || 'Internal Server Error') : 'Internal Server Error')

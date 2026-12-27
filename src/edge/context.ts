@@ -7,6 +7,7 @@ import { readLimited } from '../core/read-body';
 import { parseSafeJson } from '../core/safe-json';
 import { extractPeerIp, isTrustedProxyIp, stripForwardedPort } from '../core/proxy-ip';
 import { encodeText } from '../core/encode';
+import { NOT_IN_COOKIE_DOMAIN, NOT_IN_COOKIE_NAME, NOT_IN_COOKIE_PATH, trimSpace } from '../core/cookie-text';
 import { formParams } from '../utils/form-params';
 
 /** BareJS exported `FORBIDDEN_KEYS`. */
@@ -92,7 +93,7 @@ export class EdgeContext<Env = Record<string, any>> {
   public get requestId(): string {
     if (!this._requestId) {
       const incoming = this.req.headers.get('x-request-id');
-      const cleaned = incoming ? incoming.replace(/[\r\n\x00-\x1f\x7f]+/g, '').slice(0, 128) : '';
+      const cleaned = incoming ? incoming.replace(/[^\x20-\x7e]+/g, '').slice(0, 128) : '';
       this._requestId = cleaned || crypto.randomUUID();
     }
     return this._requestId;
@@ -150,9 +151,9 @@ export class EdgeContext<Env = Record<string, any>> {
       for (const pair of header.split(';')) {
         const eq = pair.indexOf('=');
         if (eq === -1) continue;
-        const k = pair.slice(0, eq).trim();
+        const k = trimSpace(pair.slice(0, eq));
         if (!k || FORBIDDEN_KEYS.has(k)) continue;
-        const rawV = pair.slice(eq + 1).trim();
+        const rawV = trimSpace(pair.slice(eq + 1));
         if (rawV.indexOf('%') !== -1) {
           try {
             out[k] = decodeURIComponent(rawV);
@@ -241,13 +242,16 @@ export class EdgeContext<Env = Record<string, any>> {
     value: string,
     opts: { secret?: string; maxAge?: number; expires?: Date; path?: string; domain?: string; httpOnly?: boolean; secure?: boolean; sameSite?: 'Strict' | 'Lax' | 'None' } = {}
   ): this | Promise<this> {
-    const cleanName = name.replace(/[\r\n;= ]+/g, '');
+    if (!name || NOT_IN_COOKIE_NAME.test(name)) throw new Error('Invalid cookie name');
+    const path = opts.path ?? '/';
+    if (NOT_IN_COOKIE_PATH.test(path)) throw new Error('Invalid cookie path');
+    if (opts.domain && NOT_IN_COOKIE_DOMAIN.test(opts.domain)) throw new Error('Invalid cookie domain');
     const finish = (finalVal: string): this => {
-      const parts = [`${cleanName}=${encodeText(finalVal)}`];
-      parts.push(`Path=${(opts.path ?? '/').replace(/[\r\n;]+/g, '')}`);
+      const parts = [`${name}=${encodeText(finalVal)}`];
+      parts.push(`Path=${path}`);
       if (opts.maxAge !== undefined && Number.isFinite(opts.maxAge)) parts.push(`Max-Age=${Math.floor(opts.maxAge)}`);
       if (opts.expires && !Number.isNaN(opts.expires.getTime())) parts.push(`Expires=${opts.expires.toUTCString()}`);
-      if (opts.domain) parts.push(`Domain=${opts.domain.replace(/[\r\n;]+/g, '')}`);
+      if (opts.domain) parts.push(`Domain=${opts.domain}`);
       if (opts.httpOnly !== false) parts.push('HttpOnly');
       if (opts.secure) parts.push('Secure');
       const sameSite = opts.sameSite === 'Strict' || opts.sameSite === 'None' || opts.sameSite === 'Lax' ? opts.sameSite : 'Lax';
@@ -256,7 +260,7 @@ export class EdgeContext<Env = Record<string, any>> {
     };
     // `secret: undefined` (an unset environment variable) must not write an unsigned cookie
     if ('secret' in opts) {
-      return hmacSha256Base64Url(requireSecret(opts.secret, 'Cookie'), `${cleanName}=${value}`).then((sig) => finish(`${value}.${sig}`));
+      return hmacSha256Base64Url(requireSecret(opts.secret, 'Cookie'), `${name}=${value}`).then((sig) => finish(`${value}.${sig}`));
     }
     return finish(value);
   }

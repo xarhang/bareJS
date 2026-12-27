@@ -8,8 +8,15 @@ All notable changes to **BareJS** are documented in this file.
 - **`barejs/edge`**: `app.use()` covers only the routes that come after it, as on `barejs`. It covered every route. **Check your edge apps:** a login check that stands below some routes no longer protects these. See the [migration guide](docs/migration.md#upgrading-from-0316).
 - **`staticFile({ precompressed: true })`** is faster: it opens only the `.br` or `.gz` file that it sends, and no longer the original too. With or without the option, it no longer makes a file object for each request to find the type.
 - **`ctx.jsonBody()`** answers malformed JSON with `400`, as routes with a `body` schema and `barejs/edge` do. It returned `null`, so a handler that read a field of it answered `500`. `ctx.jsonBody(maxBytes, false)` returns `null` as before. An empty body and a body that is not sent as JSON still give `null`.
+- **`ctx.setCookie()`** throws for a name, path or domain with characters that no cookie can have, such as control characters or letters outside ASCII. Some browsers and proxies read them as something else. On `barejs/edge` it left such characters out and set a cookie with another name.
+- **JSX**: a property of a `style` object is left out when its value or name would add another CSS declaration, such as `color: 'red; position: fixed'`.
+- **`useLog()`** no longer prints the query of a request. It can hold a token, for example the one of a WebSocket.
 
 ### Fixed
+- **Cookies**: a no-break space is part of a cookie name, as in browsers. A page on a sibling domain could set a cookie that was read as `__Host-` or as another cookie of the app.
+- **`idempotency({ scopeCookies })`** uses the last of several cookies with one name, as `ctx.cookies` does. It used the first, so two users could share a scope and get each other's reply.
+- **Logs**: JSON lines escape control characters above `0x7f`, and `ctx.requestId` takes only printable ASCII from `X-Request-Id`.
+- **uWebSockets.js**: an error whose `status` is a text such as `'404'` is answered with that status and not with `500`.
 - **Windows and macOS**: `staticFile()` and `file()` with a `root` only serve a file under the name that it has on the disk, as on Linux. These systems also find it as `/ADMIN/page.html`, and Windows as `/admin::$INDEX_ALLOCATION/page.html`, so such a request went past a login on `/admin/*`. On Windows drives with short names, `/ENV~1` sent `.env`.
 - **Windows**: `file()` with a `root` works when the path of the folder is written with other capitals or a short name. Every file got `403`.
 - **WebSockets on Cloudflare Workers**: a handler of `barejs/edge` that returns the `101` response of an accepted WebSocket keeps its socket when the app also sets a header or cookie, for example with `securityHeaders()`, `cors()` or `tracing()`. The connection failed.

@@ -82,12 +82,55 @@ const RAW_BRAND = Symbol.for('BareRawHtml');
 const isHtmlString = (v: unknown): v is HtmlString =>
   typeof v === 'object' && v !== null && (v as any)[RAW_BRAND] === true;
 
+/** `--name`, or a property such as `color` and `-webkit-mask`. */
+const CSS_NAME_RE = /^(?:--[\w\u0080-\uffff-]+|-?[a-zA-Z][a-zA-Z-]*)$/;
+/** `(`, then text without quotes and brackets, then `)`. This is one piece for `url(…)` and for every other function. */
+const PLAIN_GROUP_RE = /\((?!\s*["'])(?:[^"'()[\]{}\\/\n\r\f]|\/(?!\*)|\\[^\n\r\f])*\)/y;
+const STRING_RE = /"(?:[^"\\\n\r\f]|\\[^\n\r\f])*"|'(?:[^'\\\n\r\f]|\\[^\n\r\f])*'/y;
+const QUOTE_NEXT_RE = /\(\s*["']/y;
+
+const matchAt = (re: RegExp, text: string, at: number): string => {
+  re.lastIndex = at;
+  return re.exec(text)?.[0] ?? '';
+};
+
+/**
+ * Whether a style value stays inside its own declaration. Without this check `red; position: fixed` from a user would add
+ * a second declaration. Quotes and brackets must be closed, and a `;` may only stand inside them.
+ */
+const isOneCssValue = (value: string): boolean => {
+  if (!/["'()[\]{};\\/]/.test(value)) return true;
+  /** Open brackets. `unsure`: it may be `url(`, where quotes and brackets have no meaning and the first `)` is the end. */
+  const open: Array<{ end: string; unsure: boolean }> = [];
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]!;
+    const unsure = open[open.length - 1]?.unsure === true;
+    if (c === '\\') {
+      if (++i >= value.length || /[\n\r\f]/.test(value[i]!)) return false;
+    } else if (c === '"' || c === "'") {
+      const text = matchAt(STRING_RE, value, i);
+      if (!text || (unsure && /[;)]/.test(text))) return false;
+      i += text.length - 1;
+    } else if (c === '(') {
+      const plain = matchAt(PLAIN_GROUP_RE, value, i);
+      if (plain && !(unsure && plain.includes(';'))) i += plain.length - 1;
+      else open.push({ end: ')', unsure: unsure || !matchAt(QUOTE_NEXT_RE, value, i) });
+    } else if (c === '[') open.push({ end: ']', unsure });
+    else if (c === ')' || c === ']') {
+      if (open.pop()?.end !== c) return false;
+    } else if (c === '{' || c === '}' || (c === '/' && value[i + 1] === '*')) return false;
+    else if (c === ';' && (unsure || open.length === 0)) return false;
+  }
+  return open.length === 0;
+};
+
 const styleToString = (style: Record<string, any>): string => {
   let out = '';
   for (const [k, v] of Object.entries(style)) {
     if (v === null || v === undefined || v === false) continue;
     const prop = k.startsWith('--') ? k : k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
-    out += `${prop}:${String(v)};`;
+    const text = String(v);
+    if (CSS_NAME_RE.test(prop) && isOneCssValue(text)) out += `${prop}:${text};`;
   }
   return out;
 };

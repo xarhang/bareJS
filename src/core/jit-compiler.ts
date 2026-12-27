@@ -1,4 +1,4 @@
-import { callSink } from "./log-sink";
+import { callSink, jsonLine, logPath } from "./log-sink";
 import { fixRequestUrl } from './route-path';
 import { openHeadRequest } from './head-request';
 import { Context, TRUSTED_FRAMING } from "./context";
@@ -423,11 +423,11 @@ export function compileBareApp(host: BareCompilerHost): void {
             ...(ip ? { ip } : {})
           };
           if (host._logSink) callSink(host._logSink, entry);
-          else console.log(JSON.stringify(entry));
+          else console.log(jsonLine(entry));
         }
       : undefined;
-    const args = ['Context', ...(ON_NODE ? ['LazyContext', 'LazyRequest'] : []), 'hNotFound', 'formatNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', 'extractPeerIp', ...(emitStructuredLog ? ['emitStructuredLog'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
-    const values = [Context, ...(ON_NODE ? [LazyContext, LazyRequest] : []), hNotFound, formatNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, extractPeerIp, ...(emitStructuredLog ? [emitStructuredLog] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
+    const args = ['Context', ...(ON_NODE ? ['LazyContext', 'LazyRequest'] : []), 'hNotFound', 'formatNotFound', 'hError', 'applyCtxHeaders', 'EMPTY_PARAMS', 'trustProxyBox', 'extractPeerIp', ...(emitStructuredLog ? ['emitStructuredLog'] : isLog ? ['logPath'] : []), ...(hasGlobalMw ? ['runGlobalOptions'] : []), ...(hasStaticMw ? ['runStatic'] : []), ...(apply404Cors ? ['apply404Cors'] : []), ...hNames];
+    const values = [Context, ...(ON_NODE ? [LazyContext, LazyRequest] : []), hNotFound, formatNotFound, hError, applyCtxHeaders, EMPTY_PARAMS, trustProxyBox, extractPeerIp, ...(emitStructuredLog ? [emitStructuredLog] : isLog ? [logPath] : []), ...(hasGlobalMw ? [runGlobalOptions] : []), ...(hasStaticMw ? [runStatic] : []), ...(apply404Cors ? [apply404Cors] : []), ...hoistedHandlers];
 
     const logInit = isLog
       ? emitStructuredLog
@@ -441,7 +441,7 @@ export function compileBareApp(host: BareCompilerHost): void {
       console.log(
         \` \\x1b[90m\${new Date().toLocaleTimeString()}\\x1b[0m \` +
         \`\\x1b[1m\\x1b[38;5;117m\${method.padEnd(7)}\\x1b[0m \` +
-        \`\\x1b[38;5;250m\${req.url.substring(req.url.indexOf('/', 8))}\\x1b[0m \` +
+        \`\\x1b[38;5;250m\${logPath(req.url)}\\x1b[0m \` +
         \`\${status >= 400 ? '\\x1b[33m' : '\\x1b[32m'}\${status}\\x1b[0m \` +
         \`\\x1b[90m(\${duration}ms)\\x1b[0m\`
       );

@@ -1,4 +1,4 @@
-import { callSink } from '../core/log-sink';
+import { callSink, jsonLine } from '../core/log-sink';
 import type { Context, Middleware } from '../core/context';
 
 /** Configuration and type contract for `LogEntry`. */
@@ -68,7 +68,7 @@ export const logger = (options: LoggerOptions = {}): Middleware => {
     if (sink) {
       callSink(sink, entry);
     } else {
-      console.log(JSON.stringify(entry));
+      console.log(jsonLine(entry));
     }
 
     return next?.();

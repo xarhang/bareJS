@@ -154,6 +154,7 @@ import { readLimited } from './read-body';
 import { createSseResponse } from './sse';
 import { parseMultipartUpload, streamMultipartUpload } from './multipart';
 import { encodeText } from './encode';
+import { NOT_IN_COOKIE_DOMAIN, NOT_IN_COOKIE_NAME, NOT_IN_COOKIE_PATH, trimSpace } from './cookie-text';
 export { isTrustedProxyIp };
 
 function parseStrictNonNegInt(raw: string): number {
@@ -388,8 +389,8 @@ export class Context {
           if (eq === -1) eq = len;
         }
         if (eq < semi) {
-          const k = header.slice(start, eq).trim();
-          let v = header.slice(eq + 1, semi).trim();
+          const k = trimSpace(header.slice(start, eq));
+          let v = trimSpace(header.slice(eq + 1, semi));
           if (v.indexOf('%') !== -1) {
             try {
               v = decodeURIComponent(v);
@@ -407,14 +408,14 @@ export class Context {
   }
 
   public setCookie(name: string, value: string, options: CookieOptions = {}): this {
-    if (!name || /[\r\n;= \t]/.test(name)) {
+    if (!name || NOT_IN_COOKIE_NAME.test(name)) {
       throw new Error('Invalid cookie name');
     }
     const path = options.path ?? '/';
-    if (/[\r\n;]/.test(path)) {
+    if (NOT_IN_COOKIE_PATH.test(path)) {
       throw new Error('Invalid cookie path');
     }
-    if (options.domain && /[\r\n;]/.test(options.domain)) {
+    if (options.domain && NOT_IN_COOKIE_DOMAIN.test(options.domain)) {
       throw new Error('Invalid cookie domain');
     }
     const sameSite = options.sameSite ?? 'Lax';
@@ -960,7 +961,7 @@ export class Context {
   public get requestId(): string {
     if (this._requestId !== undefined) return this._requestId;
     const raw = this._src?.headers?.get('x-request-id');
-    const hdr = raw ? raw.replace(/[\x00-\x1f\x7f]/g, '') : '';
+    const hdr = raw ? raw.replace(/[^\x20-\x7e]/g, '') : '';
     this._requestId = hdr.length > 0 && hdr.length <= 128 ? hdr : crypto.randomUUID();
     return this._requestId;
   }

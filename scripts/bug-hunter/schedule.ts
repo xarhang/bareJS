@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 export const MINUTES: Record<string, number> = { schedule: 10, push: 5, workflow_dispatch: 45 };
 /** Longest time that can be asked for by hand. A GitHub job ends after 360 minutes. */
 export const MAX_MINUTES = 300;
-export const TOTAL_AREAS = 16;
+export const TOTAL_AREAS = 17;
 /** Fuzz jobs that run at the same time. Fewer when nobody waits for them, so that the CI of a pull request finds free runners. */
 export const MAX_PARALLEL: Record<string, number> = { schedule: 8, push: 8, workflow_dispatch: 16 };
 /** Time of a fuzz job for setup and upload, on top of the fuzzing time. */

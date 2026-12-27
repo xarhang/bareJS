@@ -55,14 +55,16 @@ const twin = (token: string, alg: string): string | null => {
 };
 const make = (alg: string, body: any, who = 'right', head: any = {}): string => { const d = `${b64(JSON.stringify({ alg, typ: 'JWT', ...head }))}.${b64(JSON.stringify(body))}`; return `${d}.${b64(signature(alg, d, who))}`; };
 const line = (s: string): string => headerSafe(s).replace(/[^\x20-\x7e]/g, '').trim();
+/** Only spaces and tabs are not part of a name, a no-break space is. */
+const ows = (s: string): string => s.replace(/^[ \t]+/, '').replace(/[ \t]+$/, '');
 /** Cookie header as RFC 6265 servers read it: the last one of a name wins. */
 const cookiesOf = (header: string): Record<string, string> => {
   const out: Record<string, string> = Object.create(null);
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    const k = part.slice(0, i).trim();
+    const k = ows(part.slice(0, i));
     if (i === -1 || !k || UNSAFE.has(k)) continue;
-    const v = part.slice(i + 1).trim();
+    const v = ows(part.slice(i + 1));
     try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
   }
   return out;
@@ -500,7 +502,8 @@ const runSetCookie = async (c: Case, t: Target): Promise<string[]> => {
   for (const side of await both(t)) {
     const r = await inside(side, '', (ctx) => ctx.setCookie(c.name, String(c.value).toWellFormed(), opts));
     const about = { side: side.name, name: c.name, value: c.value, opts, set: r.set, error: r.error };
-    const plain = TOKEN.test(c.name) && /^[!-:<-~]*$/.test(c.path + c.domain) && ['Lax', 'Strict', 'None', ''].includes(c.same);
+    // A comma in the domain is refused: it starts another cookie where several share one header line
+    const plain = TOKEN.test(c.name) && /^[!-:<-~]*$/.test(c.path + c.domain) && !c.domain.includes(',') && ['Lax', 'Strict', 'None', ''].includes(c.same);
     if (plain && (r.error || r.set.length !== 1)) fail(`tokens: an ordinary cookie is not set (${side.name})`, about);
     if (r.set.length > 1) fail(`tokens: setCookie() makes more than one cookie (${side.name})`, about);
     seen.push(`set:${side.name}:${r.set.length}:${Boolean(r.error)}`);

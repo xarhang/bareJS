@@ -225,7 +225,8 @@ test('a second stop() waits for the requests of the first one', async () => {
   expect(await reply).toBe('done');
 });
 
-bunTest('overlapping shutdowns wait for requests in flight before onStop and exit', async () => {
+// Windows has no signals
+(process.platform === 'win32' ? test.skip : bunTest)('overlapping shutdowns wait for requests in flight before onStop and exit', async () => {
   const triggers = [
     `process.on('SIGTERM', () => { app.stop().then(() => process.exit(0)); }); process.kill(process.pid, 'SIGTERM');`,
     `process.emit('message', 'DRAIN_REQUEST'); process.emit('message', 'DRAIN_REQUEST');`,

@@ -71,6 +71,8 @@ const FIRST_USE = Symbol.for('barejs.firstUse');
  */
 export const unshareResponse = (res: Response, req: unknown): Response => {
   const { status } = res;
+  // On Workers this carries the socket of one client, which a copy would lose
+  if (status === 101) return res;
   let headers: Headers | undefined = res.headers;
   if (status !== 204 && status !== 205 && status !== 304) {
     if (headers.has('content-type')) return res;

@@ -1,8 +1,8 @@
 import { describe, test, expect } from 'bun:test';
 import { Type, FormatRegistry } from '@sinclair/typebox';
 import { z } from 'zod';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, unlinkSync, readFileSync, rmSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { realpathSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, unlinkSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { parse, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { BareJS as Bare } from '../src/core/bare';
@@ -631,7 +631,8 @@ describe('Phase 14 Squad 5 — 34 Audit Findings Regression Suite', () => {
         expect(await rHeadRange.text()).toBe('');
 
         // #7.5 { root: '/' } works cleanly without 403
-        const rRoot = file(fpath, { root: '/' });
+        const real = realpathSync.native(fpath);
+        const rRoot = file(real, { root: parse(real).root });
         expect(rRoot.status).toBe(200);
         expect(await rRoot.text()).toBe('0123456789abcdef');
       } finally {

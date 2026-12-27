@@ -1,7 +1,7 @@
 import {
-  closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, statSync, type Stats
+  closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, statSync, type Stats
 } from 'node:fs';
-import { sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { runtime } from '../runtime';
 import { lazyFileStream } from '../runtime/file-stream';
 
@@ -24,6 +24,29 @@ export const canSendOpened = (size: number): boolean => runtime.name !== 'bun' |
 
 export const isInside = (path: string, realRoot: string): boolean =>
   path === realRoot || path.startsWith(realRoot.endsWith(sep) ? realRoot : realRoot + sep);
+
+/**
+ * True when each part of `asked`, a path below `realRoot`, is the name on the disk. macOS and Windows also find
+ * `/ADMIN/a.txt`, and Windows `/ENV~1` and `/admin::$INDEX_ALLOCATION/a.txt`: checks of the path in the request,
+ * such as a login for `/admin/*`, would not see that these are the same files. Linux only finds the name itself.
+ */
+export const isExactName = (asked: string, realFile: string, realRoot: string): boolean => {
+  if (process.platform === 'linux' || realFile === join(realRoot, asked)) return true;
+  try {
+    let folder = realRoot;
+    for (const name of asked.split(sep)) {
+      if (!name) continue;
+      const path = join(folder, name);
+      // The real path of a symlink has the name of its target
+      const isThere = lstatSync(path).isSymbolicLink() ? readdirSync(folder).includes(name) : basename(realpathSync.native(path)) === name;
+      if (!isThere) return false;
+      folder = path;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const openedInside = (fd: number, st: Stats, realFile: string, realRoot: string): boolean => {
   if (HAS_PROC) {

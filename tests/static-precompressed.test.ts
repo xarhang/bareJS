@@ -91,6 +91,9 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+// Not made on Windows, see above
+const LINKS: Array<[string, string]> = process.platform === 'win32' ? [] : [['/alias.txt', text('app.js')]];
+
 for (const cacheMetadata of [false, true]) {
   describe(`staticFile({ precompressed: true }), cacheMetadata: ${cacheMetadata}`, () => {
     // Twice, because the first request for a folder takes another way than the next ones
@@ -112,7 +115,7 @@ for (const cacheMetadata of [false, true]) {
     }));
 
     test('finds it for clean urls, folders and large files too', () => twice(async (mw) => {
-      for (const [path, plain] of [['/page', text('page.html')], ['/sub', text('sub/index.html')], ['/sub/', text('sub/index.html')], ['/large.txt', noise], ['/alias.txt', text('app.js')]] as const) {
+      for (const [path, plain] of [['/page', text('page.html')], ['/sub', text('sub/index.html')], ['/sub/', text('sub/index.html')], ['/large.txt', noise], ...LINKS] as const) {
         const reply = await get(mw, path, { 'accept-encoding': 'br' });
         // `alias.txt` has no `alias.txt.br` next to it
         expect({ path, encoding: reply.encoding, same: reply.plain === plain }).toEqual({ path, encoding: path === '/alias.txt' ? null : 'br', same: true });
@@ -121,14 +124,14 @@ for (const cacheMetadata of [false, true]) {
     }));
 
     test('sends the original when the compressed file is no good', () => twice(async (mw) => {
-      for (const name of ['plain.txt', 'old.js', 'tiny.txt', 'broken.js', 'folder.js', 'escape.js']) {
+      for (const name of ['plain.txt', 'old.js', 'tiny.txt', 'broken.js', 'folder.js', ...(process.platform === 'win32' ? [] : ['escape.js'])]) {
         const reply = await get(mw, `/${name}`, { 'accept-encoding': 'br' });
         expect({ name, status: reply.status, encoding: reply.encoding, vary: reply.vary }).toEqual({ name, status: 200, encoding: null, vary: 'Accept-Encoding' });
         expect(reply.plain).toBe(name === 'tiny.txt' ? 'a' : text(name === 'plain.txt' ? 'plain' : name === 'old.js' ? name : name.slice(0, -3)));
       }
       // `brotli` leaves out the part of the time below a second
       expect((await get(mw, '/fraction.js', { 'accept-encoding': 'br' })).encoding).toBe('br');
-      expect((await get(mw, '/linked.js', { 'accept-encoding': 'br' })).encoding).toBe('br');
+      if (process.platform !== 'win32') expect((await get(mw, '/linked.js', { 'accept-encoding': 'br' })).encoding).toBe('br');
     }));
 
     test('needs the original, and leaves a request for the compressed file alone', () => twice(async (mw) => {

@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, resolve, sep } from 'node:path';
 import { runtime, type RuntimeFileHandle } from '../runtime';
-import { openInside, type OpenedFile } from './open-inside';
+import { isExactName, openInside, type OpenedFile } from './open-inside';
 
 /** Configuration and type contract for `FileResponseOptions`. */
 export interface FileResponseOptions {
@@ -46,7 +46,8 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
     const rootAbs = resolve(options.root);
     let realRoot: string;
     try {
-      realRoot = realpathSync(rootAbs);
+      // `.native`, because on Windows the other one keeps short names and the case of what it is given
+      realRoot = realpathSync.native(rootAbs);
     } catch {
       return new Response('Not Found', { status: 404 });
     }
@@ -65,13 +66,14 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
       return new Response('Not Found', { status: 404 });
     }
     try {
-      resolved = realpathSync(candidate);
+      resolved = realpathSync.native(candidate);
     } catch {
       return new Response('Not Found', { status: 404 });
     }
     if (resolved !== realRoot && !resolved.startsWith(realPrefix)) {
       return new Response('Forbidden', { status: 403 });
     }
+    if (!isExactName(candidate.slice(realPrefix.length), resolved, realRoot)) return new Response('Not Found', { status: 404 });
     try {
       opened = openInside(resolved, realRoot);
     } catch {

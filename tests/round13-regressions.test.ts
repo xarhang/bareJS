@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, unlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { BareJS, native, typebox, zod, validate, cors, Type, Z, bareClient, bareTreaty } from '../src/index';
 import { BareEdge } from '../src/edge';
 import { memoryStore, sqliteStore, upstashStore, toCacheStore, toIdempotencyStore } from '../src/utils/store';
@@ -24,7 +25,7 @@ const ROOT = resolve('.');
 describe('Round 13 Permanent Regressions', () => {
   it('1. Built dist bundles retain runtime NODE_ENV checks (mask 500 in production, expose stack in development)', () => {
     const bunProdScript = `
-      import { BareJS } from ${JSON.stringify(join(ROOT, 'dist/index.js'))};
+      import { BareJS } from ${JSON.stringify(pathToFileURL(join(ROOT, 'dist/index.js')).href)};
       const app = new BareJS()
         .get('/boom', () => { throw new Error('TOP_SECRET_DB_DSN'); })
         .get('/zero', () => { throw new Error('ZERO_ARG_SECRET'); });
@@ -53,7 +54,7 @@ describe('Round 13 Permanent Regressions', () => {
     expect(typeof bunDevJson.r1.stack).toBe('string');
 
     const nodeScript = `
-      import { BareJS } from ${JSON.stringify(join(ROOT, 'dist/node.js'))};
+      import { BareJS } from ${JSON.stringify(pathToFileURL(join(ROOT, 'dist/node.js')).href)};
       const app = new BareJS().get('/boom', () => { throw new Error('NODE_SECRET_ERR'); });
       const res = await app.request('/boom');
       console.log(JSON.stringify(await res.json()));
@@ -520,7 +521,7 @@ describe('Round 13 Permanent Regressions', () => {
     expect(stopCount).toBe(1);
 
     const cspScript = `
-      import { BareJS } from ${JSON.stringify(join(ROOT, 'dist/node.js'))};
+      import { BareJS } from ${JSON.stringify(pathToFileURL(join(ROOT, 'dist/node.js')).href)};
       const logs = [];
       const app = new BareJS()
         .useLog({ format: 'json', onLog: (e) => logs.push(e) })
@@ -557,7 +558,7 @@ describe('Round 13 Permanent Regressions', () => {
     // Test real Node HTTP/1.1 adapter via subprocess so raw TCP absolute-form & duplicate Host run identically under bun test and vitest
     const rawTcpScript = `
       import net from 'node:net';
-      import { BareJS } from ${JSON.stringify(join(ROOT, 'dist/node.js'))};
+      import { BareJS } from ${JSON.stringify(pathToFileURL(join(ROOT, 'dist/node.js')).href)};
       const app = new BareJS().get('/ping', () => 'pong');
       const srv = app.listen(0, '127.0.0.1', false, { engine: 'http' });
       await srv.ready;

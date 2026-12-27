@@ -1,5 +1,5 @@
 import type { Context, Middleware, Next } from '../core/context';
-import { keepFetched } from '../core/fetched';
+import { withHeaders } from '../core/fetched';
 import { isLater, joinPipeline } from '../core/pipeline';
 
 /** Configuration and type contract for `TracingSpan`. */
@@ -104,7 +104,7 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
         } catch {
           const h = new Headers(res.headers);
           h.append('Server-Timing', timingVal);
-          res = keepFetched(res, new Response(res.body, { status: res.status, statusText: res.statusText, headers: h }));
+          res = withHeaders(res, h);
         }
       } else {
         ctx.setHeader('Server-Timing', timingVal);

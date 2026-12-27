@@ -472,3 +472,104 @@ describe('a body in chunks of one byte (#115)', () => {
     }
   });
 });
+
+type Outcome = { reply: string; error?: string; ms: number };
+
+/** Sends `head` and then body pieces without a pause, also after the reply, until `total` bytes are out. */
+const keepSending = (port: number, head: string, piece: Buffer, total: number): Promise<Outcome> =>
+  new Promise((resolve) => {
+    const started = Date.now();
+    const socket = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+    const out: Outcome = { reply: '', ms: 0 };
+    socket.on('data', (d) => (out.reply += d.toString('latin1')));
+    socket.on('error', (err: any) => (out.error ??= err.code));
+    const safety = setTimeout(() => socket.destroy(), 15_000);
+    socket.on('close', () => {
+      clearTimeout(safety);
+      out.ms = Date.now() - started;
+      resolve(out);
+    });
+    socket.write(head);
+    (async () => {
+      for (let sent = 0; sent < total && !socket.destroyed; sent += piece.byteLength) {
+        await new Promise<void>((r) => socket.write(piece, () => r()));
+      }
+      if (!socket.destroyed) socket.end();
+    })();
+  });
+
+const CHUNKED = (path: string) => `POST ${path} HTTP/1.1\r\nHost: a.test\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n`;
+const TINY = Buffer.from('1\r\nx\r\n'.repeat(4096));
+
+describe.skipIf(!isRealNode)('node:http: a 413 reaches a client that does not stop sending', () => {
+  const app = new BareJS();
+  let hits = 0;
+  let server: any;
+  let port = 0;
+
+  beforeAll(async () => {
+    app.post('/text', async (ctx: any) => ctx.text(String((await ctx.req.text()).length)));
+    app.post('/json', async (ctx: any) => ctx.json(await ctx.jsonBody()));
+    app.post('/stream', async (ctx: any) => {
+      let n = 0;
+      for await (const c of ctx.req.body) n += c.byteLength;
+      return ctx.text(String(n));
+    });
+    app.get('/second', (ctx: any) => {
+      hits++;
+      return ctx.text('second');
+    });
+    server = await app.listen(0, '127.0.0.1', undefined, { engine: 'http', maxRequestBodySize: 4096 });
+    await server.ready;
+    port = server.port;
+  });
+  afterAll(() => server?.stop(true));
+
+  for (const path of ['/text', '/json', '/stream']) {
+    it(`chunked body, ${path}`, async () => {
+      for (let i = 0; i < 5; i++) {
+        const out = await keepSending(port, CHUNKED(path), TINY, TINY.byteLength * 30);
+        expect(out.reply).toMatch(/^HTTP\/1\.1 413/);
+        expect(out.reply.toLowerCase()).toContain('connection: close');
+        expect(out.error).toBeUndefined();
+      }
+    });
+  }
+
+  it('declared length over the limit', async () => {
+    const total = 2_000_000;
+    const head = `POST /text HTTP/1.1\r\nHost: a.test\r\nContent-Length: ${total}\r\n\r\n`;
+    for (let i = 0; i < 5; i++) {
+      const out = await keepSending(port, head, Buffer.alloc(50_000, 120), total);
+      expect(out.reply).toMatch(/^HTTP\/1\.1 413/);
+      expect(out.error).toBeUndefined();
+      // The rest was read, not left until the time was up
+      expect(out.ms).toBeLessThan(1500);
+    }
+  });
+
+  it('runs no request that comes after the reply', async () => {
+    hits = 0;
+    const socket = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+    let reply = '';
+    socket.on('error', () => {});
+    socket.on('data', (d) => {
+      if (reply === '') socket.end('0\r\n\r\nGET /second HTTP/1.1\r\nHost: a.test\r\n\r\n');
+      reply += d.toString('latin1');
+    });
+    socket.write(CHUNKED('/text'));
+    socket.write(TINY);
+    socket.write(TINY);
+    await new Promise((r) => socket.on('close', r));
+    expect(reply).toMatch(/^HTTP\/1\.1 413/);
+    expect(reply.match(/HTTP\/1\.1 /g)).toHaveLength(1);
+    expect(hits).toBe(0);
+  });
+
+  it('cuts a client that never stops after about 2 seconds', async () => {
+    const out = await keepSending(port, CHUNKED('/text'), TINY, Infinity);
+    expect(out.reply).toMatch(/^HTTP\/1\.1 413/);
+    expect(out.ms).toBeGreaterThan(1500);
+    expect(out.ms).toBeLessThan(8000);
+  }, 20_000);
+});

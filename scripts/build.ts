@@ -101,6 +101,21 @@ if (!optionalBuild.success) {
 }
 console.log("✅ Build optional subpaths (html, etag, cache, jsx, ssg, mcp, devtools, queue, webhooks, metrics, ai, otel, store, workflow, agent, memory, aws-lambda, cloudflare-pages, netlify) success!");
 
+const grpcBuild = await Bun.build({
+  entrypoints: ['./src/grpc/index.ts'],
+  outdir: './dist',
+  target: 'node',
+  minify: true,
+  naming: "grpc.[ext]",
+  external: []
+});
+
+if (!grpcBuild.success) {
+  console.error("❌ gRPC build failed", grpcBuild.logs);
+  process.exit(1);
+}
+console.log("✅ Build gRPC (barejs/grpc) target success!");
+
 await $`bun x tsc`;
 
 // TypeScript only follows relative imports with a file extension when a project uses `moduleResolution: "NodeNext"`

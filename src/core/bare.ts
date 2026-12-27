@@ -954,6 +954,65 @@ export class BareJS<
     });
   }
 
+  private _grpcGrants = new WeakMap<Request, WsGrant>();
+  private _companions: Array<(opts: { hostname: string; reusePort: boolean }) => { stop(closeActiveConnections?: boolean): Promise<void> | void; ready?: Promise<void> }> = [];
+
+  /** @internal Builds an isolated sub-app that runs snapshotted middleware for companion gRPC calls. */
+  public _createGrpcGate(middlewares: any[]): BareJS<any, any, any> {
+    BareJS._skipBootstrap = true;
+    let gate: BareJS<any, any, any>;
+    try {
+      gate = new BareJS();
+    } finally {
+      BareJS._skipBootstrap = false;
+    }
+    gate.errorHandler = this.errorHandler;
+    gate._trustProxyBox = this._trustProxyBox;
+    gate.requestHooks = this.requestHooks;
+    const grants = this._grpcGrants;
+    const grpcGateKey = Symbol.for('barejs.grpcGate');
+    gate.use((ctx: Context, next: () => any) => {
+      const grant = grants.get(ctx.req)!;
+      ctx.params = grant.params;
+      ctx.set(WS_GRANT_KEY, grant);
+      ctx.set(grpcGateKey as any, true);
+      return next();
+    }, ...middlewares);
+    const accept = (ctx: Context) => {
+      const grant: WsGrant = ctx.get(WS_GRANT_KEY);
+      const store = new Map(ctx.store);
+      store.delete(WS_GRANT_KEY);
+      store.delete(grpcGateKey as any);
+      grant.data = { store, ...(ctx.user !== undefined ? { user: ctx.user } : {}) };
+      return new Response(null, { status: 204 });
+    };
+    gate.post('/', accept);
+    gate.post('/*', accept);
+    return gate;
+  }
+
+  /** @internal Executes a companion gRPC middleware gate for a single RPC call. */
+  public async _authorizeGrpc(
+    gate: BareJS<any, any, any>,
+    req: Request,
+    peerIp?: string
+  ): Promise<{ ok: true; data: { store: Map<any, any>; user?: any } } | { ok: false; response: Response }> {
+    const grant: WsGrant = { params: {} };
+    this._grpcGrants.set(req, grant);
+    const response = await gate.fetch(req, peerIp);
+    return grant.data && response.status < 400 ? { ok: true, data: grant.data } : { ok: false, response };
+  }
+
+  /** @internal Registers a companion server (such as `barejs/grpc`) started by `listen()` and stopped by `stop()`. */
+  public _registerCompanion(
+    start: (opts: { hostname: string; reusePort: boolean }) => {
+      stop(closeActiveConnections?: boolean): Promise<void> | void;
+      ready?: Promise<void>;
+    }
+  ): void {
+    this._companions.push(start);
+  }
+
   protected override _isRouteOption(key: string): boolean {
     return super._isRouteOption(key) || Object.hasOwn(this.macros, key);
   }
@@ -1774,9 +1833,47 @@ export class BareJS<
 
     this.server = server;
     const before = this._life;
-    this._life = { server, others: before.closed ? undefined : serversOf(before) };
+    const others: ServerHandle[] = before.closed ? [] : [...serversOf(before)];
+    this._life = { server, others: others.length > 0 ? others : undefined };
     this._removeProcessHandlers();
     this._shutdownController = undefined;
+
+    if (this._companions.length > 0) {
+      const started: ServerHandle[] = [];
+      for (const startCompanion of this._companions) {
+        let companion: { stop(closeActiveConnections?: boolean): Promise<void> | void; ready?: Promise<void> };
+        try {
+          companion = startCompanion({ hostname, reusePort });
+        } catch (err) {
+          for (const h of started) {
+            try { void h.stop(true); } catch {}
+          }
+          try { void server.stop(true); } catch {}
+          throw err;
+        }
+        const handle: ServerHandle = {
+          port: 0,
+          raw: companion,
+          stop: (closeActiveConnections = false) => companion.stop(closeActiveConnections)
+        };
+        started.push(handle);
+        if (!this._life.others) this._life.others = [];
+        this._life.others.push(handle);
+        if (companion.ready) {
+          companion.ready.catch((err) => {
+            if (this._life.drain) return;
+            void this.stop(true).finally(() => {
+              const raw = server.raw;
+              if (raw && typeof raw.listenerCount === 'function' && raw.listenerCount('error') > 0) {
+                raw.emit('error', err);
+              } else {
+                setTimeout(() => { throw err; }, 0);
+              }
+            });
+          });
+        }
+      }
+    }
 
     const shutdown = async () => {
       const isProdNow = isProdEnv();

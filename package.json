@@ -98,6 +98,10 @@
       "types": "./dist/types/utils/workflow.d.ts",
       "import": "./dist/workflow.js"
     },
+    "./grpc": {
+      "types": "./dist/types/grpc/index.d.ts",
+      "import": "./dist/grpc.js"
+    },
     "./aws-lambda": {
       "types": "./dist/types/adapters/aws-lambda.d.ts",
       "import": "./dist/aws-lambda.js"

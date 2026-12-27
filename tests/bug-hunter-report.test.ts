@@ -57,7 +57,8 @@ if (args[0] === 'api') {
 save();
 `;
 
-describe('fuzz issue reporter', () => {
+// The stand-in for `gh` is a script, which Windows cannot start by its name
+describe.skipIf(process.platform === 'win32')('fuzz issue reporter', () => {
   let dir: string;
   let state: string;
   let lines: string[];

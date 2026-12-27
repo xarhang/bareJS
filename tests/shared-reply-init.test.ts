@@ -114,8 +114,13 @@ describe('over a real server', () => {
   afterAll(() => app.stop(true));
 
   test('mixed parallel requests keep their own headers and cookies', async () => {
-    const jobs: Promise<void>[] = [];
+    let jobs: Promise<void>[] = [];
     for (let i = 0; i < 200; i++) {
+      // macOS and Windows refuse connections when so many arrive at once
+      if (process.platform !== 'linux' && jobs.length >= 100) {
+        await Promise.all(jobs);
+        jobs = [];
+      }
       for (const [name, { type }] of Object.entries(KINDS)) {
         jobs.push((async () => {
           const user = `u${i}${name}`;

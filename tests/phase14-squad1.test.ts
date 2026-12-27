@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
@@ -534,7 +535,7 @@ describe('Phase 14 Squad 1 — Exhaustive Audit Fixes (F1-F19)', () => {
       writeFileSync(
         runnerPath,
         `
-        import { BareJS } from ${JSON.stringify(bundlePath)};
+        import { BareJS } from ${JSON.stringify(pathToFileURL(bundlePath).href)};
         const app = new BareJS()
           .get('/set', () => new Set([1, 2]))
           .get('/xml', (ctx) => {

@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { freePort } from './shims/free-port';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -18,7 +19,7 @@ const until = async (done: () => boolean, ms = 8000) => {
 };
 
 const app = (entry: string) => `
-import { BareJS } from ${JSON.stringify(entry)};
+import { BareJS } from ${JSON.stringify(pathToFileURL(entry).href)};
 const app = new BareJS();
 app.ws('/ws', {
   open(ws) { ws.subscribe('room'); ws.send('pid ' + process.pid); },
@@ -40,7 +41,7 @@ await app.listenCluster(Number(process.env.PORT), 2, '127.0.0.1', { engine: 'htt
 interface Client { ws: WebSocket; pid: number; got: Array<string | number[]> }
 
 for (const [name, command, entry, isReady] of [
-  ['Bun', ON_BUN ? process.execPath : 'bun', join(ROOT, 'src/index.ts'), ON_BUN],
+  ['Bun', ON_BUN ? process.execPath : 'bun', join(ROOT, 'src/index.ts'), ON_BUN && process.platform === 'linux'], // elsewhere, one worker gets all connections
   ['Node.js', 'node', DIST, existsSync(DIST)]
 ] as const) {
   describe.skipIf(!isReady)(`publish() reaches the other workers of listenCluster() on ${name}`, () => {
@@ -78,7 +79,7 @@ for (const [name, command, entry, isReady] of [
       const file = join(dir, 'app.mjs');
       writeFileSync(file, app(entry));
       port = await freePort();
-      main = spawn(command, [file], { stdio: 'ignore', env: { ...process.env, PORT: String(port), NODE_ENV: 'production' } });
+      main = spawn(command, [file], { stdio: 'ignore', env: { ...process.env, NODE_CLUSTER_SCHED_POLICY: 'rr', PORT: String(port), NODE_ENV: 'production' } });
       a = await connectElsewhere(0);
       b = await connectElsewhere(a.pid);
     }, 30_000);

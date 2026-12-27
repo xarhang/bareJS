@@ -17,6 +17,10 @@ All notable changes to **BareJS** are documented in this file.
 - **`idempotency({ scopeCookies })`** uses the last of several cookies with one name, as `ctx.cookies` does. It used the first, so two users could share a scope and get each other's reply.
 - **Logs**: JSON lines escape control characters above `0x7f`, and `ctx.requestId` takes only printable ASCII from `X-Request-Id`.
 - **uWebSockets.js**: an error whose `status` is a text such as `'404'` is answered with that status and not with `500`.
+- **Windows and macOS**: `staticFile()` and `file()` with a `root` only serve a file under the name that it has on the disk, as on Linux. These systems also find it as `/ADMIN/page.html`, and Windows as `/admin::$INDEX_ALLOCATION/page.html`, so such a request went past a login on `/admin/*`. On Windows drives with short names, `/ENV~1` sent `.env`.
+- **Windows**: `file()` with a `root` works when the path of the folder is written with other capitals or a short name. Every file got `403`.
+- **WebSockets on Cloudflare Workers**: a handler of `barejs/edge` that returns the `101` response of an accepted WebSocket keeps its socket when the app also sets a header or cookie, for example with `securityHeaders()`, `cors()` or `tracing()`. The connection failed.
+- **`metrics()`** on `barejs/edge` no longer stops `cache()` from storing replies.
 - **`healthcheck()`** on Cloudflare Workers: `uptimeMs` counts from the first health check. It was the time since 1970, because Workers have no clock while a module loads.
 - **Bun** and **uWebSockets.js**: of two routes that differ only in the name of a parameter, such as `/u/:id` and `/u/:name`, the one registered last always answers, as in `app.fetch()` and on node:http. Registering the first path again after the second had no effect.
 - **`compress()`**: an `encodings` option that is not a list, such as an empty string from a setting, no longer makes every request answer `500`. One name is taken as a list of one, and unknown names are left out.

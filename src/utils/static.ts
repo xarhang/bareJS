@@ -6,7 +6,7 @@ import { isProdEnv } from '../core/env';
 import { requestOf } from '../core/head-request';
 import { LazyContext, LazyReply } from '../core/lazy-request';
 import { createNegotiator } from './accept-encoding';
-import { canSendOpened, isInside, lookAt, openInside, openPlain, openSibling, type OpenedFile } from './open-inside';
+import { isExactName, canSendOpened, isInside, lookAt, openInside, openPlain, openSibling, type OpenedFile } from './open-inside';
 
 /** Configuration and type contract for `StaticMetadataCacheOptions`. */
 export interface StaticMetadataCacheOptions {
@@ -352,6 +352,7 @@ export const staticFile = (
           try {
             const r = realpathSync.native(candidate);
             if (r !== realRoot && !r.startsWith(realPrefix)) return null;
+            if (!isExactName(candidate.slice(rootPrefix.length), r, realRoot)) return null;
             const s = statSync(r);
             return { sourcePath: candidate, resolved: r, st: s };
           } catch {

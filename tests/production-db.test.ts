@@ -313,7 +313,7 @@ describe("Real-World Production Test: SQLite DB + Processing + Reports + Concurr
     });
     const adminToken = (await loginAdmin.json()).token;
 
-    const tasks = Array.from({ length: 1000 }, (_, i) => {
+    const send = (i: number) => {
       if (i % 2 === 0) {
         return fetch(`${baseUrl}/orders`, {
           method: "POST",
@@ -331,9 +331,14 @@ describe("Real-World Production Test: SQLite DB + Processing + Reports + Concurr
           "X-Request-Id": `load-${i}`
         }
       }).then(async (r) => ({ status: r.status, body: await r.json(), expectedId: `load-${i}` }));
-    });
+    };
 
-    const results = await Promise.all(tasks);
+    // macOS and Windows refuse connections when so many arrive at once
+    const atOnce = process.platform === "linux" ? 1000 : 100;
+    const results: Array<Awaited<ReturnType<typeof send>>> = [];
+    for (let i = 0; i < 1000; i += atOnce) {
+      results.push(...(await Promise.all(Array.from({ length: atOnce }, (_, k) => send(i + k)))));
+    }
     for (const res of results) {
       expect(res.status === 200 || res.status === 201).toBe(true);
       expect(res.body.requestId).toBe(res.expectedId);

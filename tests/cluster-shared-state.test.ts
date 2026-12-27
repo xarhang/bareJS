@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { freePort } from './shims/free-port';
 import { createToken } from '../src/index';
 import { claimCronRun, createClusterPeer, cronRuns, endCronRun, sharedId } from '../src/core/cluster-link';
@@ -15,11 +16,16 @@ const DIST = join(ROOT, 'dist/node.js');
 const SECRET = '0123456789abcdef0123456789abcdef';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** For an import: on Windows, Node.js takes no plain path. */
+const url = (path: string) => JSON.stringify(pathToFileURL(path).href);
+// Elsewhere the system gives all connections to one worker on Bun, and Windows has no signals
+const ON_LINUX = process.platform === 'linux';
+
 const app = (entry: string, store: string) => `
 import { appendFileSync } from 'node:fs';
-import { BareJS, bareAuth, idempotency, rateLimit, revokeToken } from ${JSON.stringify(entry)};
-import { memoryStore, toIdempotencyStore } from ${JSON.stringify(store)};
-import { defineWorkflow } from ${JSON.stringify(store.replace('store.', 'workflow.'))};
+import { BareJS, bareAuth, idempotency, rateLimit, revokeToken } from ${url(entry)};
+import { memoryStore, toIdempotencyStore } from ${url(store)};
+import { defineWorkflow } from ${url(store.replace('store.', 'workflow.'))};
 const log = (line) => appendFileSync(process.env.LOG, line + '\\n');
 const app = new BareJS();
 const store = memoryStore();
@@ -51,7 +57,7 @@ await app.listenCluster(Number(process.env.PORT), 2, '127.0.0.1', { engine: 'htt
 `;
 
 for (const [name, command, entry, store, isReady] of [
-  ['Bun', ON_BUN ? process.execPath : 'bun', join(ROOT, 'src/index.ts'), join(ROOT, 'src/utils/store.ts'), ON_BUN],
+  ['Bun', ON_BUN ? process.execPath : 'bun', join(ROOT, 'src/index.ts'), join(ROOT, 'src/utils/store.ts'), ON_BUN && ON_LINUX],
   ['Node.js', 'node', DIST, join(ROOT, 'dist/store.js'), existsSync(DIST)]
 ] as const) {
   describe.skipIf(!isReady)(`the workers of listenCluster() share state on ${name}`, () => {
@@ -89,7 +95,7 @@ for (const [name, command, entry, store, isReady] of [
       writeFileSync(file, app(entry, store));
       writeFileSync(join(dir, 'log'), '');
       main = spawn(command, [file], {
-        stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', PORT: String(port), LOG: join(dir, 'log') }
+        stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', NODE_CLUSTER_SCHED_POLICY: 'rr', PORT: String(port), LOG: join(dir, 'log') }
       });
       await bothServe();
     }, 30_000);
@@ -97,7 +103,7 @@ for (const [name, command, entry, store, isReady] of [
     afterAll(async () => {
       if (main.exitCode === null && main.signalCode === null) {
         const ended = new Promise((r) => main.once('exit', r));
-        main.kill('SIGCONT');
+        if (process.platform !== 'win32') main.kill('SIGCONT');
         main.kill('SIGTERM');
         await Promise.race([ended, wait(6000)]);
         main.kill('SIGKILL');
@@ -177,7 +183,8 @@ for (const [name, command, entry, store, isReady] of [
       expect((await send('/pay', 'POST', { 'idempotency-key': 'a' })).headers['x-idempotent-replayed']).toBe('true');
     }, 40_000);
 
-    it.skipIf(process.platform === 'win32')('does not let a request through while the main process hangs', async () => {
+    // Elsewhere the main process of node:cluster hands out the connections, so nothing gets in
+    it.skipIf(!ON_LINUX)('does not let a request through while the main process hangs', async () => {
       main.kill('SIGSTOP');
       const paid = lines('pay').length;
       const replies = await Promise.all([send('/free'), send('/pay', 'POST', { 'idempotency-key': 'c' }), send('/pid')]);
@@ -193,8 +200,8 @@ for (const [name, command, entry, store, isReady] of [
 }
 
 for (const [name, command, entry, isReady] of [
-  ['Bun', ON_BUN ? process.execPath : 'bun', join(ROOT, 'src/index.ts'), ON_BUN],
-  ['Node.js', 'node', DIST, existsSync(DIST)]
+  ['Bun', ON_BUN ? process.execPath : 'bun', join(ROOT, 'src/index.ts'), ON_BUN && ON_LINUX],
+  ['Node.js', 'node', DIST, existsSync(DIST) && process.platform !== 'win32']
 ] as const) {
   describe.skipIf(!isReady)(`a signal to the main process and the workers on ${name}`, () => {
     // Ctrl-C and service managers signal all of them, in any order
@@ -202,7 +209,7 @@ for (const [name, command, entry, isReady] of [
       const dir = mkdtempSync(join(tmpdir(), 'bare-signal-'));
       const file = join(dir, 'app.mjs');
       const port = await freePort();
-      writeFileSync(file, `import { BareJS } from ${JSON.stringify(entry)};
+      writeFileSync(file, `import { BareJS } from ${url(entry)};
         const app = new BareJS();
         app.get('/pid', () => String(process.pid));
         app.get('/slow', async () => { await new Promise((r) => setTimeout(r, 800)); return 'done'; });
@@ -255,7 +262,7 @@ describe.skipIf(!ON_BUN)('listenCluster() with an app that cannot start', () => 
   it('ends with an error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bare-shared-'));
     const file = join(dir, 'app.ts');
-    writeFileSync(file, `import { BareJS } from ${JSON.stringify(join(ROOT, 'src/index.ts'))};
+    writeFileSync(file, `import { BareJS } from ${url(join(ROOT, 'src/index.ts'))};
       if (process.env.BARE_CLUSTER_LINK) throw new Error('no database');
       await new BareJS().listenCluster(${await freePort()}, 2, '127.0.0.1');`);
     const main = spawn(process.execPath, [file], { stdio: ['ignore', 'ignore', 'pipe'] });

@@ -14,7 +14,7 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 | Group | Advisories | What goes wrong | In BareJS |
 | --- | --- | --- | --- |
 | `path` | 24 | Another spelling of a path (`//`, `%2e`, `\`, double decoding) passes a login check | Areas 1, 6; `dot-segments`, `audit-a01` |
-| `files` | 47 | Files outside the folder, dotfiles, symlinks, file names in other spellings | Area 7; `static-symlink-swap`. Windows and macOS: open issue 97 |
+| `files` | 47 | Files outside the folder, dotfiles, symlinks, file names in other spellings | Area 7; `static-symlink-swap`. Names on Windows and macOS: `audit-a09` |
 | `html` | 83 | Text of a user becomes HTML, a script or CSS | Areas 7, 17; `security-catalogue` (style) |
 | `prototype` | 27 | `__proto__` or `constructor` in JSON, a form, a query or a cookie | Areas 4, 8; `phase13-core-redteam-audit` |
 | `cookies` | 7 | A name, path or domain that a browser reads as something else | Areas 9, 17; `security-catalogue` |
@@ -148,7 +148,7 @@ The 163 CWE numbers of the advisories above, and the CWE Top 25. A number stands
 
 | CWE | In BareJS |
 | --- | --- |
-| 22, 23, 41, 50, 59, 73, 177, 178, 180, 219, 548, 552, 626, 647 paths and files | Areas 1, 6, 7. 178 on Windows and macOS: open issue 97 |
+| 22, 23, 41, 50, 59, 73, 177, 178, 180, 219, 548, 552, 626, 647 paths and files | Areas 1, 6, 7. 178 on Windows and macOS: `audit-a09` |
 | 79, 80, 83, 116, 184, 1021 HTML and scripts | Areas 7, 17 |
 | 74, 93, 113, 117, 436, 444 headers, logs, two readings | Areas 5, 6, 17 |
 | 89, 90, 943 databases | SQL: `phase12-sql-redteam-audit`. The others n/a |

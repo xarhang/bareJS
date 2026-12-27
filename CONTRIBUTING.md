@@ -39,6 +39,8 @@ bun install
 bun test
 bun run test:node
 bun run test:deno
+# barejs/edge in the runtime of Cloudflare Workers, without an account
+bun add -d --no-save miniflare && bun run test:workerd
 
 # Run benchmarks to ensure no performance regression
 bun run bench

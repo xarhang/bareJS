@@ -374,6 +374,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller. [Options](#mcpoptions). |
 | `barejs/devtools` | Server · 0 deps | `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production. [Options](#devtoolsoptions). |
 | `barejs/workflow` | Edge-safe · 0 deps | `defineWorkflow(name, async (input, step) => ..., options)` — steps that survive a restart. [Options and methods](#defineworkflowname-run-options). |
+| `barejs/grpc` | Bun 1.5+, Node 20+ · 0 deps | `createGrpcServer(options)`, `createGrpcClient(target, options)`, `proto`, `toProto`, `GrpcStatus`, `GrpcError` — gRPC over `node:http2` (separate port). [Options and methods](#creategrpcserveroptions). |
 | `barejs/agent` | Edge-safe · 0 deps | `createAgent(options)`, the models `openaiModel` and `anthropicModel`, `toolsFromApp`, `toolsFromMcp`, `tokenBudgetInterceptor`, `toolApprovalInterceptor`. [Options](#createagentoptions). |
 | `barejs/memory` | Edge-safe · 0 deps | `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save(scope, { content, id?, tags?, metadata?, ttlMs? })`, `get(scope, id)`, `update(scope, id, patch)`, `delete(scope, id)`, `link(scope, fromId, toId)`, `list(scope, opts?)`, `search(scope, query, { limit?, tags?, minScore?, includeLinked? })` (returns `{ record, score }[]`) with `scope = { tenantId, userId, namespace? }`; `memoryDriver({ maxRecordsPerScope?, perWorker?, name? })` (shared by the workers of `listenCluster()`), `storeMemoryDriver(BareStore, { prefix?, lock? })` (writes to one scope are serialized across processes), `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)`, `memoryTools(memory, scope)` (the same tools in a neutral form) |
 | `barejs/store` | Edge-safe · 0 deps | `memoryStore({ maxEntries?, maxKnownKeys?, perWorker?, name? })` (one store for all workers of `listenCluster()`, with JSON values; `perWorker: true` for a store per worker; at `maxEntries` it drops the least recently used entry, but never an unexpired lock or unfinished workflow: when `maxEntries` of those are held, new ones throw. `idempotency()` with it has the same limits as without a store), `sqliteStore(db, { tableName? })` (single-node disk), `upstashStore({ url, token, prefix?: 'bare:', fetchImpl? })` (multi-node/serverless), `d1Store(env.DB, { tableName? })` (Cloudflare Workers; atomic), `kvStore(binding, { prefix? })` (eventually consistent and not atomic: for `cache()` and approximate rate limits; features that need a lock throw) + bridges. Custom stores may add atomic `lock(key, token, ttlMs)` / `unlock(key, token)`. Bridges: `toRateLimitStore()`, `toCacheStore(store, defaultTtlMs = 60_000, maxSize = 10 MB)`, `toIdempotencyStore()`. |
@@ -533,6 +534,37 @@ Methods: `.run(input, { signal?, context?, history?, onEvent? })`, `.stream(inpu
 | `maxToolResultChars` | `number` | `32_000` | A longer tool result is cut. |
 
 `toolsFromApp(app, { path?, headers?, filter?, exclude?, maxTools? })` offers the routes of an app as tools, and `toolsFromMcp(url, { headers?, filter?, exclude?, maxTools?, signal?, fetchImpl? })` those of an MCP server. `headers` are sent with each call; `filter`, `exclude` and `maxTools` limit the list.
+
+### `createGrpcServer(options)`
+Exported from `barejs/grpc`. Zero-dependency gRPC server over `node:http2` (Bun 1.5+, Node.js 20+). Use a separate port from HTTP.
+Methods: `.use(interceptor)`, `.service(name, definition)`, `.toProto(packageName?)`, `.listen(port, { host?, reusePort?, tls? })`, `.stop(timeoutMs?)`.
+Call kinds in a service definition: `'unary'` (default), `'server-stream'`, `'client-stream'`, `'bidi-stream'`.
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `maxMessageBytes` | `number` | `4 * 1024 * 1024` | Maximum gRPC message payload size in bytes (`DEFAULT_MAX_MESSAGE_BYTES`). Larger frames fail with `RESOURCE_EXHAUSTED`. |
+| `maxDepth` | `number` | `32` | Maximum nesting depth when decoding Proto3 messages (`DEFAULT_MAX_PROTO_DEPTH`). |
+| `maxConcurrentStreams` | `number` | `1000` | Maximum concurrent HTTP/2 streams per connection. |
+| `defaultTimeoutMs` | `number` | — | Default call timeout in milliseconds when `grpc-timeout` is absent. |
+
+`listen(port, { host?, reusePort?, tls? })` accepts `host` (default `'0.0.0.0'`), `reusePort` (default `false`), and `tls: { key, cert, ca? }` for HTTP/2 over TLS (`h2` ALPN).
+
+### `createGrpcClient(target, options)`
+Exported from `barejs/grpc`. Zero-dependency typed gRPC client backed by a persistent `node:http2` session (`http://` for h2c, `https://` for TLS).
+Methods: `.unary(path, reqCodec, resCodec, req, callOpts?)`, `.serverStream(...)`, `.clientStream(...)`, `.bidiStream(...)`, `.services` (typed proxies when `services` is provided), `.close()`.
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `timeoutMs` | `number` | — | Default call timeout in milliseconds (`grpc-timeout`). |
+| `metadata` | `GrpcMetadata` | — | Default metadata headers sent with every call. |
+| `maxMessageBytes` | `number` | `4 * 1024 * 1024` | Maximum gRPC message payload size in bytes (`DEFAULT_MAX_MESSAGE_BYTES`). |
+| `maxDepth` | `number` | `32` | Maximum nesting depth when decoding Proto3 responses (`DEFAULT_MAX_PROTO_DEPTH`). |
+| `tls` | `GrpcClientTlsOptions` | — | TLS settings for `https://` targets (`ca?`, `cert?`, `key?`, `servername?`, `rejectUnauthorized?`). |
+| `services` | `TServices` | — | Optional service definitions used to build typed `client.services[serviceName][methodName]` proxies. |
+
+Per-call options (`callOpts`): `{ metadata?, timeoutMs?, signal? }`. Non-zero `grpc-status` trailers reject with `GrpcError(status, details, metadata?)`.
+
+Helpers exported from `barejs/grpc`: `GrpcStatus` (all 17 status codes `0..16`), `GrpcError`, `proto` (`int32`, `int64`, `uint32`, `uint64`, `sint32`, `sint64`, `fixed32`, `fixed64`, `sfixed32`, `sfixed64`, `float`, `double`, `bool`, `string`, `bytes`, `enum`, `nested`, `optional`, `repeated`, `map`, `message`; explicit field numbers `1..536870911`, excluding `19000..19999`; `codec.decode(bytes, { maxDepth? })`), `toProto(services, packageName?)`, `DEFAULT_MAX_MESSAGE_BYTES`, `DEFAULT_MAX_PROTO_DEPTH`, `frameGrpcMessage(payload)`, `createGrpcFrameDecoder(maxMessageBytes, onFrame)`, `parseGrpcTimeout(header)`, `formatGrpcTimeout(ms)`, `encodeGrpcMessage(message)`, and `decodeGrpcMessage(value)`.
 
 ---
 

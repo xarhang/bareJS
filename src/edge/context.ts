@@ -24,11 +24,11 @@ const HTML_200_INIT: ResponseInit = { status: 200, headers: { 'content-type': 't
 /** Type definition for `EdgeNext`. */
 export type EdgeNext = () => Promise<any> | any;
 /** Type definition for `EdgeMiddleware`. */
-export type EdgeMiddleware<Env = Record<string, any>> = (ctx: EdgeContext<Env>, next: EdgeNext) => Promise<any> | any;
+export type EdgeMiddleware<Env = Record<string, any>, Derived = {}> = (ctx: EdgeContext<Env> & Derived, next: EdgeNext) => Promise<any> | any;
 /** Type definition for `EdgeCompatMiddleware`. */
 export type EdgeCompatMiddleware = (ctx: any, next?: any) => any;
 /** Type definition for `EdgeHandler`. */
-export type EdgeHandler<Env = Record<string, any>> = (ctx: EdgeContext<Env>) => Promise<any> | any;
+export type EdgeHandler<Env = Record<string, any>, Derived = {}> = (ctx: EdgeContext<Env> & Derived) => Promise<any> | any;
 
 /**
  * Pure Web-Standard request/response Context for Edge runtimes
@@ -522,3 +522,7 @@ export class EdgeContext<Env = Record<string, any>> {
     }
   }
 }
+
+let blank: EdgeContext | undefined;
+/** True for a name of `EdgeContext` itself, which `derive()` and macros cannot set. */
+export const isContextName = (key: string): boolean => key in (blank ??= new EdgeContext(new Request('http://localhost')));

@@ -35,10 +35,14 @@ import {
 import { idempotency, type EdgeIdempotencyOptions } from './security/edge-idempotency';
 import { healthcheck } from './utils/health';
 import { logger } from './utils/logger';
-import { generateOpenAPISpec, renderDocsHTML } from './utils/openapi';
+import { generateOpenAPISpec, renderDocsHTML, type OpenAPIOptions } from './utils/openapi';
+import { docsRoutes, mountedHandler } from './utils/docs-routes';
+import { addMacros, deriveMiddleware } from './core/derive';
+import { jsonRpcHandler, type JsonRpcOptions } from './core/json-rpc';
 import {
   EMPTY_PARAMS,
   EdgeContext,
+  isContextName,
   type EdgeCompatMiddleware,
   type EdgeHandler,
   type EdgeMiddleware,
@@ -46,11 +50,11 @@ import {
 } from './edge/context';
 import { filterReplies, resolveHandlers } from './edge/route-schemas';
 import type { RouteSchemas } from './security/schema-engine';
-import type { ExtractRouteParams, InferSchema } from './core/route-types';
+import type { ExtractRouteParams, InferSchema, MacroOptions, MacroResolved } from './core/route-types';
 import { expandOptional, EdgeRadixNode, type EdgeRouteEntry } from './edge/radix';
 
 export { EdgeContext, type EdgeCompatMiddleware, type EdgeHandler, type EdgeMiddleware, type EdgeNext };
-export type { BareJwk, RouteSchemas };
+export type { BareJwk, JsonRpcOptions, OpenAPIOptions, RouteSchemas };
 
 /** Not a `Proxy`, because `fetch()` and `new Request()` do not accept one. */
 const collapseEdgeRequest = (req: Request): void => {
@@ -66,14 +70,29 @@ const collapseEdgeRequest = (req: Request): void => {
 };
 
 /** Handler of a route with schemas, whose `ctx` has the types of the schemas. */
-export type EdgeSchemaHandler<S extends RouteSchemas, P extends string, Env = Record<string, any>> = (
-  ctx: Omit<EdgeContext<Env>, 'body' | 'query' | 'params' | 'cookies'> & {
+export type EdgeSchemaHandler<S extends RouteSchemas, P extends string, Env = Record<string, any>, Derived = {}, Macros = {}> = (
+  ctx: Omit<EdgeContext<Env>, 'body' | 'query' | 'params' | 'cookies'> & Derived & MacroResolved<Macros, S> & {
     body: S extends { body: infer B } ? InferSchema<B> : any;
     query: S extends { query: infer Q } ? InferSchema<Q> : Record<string, string>;
     params: S extends { params: infer Pa } ? InferSchema<Pa> : ExtractRouteParams<P>;
     cookies: S extends { cookies: infer C } ? InferSchema<C> : Record<string, string>;
   }
 ) => Promise<any> | any;
+
+/** What one name of `app.macro()` does on the routes that turn it on. */
+export interface EdgeMacroDefinition<
+  OptVal = any,
+  Derived extends Record<string, any> = {},
+  Out extends Record<string, any> = {},
+  Env = Record<string, any>
+> {
+  /** Runs before the handler of the route. A returned `Response` is the reply, and the handler does not run. */
+  beforeHandle?: (ctx: EdgeContext<Env> & Derived, value: OptVal) => Response | void | Promise<Response | void>;
+  /** Returns values that are put on `ctx`. */
+  resolve?: (ctx: EdgeContext<Env> & Derived, value: OptVal) => Out | Promise<Out>;
+}
+
+type EdgeMacros = Record<string, EdgeMacroDefinition<any, any, any, any>>;
 
 /** Configuration and type contract for `BareEdgeOptions`. */
 export interface BareEdgeOptions {
@@ -87,7 +106,7 @@ export interface BareEdgeOptions {
  * Zero-Node Edge Web Framework (`barejs/edge`).
  * Drop-in `export default app` for Cloudflare Workers, Vercel Edge, Deno Deploy, and Bun.
  */
-export class BareEdge<Env = Record<string, any>> {
+export class BareEdge<Env = Record<string, any>, Derived extends Record<string, any> = {}, Macros extends EdgeMacros = {}> {
   private prefix: string = '';
   private _trustProxy: boolean | string[] = false;
   private staticRoutes: Map<string, EdgeRouteEntry<Env>> = new Map();
@@ -96,6 +115,7 @@ export class BareEdge<Env = Record<string, any>> {
   private requestHooks: Array<(ctx: EdgeContext<Env>) => Promise<void | Response> | void | Response> = [];
   private responseHooks: Array<(ctx: EdgeContext<Env>, res: Response) => Promise<void> | void> = [];
   private errorHandler: ((err: any, ctx: EdgeContext<Env>) => any) | null = null;
+  private macros: Record<string, EdgeMacroDefinition<any, any, any, any>> = Object.create(null);
   private notFoundHandler: ((ctx: EdgeContext<Env>) => any) | null = null;
 
   constructor(options?: BareEdgeOptions) {
@@ -130,9 +150,9 @@ export class BareEdge<Env = Record<string, any>> {
 
   private _installedPlugins?: Set<string>;
 
-  public use(mw: EdgeMiddleware<Env>): this;
-  public use(...mws: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | { name?: string; seed?: unknown; install: (app: any) => any }>): this;
-  public use(...mws: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | { name?: string; seed?: unknown; install: (app: any) => any }>): this {
+  public use(mw: EdgeMiddleware<Env, Derived>): this;
+  public use(...mws: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | { name?: string; seed?: unknown; install: (app: any) => any }>): this;
+  public use(...mws: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | { name?: string; seed?: unknown; install: (app: any) => any }>): this {
     for (let i = 0; i < mws.length; i++) {
       const mw = mws[i] as any;
       if (mw && typeof mw.install === 'function') {
@@ -156,6 +176,36 @@ export class BareEdge<Env = Record<string, any>> {
       }
     }
     return this;
+  }
+
+  /** Adds the values that `fn` returns to `ctx`, for the routes that come after it. Values with `Symbol.asyncDispose` or `Symbol.dispose` are closed after the reply. */
+  public derive<T extends Record<string, any>>(fn: (ctx: EdgeContext<Env> & Derived) => Promise<T> | T): BareEdge<Env, Derived & T, Macros> {
+    this.middlewares.push(deriveMiddleware(fn as (ctx: any) => any, isContextName));
+    return this as any;
+  }
+
+  /** Adds options for routes: `app.macro({ role: { beforeHandle, resolve } })`, then `app.get('/x', { role: 'admin' }, handler)`. */
+  public macro<M extends Record<string, EdgeMacroDefinition<any, Derived, any, Env>>>(defs: M): BareEdge<Env, Derived, Macros & M> {
+    addMacros(this.macros, defs);
+    return this as any;
+  }
+
+  /** Adds a page with the docs of the routes at `path` (default: `/docs`), and their OpenAPI 3.1 as JSON at `<path>/json`. */
+  public docs(pathOrOptions: string | OpenAPIOptions = '/docs', options: OpenAPIOptions = {}): this {
+    for (const [path, handler] of docsRoutes('App', this.prefix, () => this.routes, pathOrOptions, options)) this.add('GET', path, handler);
+    return this;
+  }
+
+  /** Answers JSON-RPC 2.0 calls, single or in a batch, at `POST path`. */
+  public rpc(path: string, procedures: Record<string, (params: any, ctx: EdgeContext<Env> & Derived) => any>, options: JsonRpcOptions = {}): this {
+    return this.add('POST', path, jsonRpcHandler(procedures, options, async (ctx: EdgeContext<Env>) => {
+      try {
+        return await ctx.jsonBodySyncOrAsync();
+      } catch (err: any) {
+        if (err?.status === 400) return null;
+        throw err;
+      }
+    }));
   }
 
   /** Runs before middleware and the handler. A returned `Response` ends the request, as on `BareJS`. */
@@ -183,7 +233,7 @@ export class BareEdge<Env = Record<string, any>> {
   private registeredRoutes: Array<{ method: string; path: string; middlewares: EdgeMiddleware<Env>[]; handler: EdgeHandler<Env>; covered: number }> = [];
 
   /** Mounts a sub-BareEdge router under `prefix`, inheriting its routes, middlewares, request/response hooks and `onError()`. */
-  public route(prefix: string, subApp: BareEdge<Env>): this {
+  public route(prefix: string, subApp: BareEdge<Env, any, any>): this {
     const cleanPrefix = ('/' + prefix).replace(/\/+/g, '/').replace(/\/$/, '');
     const { requestHooks, responseHooks, errorHandler } = subApp;
     const hooks: EdgeMiddleware<Env>[] = [];
@@ -205,25 +255,26 @@ export class BareEdge<Env = Record<string, any>> {
     for (let i = 0; i < subApp.registeredRoutes.length; i++) {
       const r = subApp.registeredRoutes[i]!;
       const joined = (cleanPrefix + '/' + r.path).replace(/\/+/g, '/');
-      this.add(r.method, joined, ...hooks, ...subApp.middlewares.slice(0, r.covered), ...r.middlewares, r.handler as any);
+      this.add(r.method, joined, ...hooks, ...subApp.middlewares.slice(0, r.covered), ...r.middlewares, mountedHandler(r.handler, this.prefix + cleanPrefix, this.middlewares.slice()) as any);
     }
     return this;
   }
 
   /** Groups routes and middlewares under a shared path prefix (`group(prefix, cb)` or `group(prefix, ...mws, cb)`). */
-  public group(prefix: string, fn: (sub: BareEdge<Env>) => void): this;
+  public group(prefix: string, fn: (sub: BareEdge<Env, Derived, Macros>) => void): this;
   public group(
     prefix: string,
-    ...args: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, (sub: BareEdge<Env>) => void]
+    ...args: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, (sub: BareEdge<Env, Derived, Macros>) => void]
   ): this;
   public group(
     prefix: string,
-    ...args: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | ((sub: BareEdge<Env>) => void)>
+    ...args: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | ((sub: BareEdge<Env, Derived, Macros>) => void)>
   ): this {
-    const fn = args[args.length - 1] as ((sub: BareEdge<Env>) => void) | undefined;
+    const fn = args[args.length - 1] as ((sub: BareEdge<Env, Derived, Macros>) => void) | undefined;
     if (typeof fn !== 'function') return this;
-    const groupMws = args.slice(0, -1) as Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>;
-    const sub = new BareEdge<Env>();
+    const groupMws = args.slice(0, -1) as Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>;
+    const sub = new BareEdge<Env, Derived, Macros>();
+    addMacros(sub.macros, this.macros);
     if (groupMws.length > 0) sub.use(...groupMws);
     fn(sub);
     return this.route(prefix, sub);
@@ -256,7 +307,7 @@ export class BareEdge<Env = Record<string, any>> {
   private add(method: string, path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this {
     const joined = encodeRoutePath((this.prefix + '/' + path).replace(/\/+/g, '/'));
     const cleanPath = joined.length > 1 && joined.endsWith('/') ? joined.slice(0, -1) : (joined || '/');
-    const middlewares = resolveHandlers<Env>(`${method} ${cleanPath}`, fns);
+    const middlewares = resolveHandlers<Env>(`${method} ${cleanPath}`, fns, this.macros);
     const handler = filterReplies(middlewares.pop() as EdgeHandler<Env>, middlewares);
     // `use()` covers the routes that come after it, as on `BareJS`
     const covered = this.middlewares.length;
@@ -278,69 +329,69 @@ export class BareEdge<Env = Record<string, any>> {
     return this;
   }
 
-  public get<P extends string, S extends RouteSchemas>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public get<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public get<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public get(path: string, handler: EdgeHandler<Env>): this;
-  public get(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
-  public get(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
-  public get(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('GET', path, ...fns); }
+  public get<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public get<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public get<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public get(path: string, handler: EdgeHandler<Env, Derived>): this;
+  public get(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived>>, EdgeHandler<Env, Derived>]): this;
+  public get(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, EdgeHandler<Env, Derived>]): this;
+  public get(path: string, ...fns: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('GET', path, ...fns); }
 
-  public post<P extends string, S extends RouteSchemas>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public post<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public post<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public post(path: string, handler: EdgeHandler<Env>): this;
-  public post(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
-  public post(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
-  public post(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('POST', path, ...fns); }
+  public post<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public post<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public post<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public post(path: string, handler: EdgeHandler<Env, Derived>): this;
+  public post(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived>>, EdgeHandler<Env, Derived>]): this;
+  public post(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, EdgeHandler<Env, Derived>]): this;
+  public post(path: string, ...fns: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('POST', path, ...fns); }
 
-  public put<P extends string, S extends RouteSchemas>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public put<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public put<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public put(path: string, handler: EdgeHandler<Env>): this;
-  public put(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
-  public put(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
-  public put(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('PUT', path, ...fns); }
+  public put<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public put<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public put<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public put(path: string, handler: EdgeHandler<Env, Derived>): this;
+  public put(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived>>, EdgeHandler<Env, Derived>]): this;
+  public put(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, EdgeHandler<Env, Derived>]): this;
+  public put(path: string, ...fns: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('PUT', path, ...fns); }
 
-  public patch<P extends string, S extends RouteSchemas>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public patch<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public patch<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public patch(path: string, handler: EdgeHandler<Env>): this;
-  public patch(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
-  public patch(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
-  public patch(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('PATCH', path, ...fns); }
+  public patch<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public patch<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public patch<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public patch(path: string, handler: EdgeHandler<Env, Derived>): this;
+  public patch(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived>>, EdgeHandler<Env, Derived>]): this;
+  public patch(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, EdgeHandler<Env, Derived>]): this;
+  public patch(path: string, ...fns: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('PATCH', path, ...fns); }
 
-  public delete<P extends string, S extends RouteSchemas>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public delete<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public delete<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public delete(path: string, handler: EdgeHandler<Env>): this;
-  public delete(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
-  public delete(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
-  public delete(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('DELETE', path, ...fns); }
+  public delete<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public delete<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public delete<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public delete(path: string, handler: EdgeHandler<Env, Derived>): this;
+  public delete(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived>>, EdgeHandler<Env, Derived>]): this;
+  public delete(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, EdgeHandler<Env, Derived>]): this;
+  public delete(path: string, ...fns: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('DELETE', path, ...fns); }
 
-  public options<P extends string, S extends RouteSchemas>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public options<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public options<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public options(path: string, handler: EdgeHandler<Env>): this;
-  public options(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
-  public options(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
-  public options(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('OPTIONS', path, ...fns); }
+  public options<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public options<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public options<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public options(path: string, handler: EdgeHandler<Env, Derived>): this;
+  public options(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived>>, EdgeHandler<Env, Derived>]): this;
+  public options(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, EdgeHandler<Env, Derived>]): this;
+  public options(path: string, ...fns: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('OPTIONS', path, ...fns); }
 
-  public head<P extends string, S extends RouteSchemas>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public head<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public head<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public head(path: string, handler: EdgeHandler<Env>): this;
-  public head(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
-  public head(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
-  public head(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('HEAD', path, ...fns); }
+  public head<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public head<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public head<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public head(path: string, handler: EdgeHandler<Env, Derived>): this;
+  public head(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived>>, EdgeHandler<Env, Derived>]): this;
+  public head(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, EdgeHandler<Env, Derived>]): this;
+  public head(path: string, ...fns: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | RouteSchemas>): this { return this.add('HEAD', path, ...fns); }
 
-  public all<P extends string, S extends RouteSchemas>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public all<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public all<P extends string, S extends RouteSchemas>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env>): this;
-  public all(path: string, handler: EdgeHandler<Env>): this;
-  public all(path: string, ...fns: [...Array<EdgeMiddleware<Env>>, EdgeHandler<Env>]): this;
-  public all(path: string, ...fns: [...Array<EdgeMiddleware<Env> | EdgeCompatMiddleware>, EdgeHandler<Env>]): this;
-  public all(path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this {
+  public all<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public all<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public all<P extends string, S extends RouteSchemas & MacroOptions<Macros>>(path: P, mw1: EdgeCompatMiddleware, mw2: EdgeCompatMiddleware, schemas: S, handler: EdgeSchemaHandler<S, P, Env, Derived, Macros>): this;
+  public all(path: string, handler: EdgeHandler<Env, Derived>): this;
+  public all(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived>>, EdgeHandler<Env, Derived>]): this;
+  public all(path: string, ...fns: [...Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware>, EdgeHandler<Env, Derived>]): this;
+  public all(path: string, ...fns: Array<EdgeMiddleware<Env, Derived> | EdgeCompatMiddleware | RouteSchemas>): this {
     for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']) {
       this.add(m, path, ...fns);
     }

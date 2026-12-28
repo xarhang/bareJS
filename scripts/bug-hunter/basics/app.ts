@@ -260,7 +260,7 @@ main({ covers: ['App.useLog.{enabled,format,onLog}'], kind: 'wrong-input', name:
 main({ covers: ['App.useLog.onLog'], kind: 'wrong-input', name: 'a log sink that throws does not break the answer' }, async (t) => {
   is((await new t.App().useLog({ onLog: () => { throw new Error('sink'); } }).get('/', () => 1).request('/')).status, 200);
 });
-main({ covers: ['App.{derive,macro}()', 'App.macro.{beforeHandle,resolve}'], kind: 'basic', name: 'derived values and per-route macros' }, async (t) => {
+both({ covers: ['App.{derive,macro}()', 'App.macro.{beforeHandle,resolve}'], kind: 'basic', name: 'derived values and per-route macros' }, async (t) => {
   let disposed = 0;
   const app = new t.App().derive((c: any) => ({ who: c.req.headers.get('x-who') ?? 'nobody', res: { [Symbol.dispose]() { disposed++; } } }))
     .macro({ role: { beforeHandle: (c: any, v: string) => (c.who === v ? undefined : c.status(403).json({ need: v })), resolve: (_: any, v: string) => ({ asRole: v }) } })
@@ -270,7 +270,7 @@ main({ covers: ['App.{derive,macro}()', 'App.macro.{beforeHandle,resolve}'], kin
   eq(await (await app.request('/b')).json(), { asRole: null });
   await until(() => disposed === 3);
 });
-main({ covers: ['App.{derive,macro}()', 'App.macro.{beforeHandle,resolve}'], kind: 'wrong-input', name: 'unknown macros and wrong definitions are refused' }, async (t) => {
+both({ covers: ['App.{derive,macro}()', 'App.macro.{beforeHandle,resolve}'], kind: 'wrong-input', name: 'unknown macros and wrong definitions are refused' }, async (t) => {
   await failsWith(() => new t.App().get('/a', { rolee: 'x' }, () => 1), /./);
   await each([undefined, null, 1, 'x'], (v) => failsWith(() => new t.App().derive(v).get('/', () => 1).request('/').then((r: Response) => { if (r.status >= 500) throw new Error('500'); }), /./));
   await each([{ body: { beforeHandle() {} } }, { x: 1 }, { x: null }], async (v) => {
@@ -279,7 +279,7 @@ main({ covers: ['App.{derive,macro}()', 'App.macro.{beforeHandle,resolve}'], kin
     ok(res.status < 500);
   });
 });
-main({ covers: ['App.rpc()', 'App.rpc.maxBatchSize'], kind: 'basic', name: 'JSON-RPC 2.0: single, batch, notification, errors and the batch limit' }, async (t) => {
+both({ covers: ['App.rpc()', 'App.rpc.maxBatchSize'], kind: 'basic', name: 'JSON-RPC 2.0: single, batch, notification, errors and the batch limit' }, async (t) => {
   const app = new t.App().rpc('/rpc', { add: ({ a, b }: any) => a + b, bad: () => { throw Object.assign(new Error('nope'), { expose: true }); } }, { maxBatchSize: 2 });
   const call = async (body: any) => { const r = await app.request('/rpc', jsonInit(body)); const text = await r.text(); return { status: r.status, body: text ? JSON.parse(text) : null }; };
   const one = (id: any, method = 'add') => ({ jsonrpc: '2.0', method, params: { a: 1, b: 2 }, id });
@@ -293,7 +293,7 @@ main({ covers: ['App.rpc()', 'App.rpc.maxBatchSize'], kind: 'basic', name: 'JSON
   eq([tooMany.status, tooMany.body.error.code], [400, -32600]);
   is((await call({ jsonrpc: '2.0', method: 'add', params: { a: 1, b: 2 } })).body, null);
 });
-main({ covers: ['App.rpc()', 'App.rpc.maxBatchSize'], kind: 'wrong-input', name: 'anything that is not a call is an error object, never a 5xx' }, async (t) => {
+both({ covers: ['App.rpc()', 'App.rpc.maxBatchSize'], kind: 'wrong-input', name: 'anything that is not a call is an error object, never a 5xx' }, async (t) => {
   const app = new t.App().rpc('/rpc', { ping: () => 'pong' });
   await each([null, 1, 'x', [], [null], [[]], {}, { jsonrpc: '1.0', method: 'ping', id: 1 }, { jsonrpc: '2.0', method: 7, id: 1 }, { jsonrpc: '2.0', method: '__proto__', id: LAO }], async (v) => {
     const res = await app.request('/rpc', jsonInit(JSON.stringify(v)));
@@ -302,13 +302,13 @@ main({ covers: ['App.rpc()', 'App.rpc.maxBatchSize'], kind: 'wrong-input', name:
     ok([body].flat().every((x) => x.jsonrpc === '2.0' && x.error), JSON.stringify(body));
   });
 });
-main({ covers: ['App.rpc()'], kind: 'wrong-input', name: 'a notification gets no answer, also when it fails' }, async (t) => {
+both({ covers: ['App.rpc()'], kind: 'wrong-input', name: 'a notification gets no answer, also when it fails' }, async (t) => {
   capture(t, 'error');
   const app = new t.App().rpc('/rpc', { boom: () => { throw new Error('x'); }, fine: () => 1 });
   for (const method of ['fine', 'boom', 'missing']) is(await (await app.request('/rpc', jsonInit({ jsonrpc: '2.0', method }))).text(), '', method);
 });
 
-main({ covers: ['App.docs()', 'App.docs.{title,version,description,servers,tags,securitySchemes,security,excludePaths}', 'App.docs.servers.{url,description}', 'App.docs.tags.{name,description}'], kind: 'basic', name: 'OpenAPI JSON and page with every option' }, async (t) => {
+both({ covers: ['App.docs()', 'App.docs.{title,version,description,servers,tags,securitySchemes,security,excludePaths}', 'App.docs.servers.{url,description}', 'App.docs.tags.{name,description}'], kind: 'basic', name: 'OpenAPI JSON and page with every option' }, async (t) => {
   const options = {
     title: LAO, version: '2.3.4', description: 'about', servers: [{ url: 'https://api.test', description: 'main' }], tags: [{ name: 'T', description: 'tag' }],
     securitySchemes: { key: { type: 'apiKey', in: 'header', name: 'x-key' } }, security: [{ key: [] }], excludePaths: ['/hidden', '/d', '/d/json']
@@ -325,12 +325,18 @@ main({ covers: ['App.docs()', 'App.docs.{title,version,description,servers,tags,
   eq(Object.keys(spec.paths), ['/seen/{id}']);
   is((await new t.App().docs({ title: 'x' }).request('/docs/json')).status, 200);
 });
-main({ covers: ['App.docs.excludePaths'], kind: 'basic', name: 'excludePaths adds to the paths that docs() hides itself' }, async (t) => {
+checksOf('edge')({ covers: ['App.routes'], kind: 'basic', name: 'routes gives each route with its middleware and schemas' }, (t) => {
+  const mw = (_c: any, next: any) => next();
+  const { routes } = new t.App({ prefix: '/p' }).use(mw).post('/a/:id', { body: { type: 'object' } }, () => 1);
+  eq(routes.map((r: any) => [r.method, r.path, r.handlers.length, r.handlers[0] === mw]), [['POST', '/p/a/:id', 3, true]]);
+  eq(Object.keys(t.lib.generateOpenAPISpec(routes).paths), ['/p/a/{id}']);
+});
+both({ covers: ['App.docs.excludePaths'], kind: 'basic', name: 'excludePaths adds to the paths that docs() hides itself' }, async (t) => {
   const paths = async (o?: any) => Object.keys((await (await new t.App().get('/a', () => 1).get('/hidden', () => 1).docs('/d', o).request('/d/json')).json() as any).paths);
   eq(await paths(), ['/a', '/hidden']);
   eq(await paths({ excludePaths: ['/hidden'] }), ['/a']);
 });
-main({ covers: ['App.docs.{title,version,description,servers,tags,securitySchemes,security,excludePaths}'], kind: 'wrong-input', name: 'wrong docs options' }, (t) =>
+both({ covers: ['App.docs.{title,version,description,servers,tags,securitySchemes,security,excludePaths}'], kind: 'wrong-input', name: 'wrong docs options' }, (t) =>
   wrongOptions(['title', 'version', 'description', 'servers', 'tags', 'securitySchemes', 'security', 'excludePaths'], async (o) => { const app = new t.App().get('/', () => 1).docs('/docs', o); await app.request('/docs'); return app.request('/docs/json'); }, { allow: [500] }));
 
 main({ covers: ['App.cron()', 'App.cron.{runOnStart,onError,store,lockTtlMs}', 'App.cron.store.{incr,atomic}'], kind: 'basic', name: 'ticks, runs at start, reports errors, one tick per lock, ends with stop()' }, async (t) => {

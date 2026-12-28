@@ -55,7 +55,7 @@ Do not invent an option: if `llms.txt` does not have it, it does not exist. The 
 | `rateLimit({ max: Number(process.env.MAX) })` | `Number(process.env.MAX ?? 100)`. `NaN` throws. |
 | `return new Response(JSON.stringify(row))` on a route with a `response` schema | `return row` or `ctx.status(201).json(row)`, which remove secret fields |
 | `import { BareJS } from 'barejs'` on Cloudflare Workers | `from 'barejs/edge'` |
-| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `derive()` or `macro()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
+| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()` or `app.cron()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
 | `setTimeout(() => log(ctx.ip), 100)` | `const ip = ctx.ip` before you return |
 | `new BareJS({ poolSize })`, `normalizePoolSize()`, `bareTreaty()` | Leave the first two out; use `bareRpc()` |
 | `npm install cors helmet express-rate-limit jsonwebtoken bcrypt multer ws` | `cors()`, `securityHeaders()`, `rateLimit()`, `createToken()`, `Hash`, `ctx.upload()`, `app.ws()` |
@@ -225,7 +225,7 @@ const { text } = await agent.run('Where is order 42?');
 
 ## Edge and serverless
 
-`barejs/edge` is a smaller framework: routes with schemas, `group()`, middleware, logins, cookies, SSE and the typed client. See the table of mistakes for what it does not have.
+`barejs/edge` is a smaller framework: routes with schemas, `group()`, middleware, `derive()`, `macro()`, `docs()`, `rpc()`, logins, cookies, SSE and the typed client. See the table of mistakes for what it does not have.
 
 ```typescript
 import { BareJS, bareAuth, cors, type EdgeContext } from 'barejs/edge';

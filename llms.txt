@@ -55,7 +55,7 @@ BareJS is not related to Holepunch's Bare runtime. Runtimes: Bun 1.4.4 or later,
 | `rateLimit({ max: Number(process.env.MAX) })` | `Number(process.env.MAX ?? 100)`. `NaN` throws. |
 | `return new Response(JSON.stringify(row))` on a route with a `response` schema | `return row` or `ctx.status(201).json(row)`, which remove secret fields |
 | `import { BareJS } from 'barejs'` on Cloudflare Workers | `from 'barejs/edge'` |
-| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `derive()` or `macro()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
+| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()` or `app.cron()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
 | `setTimeout(() => log(ctx.ip), 100)` | `const ip = ctx.ip` before you return |
 | `new BareJS({ poolSize })`, `normalizePoolSize()`, `bareTreaty()` | Leave the first two out; use `bareRpc()` |
 | `npm install cors helmet express-rate-limit jsonwebtoken bcrypt multer ws` | `cors()`, `securityHeaders()`, `rateLimit()`, `createToken()`, `Hash`, `ctx.upload()`, `app.ws()` |
@@ -486,7 +486,7 @@ const app = new BareJS<{ API_KEY: string }>()
 export default app; // Cloudflare Workers, Vercel Edge, Deno Deploy
 ```
 
-`barejs/edge` is a smaller framework. It has routes with schemas, `group()`, all middleware of "Protect an app", logins, cookies, SSE and the typed client. It has no `Type` or `Z` of its own, and no `listen()`, `ws()`, `rpc()`, `docs()`, `cron()`, `derive()`, `macro()`, `useLog()`, `onStart()`, `onStop()`, `file()` or `staticFile()`.
+`barejs/edge` is a smaller framework. It has routes with schemas, `group()`, all middleware of "Protect an app", logins, `derive()`, `macro()`, `docs()`, `rpc()`, cookies, SSE and the typed client. It has no `Type` or `Z` of its own, and no `listen()`, `ws()`, `cron()`, `useLog()`, `onStart()`, `onStop()`, `file()` or `staticFile()`.
 
 - AWS Lambda: `export const handler = awsLambda(app)` from `barejs/aws-lambda`.
 - Cloudflare Pages: `export const onRequest = handle(app)` from `barejs/cloudflare-pages`.
@@ -601,7 +601,7 @@ Options of `listen()` and `listenCluster()`:
 
 #### `generateOpenAPISpec(routes, options)`
 `app.docs()` takes the same options.
-- `title` (`string`, default name of the app (`app.docs()`)): Title of the API.
+- `title` (`string`, default name of the app (`app.docs()`), `App` on `barejs/edge`): Title of the API.
 - `version` (`string`, default `'1.0.0'`): Version of your API.
 - `description` (`string`): Text under the title.
 - `servers` (`{ url: string; description?: string }[]`): Base URLs of the API.

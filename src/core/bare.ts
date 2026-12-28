@@ -11,7 +11,11 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { bootstrapConfig } from "./loader";
 import { BARE_CONFIG, DEFAULT_CONFIG } from "./config";
-import { generateOpenAPISpec, renderDocsHTML, type OpenAPIOptions } from "../utils/openapi";
+import type { OpenAPIOptions } from "../utils/openapi";
+import { docsRoutes } from "../utils/docs-routes";
+import { addMacros, deriveMiddleware, macroMiddleware } from "./derive";
+import { jsonRpcHandler, type JsonRpcOptions } from "./json-rpc";
+import type { MacroOptions, MacroResolved } from "./route-types";
 import type { RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
@@ -31,7 +35,6 @@ import { canUseJit, compileBareApp } from "./jit-compiler";
 import { buildBunRoutes, buildUwsRoutes } from "./native-routes";
 import { isProdEnv, isDevEnv } from "./env";
 import { suggestRoute } from "./route-diagnostics";
-import { isRpcId } from "./safe-json";
 import { isPolicy } from "../utils/cache-check";
 
 export type { WebSocketRouteHandler, ServeTlsOptions, ClusterListenOptions };
@@ -89,24 +92,20 @@ export interface MacroDefinition<
   resolve?: (ctx: Context & Derived, value: OptVal) => Out | Promise<Out>;
 }
 
-type UnionToIntersection<U> = (U extends any ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
-
-type MacroOptions<Macros extends Record<string, MacroDefinition<any, any, any>>> = {
-  [K in keyof Macros]?: Macros[K] extends MacroDefinition<infer V, any, any> ? V | false : any;
-};
-
-type MacroResolved<
-  Macros extends Record<string, MacroDefinition<any, any, any>>,
-  S
-> = [keyof Macros & keyof S] extends [never]
-  ? {}
-  : UnionToIntersection<{
-      [K in keyof Macros & keyof S]: S[K] extends false | undefined
-        ? {}
-        : Macros[K] extends { resolve: (...args: any[]) => infer R }
-          ? Awaited<R>
-          : {};
-    }[keyof Macros & keyof S]>;
+/** Names on `ctx` that `derive()` and macros cannot set. */
+const DERIVE_RESERVED = new Set([
+  '__proto__', 'constructor', 'prototype',
+  'req', 'params', 'store', 'body', 'user',
+  'query', 'queryAll', 'cookies', 'requestId', 'ip', 'signal',
+  'status', 'json', 'html', 'text', 'redirect', 'sse', 'upload', 'uploadStream', 'reset',
+  'set', 'get', 'setHeader', 'setCookie', 'getSignedCookie', 'deleteCookie',
+  'jsonBody', 'jsonBodySyncOrAsync', 'send', 'getQuery', 'defer', 'problem', 'detach', 'onAbort',
+  '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
+  '_requestId', '_store', '_peerIp', '_peerIpVal', '_peerSource', '_trustProxy', '_detached', '_poolDetached',
+  '_derivedKeys', '_idempotencyKey', '_idemInFlight',
+  '_rFilter', '_keepRawJson', '_rawJson', '_rawBody', '_jsonKeepingRaw', '_needsRawJson', '_trustedLength', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
+]);
+const isReserved = (key: string): boolean => DERIVE_RESERVED.has(key);
 
 type TypedRouteHandler<Derived, Macros extends Record<string, MacroDefinition<any, any, any>>, S, Res, P extends string = string> = (
   ctx: Omit<Context, 'body' | 'query' | 'params' | 'cookies'> & Derived & MacroResolved<Macros, S> & {
@@ -760,91 +759,18 @@ export class BareJS<
   }
 
   public docs(pathOrOptions: string | OpenAPIOptions = '/docs', options: OpenAPIOptions = {}): this {
-    const path = typeof pathOrOptions === 'string' ? pathOrOptions : '/docs';
-    const opts = typeof pathOrOptions === 'string' ? options : pathOrOptions;
-    const basePath = ('/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/docs';
-    const jsonPath = `${basePath}/json`;
-    const fullBase = (this.prefix ? `${this.prefix}${basePath}` : basePath).replace(/\/+/g, '/').replace(/\/$/, '') || '/docs';
-    const fullJson = `${fullBase}/json`;
-    let cachedSpec: string | null = null;
-    const html = renderDocsHTML(fullJson, opts.title || `${this.name} API Docs`);
-
-    this.get(jsonPath, () => {
-      if (!cachedSpec) {
-        cachedSpec = JSON.stringify(generateOpenAPISpec(this.routes, { title: this.name, ...opts, excludePaths: [fullBase, fullJson, ...(opts.excludePaths ?? [])] }));
-      }
-      return new Response(cachedSpec, {
-        status: 200,
-        headers: { 'content-type': 'application/json' }
-      });
-    });
-
-    this.get(basePath, () => {
-      return new Response(html, {
-        status: 200,
-        headers: { 'content-type': 'text/html; charset=utf-8' }
-      });
-    });
-
+    for (const [path, handler] of docsRoutes(this.name, this.prefix, () => this.routes, pathOrOptions, options)) this.get(path, handler);
     return this;
   }
 
   public rpc(
     path: string,
     procedures: Record<string, (params: any, ctx: Context) => any>,
-    options: { maxBatchSize?: number } = {}
+    options: JsonRpcOptions = {}
   ): this {
-    const maxBatchSize = options.maxBatchSize ?? 100;
-    checkLimits('rpc()', { maxBatchSize });
-
-    const execCall = async (reqObj: any, ctx: Context) => {
-      const id = reqObj?.id;
-      if (!reqObj || reqObj.jsonrpc !== '2.0' || typeof reqObj.method !== 'string' || !isRpcId(id)) {
-        return { jsonrpc: '2.0', error: { code: -32600, message: 'Invalid Request' }, id: isRpcId(id) ? id ?? null : null };
-      }
-      // A call without an id is a notification: it is never answered, not even when it fails
-      const notification = id === undefined;
-      const fn = Object.hasOwn(procedures, reqObj.method) ? procedures[reqObj.method] : undefined;
-      if (!fn) {
-        return notification ? null : { jsonrpc: '2.0', error: { code: -32601, message: 'Method not found' }, id };
-      }
-      try {
-        const result = await fn(reqObj.params, ctx);
-        if (notification) return null;
-        // A reply needs `result`, and JSON leaves `undefined` out
-        return { jsonrpc: '2.0', result: result === undefined ? null : result, id };
-      } catch (err: any) {
-        if (notification) return null;
-        const msg = isDevEnv() || err?.expose || (err?.status >= 400 && err?.status < 500)
-          ? (err?.message || 'Internal error')
-          : 'Internal error';
-        return {
-          jsonrpc: '2.0',
-          error: { code: -32603, message: msg },
-          id
-        };
-      }
-    };
-
-    this.post(path, async (ctx: Context) => {
-      const payload = await ctx.jsonBody(undefined, false); // malformed JSON has a reply of its own in JSON-RPC
-      if (!payload) {
-        return ctx.status(400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null });
-      }
-      if (Array.isArray(payload)) {
-        if (payload.length === 0 || payload.length > maxBatchSize) {
-          return ctx.status(400).json({ jsonrpc: '2.0', error: { code: -32600, message: 'Invalid Request' }, id: null });
-        }
-        const results = (await Promise.all(payload.map((item) => execCall(item, ctx)))).filter(Boolean);
-        return results.length > 0 ? results : new Response(null, { status: 204 });
-      }
-      const res = await execCall(payload, ctx);
-      return res === null ? new Response(null, { status: 204 }) : res;
-    });
-
+    this.post(path, jsonRpcHandler(procedures, options, (ctx: Context) => ctx.jsonBody(undefined, false)));
     return this;
   }
-
 
   declare public get: AddRoute<Derived, Routes, 'GET', Macros>;
   declare public post: AddRoute<Derived, Routes, 'POST', Macros>;
@@ -882,10 +808,7 @@ export class BareJS<
           this._hasDerive = true;
         }
         if (candidate.macros && typeof candidate.macros === 'object') {
-          for (const [k, def] of Object.entries(candidate.macros)) {
-            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-            if (def && typeof def === 'object') this.macros[k] = def as any;
-          }
+          addMacros(this.macros, candidate.macros);
         }
         if (Array.isArray(candidate.groupMiddleware)) {
           for (let j = 0; j < candidate.groupMiddleware.length; j++) {
@@ -942,12 +865,7 @@ export class BareJS<
   public macro<M extends Record<string, MacroDefinition<any, Derived, any>>>(
     defs: M
   ): BareJS<Derived, Routes, Macros & M> {
-    for (const [name, def] of Object.entries(defs)) {
-      if (name === '__proto__' || name === 'constructor' || name === 'prototype') continue;
-      if (def && typeof def === 'object') {
-        this.macros[name] = def;
-      }
-    }
+    addMacros(this.macros, defs);
     return this as any;
   }
 
@@ -1116,62 +1034,19 @@ export class BareJS<
   }
 
   protected override _add(method: string, path: string, handlers: any[]): this {
-    const macroKeys = Object.keys(this.macros);
-    if (macroKeys.length === 0) {
+    if (Object.keys(this.macros).length === 0) {
       return super._add(method, path, handlers);
     }
 
     this._checkHandlers(`${method} ${path}`, handlers);
     const expanded: any[] = [];
-    for (let i = 0; i < handlers.length; i++) {
-      const h = handlers[i];
-      if (h && typeof h === 'object' && typeof h !== 'function') {
-        const macroMws: any[] = [];
-        for (let m = 0; m < macroKeys.length; m++) {
-          const mk = macroKeys[m]!;
-          if (!Object.hasOwn(h, mk)) continue;
-          const optVal = (h as any)[mk];
-          if (optVal === undefined || optVal === false) continue;
-          const def = this.macros[mk]!;
-          if (def.beforeHandle) {
-            const bh = def.beforeHandle;
-            macroMws.push((ctx: any, next: any) => {
-              const r = bh(ctx, optVal);
-              if (r && typeof (r as any).then === 'function') {
-                return (r as Promise<any>).then((res) => (res !== undefined ? res : next()));
-              }
-              return r !== undefined ? r : next();
-            });
-          }
-          if (def.resolve) {
-            const resFn = def.resolve;
-            const resolveMw: any = async (ctx: any, next: any) => {
-              const resolved = await resFn(ctx, optVal);
-              if (resolved && typeof resolved === 'object') {
-                BareJS._registerDisposable(ctx, resolved);
-                const keys = Object.keys(resolved);
-                for (let kIdx = 0; kIdx < keys.length; kIdx++) {
-                  const k = keys[kIdx]!;
-                  const val = (resolved as any)[k];
-                  if (k === 'user') {
-                    ctx.set('user', val);
-                  } else if (!BareJS.DERIVE_RESERVED.has(k)) {
-                    ctx[k] = val;
-                  }
-                  BareJS._registerDisposable(ctx, val, k);
-                }
-              }
-              return next();
-            };
-            resolveMw.__isDerive = true;
-            macroMws.push(resolveMw);
-          }
-        }
+    for (const h of handlers) {
+      if (h && typeof h === 'object') {
         // Only pass schemaValidator if any RouteSchemas key is present
         const hasSchemaKey =
           'body' in h || 'query' in h || 'params' in h || 'headers' in h || 'cookies' in h || 'response' in h || 'detail' in h || 'maxBodySize' in h;
         if (hasSchemaKey) expanded.push(h);
-        for (let j = 0; j < macroMws.length; j++) expanded.push(macroMws[j]);
+        expanded.push(...macroMiddleware(this.macros, h, isReserved));
       } else {
         expanded.push(h);
       }
@@ -1179,56 +1054,10 @@ export class BareJS<
     return super._add(method, path, expanded);
   }
 
-  /** Registers a value that a `derive()` or macro returned. Not the server of Bun that `{ ...ctx }` copies: disposing it stops the app. */
-  private static _registerDisposable(ctx: any, val: any, key?: string): void {
-    if (val === ctx || key === '_peerSource') return;
-    if (!val || typeof val !== 'object') return;
-    const asyncDisp = (Symbol as any).asyncDispose;
-    if (asyncDisp && typeof val[asyncDisp] === 'function') {
-      ctx.defer(() => val[asyncDisp]());
-      return;
-    }
-    const syncDisp = (Symbol as any).dispose;
-    if (syncDisp && typeof val[syncDisp] === 'function') {
-      ctx.defer(() => val[syncDisp]());
-    }
-  }
-
   private _hasDerive = false;
-  private static readonly DERIVE_RESERVED = new Set([
-    '__proto__', 'constructor', 'prototype',
-    'req', 'params', 'store', 'body', 'user',
-    'query', 'queryAll', 'cookies', 'requestId', 'ip', 'signal',
-    'status', 'json', 'html', 'text', 'redirect', 'sse', 'upload', 'uploadStream', 'reset',
-    'set', 'get', 'setHeader', 'setCookie', 'getSignedCookie', 'deleteCookie',
-    'jsonBody', 'jsonBodySyncOrAsync', 'send', 'getQuery', 'defer', 'problem', 'detach', 'onAbort',
-    '_defers', '_runDefers', '_status', '_headers', '_query', '_cookies', '_setCookies',
-    '_requestId', '_store', '_peerIp', '_peerIpVal', '_peerSource', '_trustProxy', '_detached', '_poolDetached',
-    '_derivedKeys', '_idempotencyKey', '_idemInFlight',
-    '_rFilter', '_keepRawJson', '_rawJson', '_rawBody', '_jsonKeepingRaw', '_needsRawJson', '_trustedLength', '_aborted', '_abortController', '_abortCleanup', '_cleanupAbort', '_triggerAbort', '_isStaticFallback'
-  ]);
   public derive<T extends Record<string, any>>(fn: (ctx: Context & Derived) => Promise<T> | T): BareJS<Derived & T, Routes, Macros> {
     this._hasDerive = true;
-    const deriveMw = async (ctx: any, next: any) => {
-      const derived = await fn(ctx);
-      if (derived && typeof derived === 'object') {
-        BareJS._registerDisposable(ctx, derived);
-        const keys = Object.keys(derived);
-        for (let i = 0; i < keys.length; i++) {
-          const k = keys[i]!;
-          const val = (derived as any)[k];
-          if (k === 'user') {
-            ctx.set('user', val);
-          } else if (!BareJS.DERIVE_RESERVED.has(k)) {
-            ctx[k] = val;
-          }
-          BareJS._registerDisposable(ctx, val, k);
-        }
-      }
-      return next();
-    };
-    (deriveMw as any).__isDerive = true;
-    this.use(deriveMw);
+    this.use(deriveMiddleware(fn, isReserved));
     return this as any;
   }
 

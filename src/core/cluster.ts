@@ -251,7 +251,8 @@ const defaultWorkers = async (): Promise<number> => {
 /** Every cluster of this process that is stopping because of a signal. */
 const stops = new Set<Promise<void>>();
 
-const serveAsWorker = async (link: ClusterLink | undefined, listen: () => any): Promise<void> => {
+/** `inTurn`: the main process has a `steerHub()`. */
+const serveAsWorker = async (link: ClusterLink | undefined, inTurn: boolean, listen: () => any): Promise<void> => {
   if (link) {
     // Before the first request: a token that was revoked earlier must not work here
     link.on('revoke', (keys: string[], exp: number) => { for (const key of keys) setRevokedEntry(key, exp); });
@@ -269,7 +270,7 @@ const serveAsWorker = async (link: ClusterLink | undefined, listen: () => any): 
     await (server?.ready ?? server);
   };
   try {
-    if (process.versions.bun && process.platform === 'linux') await listenInTurn(start);
+    if (inTurn) await listenInTurn(start);
     else await start();
   } catch (err) {
     console.error('[BareJS] A cluster worker could not start:', err);
@@ -302,6 +303,9 @@ export async function startCluster(
     cluster = clusterMod.default ?? clusterMod;
   }
 
+  // `barejs/node` on Bun has the workers of node:cluster
+  const canSteer = process.platform === 'linux' && !cluster;
+
   // A process of another cluster, such as PM2's, is one of the workers there
   if (isWorker || count === 1 || cluster?.isPrimary === false) {
     if (isWorker) {
@@ -324,12 +328,12 @@ export async function startCluster(
       if (!cluster) processEvents.once('disconnect', end);
     }
     if (isWorker && cluster && canLend()) borrowSockets();
-    await serveAsWorker(isWorker ? link : undefined, () => app.listen(port, hostname, true, options));
+    await serveAsWorker(isWorker ? link : undefined, canSteer, () => app.listen(port, hostname, true, options));
     return { stop: () => app.stop(false), workers: isWorker ? count : 1 };
   }
 
   const lending = lendHub();
-  const steering = process.platform === 'linux' && !cluster ? steerHub() : undefined;
+  const steering = canSteer ? steerHub() : undefined;
   const pool = superviseWorkers(count, cluster ? (slot, events) => forkNodeWorker(cluster, lending, slot, events) : (slot, events) => spawnBunWorker(steering, slot, events));
   const processEvents: NodeJS.EventEmitter = process;
   const onSignal = async () => {

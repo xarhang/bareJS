@@ -112,6 +112,25 @@ for (const [name, command, entry, canRun] of [
   });
 }
 
+// Its workers come from node:cluster, as on Node.js
+it.skipIf(!isReady || !ON_BUN)('barejs/node on Bun starts its workers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bare-busy-'));
+  const port = await freePort();
+  const main = start(process.execPath, 'node.js', port, dir);
+  try {
+    let pid = '';
+    for (const end = Date.now() + 10_000; !pid && Date.now() < end;) await fetch(`http://127.0.0.1:${port}/pid`).then(async (r) => { pid = await r.text(); }, () => wait(30));
+    expect(Number(pid)).toBeGreaterThan(0);
+    expect(main.exitCode).toBe(null);
+  } finally {
+    const ended = main.exitCode ?? new Promise((r) => main.once('exit', r));
+    main.kill('SIGTERM');
+    await Promise.race([ended, wait(6000)]);
+    main.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
 it.skipIf(!isReady)('a busy worker on Node.js gets no new gRPC connections', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bare-busy-'));
   const [port, grpcPort] = [await freePort(), await freePort()];

@@ -228,6 +228,35 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/security-hardening.test.ts',
       'tests/phase13-core-redteam-audit.test.ts'
     ]
+  },
+  {
+    name: 'native-schema',
+    file: 'src/security/native-schema.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-native-schema.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/pre-v04-correctness.test.ts',
+      'tests/phase14-squad5.test.ts',
+      'tests/security-hardening.test.ts'
+    ]
+  },
+  {
+    name: 'response-projector',
+    file: 'src/security/response-projector.ts',
+    // 69.6% raw (277/398); 121 survivors (memo caches, redundant guards, JIT/interpreted fallbacks, and minor gaps) documented in MUTATION-EQUIVALENTS-NATIVE-SCHEMA.md.
+    minScore: 69,
+    tests: [
+      'tests/mutation-native-schema.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/pre-v04-correctness.test.ts',
+      'tests/phase14-squad5.test.ts',
+      'tests/security-hardening.test.ts'
+    ]
   }
 ];
 

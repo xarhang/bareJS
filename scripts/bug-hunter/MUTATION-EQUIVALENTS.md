@@ -8,6 +8,8 @@ The tests of a target must pass in the copy that the mutation run makes, or ever
 
 | Target | Score | Threshold |
 | --- | ---: | ---: |
+| `rate-limit`, `rate-table` | 100% | 90 |
+| `cookie-text` | 80% (8 of 10) | 80 |
 | `revoked` | 93.3% | 90 |
 | `auth` | 94.4% | 90 |
 | `jwt-algs` | 92.9% | 90 |
@@ -31,7 +33,7 @@ The tests of a target must pass in the copy that the mutation run makes, or ever
 - `Array.isArray(body?.keys)`: a reply without `keys` throws one line later, into the same `catch`.
 - `err?.message || err` in the message for old runtimes.
 
-## `context`
+## `cookie-text`, `context`
 - `<` against `<=` in loops over characters: one more round over nothing.
 - Fast paths: `contentType === "application/json"`, `typeof peeked === "string"`, a reply without headers.
 - Checks on `BODY_BYTES`: only on Node.js, where the Vitest suite covers them.

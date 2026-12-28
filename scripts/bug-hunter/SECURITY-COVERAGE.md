@@ -45,14 +45,14 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 
 ### Public test suites
 
-Run by hand on 2026-12-28 on a development version of 0.4.0, on Linux. BareJS was compared with the plain runtime each time. They are not part of CI.
+Run by hand on 2026-12-28 on a development version of 0.90.0, on Linux. BareJS was compared with the plain runtime each time. They are not part of CI.
 
 | Suite | Result |
 | --- | --- |
-| [h2spec](https://github.com/summerwind/h2spec), 145 cases of HTTP/2 | The same as plain Bun and plain `node:http2`, but for two cases of gRPC on Bun, where frames that come after the end of a reply are ignored |
+| [h2spec](https://github.com/summerwind/h2spec), 145 cases of HTTP/2 | The HTTP/2 of `barejs/grpc` passes all of them, on Bun and Node.js. `app.listen()` gives the same as plain Bun |
 | [Autobahn](https://github.com/crossbario/autobahn-testsuite), 247 cases of WebSocket | No failure on Bun, `node:http` (with and without `ws`) and uWebSockets.js. Not run: large messages (9) and compression (12, 13), which BareJS does not offer |
 | `find-my-way`, the router of Fastify | The same route and parameters for 655,572 random requests |
-| Bugs that Express, Fastify, Hono and Elysia had and fixed | `other-frameworks` |
+| Bugs that Express, Fastify, Hono and Elysia had and fixed | `other-frameworks`. All kinds of bugs of about 40 projects, open ones too: [KNOWN-BUGS.md](./KNOWN-BUGS.md) |
 
 ### Faults, clocks and timing
 

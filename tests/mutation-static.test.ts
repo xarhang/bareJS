@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -27,6 +28,18 @@ const isLinux = process.platform === 'linux';
 const isWin = process.platform === 'win32';
 const isRealBun = typeof process.versions?.bun === 'string';
 const tempDirs: string[] = [];
+/** Open files of these tests. The process opens others at any time, for example for its test runner. */
+const openFiles = (): number => {
+  const dirs = tempDirs.map((dir) => realpathSync(dir) + sep);
+  return readdirSync('/proc/self/fd').filter((fd) => {
+    try {
+      const file = readlinkSync(`/proc/self/fd/${fd}`);
+      return dirs.some((dir) => file.startsWith(dir));
+    } catch {
+      return false;
+    }
+  }).length;
+};
 
 const makeTempDir = (prefix: string): string => {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
@@ -219,11 +232,11 @@ describe('mutation-static: open-inside', () => {
 
     // Ensure rejected opens do not leak file descriptors (on Linux /proc/self/fd)
     if (isLinux) {
-      const fdsBefore = readdirSync('/proc/self/fd').length;
+      const fdsBefore = openFiles();
       for (let i = 0; i < 40; i++) {
         expect(openPlain(escapeLink, root)).toBeNull();
       }
-      const fdsAfter = readdirSync('/proc/self/fd').length;
+      const fdsAfter = openFiles();
       expect(fdsAfter - fdsBefore).toBeLessThan(10);
     }
 
@@ -316,7 +329,7 @@ describe('mutation-static: open-inside', () => {
     await expect(readStream(sSize)).rejects.toThrow('changed before it was sent');
 
     // Same inode & size but changed mtime fails and closes reopened fd (no leak)
-    const fdsBeforeMtime = isLinux ? readdirSync('/proc/self/fd').length : 0;
+    const fdsBeforeMtime = isLinux ? openFiles() : 0;
     const mtimeStreams: any[] = [];
     for (let i = 0; i < 25; i++) {
       mtimeStreams.push(openInside(streamTarget, root)!.body(streamTarget, 0, 70001));
@@ -326,11 +339,11 @@ describe('mutation-static: open-inside', () => {
       await expect(readStream(strm)).rejects.toThrow('changed before it was sent');
     }
     if (isLinux) {
-      expect(readdirSync('/proc/self/fd').length - fdsBeforeMtime).toBeLessThan(10);
+      expect(openFiles() - fdsBeforeMtime).toBeLessThan(10);
     }
 
     // Missing file fails cleanly without throwing unhandled error
-    const fdsBeforeMissing = isLinux ? readdirSync('/proc/self/fd').length : 0;
+    const fdsBeforeMissing = isLinux ? openFiles() : 0;
     const missingStreams: any[] = [];
     for (let i = 0; i < 15; i++) {
       missingStreams.push(openInside(streamTarget, root)!.body(streamTarget, 0, 70001));
@@ -340,7 +353,7 @@ describe('mutation-static: open-inside', () => {
       await expect(readStream(strm)).rejects.toThrow(/ENOENT|changed before it was sent/);
     }
     if (isLinux) {
-      expect(readdirSync('/proc/self/fd').length - fdsBeforeMissing).toBeLessThan(10);
+      expect(openFiles() - fdsBeforeMissing).toBeLessThan(10);
     }
 
     // Replaced with a file outside root -> again is null -> closed/rejected cleanly
@@ -354,11 +367,11 @@ describe('mutation-static: open-inside', () => {
 
     // Ensure openInside fd leak check on rejected open (symlink escaping root)
     if (isLinux) {
-      const fdsBefore = readdirSync('/proc/self/fd').length;
+      const fdsBefore = openFiles();
       for (let i = 0; i < 30; i++) {
         expect(openInside(escapeLink, root)).toBeNull();
       }
-      expect(readdirSync('/proc/self/fd').length - fdsBefore).toBeLessThan(5);
+      expect(openFiles() - fdsBefore).toBe(0);
     }
   });
 });

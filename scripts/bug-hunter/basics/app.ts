@@ -44,11 +44,10 @@ both({ covers: ['App.get()', 'Ctx.params'], kind: 'basic', name: 'parameters, op
   eq(await get('/w/a/b'), { '*': 'a/b' });
   is(await (await app.request('/u/me')).text(), 'me');
 });
-both({ covers: ['App.{get,post,put,patch,delete,options,head,all}()'], kind: 'wrong-input', name: 'a route whose handler is not a function is refused or answers with an error' }, async (t) => {
+both({ covers: ['App.{get,post,put,patch,delete,options,head,all}()'], kind: 'wrong-input', name: 'a route whose handler is not a function is refused' }, async (t) => {
   for (const m of [...METHODS, 'all']) {
     for (const bad of [undefined, null, 1, 'text']) {
-      if (!t.edge) await failsWith(() => new t.App()[m]('/', bad), /expected a middleware function/);
-      else ok((await new t.App()[m]('/', bad).request('/', { method: m === 'all' ? 'GET' : m.toUpperCase() })).status >= 400);
+      await failsWith(() => new t.App()[m]('/', bad), /expected a middleware function/);
     }
   }
 });

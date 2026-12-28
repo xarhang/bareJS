@@ -141,6 +141,11 @@ describe('revokeToken()', () => {
     // How many entries start a removal depends on what other tests have revoked, so cause one first
     for (let i = 0, size = -1; revokedTokens.size > size; i++) { size = revokedTokens.size; setRevokedEntry(`old-${i}`, 0); }
     expect(revokedTokens.size).toBe(0);
+    // Removals stay rare: not before there are more than 1024
+    for (let i = 0; i < 1024; i++) setRevokedEntry(`gone-${i}`, 0);
+    expect(revokedTokens.size).toBe(1024);
+    setRevokedEntry('one more', 0);
+    expect(revokedTokens.size).toBe(0);
     const now = Date.now();
     const clock = spyOn(Date, 'now').mockImplementation(() => now);
     try {

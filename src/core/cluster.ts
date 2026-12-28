@@ -248,9 +248,10 @@ const serveAsWorker = async (link: ClusterLink | undefined, listen: () => any): 
   const server = listen();
   if (!link) return;
   markServing();
-  // Throws when the port is taken: without it, the worker would end without a word
-  await (server?.ready ?? server);
-  process.send!({ type: WORKER_READY });
+  Promise.resolve(server?.ready ?? server).then(
+    () => process.send!({ type: WORKER_READY }),
+    (err) => { console.error('[BareJS] A cluster worker could not start:', err); }
+  );
 };
 
 /**

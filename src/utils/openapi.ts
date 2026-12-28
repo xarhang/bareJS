@@ -1,3 +1,4 @@
+import { SharedSchemas } from './schema-refs';
 import { objectSchemaProps, unwrapZod, zodArrayElement, zodTypeName } from '../security/zod-compat';
 
 const STATUS_CODE_RE = /^[1-5][0-9]{2}$/;
@@ -37,24 +38,48 @@ export interface OpenAPIOptions {
   excludePaths?: string[];
 }
 
+/** Objects that are being read, with the name that each one gets when it holds itself, and the ones that got one. */
+interface ZodWalk {
+  open: Map<any, string | null>;
+  defs: Record<string, any>;
+}
+
 const zodToJsonSchema = (schema: any): Record<string, any> => {
+  const walk: ZodWalk = { open: new Map(), defs: {} };
+  const out = zodNode(schema, walk);
+  return Object.keys(walk.defs).length > 0 ? { ...out, $defs: walk.defs } : out;
+};
+
+const zodNode = (schema: any, walk: ZodWalk): Record<string, any> => {
   if (!schema || !schema._def) return { type: 'object' };
   const def = schema._def;
   const typeName = zodTypeName(schema);
 
   if (typeName === 'ZodObject') {
+    const open = walk.open.get(schema);
+    if (open !== undefined) {
+      const name = open ?? `Recursive${[...walk.open.values()].filter(Boolean).length + Object.keys(walk.defs).length}`;
+      walk.open.set(schema, name);
+      return { $ref: `#/$defs/${name}` };
+    }
+    walk.open.set(schema, null);
     const shape = objectSchemaProps(schema);
     const properties: Record<string, any> = {};
     const required: string[] = [];
     for (const [k, v] of Object.entries(shape || {})) {
       const child = v as any;
-      properties[k] = zodToJsonSchema(child);
+      properties[k] = zodNode(child, walk);
       const childType = zodTypeName(child);
       if (childType !== 'ZodOptional' && childType !== 'ZodDefault') {
         required.push(k);
       }
     }
-    return { type: 'object', properties, ...(required.length ? { required } : {}) };
+    const out = { type: 'object', properties, ...(required.length ? { required } : {}) };
+    const name = walk.open.get(schema);
+    walk.open.delete(schema);
+    if (!name) return out;
+    walk.defs[name] = out;
+    return { $ref: `#/$defs/${name}` };
   }
   if (typeName === 'ZodString') {
     const out: Record<string, any> = { type: 'string' };
@@ -85,18 +110,18 @@ const zodToJsonSchema = (schema: any): Record<string, any> => {
     }
     return out;
   }
-  if (typeName === 'ZodNullable') return { anyOf: [zodToJsonSchema(def.innerType), { type: 'null' }] };
+  if (typeName === 'ZodNullable') return { anyOf: [zodNode(def.innerType, walk), { type: 'null' }] };
   if (typeName === 'ZodBoolean') return { type: 'boolean' };
-  if (typeName === 'ZodArray') return { type: 'array', items: zodToJsonSchema(zodArrayElement(schema)) };
+  if (typeName === 'ZodArray') return { type: 'array', items: zodNode(zodArrayElement(schema), walk) };
   if (typeName === 'ZodLiteral') {
     return Array.isArray(def.values) && def.values.length !== 1 ? { enum: def.values } : { const: def.values?.[0] ?? def.value };
   }
   if (typeName === 'ZodDate') return { type: 'string', format: 'date-time' };
-  if (typeName === 'ZodRecord') return { type: 'object', additionalProperties: zodToJsonSchema(def.valueType) };
-  if (typeName === 'ZodUnion' && Array.isArray(def.options)) return { anyOf: def.options.map(zodToJsonSchema) };
+  if (typeName === 'ZodRecord') return { type: 'object', additionalProperties: zodNode(def.valueType, walk) };
+  if (typeName === 'ZodUnion' && Array.isArray(def.options)) return { anyOf: def.options.map((o: any) => zodNode(o, walk)) };
   if (typeName === 'ZodEnum') return { type: 'string', enum: def.values ?? Object.values(def.entries ?? {}) };
   const inner = unwrapZod(schema);
-  return inner !== schema ? zodToJsonSchema(inner) : { type: 'object' };
+  return inner !== schema ? zodNode(inner, walk) : { type: 'object' };
 };
 
 const extractSchema = (schema: any): Record<string, any> => {
@@ -127,6 +152,9 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
   const paths: Record<string, Record<string, any>> = {};
   const normEx = (p: string): string => ('/' + p).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
   const excluded = new Set<string>(['/docs', '/docs/json', ...(options.excludePaths || [])].map(normEx));
+  const shared = new SharedSchemas();
+  // Parameters are listed one by one, so these need the object itself and not a reference to it
+  const objectSchema = (schema: any): Record<string, any> => shared.follow(shared.add(extractSchema(schema)));
   let usesBearer = false;
   let usesBasic = false;
 
@@ -161,23 +189,23 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
       const rs = (h as any).__routeSchemas;
       if (rs) {
         if (rs.detail) detail = rs.detail;
-        if (rs.params) paramSchemaObj = extractSchema(rs.params);
+        if (rs.params) paramSchemaObj = objectSchema(rs.params);
         if (rs.query) {
-          const qSchema = extractSchema(rs.query);
+          const qSchema = objectSchema(rs.query);
           const qReq = new Set<string>(qSchema.required || []);
           for (const [k, prop] of Object.entries(qSchema.properties || {})) {
             params.push({ name: k, in: 'query', required: qReq.has(k), schema: prop });
           }
         }
         if (rs.headers) {
-          const hSchema = extractSchema(rs.headers);
+          const hSchema = objectSchema(rs.headers);
           const hReq = new Set<string>(hSchema.required || []);
           for (const [k, prop] of Object.entries(hSchema.properties || {})) {
             params.push({ name: k, in: 'header', required: hReq.has(k), schema: prop });
           }
         }
         if (rs.cookies) {
-          const cSchema = extractSchema(rs.cookies);
+          const cSchema = objectSchema(rs.cookies);
           const cReq = new Set<string>(cSchema.required || []);
           for (const [k, prop] of Object.entries(cSchema.properties || {})) {
             params.push({ name: k, in: 'cookie', required: cReq.has(k), schema: prop });
@@ -192,7 +220,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
           required: true,
           content: {
             'application/json': {
-              schema: extractSchema((h as any).__schema)
+              schema: shared.add(extractSchema((h as any).__schema))
             }
           }
         };
@@ -239,14 +267,14 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
       for (const [code, subSchema] of Object.entries(responseSchema)) {
         responses[code] = {
           description: STATUS_DESCRIPTIONS[code] || `Response ${code}`,
-          content: { 'application/json': { schema: extractSchema(subSchema) } }
+          content: { 'application/json': { schema: shared.add(extractSchema(subSchema)) } }
         };
       }
     } else {
       responses['200'] = {
         description: 'Success',
         ...(responseSchema
-          ? { content: { 'application/json': { schema: extractSchema(responseSchema) } } }
+          ? { content: { 'application/json': { schema: shared.add(extractSchema(responseSchema)) } } }
           : {})
       };
     }
@@ -266,6 +294,10 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
   if (usesBearer) autoSchemes.bearerAuth = { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' };
   if (usesBasic) autoSchemes.basicAuth = { type: 'http', scheme: 'basic' };
   const mergedSchemes = { ...autoSchemes, ...(options.securitySchemes || {}) };
+  const components = {
+    ...(Object.keys(mergedSchemes).length > 0 ? { securitySchemes: mergedSchemes } : {}),
+    ...(Object.keys(shared.schemas).length > 0 ? { schemas: { ...shared.schemas } } : {})
+  };
 
   return {
     openapi: '3.1.0',
@@ -276,9 +308,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
     },
     ...(options.servers?.length ? { servers: options.servers } : {}),
     ...(options.tags?.length ? { tags: options.tags } : {}),
-    ...(Object.keys(mergedSchemes).length > 0
-      ? { components: { securitySchemes: mergedSchemes } }
-      : {}),
+    ...(Object.keys(components).length > 0 ? { components } : {}),
     ...(options.security?.length ? { security: options.security } : {}),
     paths
   };

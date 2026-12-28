@@ -119,11 +119,11 @@ const app = new BareJS()
 
 ## 4. Stability Status, Known Caveats, Breaking Changes & Deprecations
 
-### Pre-1.0 Stability Status (`0.3.x`)
+### Pre-1.0 Stability Status (`0.90.x`)
 
-BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capable core, evolving public surface):
+BareJS is currently in **active pre-1.0 (`0.90.x`)** development (production-capable core, evolving public surface):
 
-- **Patch releases (`0.3.x`):** Bug fixes, security hardening, and performance improvements. A fix can change behaviour before `v1.0.0`; such changes are listed under "Breaking Changes" or "Security" in `CHANGELOG.md`. `0.3.12` is one of these: see [Upgrading to 0.3.12](#upgrading-to-0312).
+- **Patch releases (`0.90.x`):** Bug fixes, security hardening, and performance improvements. A fix can change behaviour before `v1.0.0`; such changes are listed under "Breaking Changes" or "Security" in `CHANGELOG.md`. `0.3.12` is one of these: see [Upgrading to 0.3.12](#upgrading-to-0312).
 - **Minor releases (`0.x.0`):** May introduce breaking changes or remove previously `@deprecated` aliases, always documented with migration steps in `CHANGELOG.md` and this guide.
 - **Full SemVer stability guarantee:** Begins at `v1.0.0`.
 - **Verification baseline:** Every release is tested on **Bun**, **Node.js 22 & 24**, and **Deno 2.x**.
@@ -136,6 +136,17 @@ BareJS is currently in **active pre-1.0 (`0.3.x`)** development (production-capa
 - **WebSocket clients behind auth middleware:** Middleware registered before `app.ws()` runs on the upgrade request, and browsers cannot set `Authorization` on a WebSocket. Authenticate sockets with a cookie or a query token, or register public sockets before the auth middleware.
 - **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports. Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
 - **Synthetic `app.fetch(new Request(...))` vs Live HTTP Framing:** When calling `app.fetch(new Request(...))` directly (tests, micro-benchmarks, Edge), BareJS enforces streaming byte-limit checking via `readBodyWithLimit()` to guard against forged `Content-Length` OOM DoS. Over real HTTP drivers (`Bun.serve`, `nodeDriver`, `uWebSockets.js`), BareJS enables its internal `TRUSTED_FRAMING` fast-path for `Content-Length <= maxBodySize` without `Transfer-Encoding`.
+
+### Upgrading from 0.3.17
+
+The version after 0.3.17 is 0.90.0, because npm still blocks 0.4.0 to 0.12.0, which an earlier owner of the package name used. `^0.3.17` does not reach it: write `^0.90.0` in `package.json`.
+
+These apps need a change:
+
+- **A limit that is not a number throws when the app starts**, for example `rateLimit({ max: Number(process.env.MAX) })` without `MAX`. Such a limit did not exist before. Set the variable, or give a default: `Number(process.env.MAX ?? 100)`.
+- **Several `response` schemas on one route all count.** A reply that fits only the first one now gets `500`, and fields that a later schema leaves out are removed.
+- **`ctx.uploadStream()`**: read or cancel each file before you ask for the next part. A file that is read in the background ends with an error, unless it had already arrived in full.
+- **`barejs/edge`**: a route without a handler throws when it is added.
 
 ### Upgrading from 0.3.16
 

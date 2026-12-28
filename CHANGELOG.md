@@ -4,9 +4,13 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-12-28
+
+The number jumps from 0.3 to 0.90 because npm still blocks 0.4.0 to 0.12.0, which an earlier owner of the package name used. An app that asks for `^0.3.17` stays on 0.3: change it to `^0.90.0`.
+
 ### Added
 - **`app.cron()` at a time of the day**: the second argument can be a cron text, such as `app.cron('report', '0 9 * * 1', fn, { timezone: 'Asia/Vientiane' })`. Milliseconds work as before. Without `timezone`, the clock of the server counts. Each time runs at most once, also with `listenCluster()` or a shared `store`, and when the clocks change.
-- **`barejs/grpc`**: zero-dependency gRPC server subpath over `node:http2` (Bun 1.5+, Node.js 20+; separate port, not included in `barejs/edge`). Define messages in TypeScript with explicit field numbers via `proto`, emit `.proto` IDL with `toProto()`, declare services with `defineService()`, and mount with `app.use(grpc({ port, services }))`. Supports unary, server-streaming, client-streaming, and bidirectional streaming, TLS (`h2`), `reusePort`, `grpc-timeout` + cancel wired to a single `AbortSignal`, BareJS middleware integration (`ctx.user`, `401`/`403`/`429` mapping, `csrf()` bypass via internal gate symbol), bidirectional backpressure, graceful `app.stop()` drain, fatal startup error propagation, and limits for message size (4 MiB checked from the 5-byte header), nesting depth, 10-byte varints, strict UTF-8, streams/memory/headers per connection, and HTTP/2 Rapid Reset.
+- **`barejs/grpc`**: a gRPC server without dependencies, on Bun 1.5 or later and Node.js 20 or later. Messages and services are written in TypeScript, and `toProto()` prints the `.proto` file for other languages. `app.use(grpc({ port, services }))` starts it on its own port next to the app, behind the middleware that stands before it, so `bareAuth()` and `rateLimit()` count there too. The app itself can run on uWebSockets.js. With `samePort: true` gRPC answers on the port of `app.listen()` instead, on Bun and `node:http`; on Bun, each HTTP request of such an app then takes a few microseconds more. It has its own HTTP/2, all four kinds of calls, deadlines, TLS and limits against hostile clients. See the [reference](docs/reference.md#grpcoptions).
 - **Schemas on the routes of `barejs/edge`**: `body`, `query`, `params`, `headers`, `cookies`, `response`, `stripUnknown` and `maxBodySize`, as on `barejs`, with JSON Schema, TypeBox, Zod and Standard Schema. The bundle holds no schema library. `app.routes` gives the routes with their schemas to `generateOpenAPISpec()`, and the tools of `mcp()` show them. See [Schemas on routes](docs/guide.md#edge-schemas).
 - **`ctx.queryAll()`** on `barejs/edge`.
 
@@ -36,6 +40,11 @@ All notable changes to **BareJS** are documented in this file.
 - **`toIdempotencyStore()`**: when the store fails before the handler runs, the key can be used again. It answered `409` until its time was over.
 - **`cache()` on Bun**: a reply from the cache keeps the type of `new Response('text')`. It was sent as `application/octet-stream`, so a browser could offer it as a download.
 - **`revokeToken()`**: entries that have expired are removed as new ones come. They stayed in memory until there were a million of them, and in a worker of `listenCluster()` they stayed for good.
+- **`file()`** with `request`: a download that goes on after the file has changed gets the whole new file. `If-Range` was ignored, so the client joined parts of two versions. A part is sent only when `If-Range` has the strong `ETag` that you set in `headers`. `Range` no longer counts for `POST`, or when `status` is not `200`.
+- **`bareRpc()`**: a part of the path after a method can have a name that functions have, such as `api.post.name.get()` or `api.get.call.post()`.
+- **`metrics()`**: a `\r` in a label or a help text no longer makes Prometheus refuse the whole page. It is written as the two characters `\` and `r`.
+- **OpenAPI docs and `mcp()`**: schemas that are used twice under one id, or that hold themselves, can be shown. Their `$ref` led nowhere. They are now in `components.schemas`, and in `$defs` of a tool. A Zod schema that holds itself and a date made the docs page answer `500`.
+- **`bareClient()`** reads server-sent events of other servers that end their lines with `\r`.
 - **`storeMemoryDriver()`**: when the store fails during `save()`, no record is left behind that `list()` does not show.
 
 ## [0.3.17] - 2026-12-27

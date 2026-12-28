@@ -604,7 +604,7 @@ describeGrpc('barejs/grpc', () => {
         });
         req.on('error', () => resolve());
         req.on('close', () => resolve());
-        req.write(frameGrpcMessage(SumRequest.encode({ a: 2, b: 0 })));
+        req.end(frameGrpcMessage(SumRequest.encode({ a: 2, b: 0 })));
         setTimeout(() => req.close(http2.constants.NGHTTP2_CANCEL), 40);
       });
 
@@ -784,6 +784,43 @@ describeGrpc('barejs/grpc', () => {
     }
   });
 
+  it('await app.listen() waits for the gRPC server, and rejects when its port is taken', async () => {
+    const Msg = proto.message({ a: proto.int32(1) });
+    const service = defineService('S', { M: { request: Msg, response: Msg, handler: (x: { a: number }) => x } });
+    const make = (port: number) => {
+      const app = new BareJS();
+      const side = grpc({ port, services: [service] });
+      app.use(side);
+      app.get('/', () => 'up');
+      return { app, side };
+    };
+
+    const good = make(0);
+    const server: any = await good.app.listen(0, '127.0.0.1', false);
+    expect(good.side.port).toBeGreaterThan(0);
+    expect(server.then).toBeUndefined();
+    expect(await (await fetch(`http://127.0.0.1:${server.port}/`)).text()).toBe('up');
+    await good.app.stop(true);
+
+    // Two callers, and a stop() before the start
+    const twice = make(0);
+    const started: any = twice.app.listen(0, '127.0.0.1', false);
+    const [a, b] = await Promise.all([started, (async () => started)()]);
+    expect(a).toBe(b);
+    await twice.app.stop(true);
+    const early = make(0);
+    const waiting = (async () => early.app.listen(0, '127.0.0.1', false))();
+    await early.app.stop(true);
+    await waiting;
+
+    const blocker = net.createServer();
+    await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', r));
+    const bad = make((blocker.address() as net.AddressInfo).port);
+    await expect((async () => { await bad.app.listen(0, '127.0.0.1', false); })()).rejects.toThrow(/EADDRINUSE|in use/i);
+    expect(bad.side.port).toBeUndefined();
+    await new Promise((r) => blocker.close(r));
+  });
+
   it('rejects streaming payloads larger than maxMessageBytes without crashing', async () => {
     const srv = createGrpcServer({ maxMessageBytes: 1024 }).service('demo.Big', {
       Echo: {
@@ -822,6 +859,21 @@ describeGrpc('barejs/grpc', () => {
       expect(encoded).not.toContain('\0');
     }
     expect(encodeGrpcMessage('a\ud800b')).toBe('a%EF%BF%BDb');
+  });
+
+  it('encodes only "%" and what is not printable ASCII in grpc-message, so grpc-js shows it as written', () => {
+    let ascii = '';
+    for (let code = 0; code < 128; code++) {
+      const char = String.fromCharCode(code);
+      const plain = code > 0x20 && code <= 0x7e && char !== '%';
+      expect(encodeGrpcMessage(char)).toBe(plain ? char : `%${code.toString(16).toUpperCase().padStart(2, '0')}`);
+      ascii += char;
+    }
+    expect(encodeGrpcMessage(' a  b ')).toBe('%20a  b%20');
+    for (const message of [ascii, ' ', ' a ', 'Method not found: /t.T/No', '%3A 100%', 'ไม่พบ: /a, "b" 😀😀']) {
+      expect(decodeGrpcMessage(encodeGrpcMessage(message))).toBe(message);
+      expect(decodeURI(encodeGrpcMessage(message))).toBe(message);
+    }
   });
 
   it('sanitizes outgoing responseMetadata, trailers, and GrpcError.metadata against injection and reserved keys', async () => {
@@ -2073,6 +2125,30 @@ console.log('READY ' + h.port);
   it('rejects __proto__ field name in proto.message()', () => {
     expect(() => proto.message({ ['__proto__']: proto.string(1) } as any)).toThrow(/__proto__/);
     expect(() => proto.message({ __proto__: proto.string(1) } as any)).toThrow(/__proto__/);
+  });
+
+  it('writes numbers of 64 bits and texts as every other library does', () => {
+    const All = proto.message({ a: proto.int64(1), b: proto.uint64(2), c: proto.sint64(3), d: proto.int32(4), s: proto.string(5) }, 'All');
+    const varint = (value: bigint) => {
+      let v = BigInt.asUintN(64, value);
+      const out: number[] = [];
+      for (; v >= 128n; v >>= 7n) out.push(Number(v & 127n) | 128);
+      return [...out, Number(v)];
+    };
+    const numbers = [1n, 127n, 128n, 2n ** 28n - 1n, 2n ** 28n, 2n ** 32n, 2n ** 53n + 1n, 2n ** 56n, 2n ** 63n - 1n, -1n, -128n, -(2n ** 31n), -(2n ** 63n)];
+    for (const n of numbers) {
+      const d = Number(BigInt.asIntN(32, n));
+      const bytes = All.encode({ a: n, b: BigInt.asUintN(64, n), c: n, d, s: '' });
+      expect([...bytes]).toEqual([8, ...varint(n), 16, ...varint(n), 24, ...varint((n << 1n) ^ (n >> 63n)), ...(d !== 0 ? [32, ...varint(BigInt(d))] : [])]);
+      expect(All.decode(bytes)).toMatchObject({ a: n, b: BigInt.asUintN(64, n), c: n, d });
+    }
+    const texts = ['a', 'x'.repeat(64), 'x'.repeat(65), 'ສະບາຍດີ', `${'x'.repeat(63)}é`, '\ufeffb', '\0\x7f\x80', '\ud800!', '😀'.repeat(50)];
+    for (const s of texts) {
+      const utf8 = new TextEncoder().encode(s);
+      const bytes = All.encode({ a: 0n, b: 0n, c: 0n, d: 0, s });
+      expect([...bytes]).toEqual([42, ...varint(BigInt(utf8.length)), ...utf8]);
+      expect((All.decode(bytes) as any).s).toBe(new TextDecoder('utf-8', { ignoreBOM: true }).decode(utf8));
+    }
   });
 });
 

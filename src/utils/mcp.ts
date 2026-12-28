@@ -10,6 +10,7 @@ import { isAllowedOrigin } from '../core/origin';
 import type { Context } from '../core/context';
 import { isRpcId } from '../core/safe-json';
 import { generateOpenAPISpec } from './openapi';
+import { followRef, standAlone } from './schema-refs';
 import { encodeText } from '../core/encode';
 import { EdgeRadixNode, expandOptional } from '../edge/radix';
 
@@ -476,7 +477,8 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           }
 
           // Request body schema
-          const bodySchema = op?.requestBody?.content?.['application/json']?.schema;
+          const shared = spec.components?.schemas ?? {};
+          const bodySchema = followRef(op?.requestBody?.content?.['application/json']?.schema, shared);
           let hasBody = false;
           let wrappedBody = false;
           if (bodySchema && typeof bodySchema === 'object') {
@@ -499,6 +501,9 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             hasBody = true;
           }
 
+          const defs: Record<string, any> = {};
+          for (const key of Object.keys(properties)) properties[key] = standAlone(properties[key], shared, defs);
+
           const description = [op?.summary, op?.description].filter(Boolean).join(' — ') || `${method} ${normPath}`;
           tools.push({
             name: toolName,
@@ -506,7 +511,8 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
             inputSchema: {
               type: 'object',
               properties,
-              ...(required.length > 0 ? { required } : {})
+              ...(required.length > 0 ? { required } : {}),
+              ...(Object.keys(defs).length > 0 ? { $defs: defs } : {})
             },
             kind: 'route',
             method,

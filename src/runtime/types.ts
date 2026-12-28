@@ -28,6 +28,8 @@ export interface ServeOptions {
   lazyFetch?: () => ((req: LazyRequest, peerIp?: string) => Response | Promise<Response>) | null;
   routes?: Record<string, any>;
   engine?: 'auto' | 'http' | 'uws';
+  /** Something else also answers on the port (gRPC with `samePort`). On Bun it listens there, and the server inside only. */
+  sharesPort?: boolean;
   tls?: ServeTlsOptions;
   /** Enable HTTP/2 (supported by Bun 1.5+) */
   http2?: boolean;

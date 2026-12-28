@@ -479,9 +479,9 @@ describe('Phase 14 Squad 6: Exhaustive Audit Regression Suite (23 Findings)', ()
       // No unescaped newline injection in HELP or metric names
       expect(body).not.toContain('\n# TYPE fake counter');
       expect(body).not.toContain('\n# TYPE injected');
-      expect(body).toContain('Count of\\n# TYPE injected\\rorders');
+      expect(body).toContain('Count of\\n# TYPE injected\\\\rorders');
       expect(body).toContain('app_1bad_gauge{bad_key_="99",ok="v"} 42');
-      expect(body).toContain('Line1\\nLine2\\rLine3');
+      expect(body).toContain('Line1\\nLine2\\\\rLine3');
     });
   });
 

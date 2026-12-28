@@ -160,12 +160,11 @@ app.use((ctx, next) => {
   return next();
 });
 
+const SAME_PORT = process.env.GRPC_SAME_PORT === '1';
+const tls = USE_TLS ? { tls: { key: TEST_KEY, cert: TEST_CERT } } : {};
 const plugin = grpc({
-  port: GRPC_PORT,
-  host: '127.0.0.1',
-  reusePort: USE_REUSE,
   services: [mainSvc, authSvc],
-  ...(USE_TLS ? { tls: { key: TEST_KEY, cert: TEST_CERT } } : {})
+  ...(SAME_PORT ? { samePort: true } : { port: GRPC_PORT, host: '127.0.0.1', reusePort: USE_REUSE, ...tls })
 });
 app.use(plugin);
 
@@ -187,7 +186,7 @@ app.get('/token', async () => ({
 
 app.post('/csrf-check', () => ({ ok: true }));
 
-const httpHandle = app.listen(HTTP_PORT, '127.0.0.1', USE_REUSE);
+const httpHandle = app.listen(HTTP_PORT, '127.0.0.1', USE_REUSE, SAME_PORT ? tls : {});
 
 async function waitReady() {
   for (let i = 0; i < 400; i++) {

@@ -1059,7 +1059,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       await new Promise<void>((resolve, reject) => {
         http2Server.once('error', reject);
         const listenConfig: { port: number; host: string; reusePort?: boolean } = { port, host };
-        if (reusePort) listenConfig.reusePort = true;
+        // Node.js has it on Linux only and throws elsewhere. app.listen() asks for it by default, and leaves it out there too.
+        if (reusePort && (process.versions.bun || process.platform === 'linux')) listenConfig.reusePort = true;
         http2Server.listen(listenConfig, () => {
           http2Server.removeListener('error', reject);
           http2Server.on('error', () => {});

@@ -415,7 +415,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
   {
     name: 'grpc-server',
     file: 'src/grpc/server.ts',
-    minScore: 65,
+    minScore: 69,
     tests: [
       'tests/mutation-grpc-server.test.ts',
       'tests/grpc.test.ts',

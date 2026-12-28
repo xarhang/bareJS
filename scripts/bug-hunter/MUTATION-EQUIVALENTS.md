@@ -28,7 +28,7 @@ The tests of a target must pass in the copy that the mutation run makes, or ever
 | `grpc-status`, `grpc-proto` | 100%, 90.2% | 90 |
 | `grpc-plugin` | 90.7% (39 of 43) | 88 |
 | `grpc-framing` | 78% (32 of 41) | 76 |
-| `grpc-server` | 66% | 65 |
+| `grpc-server` | 70.2% (174 of 248) | 69 |
 
 `static`, `response-projector`, `multipart` and the server of gRPC stay under 90%: what is left is mostly fast paths, caches and guards that overlap, with the same answer, and `src/` is not changed only for a score.
 
@@ -92,6 +92,7 @@ The tests of a target must pass in the copy that the mutation run makes, or ever
 
 ## `grpc-plugin`, `grpc-server`
 - A call ends in several ways at once (`finished`, `stream.closed`, `stream.destroyed`, `ac.signal.aborted`, `streamError`, `settled`), and each step checks all of them. One check less is caught by the next one or by the `try` around `respond()` and `write()`.
-- 119 survivors of an older version of the server were run again on Node.js 24 with both gRPC test files, then 8 seconds of fuzz area 18 on Bun and Node.js. Two were caught on Node.js and one by the fuzzer (`session.closed` in `stop()`). 116 showed no difference. The server has 84 survivors now, in the same guards. They were not run again.
+- 82 survivors were run on Node.js 24 and Bun through 4,896 cases in which a call ends in two or three ways at the same moment: reset, lost connection, broken message, end of the request, deadline and `stop()`, each at six places of a call, with six ways for the handler to end. What a client and a handler see was compared with the real code, and each difference was run 6 more times. That gave the tests in "gRPC when things happen together": among others a handler that fails because of the deadline (`INTERNAL` instead of `DEADLINE_EXCEEDED`), messages that reach a handler after its reply, a timer that stays until a deadline of hours, and the next interceptor of a call that is over.
+- What is left gave the same answer in all of these cases. Boundaries of the queue (`>=` against `>`) are one message more or less before the client has to wait.
 - The size of the header list: Bun refuses a list that is too long itself, so only the tests on Node.js reach `RESOURCE_EXHAUSTED`.
-- Not shown one by one: that no race exists where a removed guard matters. That is why the threshold is the measured score and not 90.
+- Not covered: calls over TLS, a client that does not read, and more than one call on a connection at that moment. That is why the threshold is the measured score and not 90.

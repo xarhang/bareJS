@@ -149,6 +149,25 @@ describeGrpc('gRPC when things happen together', () => {
     }
   });
 
+  it('a second stop() that waits too does not cut the calls', async () => {
+    const { handle, client } = await start(createGrpcServer().service('S', { Slow: def(async (m: M) => { await later(150); return m; }) }));
+    const { req, done } = open(client, '/S/Slow');
+    req.end(msg(1));
+    await later(40);
+    await Promise.all([handle.stop(2000), later(20).then(() => handle.stop(2000))]);
+    expect((await done).status).toBe(0);
+  });
+
+  it('stop(0) tells the handlers at once', async () => {
+    let signal: AbortSignal | undefined;
+    const { handle, client } = await start(createGrpcServer().service('S', { Hold: def((_: M, ctx: GrpcContext) => { signal = ctx.signal; return later(200); }) }));
+    open(client, '/S/Hold').req.end(msg(1));
+    await until(() => signal);
+    const stopped = handle.stop(0);
+    expect([signal!.aborted, (signal!.reason as GrpcError).status]).toEqual([true, GrpcStatus.UNAVAILABLE]);
+    await stopped;
+  });
+
   it('app.stop(true) after app.stop() cuts the calls too', async () => {
     const plugin = grpc({ port: 0, host: '127.0.0.1', services: [defineService('S', { Hold: def(() => later(4000)) })] });
     const app = new BareJS().use(plugin as any);
@@ -228,6 +247,71 @@ describeGrpc('gRPC when things happen together', () => {
     }
   });
 
+  it('keeps DEADLINE_EXCEEDED when the handler fails because of it', async () => {
+    const { call } = await start(createGrpcServer().service('S', {
+      Many: def(async function* (m: M, ctx: GrpcContext) {
+        yield m;
+        await new Promise((_, fail) => ctx.signal.addEventListener('abort', () => fail(new Error('stopped'))));
+      }, 'server-stream')
+    }));
+    const { value } = await quiet(() => call('/S/Many', msg(1), { 'grpc-timeout': '60m' }));
+    expect([value.status, value.message, value.out.length]).toEqual([GrpcStatus.DEADLINE_EXCEEDED, 'Deadline exceeded', 1]);
+  });
+
+  it('sends all of a large reply while the client is still sending', async () => {
+    const { client } = await start(createGrpcServer().service('S', { Up: def(() => ({ n: 1, s: 'x'.repeat(1_000_000) }), 'client-stream') }));
+    const { req, done } = open(client, '/S/Up');
+    req.pause();
+    req.write(msg(1));
+    await later(100);
+    req.resume();
+    const reply = await done;
+    expect([reply.status, reply.out[0]?.s.length]).toEqual([0, 1_000_000]);
+  });
+
+  it('gives a handler that still reads nothing after its reply', async () => {
+    const seen: any[] = [];
+    let reading: Promise<unknown> | undefined;
+    const { client } = await start(createGrpcServer().service('S', {
+      Up: def((input: AsyncIterable<M>) => {
+        reading = (async () => { try { for await (const m of input) seen.push(m.n); } catch (err: any) { seen.push(err.status); } })();
+        return { n: 1, s: 'x'.repeat(1_000_000) };
+      }, 'client-stream')
+    }));
+    const { req, done } = open(client, '/S/Up');
+    req.pause();
+    req.write(new Uint8Array(0));
+    await until(() => reading);
+    for (const part of [msg(7), frameGrpcMessage(new Uint8Array([0xff]))]) { req.write(part); await later(30); }
+    req.end();
+    req.resume();
+    expect((await done).status).toBe(0);
+    await reading;
+    expect(seen).toEqual([]);
+  });
+
+  it('does not log a bad reply that nobody waits for', async () => {
+    let ended = 0;
+    const { client, call } = await start(createGrpcServer().service('S', {
+      Go: def(async (_: M, ctx: GrpcContext) => {
+        await new Promise((r) => ctx.signal.addEventListener('abort', r));
+        ended++;
+        return { n: Symbol('no number') };
+      })
+    }));
+    const { logs } = await quiet(async () => {
+      await call('/S/Go', msg(1), { 'grpc-timeout': '30m' });
+      const { req, done } = open(client, '/S/Go');
+      req.end(msg(1));
+      await later(30);
+      req.close(http2.constants.NGHTTP2_CANCEL);
+      await done;
+      await until(() => ended === 2);
+      await later(20);
+    });
+    expect([ended, logs]).toEqual([2, []]);
+  });
+
   it('does not run the next interceptor when the client has left', async () => {
     let second = 0;
     let left: Promise<unknown> | undefined;
@@ -247,6 +331,49 @@ describeGrpc('gRPC when things happen together', () => {
     await left;
     await later(20);
     expect(second).toBe(0);
+  });
+});
+
+describeGrpc('gRPC beside app.listen()', () => {
+  it('starts with the defaults of app.listen(), also where Node.js cannot share a port', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const listen = net.Server.prototype.listen;
+    // As on macOS and Windows, where the tests run this too
+    net.Server.prototype.listen = function (this: net.Server, ...args: any[]) {
+      if (!process.versions.bun && args[0]?.reusePort) throw Object.assign(new Error('listen ENOTSUP'), { code: 'ENOTSUP' });
+      return (listen as any).apply(this, args);
+    } as any;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+    cleanup.push(() => { Object.defineProperty(process, 'platform', platform); net.Server.prototype.listen = listen; });
+    const plugin = grpc({ port: 0, services: [defineService('S', { Go: def((m: M) => m) })] });
+    const app = new BareJS().use(plugin as any);
+    cleanup.push(() => app.stop(true));
+    await app.listen(0, '127.0.0.1');
+    await until(() => plugin.port);
+    const client = http2.connect(`http://127.0.0.1:${plugin.port}`);
+    client.on('error', () => {});
+    cleanup.push(() => client.destroy());
+    expect((await call(client, '/S/Go')).status).toBe(0);
+  });
+});
+
+describeGrpc('gRPC request headers', () => {
+  it('refuses a call without a content-type, and goes on', async () => {
+    const { client, call } = await start(createGrpcServer().service('S', { Go: def((m: M) => m) }));
+    const req = client.request({ ':method': 'POST', ':path': '/S/Go', te: 'trailers' });
+    const status = new Promise((r) => { req.on('response', (h) => r(h['grpc-status'])); req.on('error', r); });
+    req.end(msg(1));
+    expect(await status).toBe(String(GrpcStatus.INVALID_ARGUMENT));
+    expect((await call('/S/Go')).status).toBe(0);
+  });
+
+  it('counts each value of a header that comes several times', async () => {
+    let calls = 0;
+    const { call } = await start(createGrpcServer({ maxHeaderListBytes: 4096 }).service('S', { Go: def((m: M) => { calls++; return m; }) }));
+    expect((await call('/S/Go', msg(1), { 'set-cookie': ['a=1', 'b=2'] })).status).toBe(0);
+    // Bun refuses the call itself
+    expect([GrpcStatus.RESOURCE_EXHAUSTED, -1]).toContain((await call('/S/Go', msg(1), { 'set-cookie': Array(8).fill('a'.repeat(1000)) })).status as any);
+    expect(calls).toBe(1);
   });
 });
 

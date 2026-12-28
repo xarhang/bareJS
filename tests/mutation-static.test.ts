@@ -372,7 +372,7 @@ describe('mutation-static: staticFile', () => {
     writeFileSync(join(dir, 'a.' + 'x'.repeat(15)), 'e16');
     writeFileSync(join(dir, 'b.' + 'y'.repeat(16)), 'e17');
     mkdirSync(join(dir, '.well-known-dir'));
-    writeFileSync(join(dir, 'dir', 'c').replace('/dir/', '/.well-known-dir/'), 'ok');
+    writeFileSync(join(dir, '.well-known-dir', 'c'), 'ok');
 
     let openCalls = 0;
     setRuntime({

@@ -161,14 +161,42 @@ function wireTypeFor(field: ProtoFieldDef<any>): number {
   }
 }
 
+const MAX_KEPT_WRITER = 65_536;
+
+/** Up to here the length takes one byte. */
+const SHORT_TEXT = 64;
+
+/** Reads bytes below 128 as text. Bun and Node.js have a function for it that is faster than a decoder. */
+const asciiText: (bytes: Uint8Array) => string = (() => {
+  const slice = (globalThis as any).Buffer?.prototype.latin1Slice;
+  return typeof slice === 'function' ? (bytes) => slice.call(bytes, 0, bytes.length) : (bytes) => textDecoder.decode(bytes);
+})();
+
+/** Half surrogate pairs become U+FFFD, as with the encoder. */
+const utf8Write = (globalThis as any).Buffer?.prototype.utf8Write as
+  | ((this: Uint8Array, text: string, offset: number, length: number) => number)
+  | undefined;
+
+/** For the change between a BigInt and two numbers of 32 bits. */
+const halves = new DataView(new ArrayBuffer(8));
+
 class ByteWriter {
-  private buf: Uint8Array;
+  public buf: Uint8Array;
   private view: DataView;
-  private pos: number = 0;
+  public pos: number = 0;
 
   public constructor(initialSize: number = 64) {
     this.buf = new Uint8Array(initialSize);
     this.view = new DataView(this.buf.buffer);
+  }
+
+  /** For the next message. A large buffer is not kept for it. */
+  public reset(): void {
+    this.pos = 0;
+    if (this.buf.byteLength > MAX_KEPT_WRITER) {
+      this.buf = new Uint8Array(256);
+      this.view = new DataView(this.buf.buffer);
+    }
   }
 
   private ensure(extra: number): void {
@@ -198,18 +226,24 @@ class ByteWriter {
       this.writeVarint32(n);
       return;
     }
-    // Proto3 negative int32 is encoded as 10-byte two's-complement 64-bit varint
-    this.writeVarint64(BigInt(n));
+    // Proto3 writes a negative int32 as 64 bits, which takes 10 bytes
+    this.writeHalves(n >>> 0, 0xffffffff);
   }
 
   public writeVarint64(value: bigint): void {
-    let v = BigInt.asUintN(64, value);
+    halves.setBigInt64(0, value, true);
+    this.writeHalves(halves.getUint32(0, true), halves.getUint32(4, true));
+  }
+
+  /** A varint of 64 bits, without the price of BigInt for each byte. */
+  private writeHalves(low: number, high: number): void {
     this.ensure(10);
-    while (v >= 0x80n) {
-      this.buf[this.pos++] = Number(v & 0x7fn) | 0x80;
-      v >>= 7n;
+    while (high > 0 || low >= 0x80) {
+      this.buf[this.pos++] = (low & 0x7f) | 0x80;
+      low = ((low >>> 7) | (high << 25)) >>> 0;
+      high >>>= 7;
     }
-    this.buf[this.pos++] = Number(v);
+    this.buf[this.pos++] = low;
   }
 
   public writeSint32(value: number): void {
@@ -274,22 +308,60 @@ class ByteWriter {
     this.writeBytesRaw(bytes);
   }
 
+  public writeString(text: string): void {
+    const { length } = text;
+    if (length <= SHORT_TEXT) {
+      // Most texts are short and ASCII, and then this takes less time than a call of the encoder
+      this.ensure(length + 1);
+      const { buf } = this;
+      let at = this.pos;
+      buf[at++] = length;
+      let all = 0;
+      for (let i = 0; i < length; i++) {
+        const c = text.charCodeAt(i);
+        all |= c;
+        buf[at + i] = c;
+      }
+      if (all < 0x80) {
+        this.pos = at + length;
+        return;
+      }
+    }
+    if (utf8Write === undefined) {
+      this.writeLengthDelimited(textEncoder.encode(text));
+      return;
+    }
+    // Straight into the message, without a copy in between
+    const size = Buffer.byteLength(text);
+    this.writeVarint32(size);
+    this.ensure(size);
+    if (utf8Write.call(this.buf, text, this.pos, size) !== size) throw new Error('[BareJS gRPC] Cannot encode text');
+    this.pos += size;
+  }
+
   public finish(): Uint8Array {
     return this.buf.slice(0, this.pos);
   }
 }
 
+/** Writers for messages that are being encoded now: one inside the other needs its own. */
+const writers: ByteWriter[] = [];
+let writersInUse = 0;
+
 class ByteReader {
   private readonly buf: Uint8Array;
-  private readonly view: DataView;
+  private dataView: DataView | undefined = undefined;
   public pos: number;
   public readonly end: number;
 
   public constructor(buf: Uint8Array, start: number = 0, end: number = buf.byteLength) {
     this.buf = buf;
-    this.view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     this.pos = start;
     this.end = end;
+  }
+
+  private get view(): DataView {
+    return (this.dataView ??= new DataView(this.buf.buffer, this.buf.byteOffset, this.buf.byteLength));
   }
 
   public hasMore(): boolean {
@@ -297,38 +369,58 @@ class ByteReader {
   }
 
   public readVarint64(): bigint {
-    let result = 0n;
-    let shift = 0n;
-    while (this.pos < this.end) {
+    // 28, 28 and 8 bits
+    let first = 0;
+    let second = 0;
+    let third = 0;
+    for (let shift = 0; this.pos < this.end; shift += 7) {
       const b = this.buf[this.pos++]!;
-      if (shift === 63n && b > 1) {
-        throw new Error('[BareJS gRPC] Protobuf varint overflow');
-      }
-      result |= BigInt(b & 0x7f) << shift;
-      if ((b & 0x80) === 0) return result;
-      shift += 7n;
-      if (shift >= 70n) throw new Error('[BareJS gRPC] Protobuf varint overflow');
+      if (shift < 28) first |= (b & 0x7f) << shift;
+      else if (shift < 56) second |= (b & 0x7f) << (shift - 28);
+      else if (shift < 63) third |= b & 0x7f;
+      else if (b > 1) throw new Error('[BareJS gRPC] Protobuf varint overflow');
+      else third |= b << 7;
+      if (b >= 0x80) continue;
+      if (second === 0 && third === 0) return BigInt(first);
+      halves.setInt32(0, first | (second << 28), true);
+      halves.setInt32(4, (second >>> 4) | (third << 24), true);
+      return halves.getBigUint64(0, true);
     }
     throw new Error('[BareJS gRPC] Truncated protobuf varint');
   }
 
+  /** The low 32 bits of a varint. A negative int32 comes as 10 bytes. */
   public readVarint32(): number {
-    const startPos = this.pos;
     let result = 0;
     let shift = 0;
     while (this.pos < this.end) {
       const b = this.buf[this.pos++]!;
-      if (shift < 28) {
-        result |= (b & 0x7f) << shift;
-        if ((b & 0x80) === 0) return result >>> 0;
-        shift += 7;
-      } else {
-        // Fallback to BigInt for 5..10 byte varints (e.g. values >= 2^28 or negative int32)
-        this.pos = startPos;
-        return Number(BigInt.asUintN(32, this.readVarint64()));
-      }
+      if (shift < 32) result |= (b & 0x7f) << shift;
+      else if (shift === 63 && b > 1) throw new Error('[BareJS gRPC] Protobuf varint overflow');
+      if ((b & 0x80) === 0) return result >>> 0;
+      shift += 7;
     }
     throw new Error('[BareJS gRPC] Truncated protobuf varint');
+  }
+
+  /** A varint of any size, exact as far as a number can be: for tags and lengths, which are compared with small limits. */
+  private readVarint(): number {
+    const { buf, end } = this;
+    const start = this.pos;
+    let result = 0;
+    for (let shift = 0; shift < 28 && this.pos < end; shift += 7) {
+      const b = buf[this.pos++]!;
+      result |= (b & 0x7f) << shift;
+      if (b < 0x80) return result;
+    }
+    this.pos = start;
+    return Number(this.readVarint64());
+  }
+
+  public readTag(): number {
+    const tag = this.readVarint();
+    if (tag > 0xffffffff) throw new Error('[BareJS gRPC] Invalid protobuf tag');
+    return tag;
   }
 
   public readFixed32(): number {
@@ -374,14 +466,23 @@ class ByteReader {
   }
 
   public readLengthDelimited(): Uint8Array {
-    const lenBig = this.readVarint64();
-    if (lenBig > BigInt(this.end - this.pos)) {
+    const len = this.readVarint();
+    if (len > this.end - this.pos) {
       throw new Error('[BareJS gRPC] Truncated length-delimited field');
     }
-    const len = Number(lenBig);
     const slice = this.buf.subarray(this.pos, this.pos + len);
     this.pos += len;
     return slice;
+  }
+
+  public readString(): string {
+    const bytes = this.readLengthDelimited();
+    if (bytes.length <= SHORT_TEXT) {
+      let all = 0;
+      for (let i = 0; i < bytes.length; i++) all |= bytes[i]!;
+      if (all < 0x80) return asciiText(bytes);
+    }
+    return textDecoder.decode(bytes);
   }
 
   public skipField(wireType: number): void {
@@ -394,11 +495,11 @@ class ByteReader {
         this.pos += 8;
         return;
       case 2: {
-        const lenBig = this.readVarint64();
-        if (lenBig > BigInt(this.end - this.pos)) {
+        const len = this.readVarint();
+        if (len > this.end - this.pos) {
           throw new Error('[BareJS gRPC] Truncated length-delimited field');
         }
-        this.pos += Number(lenBig);
+        this.pos += len;
         return;
       }
       case 5:
@@ -521,7 +622,7 @@ function writeScalarValue(writer: ByteWriter, kind: ProtoFieldDef<any>['kind'], 
       writer.writeVarint32(value ? 1 : 0);
       return;
     case 'string':
-      writer.writeLengthDelimited(textEncoder.encode(String(value)));
+      writer.writeString(String(value));
       return;
     case 'bytes':
       writer.writeLengthDelimited(value instanceof Uint8Array ? value : new Uint8Array(value));
@@ -535,7 +636,7 @@ function readScalarValue(reader: ByteReader, kind: ProtoFieldDef<any>['kind']): 
   switch (kind) {
     case 'int32':
     case 'enum':
-      return Number(BigInt.asIntN(32, reader.readVarint64()));
+      return reader.readVarint32() | 0;
     case 'uint32':
       return reader.readVarint32();
     case 'sint32': {
@@ -565,7 +666,7 @@ function readScalarValue(reader: ByteReader, kind: ProtoFieldDef<any>['kind']): 
     case 'bool':
       return reader.readVarint64() !== 0n;
     case 'string':
-      return textDecoder.decode(reader.readLengthDelimited());
+      return reader.readString();
     case 'bytes':
       return reader.readLengthDelimited().slice();
     default:
@@ -642,6 +743,8 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
   entries: Array<[string, ProtoFieldDef<any>]>,
   byNumber: Map<number, { name: string; field: ProtoFieldDef<any> }>,
   bytes: Uint8Array,
+  start: number,
+  end: number,
   maxDepth: number,
   depth: number,
   target?: Record<string, any>
@@ -657,13 +760,9 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
     }
   }
 
-  const reader = new ByteReader(bytes);
+  const reader = new ByteReader(bytes, start, end);
   while (reader.hasMore()) {
-    const tagBig = reader.readVarint64();
-    if (tagBig > 0xffffffffn) {
-      throw new Error('[BareJS gRPC] Invalid protobuf tag');
-    }
-    const tag = Number(tagBig);
+    const tag = reader.readTag();
     const fieldNumber = tag >>> 3;
     const wireType = tag & 7;
     if (fieldNumber === 0) {
@@ -717,11 +816,7 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
       let k: any = defaultValueFor(keyField);
       let v: any = defaultValueFor(valueField);
       while (entryReader.hasMore()) {
-        const eTagBig = entryReader.readVarint64();
-        if (eTagBig > 0xffffffffn) {
-          throw new Error('[BareJS gRPC] Invalid protobuf tag');
-        }
-        const eTag = Number(eTagBig);
+        const eTag = entryReader.readTag();
         const eNum = eTag >>> 3;
         const eWire = eTag & 7;
         if (eNum === 0) {
@@ -772,9 +867,43 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
 }
 
 const INTERNAL_DECODE = Symbol('barejs.grpc.decode');
+const INTERNAL_ENCODE = Symbol('barejs.grpc.encode');
 
 interface InternalCodec<T> extends ProtoCodec<T> {
-  [INTERNAL_DECODE]?: (bytes: Uint8Array, maxDepth: number, depth: number, target?: Record<string, any>) => T;
+  [INTERNAL_DECODE]?: (
+    bytes: Uint8Array,
+    start: number,
+    end: number,
+    maxDepth: number,
+    depth: number,
+    target?: Record<string, any>
+  ) => T;
+  [INTERNAL_ENCODE]?: (writer: ByteWriter, value: T) => void;
+}
+
+/** For the server: decodes a message where it lies, among other bytes. */
+export function decodeAt<T>(codec: ProtoCodec<T>, bytes: Uint8Array, start: number, end: number, options: ProtoDecodeOptions & { maxDepth: number }): T {
+  const internal = (codec as InternalCodec<T>)[INTERNAL_DECODE];
+  if (internal !== undefined) return internal(bytes, start, end, options.maxDepth, 0);
+  return codec.decode(bytes.subarray(start, end), options);
+}
+
+/** For the server: calls `use` with the encoded message, which is in `bytes` only until `use` returns. */
+export function encodeInto<T>(codec: ProtoCodec<T>, value: T, use: (bytes: Uint8Array, length: number) => void): void {
+  const internal = (codec as InternalCodec<T>)[INTERNAL_ENCODE];
+  if (internal === undefined) {
+    const encoded = codec.encode(value);
+    use(encoded, encoded.byteLength);
+    return;
+  }
+  const writer = (writers[writersInUse++] ??= new ByteWriter());
+  try {
+    internal(writer, value);
+    use(writer.buf, writer.pos);
+  } finally {
+    writer.reset();
+    writersInUse--;
+  }
 }
 
 function decodeWithDepth(
@@ -785,7 +914,7 @@ function decodeWithDepth(
   target?: Record<string, any>
 ): any {
   const internal = (codec as InternalCodec<any>)[INTERNAL_DECODE];
-  if (internal) return internal(bytes, maxDepth, depth, target);
+  if (internal) return internal(bytes, 0, bytes.byteLength, maxDepth, depth, target);
   if (depth > maxDepth) {
     throw new Error(`[BareJS gRPC] Protobuf nesting depth exceeds maxDepth (${maxDepth})`);
   }
@@ -958,34 +1087,46 @@ export const proto: ProtoBuilder = {
 
     const decodeInternal = (
       bytes: Uint8Array,
+      start: number,
+      end: number,
       maxDepth: number,
       depth: number,
       target?: Record<string, any>
     ): ProtoMessageType<F> =>
-      decodeMessageInternal<F>(entries, byNumber, bytes, maxDepth, depth, target);
+      decodeMessageInternal<F>(entries, byNumber, bytes, start, end, maxDepth, depth, target);
+
+    const encodeInternal = (writer: ByteWriter, value: ProtoMessageType<F>): void => {
+      const obj = value as Record<string, any>;
+      for (let i = 0; i < entries.length; i++) {
+        const [propName, field] = entries[i]!;
+        const fieldValue = obj[propName];
+        // A field may be called "constructor" or "toString": when it is not set, the read finds the one of Object
+        if (fieldValue === (Object.prototype as any)[propName] && !Object.prototype.hasOwnProperty.call(obj, propName)) continue;
+        encodeField(writer, field, fieldValue, false);
+      }
+    };
 
     const codec: InternalCodec<ProtoMessageType<F>> = {
       ...(name ? { name } : {}),
       fields,
       [INTERNAL_DECODE]: decodeInternal,
+      [INTERNAL_ENCODE]: encodeInternal,
       encode(value: ProtoMessageType<F>): Uint8Array {
-        const writer = new ByteWriter();
-        const obj = value as Record<string, any>;
-        for (let i = 0; i < entries.length; i++) {
-          const [propName, field] = entries[i]!;
-          const fieldValue = obj[propName];
-          // A field may be called "constructor" or "toString": when it is not set, the read finds the one of Object
-          if (fieldValue === (Object.prototype as any)[propName] && !Object.prototype.hasOwnProperty.call(obj, propName)) continue;
-          encodeField(writer, field, fieldValue, false);
+        const writer = (writers[writersInUse++] ??= new ByteWriter());
+        try {
+          encodeInternal(writer, value);
+          return writer.finish();
+        } finally {
+          writer.reset();
+          writersInUse--;
         }
-        return writer.finish();
       },
       decode(bytes: Uint8Array, options?: ProtoDecodeOptions): ProtoMessageType<F> {
         const maxDepth = options?.maxDepth ?? DEFAULT_MAX_PROTO_DEPTH;
         if (!Number.isInteger(maxDepth) || maxDepth < 1) {
           throw new RangeError('[BareJS gRPC] maxDepth must be a positive integer');
         }
-        return decodeInternal(bytes, maxDepth, 0);
+        return decodeInternal(bytes, 0, bytes.byteLength, maxDepth, 0);
       }
     };
     return codec;

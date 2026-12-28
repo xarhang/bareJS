@@ -40,11 +40,13 @@ export interface MetricsOptions {
 
 const DEFAULT_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
 
+// The format has no escape for \r, and readers that take it as the end of a line would see a forged metric: it is written as
+// the two characters "\\" and "r".
 const escapeLabel = (v: string | number): string =>
-  String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+  String(v).replace(/\r/g, '\\r').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 
 const escapeHelp = (s: string): string =>
-  String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+  String(s).replace(/\r/g, '\\r').replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
 
 const sanitizeMetricName = (name: string): string => {
   const cleaned = String(name).replace(/[^a-zA-Z0-9_:]/g, '_');

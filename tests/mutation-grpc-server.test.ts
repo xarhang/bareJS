@@ -104,7 +104,7 @@ describeGrpc('gRPC when the clock is set back', () => {
   });
 });
 
-describeGrpc('gRPC metadata that HTTP/2 refuses', () => {
+describeGrpc('gRPC metadata that node:http2 refuses', () => {
   const bad = { 'retry-after': ['1', '2'] };
   const service = {
     Head: def((m: M, ctx: GrpcContext) => { Object.assign(ctx.responseMetadata, bad); return m; }),
@@ -114,12 +114,13 @@ describeGrpc('gRPC metadata that HTTP/2 refuses', () => {
     Echo: def((m: M, ctx: GrpcContext) => { Object.assign(ctx.responseMetadata, ctx.metadata, { 'proxy-connection': 'x', 'http2-settings': 'x' }); return m; })
   };
 
-  it('ends the call with its status, without the metadata', async () => {
+  it('is sent, and the call ends with its status', async () => {
     const { call } = await start(createGrpcServer().service('S', service));
     for (const [method, status, sent] of [['Head', 0, 1], ['Trail', 0, 1], ['Fail', 5, 0], ['FailLate', 5, 1]] as const) {
       const { value, logs } = await quiet(() => call(`/S/${method}`));
-      expect([method, value.status, value.out.length, logs.length]).toEqual([method, status, sent, 1]);
-      expect(value.headers['retry-after'] ?? value.trailers['retry-after']).toBeUndefined();
+      expect([method, value.status, value.out.length, logs.length]).toEqual([method, status, sent, 0]);
+      // The client is node:http2, which keeps the first of the two
+      expect(value.headers['retry-after'] ?? value.trailers['retry-after']).toBe('1');
     }
   });
 
@@ -200,6 +201,84 @@ describeGrpc('gRPC when things happen together', () => {
     expect(seen).toEqual([GrpcStatus.INVALID_ARGUMENT]);
   });
 
+  it('a client that leaves in the middle of a complete reply has not cancelled the call', async () => {
+    // Only a cancel in the middle of the work counts for the limit
+    for (const [code, options] of [[http2.constants.NGHTTP2_CANCEL, { maxRstPerSecond: 3 }], [http2.constants.NGHTTP2_INTERNAL_ERROR, {}]] as const) {
+      const signals: AbortSignal[] = [];
+      const { client, call } = await start(createGrpcServer(options).service('S', {
+        Big: def((_: M, ctx: GrpcContext) => { signals.push(ctx.signal); return { n: 1, s: 'x'.repeat(300_000) }; }),
+        Go: def((m: M) => m)
+      }));
+      for (let i = 0; i < 6; i++) {
+        // Nobody reads the reply, so most of it waits in the server
+        const req = client.request({ ':method': 'POST', ':path': '/S/Big', 'content-type': 'application/grpc', te: 'trailers' });
+        req.on('error', () => {});
+        req.end(msg(1));
+        await until(() => signals.length > i, 500);
+        await later(10);
+        req.close(code);
+      }
+      await later(50);
+      expect([code, signals.map((s) => s.aborted)]).toEqual([code, Array(6).fill(false)]);
+      expect((await call('/S/Go')).status).toBe(0);
+    }
+  });
+
+  it('a handler can still read all messages of a client that sent them and left', async () => {
+    const read: number[] = [];
+    let ended: unknown = 'no';
+    let begun = false;
+    const { client } = await start(createGrpcServer().service('S', {
+      In: def(async (input: AsyncIterable<M>, ctx: GrpcContext) => {
+        begun = true;
+        await until(() => ctx.signal.aborted);
+        await later(20);
+        try { for await (const m of input) read.push(m.n); ended = 'end'; } catch (err) { ended = err; }
+        return { n: 1, s: '' };
+      }, 'client-stream')
+    }));
+    const { req } = open(client, '/S/In');
+    for (let n = 1; n <= 5; n++) req.write(msg(n));
+    req.end();
+    await until(() => begun);
+    await later(30);
+    req.close(http2.constants.NGHTTP2_CANCEL);
+    await until(() => ended !== 'no');
+    expect([read, ended]).toEqual([[1, 2, 3, 4, 5], 'end']);
+  });
+
+  it('starts no more timers for calls that have ended', async () => {
+    const realSet = globalThis.setTimeout;
+    const wait = (ms: number) => new Promise<void>((r) => realSet(r, ms));
+    let timers = 0;
+    globalThis.setTimeout = ((fn: any, ms: number, ...rest: any[]) => {
+      // Apps of other tests in this process may still have timers
+      if (/grpc[\\/]server/.test(new Error().stack ?? '')) timers++;
+      return realSet(fn, ms, ...rest);
+    }) as any;
+    cleanup.push(() => { globalThis.setTimeout = realSet; });
+    const { client } = await start(createGrpcServer().service('S', {
+      Go: def((m: M) => m, 'client-stream'),
+      Fail: def(() => { throw new GrpcError(GrpcStatus.NOT_FOUND); }, 'client-stream')
+    }));
+    for (const path of ['/S/Go', '/S/Fail', '/S/None']) {
+      for (const cancel of [false, true]) {
+        for (let i = 0; i < 20; i++) {
+          const { req } = open(client, path);
+          req.write(msg(1));
+          if (cancel) realSet(() => req.close(http2.constants.NGHTTP2_CANCEL), i % 4);
+        }
+      }
+    }
+    await wait(150);
+    client.destroy();
+    await wait(50);
+    timers = 0;
+    // Each timer that goes on waits for one second at most
+    await wait(1200);
+    expect(timers).toBe(0);
+  });
+
   it('keeps no timer of a call that has ended', async () => {
     const realSet = globalThis.setTimeout;
     const realClear = globalThis.clearTimeout;
@@ -213,12 +292,12 @@ describeGrpc('gRPC when things happen together', () => {
     cleanup.push(() => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; });
     let begun = 0;
     const { client, call } = await start(createGrpcServer().service('S', {
-      Go: def((m: M) => { begun += long.size; return m; }),
       Fail: def(() => { throw new GrpcError(GrpcStatus.NOT_FOUND); }),
-      Hold: def((_: M, ctx: GrpcContext) => new Promise((r) => ctx.signal.addEventListener('abort', r)))
+      Hold: def((_: M, ctx: GrpcContext) => new Promise((r) => ctx.signal.addEventListener('abort', r))),
+      Later: def((m: M) => new Promise((r) => { setImmediate(() => { begun += long.size; r(m); }); }))
     }));
     const hours = { 'grpc-timeout': '99H' };
-    await call('/S/Go', msg(1), hours);
+    await call('/S/Later', msg(1), hours);
     await call('/S/Fail', msg(1), hours);
     const { req, done } = open(client, '/S/Hold', hours);
     req.end(msg(1));
@@ -437,13 +516,13 @@ describeGrpc('createGrpcServer()', () => {
     expect(Object.keys(a.metadata).filter((k) => k.startsWith(':'))).toEqual([]);
     expect(a.deadline - before).toBeGreaterThanOrEqual(5000);
     expect(a.deadline - before).toBeLessThan(7000);
-    expect([b.kind, 'deadline' in b]).toEqual(['server-stream', false]);
+    expect([b.kind, b.deadline]).toEqual(['server-stream', undefined]);
     const { call: plain } = await start(createGrpcServer({ defaultTimeoutMs: 9000 }).service('S', { Go: def(handler) }));
     await plain('/S/Go');
     await plain('/S/Go', msg(1), { 'grpc-timeout': 'junk' });
     await plain('/S/Go', msg(1), { 'grpc-timeout': '1S' });
     expect(seen.slice(2).map((c) => Math.round((c.deadline! - Date.now()) / 1000))).toEqual([9, 9, 1]);
-    expect('shutdownSignal' in seen[2]!).toBe(false);
+    expect(seen[2]!.shutdownSignal).toBeUndefined();
   });
 
   it('reads exactly one message for a unary call', async () => {
@@ -569,6 +648,24 @@ describeGrpc('createGrpcServer()', () => {
       await later(60);
       expect([resets, wait, client.closed || client.destroyed]).toEqual([resets, wait, !alive]);
       if (alive) expect((await call('/S/Go')).status).toBe(0);
+    }
+  });
+
+  it('counts a reset once, whatever its code', async () => {
+    const { NGHTTP2_CANCEL, NGHTTP2_INTERNAL_ERROR, NGHTTP2_REFUSED_STREAM } = http2.constants;
+    for (const code of [NGHTTP2_CANCEL, NGHTTP2_INTERNAL_ERROR, NGHTTP2_REFUSED_STREAM]) {
+      const { client, call } = await start(createGrpcServer({ maxRstPerSecond: 5 }).service('S', { Go: def((m: M) => m), Hold: def(async (_: M, ctx: GrpcContext) => { while (!ctx.signal.aborted) await later(5); return { n: 1, s: '' }; }) }));
+      for (const resets of [5, 1]) {
+        for (let i = 0; i < resets; i++) {
+          const { req } = open(client, '/S/Hold');
+          req.write(msg(1));
+          await later(5);
+          req.close(code);
+        }
+        await later(60);
+        expect([code, resets, client.closed || client.destroyed]).toEqual([code, resets, resets === 1]);
+        if (resets === 5) expect((await call('/S/Go')).status).toBe(0);
+      }
     }
   });
 

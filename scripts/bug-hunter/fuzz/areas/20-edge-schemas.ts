@@ -166,7 +166,22 @@ const clean = (n: any, inUnion = false): Node => {
     ...(Array.isArray(n.props) ? { props: n.props.filter((p: any) => Array.isArray(p) && KEYS.includes(p[0])).map(([name, one]: any) => [name, clean(one)]) } : { props: undefined })
   };
 };
-const cleanSchema = (s: any): Schema | undefined => (s && typeof s === 'object' ? { lib: s.lib, node: clean(s.node) } : undefined);
+const takesUndefined = (n?: Node): boolean => n?.k === 'any' || (n?.k === 'union' && (n.of ?? []).some(takesUndefined)) || (n?.k === 'not' && !takesUndefined(n.of?.[0]));
+/** `ExtendsUndefinedCheck()` of TypeBox: only for these does it look whether the field is there. */
+const isLookedFor = (n?: Node): boolean => (n?.k === 'union' && (n.of ?? []).some(isLookedFor)) || (n?.k === 'not' && !isLookedFor(n.of?.[0]));
+/** Whether TypeBox itself accepts an object without a required field of this kind, such as `T.Not(T.Not(T.Any()))`. */
+const mayBeMissing = (n: Node): boolean => n.k !== 'any' && takesUndefined(n) && !isLookedFor(n);
+/** `BareEdge` asks for every required field, so one that TypeBox does not ask for is optional here. */
+const asTypeBoxSees = (n: Node): Node => ({
+  ...n,
+  ...(n.of ? { of: n.of.map(asTypeBoxSees) } : {}),
+  ...(n.props ? { props: n.props.map(([name, one]): [string, any] => [name, { ...asTypeBoxSees(one), ...(mayBeMissing(one) ? { opt: true } : {}) }]) } : {})
+});
+const cleanSchema = (s: any): Schema | undefined => {
+  if (!s || typeof s !== 'object') return undefined;
+  const node = clean(s.node);
+  return { lib: s.lib, node: s.lib === 'typebox' ? asTypeBoxSees(node) : node };
+};
 
 const gen = (r: Rng): Case => {
   const parts: Case['parts'] = {};
@@ -289,7 +304,8 @@ const area: Area<Case> = {
       }));
       const [a, b] = seen as [typeof seen[0], typeof seen[0]];
       if (a!.same !== b!.same) fail('edge-schema-differs', { request: req, barejs: a!.same.slice(0, 400), edge: b!.same.slice(0, 400) });
-      const filters = [c.reply ?? c.replies?.find(([status]) => status === c.status)?.[1], c.outer].filter((s) => s !== undefined);
+      // Of two schemas for one status, the last one counts, as in an object
+      const filters = [c.reply ?? c.replies?.findLast(([status]) => status === c.status)?.[1], c.outer].filter((s) => s !== undefined);
       if (filters.some((s) => isClosed(s!.node)) && ['return', 'json', 'cookie'].includes(c.way) && [a, b].some((x) => x!.body.includes(SECRET))) {
         fail('reply-schema-leaks', { request: req, barejs: a!.body.slice(0, 300), edge: b!.body.slice(0, 300) });
       }

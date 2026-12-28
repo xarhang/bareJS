@@ -40,17 +40,39 @@ export class GrpcError extends Error {
   }
 }
 
+/** Maps an HTTP status code returned by BareJS middleware to a gRPC status code. */
+export function httpStatusToGrpcStatus(httpStatus: number): GrpcStatusCode {
+  switch (httpStatus) {
+    case 400: return GrpcStatus.INVALID_ARGUMENT;
+    case 401: return GrpcStatus.UNAUTHENTICATED;
+    case 403: return GrpcStatus.PERMISSION_DENIED;
+    case 404: return GrpcStatus.NOT_FOUND;
+    case 408:
+    case 504: return GrpcStatus.DEADLINE_EXCEEDED;
+    case 409: return GrpcStatus.ABORTED;
+    case 413:
+    case 429: return GrpcStatus.RESOURCE_EXHAUSTED;
+    case 501: return GrpcStatus.UNIMPLEMENTED;
+    case 503: return GrpcStatus.UNAVAILABLE;
+    default: return httpStatus >= 500 ? GrpcStatus.INTERNAL : GrpcStatus.UNKNOWN;
+  }
+}
+
 /**
  * Parses a `grpc-timeout` header value (units `H`, `M`, `S`, `m`, `u`, `n`) into milliseconds.
  * Returns `undefined` when missing or malformed.
  */
 export function parseGrpcTimeout(header: string | undefined): number | undefined {
-  if (typeof header !== 'string' || header.length < 2) return undefined;
-  const unit = header.charAt(header.length - 1);
-  const raw = header.slice(0, -1);
-  if (!/^\d{1,8}$/.test(raw)) return undefined;
-  const value = Number(raw);
-  switch (unit) {
+  if (typeof header !== 'string') return undefined;
+  const digits = header.length - 1;
+  if (digits < 1 || digits > 8) return undefined;
+  let value = 0;
+  for (let i = 0; i < digits; i++) {
+    const d = header.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return undefined;
+    value = value * 10 + d;
+  }
+  switch (header[digits]) {
     case 'H': return value * 3_600_000;
     case 'M': return value * 60_000;
     case 'S': return value * 1000;
@@ -79,7 +101,11 @@ export function encodeGrpcMessage(message: string): string {
     typeof (message as any).toWellFormed === 'function'
       ? (message as any).toWellFormed()
       : message.replace(/[\uD800-\uDFFF]/g, '\uFFFD');
-  return encodeURIComponent(safe).replace(/%20/g, ' ');
+  // Only "%" and what is not printable ASCII: grpc-js decodes with decodeURI(), which leaves "%3A" and "%2F" as they are
+  return safe
+    .replace(/[^\x20-\x24\x26-\x7e]+/g, (part: string) => encodeURIComponent(part))
+    // HTTP/2 allows no space at either end of a value: Node.js and Bun drop the whole field
+    .replace(/^ | $/g, '%20');
 }
 
 /** Decodes a percent-encoded `grpc-message` trailer value safely. */

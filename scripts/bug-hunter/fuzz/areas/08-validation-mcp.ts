@@ -161,7 +161,7 @@ const toZod = (z: any, s: S, defs: S[], lazy: Map<number, any> = new Map()): any
 };
 
 const takesAny = (s: S, defs: S[], depth = 0): boolean => s.t === 'any' || PLAIN_ONLY.has(s.t) || (s.t === 'ref' ? depth < 9 && takesAny(defs[s.ref!]!, defs, depth + 1) : (s.t === 'union' || s.t === 'inter') && s.list!.some((x) => takesAny(x, defs, depth + 1)));
-interface Ref { engine: Engine; defs: S[]; relax?: boolean; loose?: Ref; memo?: WeakMap<object, Map<S, any>> }
+interface Ref { engine: Engine; defs: S[]; relax?: boolean; loose?: Ref; memo?: WeakMap<object, Map<S, any>>; kept?: WeakMap<object, Map<S, boolean>> }
 /** Why `v` does not fit: the name of the keyword, or null when it fits. Remembers answers, so that recursive schemas stay fast. */
 const bad = (s: S, v: any, c: Ref): string | null => {
   if (v === null || typeof v !== 'object') return badNew(s, v, c);
@@ -283,6 +283,9 @@ const shapes = (list: S[], v: any, c: Ref): { objs: S[]; arrs: S[]; open: boolea
     else if (inUnion) out.open = true;
   };
   list.forEach((s) => add(s, false));
+  // Once each: a union that names the same recursive schema twice would double the list at every level
+  out.objs = [...new Set(out.objs)];
+  out.arrs = [...new Set(out.arrs)];
   return out;
 };
 const fieldsOf = (objs: S[], key: string): S[] => {
@@ -318,6 +321,12 @@ const unplant = (v: any): any => (Array.isArray(v) ? v.map(unplant) : v && typeo
  */
 const mayKeep = (s: S, v: any, c: Ref): boolean => {
   if (!v || typeof v !== 'object') return false;
+  const memo = (c.kept ??= new WeakMap());
+  const known = memo.get(v) ?? memo.set(v, new Map()).get(v)!;
+  if (!known.has(s)) known.set(s, mayKeepNew(s, v, c));
+  return known.get(s)!;
+};
+const mayKeepNew = (s: S, v: any, c: Ref): boolean => {
   switch (s.t) {
     case 'ref': return mayKeep(c.defs[s.ref!]!, v, c);
     case 'inter': return s.list!.some((x) => mayKeep(x, v, c));

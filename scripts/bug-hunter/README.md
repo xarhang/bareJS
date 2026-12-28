@@ -26,6 +26,8 @@ uWebSockets.js and Deno are skipped unless they are there. Give their place with
 
 A problem is reported only if the same input breaks again in a new process, in at least 2 of 3 tries. The input is made as small as possible first.
 
+[KNOWN-BUGS.md](./KNOWN-BUGS.md) lists the kinds of bugs that other frameworks and servers had, in any language, and the area that looks for each. Area 23 has the kinds that no other area covers. `--kind=range` runs one of them.
+
 [SECURITY-COVERAGE.md](./SECURITY-COVERAGE.md) says which area or test covers each part of OWASP, CWE and the advisories of other frameworks.
 
 ## Fuzzer led by coverage

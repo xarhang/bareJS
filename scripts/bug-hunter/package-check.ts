@@ -27,6 +27,7 @@ const VERSIONS = {
  */
 interface Limit { runtime: 'node' | 'bun'; check: RegExp; error: RegExp; why: string; lacks: string }
 const KNOWN_LIMITS: Limit[] = [
+  { runtime: 'bun', check: /^grpc\|/, error: /requires Bun 1\.5\.0 or newer/, why: 'barejs/grpc needs Bun 1.5.0', lacks: 'return Bun.semver.order(Bun.version, "1.5.0") < 0' },
   { runtime: 'node', check: /socket|typed messages|drain\(\)/, error: /WebSocket is not defined/, why: 'no global WebSocket (the check is the client)', lacks: 'return typeof WebSocket === "undefined"' },
   { runtime: 'node', check: /^store\|/, error: /No such built-in module: node:sqlite/, why: 'no node:sqlite', lacks: 'try { await import("node:sqlite"); return false; } catch { return true; }' },
   { runtime: 'node', check: /derived values/, error: /disposed === 3/, why: 'no Symbol.dispose', lacks: 'return Symbol.dispose === undefined' },

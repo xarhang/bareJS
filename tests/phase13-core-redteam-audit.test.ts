@@ -136,7 +136,7 @@ describe('Phase 13: Full-Codebase Deep Red-Team Audit (27 Findings Regression Su
     expect(text).not.toContain('PROPFIND');
     expect(text).not.toContain('MKCOL');
     expect(text).toContain('method="OTHER"');
-    expect(text).toContain('note="line1\\r\\nline2"');
+    expect(text).toContain('note="line1\\\\r\\nline2"');
   });
 
   test('#7: verifyWebhook rejects empty secret at setup, empty t=, excess v1=, and strips constructor/prototype', async () => {

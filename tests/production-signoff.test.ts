@@ -772,6 +772,9 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     // timeout + slow streaming Response idempotency commit
     const app2 = new BareJS();
     let calls = 0;
+    // The reply ends only after the timeout has answered, however slow the machine is
+    let timedOut!: () => void;
+    const afterTimeout = new Promise<void>((resolve) => { timedOut = resolve; });
     app2.use(timeout(20));
     app2.use(idempotency({ ttlMs: 5000 }));
     app2.post("/stream-slow", () => {
@@ -779,7 +782,7 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
       return new Response(
         new ReadableStream({
           async start(c) {
-            if (calls === 1) await Bun.sleep(50);
+            if (calls === 1) await afterTimeout;
             c.enqueue(new TextEncoder().encode(JSON.stringify({ calls })));
             c.close();
           }
@@ -789,6 +792,7 @@ describe("Production & Security Sign-Off Suite (10-Agent Empirical Verification)
     });
     const t1 = await app2.request("/stream-slow", { method: "POST", headers: { "Idempotency-Key": "slow-k" } });
     expect(t1.status).toBe(408);
+    timedOut();
     await Bun.sleep(70);
     const t2 = await app2.request("/stream-slow", { method: "POST", headers: { "Idempotency-Key": "slow-k" } });
     expect(t2.status).toBe(200);

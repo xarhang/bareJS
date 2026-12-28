@@ -1,4 +1,6 @@
+import { readyWith } from '../runtime/ready';
 import { checkLimits } from './check-limit';
+import { LazyRequest } from './lazy-request';
 import { okInit } from './ok-init';
 import { BareRouter, type RouterCore, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes, type ExtractRouteParams } from './router';
 import { RadixNode } from './radix';
@@ -218,6 +220,37 @@ interface Lifecycle {
   /** Servers of earlier `listen()` calls that still run. They stop with this one. */
   others?: ServerHandle[];
   closed?: Promise<void>;
+}
+
+/** The headers of a gRPC call, as names and values in turn. Kept for all calls with the same headers. */
+interface GrpcCallView {
+  readonly url: string;
+  readonly rawHeaders: readonly string[];
+  headers?: Headers;
+}
+
+const noBody = (): ReadableStream<Uint8Array> => new ReadableStream({ start: (controller) => controller.close() });
+
+const grpcRequest = (call: GrpcCallView): Request => {
+  if (call.headers === undefined) {
+    call.headers = new Headers();
+    for (let i = 0; i < call.rawHeaders.length; i += 2) {
+      try {
+        call.headers.append(call.rawHeaders[i]!, call.rawHeaders[i + 1]!);
+      } catch {} // Allowed in HTTP/2, but not here
+    }
+  }
+  return new Request(call.url, { method: 'POST', headers: call.headers });
+};
+
+/** What a guest on the port of the app has to know. */
+interface PortHost {
+  server: any;
+  port: number;
+  hostname: string;
+  reusePort: boolean;
+  tls: ServeTlsOptions | undefined;
+  idleTimeout: number | undefined;
 }
 
 const serversOf = (life: Lifecycle): ServerHandle[] => (life.server ? [life.server, ...(life.others ?? [])] : []);
@@ -1006,7 +1039,7 @@ export class BareJS<
     });
   }
 
-  private _grpcGrants = new WeakMap<Request, WsGrant>();
+  private _grpcGrants = new WeakMap<Request | LazyRequest, WsGrant>();
   private _companions: Array<(opts: { hostname: string; reusePort: boolean }) => { stop(closeActiveConnections?: boolean): Promise<void> | void; ready?: Promise<void> }> = [];
 
   /** @internal Builds an isolated sub-app that runs snapshotted middleware for companion gRPC calls. */
@@ -1024,7 +1057,7 @@ export class BareJS<
     const grants = this._grpcGrants;
     const grpcGateKey = Symbol.for('barejs.grpcGate');
     gate.use((ctx: Context, next: () => any) => {
-      const grant = grants.get(ctx.req)!;
+      const grant = grants.get(ctx._src)!;
       ctx.params = grant.params;
       ctx.set(WS_GRANT_KEY, grant);
       ctx.set(grpcGateKey as any, true);
@@ -1046,12 +1079,17 @@ export class BareJS<
   /** @internal Executes a companion gRPC middleware gate for a single RPC call. */
   public async _authorizeGrpc(
     gate: BareJS<any, any, any>,
-    req: Request,
+    call: GrpcCallView,
     peerIp?: string
   ): Promise<{ ok: true; data: { store: Map<any, any>; user?: any } } | { ok: false; response: Response }> {
     const grant: WsGrant = { params: {} };
+    if (!gate.compiled) gate.compile();
+    const lazyFetch = gate.fetch === gate.lazyFetch ? gate.lazyFetch : null;
+    const req = lazyFetch
+      ? new LazyRequest(call.url, 'POST', call as any, true, false, 0, () => grpcRequest(call), noBody)
+      : grpcRequest(call);
     this._grpcGrants.set(req, grant);
-    const response = await gate.fetch(req, peerIp);
+    const response = await (lazyFetch ?? gate.fetch)(req as Request, peerIp);
     return grant.data && response.status < 400 ? { ok: true, data: grant.data } : { ok: false, response };
   }
 
@@ -1063,6 +1101,14 @@ export class BareJS<
     }
   ): void {
     this._companions.push(start);
+  }
+
+  private _portGuest: ((host: PortHost) => { stop(closeActiveConnections?: boolean): Promise<void> | void }) | undefined;
+
+  /** @internal Registers what answers its own connections on the port of `listen()` (gRPC with `samePort`). */
+  public _shareWithCompanion(start: NonNullable<typeof this._portGuest>): void {
+    if (this._portGuest) throw new Error('[BareJS] Only one grpc() plugin can use `samePort`. Give it all services.');
+    this._portGuest = start;
   }
 
   protected override _isRouteOption(key: string): boolean {
@@ -1821,6 +1867,14 @@ export class BareJS<
     const maxRequestBodySize = options.maxRequestBodySize ?? 10 * 1024 * 1024;
     checkLimits('listen()', { maxRequestBodySize, idleTimeout: options.idleTimeout, wsMaxPayloadLength: options.wsMaxPayloadLength });
 
+    const guest = this._portGuest;
+    if (guest && options.engine === 'uws') {
+      throw new Error("[BareJS] uWebSockets.js cannot share its port with gRPC. Leave out `engine: 'uws'`, or give grpc() a `port` of its own.");
+    }
+    if (guest && options.http3) {
+      throw new Error('[BareJS] `http3` does not work together with `samePort` of grpc(). Give grpc() a `port` of its own.');
+    }
+
     const finalPort = port ?? BARE_CONFIG.port ?? 3000;
     const isProd = isProdEnv();
     this._devHints = !isProd;
@@ -1858,7 +1912,7 @@ export class BareJS<
     const self = this;
     const hasWs = wsRoutes.size > 0;
     const bunRoutes = runtime.name === 'bun' ? this.buildBunRoutes() : undefined;
-    const uwsRoutes = runtime.name === 'node' && options.engine !== 'http' ? this.buildUwsRoutes() : undefined;
+    const uwsRoutes = runtime.name === 'node' && options.engine !== 'http' && !guest ? this.buildUwsRoutes() : undefined;
 
     const server = runtime.serve({
       port: finalPort,
@@ -1866,7 +1920,8 @@ export class BareJS<
       reusePort,
       maxRequestBodySize,
       routes: bunRoutes,
-      engine: options.engine,
+      engine: guest ? 'http' : options.engine,
+      sharesPort: guest !== undefined,
       tls: options.tls,
       http2: options.http2,
       http3: options.http3,
@@ -1890,8 +1945,19 @@ export class BareJS<
     this._removeProcessHandlers();
     this._shutdownController = undefined;
 
+    if (guest) {
+      try {
+        const { tls, idleTimeout } = options;
+        const companion = guest({ server: server.raw, port: finalPort, hostname, reusePort, tls, idleTimeout });
+        (this._life.others ??= []).push({ port: 0, raw: companion, stop: (closeActive = false) => companion.stop(closeActive) });
+      } catch (err) {
+        void server.stop(true);
+        throw err;
+      }
+    }
     if (this._companions.length > 0) {
       const started: ServerHandle[] = [];
+      const waits: Array<Promise<void>> = [];
       for (const startCompanion of this._companions) {
         let companion: { stop(closeActiveConnections?: boolean): Promise<void> | void; ready?: Promise<void> };
         try {
@@ -1912,19 +1978,14 @@ export class BareJS<
         if (!this._life.others) this._life.others = [];
         this._life.others.push(handle);
         if (companion.ready) {
-          companion.ready.catch((err) => {
+          waits.push(companion.ready.catch(async (err) => {
             if (this._life.drain) return;
-            void this.stop(true).finally(() => {
-              const raw = server.raw;
-              if (raw && typeof raw.listenerCount === 'function' && raw.listenerCount('error') > 0) {
-                raw.emit('error', err);
-              } else {
-                setTimeout(() => { throw err; }, 0);
-              }
-            });
-          });
+            try { await this.stop(true); } catch {}
+            throw err;
+          }));
         }
       }
+      if (waits.length > 0) readyWith(server.raw, waits);
     }
 
     const shutdown = async () => {

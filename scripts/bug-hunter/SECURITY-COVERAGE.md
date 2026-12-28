@@ -45,7 +45,7 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 
 ### Public test suites
 
-Run by hand on 2026-12-28 on a development version of 0.4.0, on Linux. BareJS was compared with the plain runtime each time. They are not part of CI.
+Run by hand on 2026-12-28 on a development version of 0.90.0, on Linux. BareJS was compared with the plain runtime each time. They are not part of CI.
 
 | Suite | Result |
 | --- | --- |

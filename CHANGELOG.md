@@ -4,9 +4,13 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-12-28
+
+The number jumps from 0.3 to 0.90 because npm still blocks 0.4.0 to 0.12.0, which an earlier owner of the package name used. An app that asks for `^0.3.17` stays on 0.3: change it to `^0.90.0`.
+
 ### Added
 - **`app.cron()` at a time of the day**: the second argument can be a cron text, such as `app.cron('report', '0 9 * * 1', fn, { timezone: 'Asia/Vientiane' })`. Milliseconds work as before. Without `timezone`, the clock of the server counts. Each time runs at most once, also with `listenCluster()` or a shared `store`, and when the clocks change.
-- **`barejs/grpc`**: zero-dependency gRPC server subpath over `node:http2` (Bun 1.5+, Node.js 20+; separate port, not included in `barejs/edge`). Define messages in TypeScript with explicit field numbers via `proto`, emit `.proto` IDL with `toProto()`, declare services with `defineService()`, and mount with `app.use(grpc({ port, services }))`. Supports unary, server-streaming, client-streaming, and bidirectional streaming, TLS (`h2`), `reusePort`, `grpc-timeout` + cancel wired to a single `AbortSignal`, BareJS middleware integration (`ctx.user`, `401`/`403`/`429` mapping, `csrf()` bypass via internal gate symbol), bidirectional backpressure, graceful `app.stop()` drain, fatal startup error propagation, and limits for message size (4 MiB checked from the 5-byte header), nesting depth, 10-byte varints, strict UTF-8, streams/memory/headers per connection, and HTTP/2 Rapid Reset.
+- **`barejs/grpc`**: a gRPC server without dependencies, on Bun 1.5 or later and Node.js 20 or later. Messages and services are written in TypeScript, and `toProto()` prints the `.proto` file for other languages. `app.use(grpc({ port, services }))` starts it on its own port next to the app, behind the middleware that stands before it, so `bareAuth()` and `rateLimit()` count there too. It has all four kinds of calls, deadlines, TLS and limits against hostile clients. See the [reference](docs/reference.md).
 - **Schemas on the routes of `barejs/edge`**: `body`, `query`, `params`, `headers`, `cookies`, `response`, `stripUnknown` and `maxBodySize`, as on `barejs`, with JSON Schema, TypeBox, Zod and Standard Schema. The bundle holds no schema library. `app.routes` gives the routes with their schemas to `generateOpenAPISpec()`, and the tools of `mcp()` show them. See [Schemas on routes](docs/guide.md#edge-schemas).
 - **`ctx.queryAll()`** on `barejs/edge`.
 

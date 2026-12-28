@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import net from 'node:net';
 import { createGrpcServer, frameGrpcMessage, proto, type GrpcServer } from '../src/grpc';
 import { HpackDecoder, encodeLiteral } from '../src/grpc/hpack';

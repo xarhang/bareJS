@@ -63,7 +63,8 @@ const sha256 = (data: Uint8Array | string): string =>
   createHash('sha256').update(data).digest('hex');
 
 const cpuMs = (): number => {
-  const u = ((process as any).threadCpuUsage ?? process.cpuUsage).call(process);
+  // On Deno, threadCpuUsage() goes in steps of 10 ms, so a small body takes either nothing or 10 ms
+  const u = ((process.versions as any).deno ? process.cpuUsage : (process as any).threadCpuUsage ?? process.cpuUsage).call(process);
   return (u.user + u.system) / 1000;
 };
 
@@ -989,7 +990,14 @@ const runScaling = async (c: Case, t: Target): Promise<string[]> => {
   // --- CPU scaling check (dimensionless ratios vs bare runtime server) ---
   const tBare2nFirst = await measureCpu(c, barePort, n * 2, chunk, t, seq);
   const tPlain2nFirst = await plainMeasureCpu(n * 2);
-  if (tBare2nFirst > 2.2 * Math.max(tPlain2nFirst, 0.1)) {
+  // The clock goes in steps of 1 to 10 ms. What looks bad there is measured again with many requests for each sample.
+  let times = 1;
+  while (tBare2nFirst > 2.2 * Math.max(tPlain2nFirst, 0.1)) {
+    const mean = async (one: () => Promise<number>): Promise<number> => {
+      let sum = 0;
+      for (let i = 0; i < times; i++) sum += await one();
+      return sum / times;
+    };
     const sizes = [n, n * 2, n * 4];
     const tBare: number[] = [];
     const tPlain: number[] = [];
@@ -997,8 +1005,8 @@ const runScaling = async (c: Case, t: Target): Promise<string[]> => {
       const bSamples: number[] = [];
       const pSamples: number[] = [];
       for (let i = 0; i < 3; i++) {
-        bSamples.push(await measureCpu(c, barePort, sz, chunk, t, seq));
-        pSamples.push(await plainMeasureCpu(sz));
+        bSamples.push(await mean(() => measureCpu(c, barePort, sz, chunk, t, seq)));
+        pSamples.push(await mean(() => plainMeasureCpu(sz)));
       }
       tBare.push(Math.min(...bSamples));
       tPlain.push(median(pSamples));
@@ -1009,19 +1017,20 @@ const runScaling = async (c: Case, t: Target): Promise<string[]> => {
     const r2 = E(2) / Math.max(E(1), fl(1));
     const r4 = E(2) / Math.max(E(0), fl(0));
     const plainGrowth = tPlain[2]! / Math.max(tPlain[0]!, 0.1);
-    const detail = {
-      kind: c.kind, chunk, framing: c.framing, sizes,
+    const isSuperlinear = ((r1 > 3.0 && r2 > 3.0) || r4 > 9.5) && plainGrowth < 6.0 && tBare[2]! > 2.5 * tPlain[2]!;
+    const isExcessive = tBare[2]! > 20 * Math.max(tPlain[2]!, 0.1);
+    if (!isSuperlinear && !isExcessive) break;
+    if (times === 1 && tBare[2]! < 60) {
+      times = Math.min(32, Math.ceil(60 / tBare[2]!));
+      continue;
+    }
+    fail(`chunked-body: ${isSuperlinear ? 'superlinear CPU' : 'excessive CPU vs bare server'} on ${c.kind}`, {
+      kind: c.kind, chunk, framing: c.framing, sizes, times,
       bareMs: tBare.map((x) => Number(x.toFixed(2))),
       plainMs: tPlain.map((x) => Number(x.toFixed(2))),
       r1: Number(r1.toFixed(2)), r2: Number(r2.toFixed(2)), r4: Number(r4.toFixed(2)),
       plainGrowth: Number(plainGrowth.toFixed(2))
-    };
-    if (((r1 > 3.0 && r2 > 3.0) || r4 > 9.5) && plainGrowth < 6.0 && tBare[2]! > 2.5 * tPlain[2]!) {
-      fail(`chunked-body: superlinear CPU on ${c.kind}`, detail);
-    }
-    if (tBare[2]! > 20 * Math.max(tPlain[2]!, 0.1)) {
-      fail(`chunked-body: excessive CPU vs bare server on ${c.kind}`, detail);
-    }
+    });
   }
 
   // --- In-flight memory scaling check (hold before final byte/chunk) ---

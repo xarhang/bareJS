@@ -796,7 +796,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 - `barejs/mcp` (Edge-safe · 0 deps): `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller.
 - `barejs/devtools` (Server · 0 deps): `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production.
 - `barejs/workflow` (Edge-safe · 0 deps): `defineWorkflow(name, async (input, step) => ..., options)` — steps that survive a restart.
-- `barejs/grpc` (Bun 1.5+, Node 20+ · 0 deps): `grpc(options)`, `defineService(name, methods)`, `createGrpcServer(options)`, `proto`, `toProto`, `GrpcStatus`, `GrpcError` — gRPC server with its own HTTP/2 (separate port; not on Edge).
+- `barejs/grpc` (Bun 1.5+, Node 20+ · 0 deps): `grpc(options)`, `defineService(name, methods)`, `createGrpcServer(options)`, `proto`, `toProto`, `GrpcStatus`, `GrpcError` — gRPC server with its own HTTP/2 (own port, or the port of the app with `samePort`; not on Edge).
 - `barejs/agent` (Edge-safe · 0 deps): `createAgent(options)`, the models `openaiModel` and `anthropicModel`, `toolsFromApp`, `toolsFromMcp`, `tokenBudgetInterceptor`, `toolApprovalInterceptor`.
 - `barejs/memory` (Edge-safe · 0 deps): `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save(scope, { content, id?, tags?, metadata?, ttlMs? })`, `get(scope, id)`, `update(scope, id, patch)`, `delete(scope, id)`, `link(scope, fromId, toId)`, `list(scope, opts?)`, `search(scope, query, { limit?, tags?, minScore?, includeLinked? })` (returns `{ record, score }[]`) with `scope = { tenantId, userId, namespace? }`; `memoryDriver({ maxRecordsPerScope?, perWorker?, name? })` (shared by the workers of `listenCluster()`), `storeMemoryDriver(BareStore, { prefix?, lock? })` (writes to one scope are serialized across processes), `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)`, `memoryTools(memory, scope)` (the same tools in a neutral form)
 - `barejs/store` (Edge-safe · 0 deps): `memoryStore({ maxEntries?, maxKnownKeys?, perWorker?, name? })` (one store for all workers of `listenCluster()`, with JSON values; `perWorker: true` for a store per worker; at `maxEntries` it drops the least recently used entry, but never an unexpired lock or unfinished workflow: when `maxEntries` of those are held, new ones throw. `idempotency()` with it has the same limits as without a store), `sqliteStore(db, { tableName? })` (single-node disk), `upstashStore({ url, token, prefix?: 'bare:', fetchImpl? })` (multi-node/serverless), `d1Store(env.DB, { tableName? })` (Cloudflare Workers; atomic), `kvStore(binding, { prefix? })` (eventually consistent and not atomic: for `cache()` and approximate rate limits; features that need a lock throw) + bridges. Custom stores may add atomic `lock(key, token, ttlMs)` / `unlock(key, token)`. Bridges: `toRateLimitStore()`, `toCacheStore(store, defaultTtlMs = 60_000, maxSize = 10 MB)`, `toIdempotencyStore()`.
@@ -929,8 +929,9 @@ Methods: `.run(input, { signal?, context?, history?, onEvent? })`, `.stream(inpu
 `toolsFromApp(app, { path?, headers?, filter?, exclude?, maxTools? })` offers the routes of an app as tools, and `toolsFromMcp(url, { headers?, filter?, exclude?, maxTools?, signal?, fetchImpl? })` those of an MCP server. `headers` are sent with each call; `filter`, `exclude` and `maxTools` limit the list.
 
 #### `grpc(options)`
-Exported from `barejs/grpc`. Zero-dependency companion gRPC server plugin with its own HTTP/2 (Bun 1.5+, Node.js 20+; not included in `barejs/edge`). Runs on a separate port alongside `app.listen()`. Middleware registered before `app.use(grpc(...))` executes on every call (`ctx.user` reaches handlers; HTTP `401`/`403`/`429` map to `UNAUTHENTICATED`/`PERMISSION_DENIED`/`RESOURCE_EXHAUSTED`; `csrf()` is bypassed via an internal gate symbol).
-- `port` (`number`, default required): Dedicated TCP port for the HTTP/2 gRPC server (`0` for ephemeral port).
+Exported from `barejs/grpc`. Zero-dependency companion gRPC server plugin with its own HTTP/2 (Bun 1.5+, Node.js 20+; not included in `barejs/edge`). Runs on a separate port alongside `app.listen()`, or on the same port with `samePort: true`. Middleware registered before `app.use(grpc(...))` executes on every call (`ctx.user` reaches handlers; HTTP `401`/`403`/`429` map to `UNAUTHENTICATED`/`PERMISSION_DENIED`/`RESOURCE_EXHAUSTED`; `csrf()` is bypassed via an internal gate symbol).
+- `port` (`number`, default required without `samePort`): Dedicated TCP port for the HTTP/2 gRPC server (`0` for ephemeral port).
+- `samePort` (`boolean`, default `false`): Answers gRPC on the port of `app.listen()`. The address, `reusePort` and TLS are then those of the app, so `port`, `host`, `reusePort` and `tls` cannot be set here. See One port for HTTP and gRPC.
 - `services` (`GrpcService[] | Record<string, GrpcServiceDefinition>`, default required): Services declared with `defineService(name, methods)` or a service map.
 - `host` (`string`, default `app.listen()` host): Hostname or IP to bind.
 - `reusePort` (`boolean`, default `app.listen()` value): Enable `SO_REUSEPORT` for multi-worker port sharing.
@@ -945,6 +946,48 @@ Exported from `barejs/grpc`. Zero-dependency companion gRPC server plugin with i
 - `defaultTimeoutMs` (`number`): Default call timeout in milliseconds when `grpc-timeout` is absent.
 - `drainTimeoutMs` (`number`, default `5000`): Graceful `app.stop()` drain wait in milliseconds before aborting active calls.
 - `interceptors` (`GrpcServerInterceptor[]`): Optional gRPC-level interceptors executed after BareJS middleware.
+
+<a id="grpc-same-port"></a>
+##### One port for HTTP and gRPC
+
+<!-- docs-run: skip gRPC needs a real port and Bun 1.5 -->
+```ts
+import { BareJS } from 'barejs';
+import { defineService, grpc, proto } from 'barejs/grpc';
+
+const Order = proto.message({ id: proto.int32(1), item: proto.string(2) }, 'Order');
+const orders = defineService('shop.Orders', {
+  Get: { request: Order, response: Order, handler: (order) => ({ id: order.id, item: 'tea' }) }
+});
+
+const app = new BareJS();
+app.get('/', () => 'Hello over HTTP');
+app.use(grpc({ samePort: true, services: [orders] }));
+app.listen(3000);
+```
+
+BareJS looks at the first bytes of each connection. Without TLS, HTTP/2 goes to gRPC and HTTP/1.1 to the app. With TLS (`app.listen(port, host, reusePort, { tls })`), a client that offers only `h2` goes to gRPC, as gRPC clients do, and a client that also offers `http/1.1` goes to the app, as browsers do. Routes, WebSockets, `ctx.ip`, `listenCluster()` and `stop()` work as before.
+
+- **Node.js**: `node:http` answers the app, also when uWebSockets.js is installed. `engine: 'uws'` throws, because uWebSockets.js cannot share its port.
+- **Bun**: `Bun.serve()` cannot send what ends a gRPC call, so BareJS listens on the port itself and passes HTTP on to `Bun.serve()` inside the process. Each HTTP request takes a few microseconds more. When your app answers a very large number of small HTTP requests, give gRPC its own `port`.
+- An HTTP client that speaks only HTTP/2 (`http2: true` without TLS, or TLS without `http/1.1`) reaches gRPC, not the app. `http3: true` throws.
+
+A proxy can also give the outside one port, while the app has two. With nginx:
+
+```nginx
+location / {
+  proxy_pass http://127.0.0.1:3000;
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $remote_addr;
+}
+location /shop.Orders/ { # The name of the service
+  grpc_pass grpc://127.0.0.1:50051;
+  grpc_set_header X-Forwarded-For $remote_addr;
+}
+```
+
+The server block needs HTTP/2 (`http2 on;`). Set `app.trustProxy([...])` to the address of the proxy, and `ctx.ip` is the client in both. In Kubernetes, a second Ingress for the path `/shop.Orders/` with the annotation `nginx.ingress.kubernetes.io/backend-protocol: "GRPC"` does the same with ingress-nginx.
 
 #### `createGrpcServer(options)`
 Exported from `barejs/grpc`. Low-level standalone gRPC server with its own HTTP/2 (Bun 1.5+, Node.js 20+). Accepts the same limit/timeout options as `grpc()` plus `authorize` and `shutdownSignal`.

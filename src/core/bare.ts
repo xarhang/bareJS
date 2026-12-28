@@ -220,6 +220,16 @@ interface Lifecycle {
   closed?: Promise<void>;
 }
 
+/** What a guest on the port of the app has to know. */
+interface PortHost {
+  server: any;
+  port: number;
+  hostname: string;
+  reusePort: boolean;
+  tls: ServeTlsOptions | undefined;
+  idleTimeout: number | undefined;
+}
+
 const serversOf = (life: Lifecycle): ServerHandle[] => (life.server ? [life.server, ...(life.others ?? [])] : []);
 
 /** The hooks that the running code belongs to. */
@@ -1065,6 +1075,14 @@ export class BareJS<
     this._companions.push(start);
   }
 
+  private _portGuest: ((host: PortHost) => { stop(closeActiveConnections?: boolean): Promise<void> | void }) | undefined;
+
+  /** @internal Registers what answers its own connections on the port of `listen()` (gRPC with `samePort`). */
+  public _shareWithCompanion(start: NonNullable<typeof this._portGuest>): void {
+    if (this._portGuest) throw new Error('[BareJS] Only one grpc() plugin can use `samePort`. Give it all services.');
+    this._portGuest = start;
+  }
+
   protected override _isRouteOption(key: string): boolean {
     return super._isRouteOption(key) || Object.hasOwn(this.macros, key);
   }
@@ -1821,6 +1839,14 @@ export class BareJS<
     const maxRequestBodySize = options.maxRequestBodySize ?? 10 * 1024 * 1024;
     checkLimits('listen()', { maxRequestBodySize, idleTimeout: options.idleTimeout, wsMaxPayloadLength: options.wsMaxPayloadLength });
 
+    const guest = this._portGuest;
+    if (guest && options.engine === 'uws') {
+      throw new Error("[BareJS] uWebSockets.js cannot share its port with gRPC. Leave out `engine: 'uws'`, or give grpc() a `port` of its own.");
+    }
+    if (guest && options.http3) {
+      throw new Error('[BareJS] `http3` does not work together with `samePort` of grpc(). Give grpc() a `port` of its own.');
+    }
+
     const finalPort = port ?? BARE_CONFIG.port ?? 3000;
     const isProd = isProdEnv();
     this._devHints = !isProd;
@@ -1858,7 +1884,7 @@ export class BareJS<
     const self = this;
     const hasWs = wsRoutes.size > 0;
     const bunRoutes = runtime.name === 'bun' ? this.buildBunRoutes() : undefined;
-    const uwsRoutes = runtime.name === 'node' && options.engine !== 'http' ? this.buildUwsRoutes() : undefined;
+    const uwsRoutes = runtime.name === 'node' && options.engine !== 'http' && !guest ? this.buildUwsRoutes() : undefined;
 
     const server = runtime.serve({
       port: finalPort,
@@ -1866,7 +1892,8 @@ export class BareJS<
       reusePort,
       maxRequestBodySize,
       routes: bunRoutes,
-      engine: options.engine,
+      engine: guest ? 'http' : options.engine,
+      sharesPort: guest !== undefined,
       tls: options.tls,
       http2: options.http2,
       http3: options.http3,
@@ -1890,6 +1917,16 @@ export class BareJS<
     this._removeProcessHandlers();
     this._shutdownController = undefined;
 
+    if (guest) {
+      try {
+        const { tls, idleTimeout } = options;
+        const companion = guest({ server: server.raw, port: finalPort, hostname, reusePort, tls, idleTimeout });
+        (this._life.others ??= []).push({ port: 0, raw: companion, stop: (closeActive = false) => companion.stop(closeActive) });
+      } catch (err) {
+        void server.stop(true);
+        throw err;
+      }
+    }
     if (this._companions.length > 0) {
       const started: ServerHandle[] = [];
       for (const startCompanion of this._companions) {

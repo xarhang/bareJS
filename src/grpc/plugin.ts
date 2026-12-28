@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import type http2 from 'node:http2';
 import type { ProtoServiceLike } from './proto';
+import type { ServeTlsOptions } from '../runtime/types';
+import type { SharedHost } from './share';
 import {
   assertGrpcRuntime,
   createServer,
@@ -8,8 +11,10 @@ import {
   type GrpcServerInterceptor,
   type GrpcServerOptions,
   type GrpcServiceDefinition,
-  type GrpcTlsOptions
+  type GrpcTlsOptions,
+  type PluginGrpcServer
 } from './server';
+import type { TransportTls } from './transport';
 
 /** A named gRPC service definition created by `defineService()`. */
 export interface GrpcService {
@@ -31,7 +36,12 @@ export function defineService(name: string, methods: GrpcServiceDefinition): Grp
 /** Options for the `grpc()` BareJS plugin. */
 export interface GrpcPluginOptions extends Omit<GrpcServerOptions, 'authorize' | 'shutdownSignal'> {
   /** Dedicated TCP port for the HTTP/2 gRPC server. Use `0` for an ephemeral port in tests. */
-  port: number;
+  port?: number;
+  /**
+   * Answers gRPC on the port of `app.listen()` instead of a port of its own (default: `false`). The address, `reusePort`
+   * and TLS are then those of the app.
+   */
+  samePort?: boolean;
   /** Services registered on the gRPC server (`defineService(...)[]` or `{ ServiceName: methods }`). */
   services: ReadonlyArray<GrpcService> | Record<string, GrpcServiceDefinition>;
   /** Hostname or IP to bind (defaults to the host passed to `app.listen()`). */
@@ -73,6 +83,20 @@ function toWebHeaders(raw: http2.IncomingHttpHeaders): Headers {
   return headers;
 }
 
+/** What `app.listen()` says about its server. */
+type AppHost = Omit<SharedHost, 'tls'> & { readonly tls: ServeTlsOptions | undefined };
+
+const toPem = (v: string | Uint8Array): string | Uint8Array =>
+  typeof v === 'string' && !v.includes('-----BEGIN') ? readFileSync(v) : v;
+
+/** The certificate of the app, whose options also take the path of a file. */
+const toTransportTls = (tls: ServeTlsOptions): TransportTls => ({
+  key: toPem((tls.keyFileName ?? tls.key)!),
+  cert: toPem((tls.certFileName ?? tls.cert)!),
+  ...(tls.passphrase ? { passphrase: tls.passphrase } : {}),
+  ...(tls.ca ? { ca: toPem(tls.ca) } : {})
+});
+
 async function readErrorMessage(res: Response): Promise<string> {
   const contentType = res.headers.get('content-type') ?? '';
   try {
@@ -103,16 +127,26 @@ function normalizeServices(
  */
 export function grpc(options: GrpcPluginOptions): GrpcPlugin {
   assertGrpcRuntime();
-  if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535) {
+  const samePort = options.samePort === true;
+  if (samePort) {
+    for (const name of ['port', 'host', 'reusePort', 'tls'] as const) {
+      if (options[name] !== undefined) {
+        throw new TypeError(`[BareJS gRPC] \`${name}\` cannot be set together with \`samePort\`. Give it to app.listen().`);
+      }
+    }
+    if (typeof (globalThis as any).Deno !== 'undefined') {
+      throw new Error('[BareJS gRPC] `samePort` needs Node.js or Bun.');
+    }
+  } else if (!Number.isInteger(options.port) || options.port! < 0 || options.port! > 65535) {
     throw new RangeError(`[BareJS gRPC] port must be an integer in 0..65535 (got ${options.port})`);
   }
 
   const serviceList = normalizeServices(options.services);
   const drainTimeoutMs = options.drainTimeoutMs ?? 5000;
-  let boundPort: number | undefined;
+  let listening: GrpcListeningServer | undefined;
   let activeServer: GrpcServer | undefined;
 
-  const buildServer = (app?: any, gate?: any, hasGate?: () => boolean): GrpcServer => {
+  const buildServer = (app?: any, gate?: any, hasGate?: () => boolean): PluginGrpcServer => {
     const server = createServer({
       maxMessageBytes: options.maxMessageBytes,
       maxDepth: options.maxDepth,
@@ -186,9 +220,9 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
 
   const plugin: GrpcPlugin = {
     name: 'barejs:grpc',
-    seed: `${options.host ?? ''}:${options.port}:${serviceList.map((s) => s.name).join(',')}`,
+    seed: `${options.host ?? ''}:${samePort ? 'same' : options.port}:${serviceList.map((s) => s.name).join(',')}`,
     get port(): number | undefined {
-      return boundPort;
+      return listening?.port;
     },
     get server(): GrpcServer {
       return activeServer ?? previewServer;
@@ -210,19 +244,27 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       const server = buildServer(app, gate, hasGate);
       activeServer = server;
 
+      if (samePort) {
+        app._shareWithCompanion((host: AppHost) => {
+          const handle = server.share({ ...host, tls: host.tls && toTransportTls(host.tls) });
+          listening = handle;
+          return { stop: (closeActiveConnections = false) => handle.stop(closeActiveConnections ? 0 : drainTimeoutMs) };
+        });
+        return;
+      }
+
       app._registerCompanion(({ hostname, reusePort }: { hostname: string; reusePort: boolean }) => {
-        let listening: GrpcListeningServer | undefined;
+        let own: GrpcListeningServer | undefined;
         let stopRequested: number | undefined;
 
         const ready = server
-          .listen(options.port, {
+          .listen(options.port!, {
             host: options.host ?? hostname,
             reusePort: options.reusePort ?? reusePort,
             tls: options.tls
           })
           .then(async (handle) => {
-            listening = handle;
-            boundPort = handle.port;
+            own = listening = handle;
             if (stopRequested !== undefined) {
               await handle.stop(stopRequested);
             }
@@ -236,8 +278,8 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
           async stop(closeActiveConnections = false): Promise<void> {
             const timeoutMs = closeActiveConnections ? 0 : drainTimeoutMs;
             stopRequested = timeoutMs;
-            if (listening) {
-              await listening.stop(timeoutMs);
+            if (own) {
+              await own.stop(timeoutMs);
             } else {
               await server.stop(timeoutMs);
             }

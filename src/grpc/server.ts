@@ -5,7 +5,8 @@ import { H2Stream, type H2Connection, type H2Handler } from './h2';
 import { encodeLiteral, type HeaderBlock } from './hpack';
 import { DEFAULT_MAX_PROTO_DEPTH, toProto, type ProtoCodec, type ProtoServiceLike } from './proto';
 import { GrpcError, GrpcStatus, encodeGrpcMessage, parseGrpcTimeout, type GrpcMetadata, type GrpcStatusCode } from './status';
-import { listenHttp2 } from './transport';
+import { sharePort, type SharedHost } from './share';
+import { listenHttp2, type ConnectionOptions, type Transport } from './transport';
 import { timerMs } from '../core/clock';
 
 export { httpStatusToGrpcStatus } from './status';
@@ -122,6 +123,12 @@ export interface GrpcServer {
   stop(timeoutMs?: number): Promise<void>;
 }
 
+/** What the plugin has besides the public methods. */
+export interface PluginGrpcServer extends GrpcServer {
+  /** Answers gRPC on the port of the app. */
+  share(host: SharedHost): GrpcListeningServer;
+}
+
 const DEFAULT_MAX_CONCURRENT_STREAMS = 100;
 const DEFAULT_MAX_SESSION_MEMORY_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_HEADER_LIST_PAIRS = 128;
@@ -216,7 +223,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 }
 
 /** For the plugin: `hasGate` says for each call whether there is something for `authorize` to run. */
-export function createServer(options: GrpcServerOptions, hasGate: () => boolean = () => true): GrpcServer {
+export function createServer(options: GrpcServerOptions, hasGate: () => boolean = () => true): PluginGrpcServer {
   assertGrpcRuntime();
 
   const maxMessageBytes = assertPositiveInt('maxMessageBytes', options.maxMessageBytes, DEFAULT_MAX_MESSAGE_BYTES);
@@ -287,123 +294,91 @@ export function createServer(options: GrpcServerOptions, hasGate: () => boolean 
     };
   };
 
-  const serverApi: GrpcServer = {
-    use(interceptor: GrpcServerInterceptor): GrpcServer {
-      if (typeof interceptor !== 'function') {
-        throw new TypeError('[BareJS gRPC] Interceptor must be a function');
+  /** The calls and connections of one port. */
+  const createHost = (scheme: 'http' | 'https'): { options: ConnectionOptions; manage(transport: Transport): GrpcListeningServer } => {
+    const connections = new Set<H2Connection>();
+    const running = new Set<Call>();
+    let draining = false;
+    let stopping: Promise<void> | undefined;
+    /** Ends the wait of a stop that lets the calls finish. */
+    let endDrain: (() => void) | undefined;
+    let onIdle: (() => void) | undefined;
+    const checkIdle = (): void => {
+      if (onIdle !== undefined && connections.size === 0 && running.size === 0) onIdle();
+    };
+
+    const callHost: CallHost = {
+      scheme,
+      maxMessageBytes,
+      maxDepth,
+      interceptors,
+      get authorize() {
+        return options.authorize !== undefined && hasGate() ? options.authorize : undefined;
+      },
+      shutdownSignal: options.shutdownSignal,
+      running,
+      finished(call: Call): void {
+        running.delete(call);
+        checkIdle();
       }
-      interceptors.push(interceptor);
-      return serverApi;
-    },
+    };
 
-    service(name: string, definition: GrpcServiceDefinition): GrpcServer {
-      if (!name || typeof name !== 'string' || name.includes('..') || !/^[A-Za-z0-9_.-]+$/.test(name)) {
-        throw new TypeError(`[BareJS gRPC] Invalid service name "${String(name)}"`);
+    /** Calls that came with the input that is being read, and that have a time limit. */
+    let timed: Call[] = [];
+    /** When that input came. */
+    let now = 0;
+
+    const handler: H2Handler = {
+      open(connection: H2Connection, id: number, sendWindow: number, headers: HeaderBlock): H2Stream {
+        let verdict = headers.verdict as Verdict | undefined;
+        if (verdict === undefined || verdict.routes !== routesVersion) headers.verdict = verdict = judge(headers);
+        const { route, timeoutMs } = verdict;
+        if (route === undefined) {
+          return new Refusal(connection, id, sendWindow, headers, verdict.refusal!);
+        }
+        let endsAt: number | undefined;
+        if (timeoutMs !== undefined) {
+          if (now === 0) now = performance.now();
+          endsAt = now + timeoutMs;
+        }
+        const call = new Call(callHost, connection, id, sendWindow, headers, route, endsAt);
+        if (endsAt !== undefined) timed.push(call);
+        return call;
+      },
+      settle(): void {
+        now = 0;
+        if (timed.length === 0) return;
+        const calls = timed;
+        timed = [];
+        for (const call of calls) call.arm();
       }
-      services[name] = definition;
-      for (const [methodName, def] of Object.entries(definition)) {
-        if (!methodName || !/^[A-Za-z0-9_-]+$/.test(methodName) || !def || typeof def.handler !== 'function') {
-          throw new TypeError(`[BareJS gRPC] Invalid method definition "${name}/${methodName}"`);
-        }
-        const path = `/${name}/${methodName}`;
-        routes.set(path, { path, service: name, method: methodName, kind: def.kind ?? 'unary', def });
+    };
+
+    const connectionOptions: ConnectionOptions = {
+      handler,
+      connection: {
+        maxConcurrentStreams,
+        maxBufferedBytes: maxSessionMemory,
+        maxHeaderListBytes,
+        maxHeaderListPairs,
+        maxResetsPerSecond: maxRstPerSecond
+      },
+      onOpen(connection: H2Connection): void {
+        connections.add(connection);
+        // A TLS connection that came before the stop, and is ready only now
+        if (draining) connection.drain();
+      },
+      onClose(connection: H2Connection): void {
+        connections.delete(connection);
+        checkIdle();
       }
-      routesVersion++;
-      return serverApi;
-    },
+    };
 
-    toProto(packageName?: string): string {
-      return toProto(services as Record<string, ProtoServiceLike>, packageName);
-    },
-
-    async listen(port: number, listenOpts: GrpcListenOptions = {}): Promise<GrpcListeningServer> {
-      assertGrpcRuntime();
-      const host = listenOpts.host ?? '0.0.0.0';
-      const reusePort = listenOpts.reusePort === true;
-      const connections = new Set<H2Connection>();
-      const running = new Set<Call>();
-      let draining = false;
-      let stopping: Promise<void> | undefined;
-      /** Ends the wait of a stop that lets the calls finish. */
-      let endDrain: (() => void) | undefined;
-      let onIdle: (() => void) | undefined;
-      const checkIdle = (): void => {
-        if (onIdle !== undefined && connections.size === 0 && running.size === 0) onIdle();
-      };
-
-      const callHost: CallHost = {
-        scheme: listenOpts.tls ? 'https' : 'http',
-        maxMessageBytes,
-        maxDepth,
-        interceptors,
-        get authorize() {
-          return options.authorize !== undefined && hasGate() ? options.authorize : undefined;
-        },
-        shutdownSignal: options.shutdownSignal,
-        running,
-        finished(call: Call): void {
-          running.delete(call);
-          checkIdle();
-        }
-      };
-
-      /** Calls that came with the input that is being read, and that have a time limit. */
-      let timed: Call[] = [];
-      /** When that input came. */
-      let now = 0;
-
-      const handler: H2Handler = {
-        open(connection: H2Connection, id: number, sendWindow: number, headers: HeaderBlock): H2Stream {
-          let verdict = headers.verdict as Verdict | undefined;
-          if (verdict === undefined || verdict.routes !== routesVersion) headers.verdict = verdict = judge(headers);
-          const { route, timeoutMs } = verdict;
-          if (route === undefined) {
-            return new Refusal(connection, id, sendWindow, headers, verdict.refusal!);
-          }
-          let endsAt: number | undefined;
-          if (timeoutMs !== undefined) {
-            if (now === 0) now = performance.now();
-            endsAt = now + timeoutMs;
-          }
-          const call = new Call(callHost, connection, id, sendWindow, headers, route, endsAt);
-          if (endsAt !== undefined) timed.push(call);
-          return call;
-        },
-        settle(): void {
-          now = 0;
-          if (timed.length === 0) return;
-          const calls = timed;
-          timed = [];
-          for (const call of calls) call.arm();
-        }
-      };
-
-      const transport = await listenHttp2({
-        port,
-        host,
-        reusePort,
-        tls: listenOpts.tls,
-        handler,
-        connection: {
-          maxConcurrentStreams,
-          maxBufferedBytes: maxSessionMemory,
-          maxHeaderListBytes,
-          maxHeaderListPairs,
-          maxResetsPerSecond: maxRstPerSecond
-        },
-        onOpen(connection: H2Connection): void {
-          connections.add(connection);
-          // A TLS connection that came before the stop, and is ready only now
-          if (draining) connection.drain();
-        },
-        onClose(connection: H2Connection): void {
-          connections.delete(connection);
-          checkIdle();
-        }
-      });
-
+    const manage = (transport: Transport): GrpcListeningServer => {
       const handle: GrpcListeningServer = {
-        port: transport.port,
+        get port(): number {
+          return transport.port;
+        },
         host: transport.host,
         stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
           if (stopping && !(timeoutMs > 0)) endDrain?.();
@@ -444,6 +419,50 @@ export function createServer(options: GrpcServerOptions, hasGate: () => boolean 
 
       activeHandles.add(handle);
       return handle;
+    };
+
+    return { options: connectionOptions, manage };
+  };
+
+  const serverApi: PluginGrpcServer = {
+    use(interceptor: GrpcServerInterceptor): GrpcServer {
+      if (typeof interceptor !== 'function') {
+        throw new TypeError('[BareJS gRPC] Interceptor must be a function');
+      }
+      interceptors.push(interceptor);
+      return serverApi;
+    },
+
+    service(name: string, definition: GrpcServiceDefinition): GrpcServer {
+      if (!name || typeof name !== 'string' || name.includes('..') || !/^[A-Za-z0-9_.-]+$/.test(name)) {
+        throw new TypeError(`[BareJS gRPC] Invalid service name "${String(name)}"`);
+      }
+      services[name] = definition;
+      for (const [methodName, def] of Object.entries(definition)) {
+        if (!methodName || !/^[A-Za-z0-9_-]+$/.test(methodName) || !def || typeof def.handler !== 'function') {
+          throw new TypeError(`[BareJS gRPC] Invalid method definition "${name}/${methodName}"`);
+        }
+        const path = `/${name}/${methodName}`;
+        routes.set(path, { path, service: name, method: methodName, kind: def.kind ?? 'unary', def });
+      }
+      routesVersion++;
+      return serverApi;
+    },
+
+    toProto(packageName?: string): string {
+      return toProto(services as Record<string, ProtoServiceLike>, packageName);
+    },
+
+    async listen(port: number, listenOpts: GrpcListenOptions = {}): Promise<GrpcListeningServer> {
+      assertGrpcRuntime();
+      const { options: connection, manage } = createHost(listenOpts.tls ? 'https' : 'http');
+      const { host = '0.0.0.0', reusePort = false, tls } = listenOpts;
+      return manage(await listenHttp2({ ...connection, port, host, reusePort, tls }));
+    },
+
+    share(host: SharedHost): GrpcListeningServer {
+      const { options: connection, manage } = createHost(host.tls ? 'https' : 'http');
+      return manage(sharePort(host, connection));
     },
 
     async stop(timeoutMs: number = drainTimeoutMs): Promise<void> {

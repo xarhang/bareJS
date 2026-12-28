@@ -37,7 +37,15 @@ export interface ReleaseDiffExclusion {
  * Intentional differences between the latest npm release and `main`.
  * Every entry MUST cite a PR number and reason. Empty this list after each release.
  */
-export const EXCLUSIONS: ReleaseDiffExclusion[] = [];
+export const EXCLUSIONS: ReleaseDiffExclusion[] = [
+  {
+    id: 'text-charset',
+    pr: 150,
+    reason: 'A string that a handler returns has a charset (issue 143). Any other header must stay the same.',
+    match: (d) => d.part === 'headers' && d.oldHeaders['content-type'] === 'text/plain' && d.newHeaders['content-type'] === 'text/plain; charset=utf-8'
+      && [...new Set([...Object.keys(d.oldHeaders), ...Object.keys(d.newHeaders)])].every((k) => k === 'content-type' || k === 'date' || String(d.oldHeaders[k]) === String(d.newHeaders[k]))
+  }
+];
 
 type CaseKind = 'schema' | 'routing' | 'middleware' | 'body';
 type SchemaEngine = 'plain' | 'typebox' | 'native';

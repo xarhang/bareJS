@@ -190,16 +190,17 @@ describe('schemas of BareEdge in the rest of the framework', () => {
   test('cache() keeps a separate reply for each query value, and runs the handler as often as on BareJS', async () => {
     const counts: number[][] = [];
     const Q = Type.Object({ n: Type.Integer() });
+    // On Deno, cache() uses the cache of the process, so each app gets its own host
     for (const App of [BareJS, BareEdge] as any[]) {
       const app = new App();
       let runs = 0;
       const seen: number[] = [];
       app.get('/', cache({ ttlMs: 60_000 }), { query: Q, response: Q }, (ctx: any) => { runs++; return { n: ctx.query.n, password: 'x' }; });
       for (const n of [1, 1, 2, 2, 1]) {
-        expect(await read(app.fetch(new Request(`http://localhost/?n=${n}`)))).toEqual([200, { n }]);
+        expect(await read(app.fetch(new Request(`http://${App.name}.test/?n=${n}`)))).toEqual([200, { n }]);
         seen.push(runs);
       }
-      expect((await app.fetch(new Request('http://localhost/?n=x'))).status).toBe(400);
+      expect((await app.fetch(new Request(`http://${App.name}.test/?n=x`))).status).toBe(400);
       counts.push(seen);
     }
     expect(counts[1]).toEqual(counts[0]!);

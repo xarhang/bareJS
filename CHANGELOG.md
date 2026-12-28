@@ -4,9 +4,9 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
-## [0.90.0] - 2026-12-28
+## [0.90.0] - 2026-12-29
 
-The number jumps from 0.3 to 0.90 because npm still blocks 0.4.0 to 0.12.0, which an earlier owner of the package name used. An app that asks for `^0.3.17` stays on 0.3: change it to `^0.90.0`.
+The version goes from 0.3.17 straight to 0.90.0; there are no releases in between. npm does not let us use 0.4.0 to 0.12.0, because an earlier owner of the package name published them, and 0.90 also shows that 1.0 is getting close. An app that asks for `^0.3.17` stays on 0.3: change it to `^0.90.0`.
 
 ### Added
 - **`app.cron()` at a time of the day**: the second argument can be a cron text, such as `app.cron('report', '0 9 * * 1', fn, { timezone: 'Asia/Vientiane' })`. Milliseconds work as before. Without `timezone`, the clock of the server counts. Each time runs at most once, also with `listenCluster()` or a shared `store`, and when the clocks change.

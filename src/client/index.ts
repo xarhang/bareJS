@@ -183,6 +183,14 @@ export const bareClient = <AppOrRoutes = any>(
       // The frame being received, in pieces: joining or searching it again on every chunk would take quadratic time
       let pending: string[] = [];
       let tail = '';
+      let afterCr = false;
+      // A line ends with \n, \r\n or \r. A \r at the end of a chunk ends it at once: the \n may come much later, or never.
+      const readLines = (text: string): string => {
+        if (text === '') return text;
+        const rest = afterCr && text.startsWith('\n') ? text.slice(1) : text;
+        afterCr = text.endsWith('\r');
+        return rest.includes('\r') ? rest.replace(/\r\n?/g, '\n') : rest;
+      };
       const onAbort = () => { reader.cancel().catch(() => {}); };
       if (signal) {
         if (signal.aborted) {
@@ -194,7 +202,7 @@ export const bareClient = <AppOrRoutes = any>(
       try {
         const emitFrame = (frame: string) => {
           const dataLines: string[] = [];
-          for (const line of frame.split(/\r?\n/)) {
+          for (const line of frame.split('\n')) {
             if (line.startsWith('data:')) {
               const raw = line.slice(5);
               dataLines.push(raw.startsWith(' ') ? raw.slice(1) : raw);
@@ -214,27 +222,27 @@ export const bareClient = <AppOrRoutes = any>(
         while (true) {
           const { done, value } = await reader.read();
           if (done) {
-            const buf = pending.join('') + decoder.decode();
+            const buf = pending.join('') + readLines(decoder.decode());
             if (buf) {
-              for (const frame of buf.split(/\r?\n\r?\n/)) {
+              for (const frame of buf.split('\n\n')) {
                 const em = emitFrame(frame);
                 if (em.hasData) yield em.value;
               }
             }
             break;
           }
-          const text = decoder.decode(value, { stream: true });
+          const text = readLines(decoder.decode(value, { stream: true }));
           pending.push(text);
-          // A frame separator has at most 4 characters, so it can start in the last 3 of the previous chunks
+          // A frame separator has 2 characters, so it can start in the last one of the previous chunks
           const seen = tail + text;
-          if (!/\r?\n\r?\n/.test(seen)) {
-            tail = seen.slice(-3);
+          if (!seen.includes('\n\n')) {
+            tail = seen.slice(-1);
             continue;
           }
-          const frames = pending.join('').split(/\r?\n\r?\n/);
+          const frames = pending.join('').split('\n\n');
           const rest = frames.pop() ?? '';
           pending = [rest];
-          tail = rest.slice(-3);
+          tail = rest.slice(-1);
           for (const frame of frames) {
             const em = emitFrame(frame);
             if (em.hasData) yield em.value;
@@ -376,7 +384,6 @@ export const bareClient = <AppOrRoutes = any>(
             get(_m, subProp: string | symbol) {
               if (typeof subProp === 'symbol') return undefined;
               if (subProp === 'then' || subProp === 'catch' || subProp === 'finally') return undefined;
-              if (subProp in Function.prototype) return methodFn[subProp];
               return (makeTreatyProxy([...segments, prop]) as any)[subProp];
             }
           });
@@ -389,7 +396,6 @@ export const bareClient = <AppOrRoutes = any>(
             get(_s, subProp: string | symbol) {
               if (typeof subProp === 'symbol') return undefined;
               if (subProp === 'then' || subProp === 'catch' || subProp === 'finally') return undefined;
-              if (subProp in Function.prototype) return subFn[subProp];
               return (makeTreatyProxy([...segments, 'subscribe']) as any)[subProp];
             }
           });

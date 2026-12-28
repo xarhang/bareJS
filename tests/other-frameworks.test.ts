@@ -3,8 +3,11 @@ import { createHmac } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BareJS, Type, bareAuth, basicAuth, compress, cors, createToken, csrf, etag, staticFile } from '../src';
+import { BareJS, Type, Z, bareAuth, basicAuth, compress, cors, createToken, csrf, etag, file, generateOpenAPISpec, staticFile } from '../src';
+import { bareClient, bareRpc } from '../src/client';
 import { BareEdge, bareAuth as edgeAuth } from '../src/edge';
+import { mcp } from '../src/utils/mcp';
+import { metrics } from '../src/utils/metrics';
 
 /**
  * Bugs that Express, Fastify (and its router), Hono and Elysia had and fixed, tried on BareJS. Read in their release
@@ -236,5 +239,171 @@ describe('staticFile()', () => {
     }
     expect((await ask('/empty.txt', { headers: { range: 'bytes=0-' } })).status).toBe(200);
     expect((await ask('/a.txt', { headers: { range: 'bytes=0-1', 'if-range': '"old"' } })).status).toBe(200);
+  });
+});
+
+describe('file(): parts of a file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'bare-parts-'));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, 'f.txt');
+  writeFileSync(path, '0123456789');
+  const ask = make((app) => {
+    for (const jail of [undefined, root]) {
+      const name = jail ? 'f.txt' : path;
+      const at = jail ? '/jail' : '';
+      app.all(`${at}/f`, (ctx: any) => file(name, { root: jail, request: ctx.req, headers: { ETag: '"new"' } }));
+      app.get(`${at}/weak`, (ctx: any) => file(name, { root: jail, request: ctx.req, headers: { etag: 'W/"new"' } }));
+      app.get(`${at}/none`, (ctx: any) => file(name, { root: jail, request: ctx.req }));
+      app.get(`${at}/gone`, (ctx: any) => file(name, { root: jail, request: ctx.req, status: 404 }));
+    }
+  });
+  const part = async (url: string, headers: Record<string, string>, method = 'GET') => {
+    const res = await ask(url, { method, headers: { range: 'bytes=5-', ...headers } });
+    return [res.status, await res.text(), res.headers.get('content-range')];
+  };
+  const whole = [200, '0123456789', null];
+  const second = [206, '56789', 'bytes 5-9/10'];
+
+  for (const at of ['', '/jail']) {
+    it(`sends a part only of the version that If-Range names${at && ', with root'}`, async () => {
+      expect(await part(`${at}/f`, {})).toEqual(second);
+      expect(await part(`${at}/f`, { 'if-range': '"new"' })).toEqual(second);
+      for (const tag of ['"old"', 'W/"new"', 'new', 'Mon, 28 Dec 2026 10:00:00 GMT']) expect([tag, ...await part(`${at}/f`, { 'if-range': tag })]).toEqual([tag, ...whole]);
+      expect(await part(`${at}/weak`, { 'if-range': 'W/"new"' })).toEqual(whole);
+      expect(await part(`${at}/none`, { 'if-range': '"new"' })).toEqual(whole);
+    });
+
+    it(`sends no part for POST or in place of another status${at && ', with root'}`, async () => {
+      for (const method of ['POST', 'PUT', 'DELETE']) expect(await part(`${at}/f`, {}, method)).toEqual(whole);
+      expect((await part(`${at}/f`, { range: 'bytes=99-' }, 'POST'))[0]).toBe(200);
+      expect(await part(`${at}/gone`, {})).toEqual([404, '0123456789', null]);
+      expect((await part(`${at}/f`, {}, 'HEAD'))[0]).toBe(206);
+    });
+  }
+});
+
+describe('Client', () => {
+  it('calls routes with any name after a method', async () => {
+    const paths: string[] = [];
+    const api: any = bareRpc({ fetch: (req: Request) => { paths.push(`${req.method} ${new URL(req.url).pathname}`); return new Response('x'); } });
+    const names = ['name', 'length', 'call', 'apply', 'bind', 'toString', 'constructor', 'arguments', 'caller', 'prototype', 'valueOf', 'hasOwnProperty'];
+    for (const method of ['get', 'post', 'put', 'patch', 'delete', 'subscribe']) {
+      for (const name of names) await api[method][name].get();
+    }
+    expect(paths).toEqual(['get', 'post', 'put', 'patch', 'delete', 'subscribe'].flatMap((method) => names.map((name) => `GET /${method}/${name}`)));
+  });
+
+  const events = async (chunks: Uint8Array[]) => {
+    const body = new ReadableStream({ start(c) { for (const x of chunks) c.enqueue(x); c.close(); } });
+    const { data } = await bareClient({ fetch: () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }) } as any).safe.get('/');
+    const got: unknown[] = [];
+    for await (const x of data as any) got.push(x);
+    return got;
+  };
+
+  it('reads events with every line end, however they are split', async () => {
+    for (const nl of ['\n', '\r\n', '\r']) {
+      const bytes = new TextEncoder().encode(`: hi${nl}data: 1${nl}${nl}event: x${nl}data: ລາວ${nl}data: b${nl}${nl}${nl}data: 3${nl}${nl}data: 4`);
+      for (let a = 0; a <= bytes.length; a++) {
+        const got = await events([bytes.slice(0, a), new Uint8Array(0), bytes.slice(a)]);
+        expect([nl, a, got]).toEqual([nl, a, [1, 'ລາວ\nb', 3, 4]]);
+      }
+      expect(await events([...bytes].map((b) => new Uint8Array([b])))).toEqual([1, 'ລາວ\nb', 3, 4]);
+    }
+  });
+
+  it('gives an event that ends with \\r at once', async () => {
+    let send!: (text: string) => void;
+    const body = new ReadableStream({ start(c) { send = (text) => c.enqueue(new TextEncoder().encode(text)); } });
+    const { data } = await bareClient({ fetch: () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }) } as any).safe.get('/');
+    const it = (data as any)[Symbol.asyncIterator]();
+    send('data: 1\r\r');
+    expect((await it.next()).value).toBe(1);
+    send('data: 2\r\n\r');
+    expect((await it.next()).value).toBe(2);
+    send('\ndata: 3\n\n');
+    expect((await it.next()).value).toBe(3);
+    await it.return();
+  });
+});
+
+describe('metrics()', () => {
+  it('uses only the escapes of the text format, and leaves no \\r', async () => {
+    const m = metrics();
+    m.incCounter('jobs', 'a\rb\\c\nd', { who: 'x\r\ny\\"z' });
+    const text = await (await make((app) => app.use(m))('/metrics')).text();
+    expect(text).toContain('# HELP jobs a\\\\rb\\\\c\\nd\n');
+    expect(text).toContain('jobs{who="x\\\\r\\ny\\\\\\"z"} 1\n');
+    expect(text).not.toContain('\r');
+  });
+});
+
+describe('OpenAPI and MCP: references of a schema', () => {
+  const User = Z.object({ id: Z.string() }).meta({ id: 'User' });
+  const Tree: any = Z.object({ name: Z.string(), get kids() { return Z.array(Tree); } });
+  const Dated: any = Z.object({ at: Z.date(), get next() { return Dated.optional(); } });
+  const Node = Type.Recursive((This) => Type.Object({ v: Type.String(), next: Type.Array(This) }));
+  const plain = { type: 'object', properties: { a: { $ref: '#/definitions/a~1b' }, $ref: { type: 'string' } }, default: { $ref: '#/no' }, definitions: { 'a/b': { type: 'integer' } } };
+  const app = new BareJS() as any;
+  app.post('/two', { body: Z.object({ a: User, b: User }), response: { 200: Z.object({ user: User }), 404: Tree } }, () => 1);
+  app.post('/user', { body: User }, () => 1);
+  app.post('/tree', { body: Tree }, () => 1);
+  app.post('/dated', { body: Dated }, () => 1);
+  app.post('/node', { body: Node }, () => 1);
+  app.post('/plain', { body: plain }, () => 1);
+  app.get('/q', { query: Z.object({ a: User, b: User }) }, () => 1);
+  app.get('/q2', { query: Tree }, () => 1);
+  app.post('/other', { body: Z.object({ a: Z.object({ other: Z.number() }).meta({ id: 'User' }) }) }, () => 1);
+
+  /** Follows every reference from the root of the document. */
+  const refs = (doc: any): string[] => {
+    const found: string[] = [];
+    const walk = (node: any) => {
+      if (!node || typeof node !== 'object') return;
+      for (const [k, v] of Object.entries<any>(node)) {
+        if (k === 'default') continue;
+        if (k === '$ref' && typeof v === 'string') {
+          found.push(v);
+          expect([v, v.split('/').slice(1).reduce((at, p) => at?.[p], doc) !== undefined]).toEqual([v, true]);
+        } else walk(v);
+      }
+    };
+    walk(doc);
+    return found;
+  };
+  const body = (spec: any, path: string) => spec.paths[path].post.requestBody.content['application/json'].schema;
+
+  it('lead somewhere in the document', () => {
+    const spec: any = JSON.parse(JSON.stringify(generateOpenAPISpec(app.routes)));
+    expect(refs(spec).length).toBeGreaterThan(10);
+    expect(body(spec, '/two').properties.a).toEqual({ $ref: '#/components/schemas/User' });
+    expect(spec.components.schemas.User).toEqual({ type: 'object', properties: { id: { type: 'string' } }, required: ['id'] });
+    // Another schema with the same id does not take its place
+    expect(spec.components.schemas[body(spec, '/other').properties.a.$ref.split('/').pop()].properties).toEqual({ other: { type: 'number' } });
+    expect(body(spec, '/plain')).toEqual({ type: 'object', properties: { a: { $ref: '#/components/schemas/a_b' }, $ref: { type: 'string' } }, default: { $ref: '#/no' } });
+    expect(spec.paths['/q2'].get.parameters.map((p: any) => p.name)).toEqual(['name', 'kids']);
+    const dated = spec.components.schemas[body(spec, '/dated').$ref.split('/').pop()];
+    expect(dated.properties.at).toEqual({ type: 'string', format: 'date-time' });
+  });
+
+  it('leave a document without references as it was', () => {
+    const one = new BareJS() as any;
+    one.post('/a', { body: Type.Object({ a: Type.String() }, { $id: 'A' }) }, () => 1);
+    const spec: any = generateOpenAPISpec(one.routes);
+    expect(spec.components).toBeUndefined();
+    expect(body(spec, '/a').$id).toBe('A');
+  });
+
+  it('lead somewhere in each tool of mcp(), and its arguments stay flat', async () => {
+    app.use(mcp());
+    const res = await app.fetch(new Request('http://localhost/mcp', {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+    }));
+    const { tools } = (await res.json()).result;
+    expect(tools).toHaveLength(9);
+    expect(tools.flatMap((t: any) => refs(t.inputSchema)).length).toBeGreaterThan(8);
+    const tree = tools.find((t: any) => JSON.stringify(t.name).includes('tree')).inputSchema;
+    expect(Object.keys(tree.properties)).toEqual(['name', 'kids']);
   });
 });

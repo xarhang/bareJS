@@ -267,14 +267,24 @@ const sseClientRun = async (c: ReadCase, t: Target): Promise<string[]> => {
   });
   // `\r` and `\n` from two lines are one line end. The last event is always complete: what an unfinished one means is left open
   raw += '\n\n';
-  const want = readEvents(raw).map((e) => { try { return JSON.parse(e.data); } catch { return e.data; } });
   const bytes = new TextEncoder().encode(raw);
-  let at = 0; let turn = 0;
-  const body = new ReadableStream<Uint8Array>({ pull(k) {
-    if (at >= bytes.length) return k.close();
+  const pieces: Uint8Array[] = [];
+  for (let at = 0, turn = 0; at < bytes.length;) {
     const size = c.cuts.length === 0 || turn > 400 ? bytes.length : Math.max(1, c.cuts[turn++ % c.cuts.length]!);
-    k.enqueue(bytes.slice(at, at + size));
+    pieces.push(bytes.slice(at, at + size));
     at += size;
+  }
+  let sent = raw;
+  if ('Deno' in globalThis) {
+    // The TextDecoder of Deno itself drops U+FEFF at the start of any piece, and not only at the start of the text
+    const plain = new TextDecoder();
+    sent = pieces.map((p) => plain.decode(p, { stream: true })).join('') + plain.decode();
+  }
+  const want = readEvents(sent).map((e) => { try { return JSON.parse(e.data); } catch { return e.data; } });
+  let next = 0;
+  const body = new ReadableStream<Uint8Array>({ pull(k) {
+    if (next >= pieces.length) return k.close();
+    k.enqueue(pieces[next++]!);
   } });
   const got: unknown[] = [];
   const { data } = await bareClient({ fetch: () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }) }).safe.get('/');
@@ -318,7 +328,7 @@ const metricsRun = async (c: MetricsCase, t: Target): Promise<string[]> => {
     // One name for a counter and a gauge is a mistake of the app
     const name = `${x.name}_${x.gauge ? 'g' : 'c'}${i}`;
     if (x.gauge) m.setGauge(name, x.help, n, labels); else m.incCounter(name, x.help, labels, n);
-    for (const v of Object.values(labels)) values.add(v.toWellFormed());
+    for (const v of Object.values(labels)) values.add(v.replaceAll('\r', '\\r').toWellFormed());
   }
   const app = new BareJS();
   app.use(m);

@@ -733,7 +733,7 @@ Serves the files of a folder: `app.use(staticFile('./public'))`. Hidden files (`
 #### `file(path, options)`
 Returns one file as a reply: `ctx => file(ctx.params.name, { root: './invoices', download: true, request: ctx.req })`. A missing file is `404`.
 - `root` (`string`): Folder that the path cannot leave (`403`), also not through a symlink. **Set it whenever the path comes from the request.**
-- `request` (`Request`): Pass `ctx.req` to answer `Range` requests (`206`, `416`), which video players and resumed downloads need.
+- `request` (`Request`): Pass `ctx.req` to answer `Range` requests (`206`, `416`), which video players and resumed downloads need. Set a strong `etag` in `headers` so that a download can go on after a break: without one, a request with `If-Range` gets the whole file.
 - `download` (`boolean | string`, default `false`): `true` makes the browser save the file; a text also gives the file name.
 - `type` (`string`, default from the file name): `Content-Type`.
 - `cacheControl` (`string`): `Cache-Control`.

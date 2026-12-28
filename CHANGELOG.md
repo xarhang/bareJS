@@ -38,6 +38,11 @@ The number jumps from 0.3 to 0.90 because npm still blocks 0.4.0 to 0.12.0, whic
 - **`toIdempotencyStore()`**: when the store fails before the handler runs, the key can be used again. It answered `409` until its time was over.
 - **`cache()` on Bun**: a reply from the cache keeps the type of `new Response('text')`. It was sent as `application/octet-stream`, so a browser could offer it as a download.
 - **`revokeToken()`**: entries that have expired are removed as new ones come. They stayed in memory until there were a million of them, and in a worker of `listenCluster()` they stayed for good.
+- **`file()`** with `request`: a download that goes on after the file has changed gets the whole new file. `If-Range` was ignored, so the client joined parts of two versions. A part is sent only when `If-Range` has the strong `ETag` that you set in `headers`. `Range` no longer counts for `POST`, or when `status` is not `200`.
+- **`bareRpc()`**: a part of the path after a method can have a name that functions have, such as `api.post.name.get()` or `api.get.call.post()`.
+- **`metrics()`**: a `\r` in a label or a help text no longer makes Prometheus refuse the whole page. It is written as the two characters `\` and `r`.
+- **OpenAPI docs and `mcp()`**: schemas that are used twice under one id, or that hold themselves, can be shown. Their `$ref` led nowhere. They are now in `components.schemas`, and in `$defs` of a tool. A Zod schema that holds itself and a date made the docs page answer `500`.
+- **`bareClient()`** reads server-sent events of other servers that end their lines with `\r`.
 - **`storeMemoryDriver()`**: when the store fails during `save()`, no record is left behind that `list()` does not show.
 
 ## [0.3.17] - 2026-12-27

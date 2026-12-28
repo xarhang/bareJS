@@ -134,7 +134,16 @@ export const file = (filePath: string, options: FileResponseOptions = {}): Respo
 
     const isHead = options.request?.method === 'HEAD';
     const rangeHeader = options.request?.headers?.get?.('range');
-    if (rangeHeader && rangeHeader.startsWith('bytes=') && st.size > 0) {
+    const ifRange = options.request?.headers?.get?.('if-range');
+    const method = options.request?.method ?? 'GET';
+    // A part is only right for GET and HEAD, in place of a 200, and of the version that `If-Range` names. That needs a
+    // strong ETag (RFC 9110, 13.1.5): the client would join the part with bytes of another version.
+    if (
+      rangeHeader && rangeHeader.startsWith('bytes=') && st.size > 0 &&
+      (method === 'GET' || method === 'HEAD') &&
+      (options.status === undefined || options.status === 200 || options.status === 206) &&
+      (!ifRange || (ifRange.startsWith('"') && ifRange === headers.etag))
+    ) {
       const spec = rangeHeader.slice(6).split(',')[0]!.trim();
       const dash = spec.indexOf('-');
       if (dash !== -1) {

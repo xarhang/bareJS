@@ -250,7 +250,11 @@ describeGrpc('gRPC when things happen together', () => {
     const realSet = globalThis.setTimeout;
     const wait = (ms: number) => new Promise<void>((r) => realSet(r, ms));
     let timers = 0;
-    globalThis.setTimeout = ((fn: any, ms: number, ...rest: any[]) => { timers++; return realSet(fn, ms, ...rest); }) as any;
+    globalThis.setTimeout = ((fn: any, ms: number, ...rest: any[]) => {
+      // Apps of other tests in this process may still have timers
+      if (/grpc[\\/]server/.test(new Error().stack ?? '')) timers++;
+      return realSet(fn, ms, ...rest);
+    }) as any;
     cleanup.push(() => { globalThis.setTimeout = realSet; });
     const { client } = await start(createGrpcServer().service('S', {
       Go: def((m: M) => m, 'client-stream'),

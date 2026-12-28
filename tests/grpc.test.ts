@@ -784,6 +784,43 @@ describeGrpc('barejs/grpc', () => {
     }
   });
 
+  it('await app.listen() waits for the gRPC server, and rejects when its port is taken', async () => {
+    const Msg = proto.message({ a: proto.int32(1) });
+    const service = defineService('S', { M: { request: Msg, response: Msg, handler: (x: { a: number }) => x } });
+    const make = (port: number) => {
+      const app = new BareJS();
+      const side = grpc({ port, services: [service] });
+      app.use(side);
+      app.get('/', () => 'up');
+      return { app, side };
+    };
+
+    const good = make(0);
+    const server: any = await good.app.listen(0, '127.0.0.1', false);
+    expect(good.side.port).toBeGreaterThan(0);
+    expect(server.then).toBeUndefined();
+    expect(await (await fetch(`http://127.0.0.1:${server.port}/`)).text()).toBe('up');
+    await good.app.stop(true);
+
+    // Two callers, and a stop() before the start
+    const twice = make(0);
+    const started: any = twice.app.listen(0, '127.0.0.1', false);
+    const [a, b] = await Promise.all([started, (async () => started)()]);
+    expect(a).toBe(b);
+    await twice.app.stop(true);
+    const early = make(0);
+    const waiting = (async () => early.app.listen(0, '127.0.0.1', false))();
+    await early.app.stop(true);
+    await waiting;
+
+    const blocker = net.createServer();
+    await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', r));
+    const bad = make((blocker.address() as net.AddressInfo).port);
+    await expect((async () => { await bad.app.listen(0, '127.0.0.1', false); })()).rejects.toThrow(/EADDRINUSE|in use/i);
+    expect(bad.side.port).toBeUndefined();
+    await new Promise((r) => blocker.close(r));
+  });
+
   it('rejects streaming payloads larger than maxMessageBytes without crashing', async () => {
     const srv = createGrpcServer({ maxMessageBytes: 1024 }).service('demo.Big', {
       Echo: {
@@ -822,6 +859,21 @@ describeGrpc('barejs/grpc', () => {
       expect(encoded).not.toContain('\0');
     }
     expect(encodeGrpcMessage('a\ud800b')).toBe('a%EF%BF%BDb');
+  });
+
+  it('encodes only "%" and what is not printable ASCII in grpc-message, so grpc-js shows it as written', () => {
+    let ascii = '';
+    for (let code = 0; code < 128; code++) {
+      const char = String.fromCharCode(code);
+      const plain = code > 0x20 && code <= 0x7e && char !== '%';
+      expect(encodeGrpcMessage(char)).toBe(plain ? char : `%${code.toString(16).toUpperCase().padStart(2, '0')}`);
+      ascii += char;
+    }
+    expect(encodeGrpcMessage(' a  b ')).toBe('%20a  b%20');
+    for (const message of [ascii, ' ', ' a ', 'Method not found: /t.T/No', '%3A 100%', 'ไม่พบ: /a, "b" 😀😀']) {
+      expect(decodeGrpcMessage(encodeGrpcMessage(message))).toBe(message);
+      expect(decodeURI(encodeGrpcMessage(message))).toBe(message);
+    }
   });
 
   it('sanitizes outgoing responseMetadata, trailers, and GrpcError.metadata against injection and reserved keys', async () => {

@@ -232,7 +232,10 @@ const serveAsWorker = async (link: ClusterLink | undefined, listen: () => any): 
   const server = listen();
   if (!link) return;
   markServing();
-  Promise.resolve(server?.ready ?? server).then(() => process.send!({ type: WORKER_READY }), () => {});
+  Promise.resolve(server?.ready ?? server).then(
+    () => process.send!({ type: WORKER_READY }),
+    (err) => { console.error('[BareJS] A cluster worker could not start:', err); }
+  );
 };
 
 /**

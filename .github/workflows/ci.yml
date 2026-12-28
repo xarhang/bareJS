@@ -56,6 +56,10 @@ jobs:
         env:
           NODE_OPTIONS: --expose-gc
       - run: node tests/node-smoke.mjs
+      - name: gRPC next to an app on uWebSockets.js
+        run: |
+          npm install --prefix "$RUNNER_TEMP/uws" --no-audit --no-fund "$(bun -p "require('./scripts/bug-hunter/schedule.ts').UWS_PACKAGE")"
+          cd "$RUNNER_TEMP/uws" && node "$GITHUB_WORKSPACE/tests/uws-grpc.mjs"
 
   test-deno:
     name: Deno (2.x)

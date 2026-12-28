@@ -536,7 +536,7 @@ Methods: `.run(input, { signal?, context?, history?, onEvent? })`, `.stream(inpu
 `toolsFromApp(app, { path?, headers?, filter?, exclude?, maxTools? })` offers the routes of an app as tools, and `toolsFromMcp(url, { headers?, filter?, exclude?, maxTools?, signal?, fetchImpl? })` those of an MCP server. `headers` are sent with each call; `filter`, `exclude` and `maxTools` limit the list.
 
 ### `grpc(options)`
-Exported from `barejs/grpc`. Zero-dependency companion gRPC server plugin over `node:http2` (Bun 1.5+, Node.js 20+; not included in `barejs/edge`). Runs on a separate port alongside `app.listen()`. Middleware registered before `app.use(grpc(...))` executes on every call (`ctx.user` reaches handlers; HTTP `401`/`403`/`429` map to `UNAUTHENTICATED`/`PERMISSION_DENIED`/`RESOURCE_EXHAUSTED`; `csrf()` is bypassed via an internal gate symbol).
+Exported from `barejs/grpc`. Zero-dependency companion gRPC server plugin over `node:http2` (Bun 1.5+, Node.js 20+; not included in `barejs/edge`). Runs on a separate port alongside `app.listen()`; `await app.listen()` waits for that port too and rejects when it is taken. Middleware registered before `app.use(grpc(...))` executes on every call (`ctx.user` reaches handlers; HTTP `401`/`403`/`429` map to `UNAUTHENTICATED`/`PERMISSION_DENIED`/`RESOURCE_EXHAUSTED`; `csrf()` is bypassed via an internal gate symbol).
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |

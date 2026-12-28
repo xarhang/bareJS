@@ -1,3 +1,4 @@
+import { readyWith } from '../runtime/ready';
 import { checkLimits } from './check-limit';
 import { okInit } from './ok-init';
 import { BareRouter, type RouterCore, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes, type ExtractRouteParams } from './router';
@@ -1892,6 +1893,7 @@ export class BareJS<
 
     if (this._companions.length > 0) {
       const started: ServerHandle[] = [];
+      const waits: Array<Promise<void>> = [];
       for (const startCompanion of this._companions) {
         let companion: { stop(closeActiveConnections?: boolean): Promise<void> | void; ready?: Promise<void> };
         try {
@@ -1912,19 +1914,14 @@ export class BareJS<
         if (!this._life.others) this._life.others = [];
         this._life.others.push(handle);
         if (companion.ready) {
-          companion.ready.catch((err) => {
+          waits.push(companion.ready.catch(async (err) => {
             if (this._life.drain) return;
-            void this.stop(true).finally(() => {
-              const raw = server.raw;
-              if (raw && typeof raw.listenerCount === 'function' && raw.listenerCount('error') > 0) {
-                raw.emit('error', err);
-              } else {
-                setTimeout(() => { throw err; }, 0);
-              }
-            });
-          });
+            try { await this.stop(true); } catch {}
+            throw err;
+          }));
         }
       }
+      if (waits.length > 0) readyWith(server.raw, waits);
     }
 
     const shutdown = async () => {

@@ -79,7 +79,11 @@ export function encodeGrpcMessage(message: string): string {
     typeof (message as any).toWellFormed === 'function'
       ? (message as any).toWellFormed()
       : message.replace(/[\uD800-\uDFFF]/g, '\uFFFD');
-  return encodeURIComponent(safe).replace(/%20/g, ' ');
+  // Only "%" and what is not printable ASCII: grpc-js decodes with decodeURI(), which leaves "%3A" and "%2F" as they are
+  return safe
+    .replace(/[^\x20-\x24\x26-\x7e]+/g, (part: string) => encodeURIComponent(part))
+    // HTTP/2 allows no space at either end of a value: Node.js and Bun drop the whole field
+    .replace(/^ | $/g, '%20');
 }
 
 /** Decodes a percent-encoded `grpc-message` trailer value safely. */

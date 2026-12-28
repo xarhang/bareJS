@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { lookup } from 'node:dns/promises';
 import net, { type AddressInfo, type Socket } from 'node:net';
 import tls from 'node:tls';
 import { H2Connection, type H2Handler, type H2Options, type H2Socket } from './h2';
@@ -71,11 +72,163 @@ class NodeSocket implements H2Socket {
   }
 }
 
+/** What we use of a socket of `Bun.listen()`. */
+interface BunTcpSocket {
+  data: BunSocket;
+  readonly remoteAddress: string;
+  /** Returns how many bytes it has taken, or -1 when it is closed. */
+  write(bytes: Uint8Array, offset: number, length: number): number;
+  setNoDelay(on: boolean): boolean;
+  pause(): void;
+  resume(): void;
+  end(): void;
+  terminate(): void;
+}
+
+interface BunTcpListener {
+  readonly port: number;
+  readonly hostname: string;
+  stop(closeActive: boolean): void;
+}
+
+/** A socket of Bun without node:net around it, which saves about a seventh of the time of a small call. */
+class BunSocket implements H2Socket {
+  public connection: H2Connection | undefined = undefined;
+  public ended = false;
+  private readonly socket: BunTcpSocket;
+  /** What the network has not taken. */
+  private rest: Buffer[] = [];
+  private restBytes = 0;
+  private closing: (() => void) | undefined = undefined;
+
+  public constructor(socket: BunTcpSocket) {
+    this.socket = socket;
+  }
+
+  public write(bytes: Buffer, length: number): void {
+    if (this.ended) return;
+    const taken = this.restBytes > 0 ? 0 : Math.max(0, this.socket.write(bytes, 0, length));
+    if (taken === length) return;
+    this.rest.push(Buffer.from(bytes.subarray(taken, length)));
+    this.restBytes += length - taken;
+  }
+
+  public pending(): number {
+    return this.restBytes;
+  }
+
+  public drain(): void {
+    while (this.rest.length > 0) {
+      const first = this.rest[0]!;
+      const taken = Math.max(0, this.socket.write(first, 0, first.length));
+      this.restBytes -= taken;
+      if (taken < first.length) {
+        this.rest[0] = first.subarray(taken);
+        return;
+      }
+      this.rest.shift();
+    }
+    this.closing?.();
+    this.connection?.onDrain();
+  }
+
+  public pause(): void {
+    this.socket.pause();
+  }
+
+  public resume(): void {
+    this.socket.resume();
+  }
+
+  public end(hurry: boolean): void {
+    const cut = (): void => {
+      setTimeout(() => this.destroy(), LINGER_MS).unref?.();
+    };
+    if (hurry) cut();
+    this.closing = () => {
+      this.closing = undefined;
+      if (!hurry) cut();
+      this.socket.end();
+    };
+    if (this.restBytes === 0) this.closing();
+  }
+
+  public destroy(): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.rest = [];
+    this.restBytes = 0;
+    this.socket.terminate();
+  }
+}
+
+async function listenBun(options: TransportOptions): Promise<Transport> {
+  // As node:net does it, so that `host` says the same on every runtime
+  const hostname = net.isIP(options.host) ? options.host : (await lookup(options.host)).address;
+  let open = 0;
+  let onLast: (() => void) | undefined;
+  const listen = (config: object): BunTcpListener => {
+    try {
+      return (globalThis as any).Bun.listen(config);
+    } catch (err) {
+      // Bun leaves out the reason, except in `code`
+      const { code, message } = err as { code?: string; message: string };
+      if (code !== undefined) (err as Error).message = `listen ${code}: ${message}:${options.port}`;
+      throw err;
+    }
+  };
+  const listener = listen({
+    hostname,
+    port: options.port,
+    reusePort: options.reusePort,
+    socket: {
+      open(socket: BunTcpSocket): void {
+        const ours = new BunSocket(socket);
+        socket.data = ours;
+        socket.setNoDelay(true);
+        open++;
+        ours.connection = new H2Connection(
+          ours,
+          options.handler,
+          options.connection,
+          socket.remoteAddress ?? '0.0.0.0'
+        );
+        options.onOpen(ours.connection);
+      },
+      data(socket: BunTcpSocket, chunk: Buffer): void {
+        socket.data.connection!.receive(chunk);
+      },
+      drain(socket: BunTcpSocket): void {
+        socket.data.drain();
+      },
+      close({ data }: BunTcpSocket): void {
+        data.ended = true;
+        data.connection!.abort();
+        options.onClose(data.connection!);
+        if (--open === 0) onLast?.();
+      },
+      error(): void {}
+    }
+  });
+  return {
+    port: listener.port,
+    host: listener.hostname,
+    close: () =>
+      new Promise<void>((resolve) => {
+        onLast = resolve;
+        listener.stop(false);
+        if (open === 0) resolve();
+      })
+  };
+}
+
 const toPem = (v: string | Uint8Array): string | Buffer =>
   typeof v === 'string' ? v : Buffer.from(v.buffer, v.byteOffset, v.byteLength);
 
 /** Accepts HTTP/2 connections: over TLS with the ALPN name `h2`, or without TLS from clients that know it is HTTP/2. */
 export async function listenHttp2(options: TransportOptions): Promise<Transport> {
+  if (typeof process.versions.bun === 'string' && options.tls === undefined) return listenBun(options);
+
   const accept = (socket: Socket): void => {
     socket.on('error', () => {});
     socket.setNoDelay(true);

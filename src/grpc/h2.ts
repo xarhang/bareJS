@@ -240,10 +240,6 @@ export class H2Connection {
     this.flush();
   }
 
-  public get streamCount(): number {
-    return this.streams.size;
-  }
-
   // ---------------------------------------------------------------- input
 
   public receive(chunk: Buffer): void {
@@ -382,9 +378,8 @@ export class H2Connection {
       case GOAWAY:
         if (id !== 0) throw new ConnectionError(H2Error.PROTOCOL_ERROR, 'GOAWAY');
         if (length < 8) throw new ConnectionError(H2Error.FRAME_SIZE_ERROR, 'GOAWAY');
-        // The client opens no more streams, or has given up
-        if (b.readUInt32BE(start + 4) !== H2Error.NO_ERROR) this.abort();
-        else this.drain();
+        // Whatever the reason: the client opens no more streams, and may still wait for those that run
+        this.drain();
         return;
       case PUSH_PROMISE:
         throw new ConnectionError(H2Error.PROTOCOL_ERROR, 'PUSH_PROMISE');

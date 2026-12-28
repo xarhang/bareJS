@@ -149,7 +149,7 @@ export function assertGrpcRuntime(
   }
   if (!nv) {
     throw new Error(
-      '[BareJS gRPC] barejs/grpc requires Node.js or Bun 1.5+ (node:http2 is not available in edge runtimes).'
+      '[BareJS gRPC] barejs/grpc requires Node.js or Bun 1.5+ (TCP servers are not available in edge runtimes).'
     );
   }
 }

@@ -11,6 +11,7 @@ All notable changes to **BareJS** are documented in this file.
 - **`ctx.queryAll()`** on `barejs/edge`.
 
 ### Changed
+- **`barejs/grpc`** has its own HTTP/2, written for gRPC, in place of `node:http2`. Calls take far less CPU, and the API is the same. Metadata such as `retry-after` may now have several values. A call that its client cancels before the handler starts no longer runs.
 - **`barejs/edge`**: adding a route without a handler, or with something that is not a function or schemas, throws, as on `barejs`. It answered `500` or `404`.
 
 ### Fixed

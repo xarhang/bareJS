@@ -215,6 +215,19 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/round15-hardening.test.ts',
       'tests/phase14-squad4.test.ts'
     ]
+  },
+  {
+    name: 'validators',
+    file: 'src/security/validators.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-validators.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/wrapped-middleware.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts'
+    ]
   }
 ];
 

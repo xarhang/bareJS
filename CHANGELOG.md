@@ -16,6 +16,7 @@ The number jumps from 0.3 to 0.90 because npm still blocks 0.4.0 to 0.12.0, whic
 
 ### Changed
 - **`listenCluster()` without a number of workers** follows the CPU limit of the container, such as `docker run --cpus=2` or a limit in Kubernetes. On Bun and Node.js it could start one worker for each core of the machine, which made the app slower. Half a CPU or more counts as one, so 1.5 CPUs give two workers.
+- **`listenCluster()` on Linux**: while a worker is busy with a long calculation, new connections go to the others, on Bun and on Node.js with `node:http`, also for `barejs/grpc`. Before, a busy worker still got its share, and these connections waited.
 - **`barejs/edge`**: adding a route without a handler, or with something that is not a function or schemas, throws, as on `barejs`. It answered `500` or `404`.
 
 ### Fixed

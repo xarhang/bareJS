@@ -4,6 +4,8 @@ import { CLUSTER_ENV, clusterLink, markServing, type ClusterLink } from './clust
 import { setRevokedEntry } from '../security/revoked';
 import { timerMs } from './clock';
 import { usableCpus } from './cpus';
+import { listenInTurn, steerHub } from './steer';
+import { borrowSockets, canLend, lendHub } from './lend-socket';
 
 /** Configuration and type contract for `ClusterListenOptions`. */
 export interface ClusterListenOptions {
@@ -170,13 +172,20 @@ const superviseWorkers = (count: number, spawn: (slot: number, events: WorkerEve
   };
 };
 
-const spawnBunWorker = (slot: number, { onExit, onMessage }: WorkerEvents): WorkerProcess => {
+const spawnBunWorker = (steering: ReturnType<typeof steerHub> | undefined, slot: number, { onExit, onMessage }: WorkerEvents): WorkerProcess => {
+  const member = steering?.join((message) => { if (child.connected) child.send(message); });
   const child = (globalThis as any).Bun.spawn([process.execPath, ...process.argv.slice(1)], {
     env: { ...process.env, [CLUSTER_ENV]: `${process.pid}:${slot}` },
     stdout: 'inherit',
     stderr: 'inherit',
-    ipc: onMessage,
-    onExit: (_: unknown, code: number | null, signal: number | null) => onExit(signal ? `signal ${signal}` : `exit code ${code}`)
+    ipc: (message: any) => {
+      member?.receive(message);
+      onMessage(message);
+    },
+    onExit: (_: unknown, code: number | null, signal: number | null) => {
+      member?.leave();
+      onExit(signal ? `signal ${signal}` : `exit code ${code}`);
+    }
   });
   const kill = (signal: string) => {
     try { child.kill(signal); } catch {}
@@ -193,14 +202,22 @@ const spawnBunWorker = (slot: number, { onExit, onMessage }: WorkerEvents): Work
   };
 };
 
-const forkNodeWorker = (cluster: any, slot: number, { onExit, onMessage }: WorkerEvents): WorkerProcess => {
+const forkNodeWorker = (cluster: any, lending: ReturnType<typeof lendHub>, slot: number, { onExit, onMessage }: WorkerEvents): WorkerProcess => {
   const w = cluster.fork({ [CLUSTER_ENV]: `${process.pid}:${slot}` });
-  w.on('message', onMessage);
+  const member = lending.join(slot, (message, handle) => {
+    if (w.isConnected()) w.send(message, handle, undefined, () => {});
+  });
+  w.on('message', (message: any) => {
+    member.receive(message);
+    onMessage(message);
+  });
   // Sending to a worker that has just ended
   w.on('error', () => {});
-  w.once('exit', (code: number | null, signal: string | null) =>
+  w.once('exit', (code: number | null, signal: string | null) => {
+    member.leave();
     // `worker.disconnect()` and `worker.kill()`
-    onExit(signal ? `signal ${signal}` : `exit code ${code}`, Boolean(w.exitedAfterDisconnect)));
+    onExit(signal ? `signal ${signal}` : `exit code ${code}`, Boolean(w.exitedAfterDisconnect));
+  });
   const kill = (signal: string) => {
     try { if (!w.isDead?.()) w.kill(signal); } catch {}
   };
@@ -245,13 +262,20 @@ const serveAsWorker = async (link: ClusterLink | undefined, listen: () => any): 
       for (const [key, exp] of revoked) setRevokedEntry(key, exp);
     } while (revoked.length > 0);
   }
-  const server = listen();
-  if (!link) return;
-  markServing();
-  Promise.resolve(server?.ready ?? server).then(
-    () => process.send!({ type: WORKER_READY }),
-    (err) => { console.error('[BareJS] A cluster worker could not start:', err); }
-  );
+  if (!link) return void listen();
+  const start = async () => {
+    const server = listen();
+    markServing();
+    await (server?.ready ?? server);
+  };
+  try {
+    if (process.versions.bun && process.platform === 'linux') await listenInTurn(start);
+    else await start();
+  } catch (err) {
+    console.error('[BareJS] A cluster worker could not start:', err);
+    return;
+  }
+  process.send!({ type: WORKER_READY });
 };
 
 /**
@@ -299,11 +323,14 @@ export async function startCluster(
       // the port and go on serving the old version of the app. node:cluster ends its workers by itself.
       if (!cluster) processEvents.once('disconnect', end);
     }
+    if (isWorker && cluster && canLend()) borrowSockets();
     await serveAsWorker(isWorker ? link : undefined, () => app.listen(port, hostname, true, options));
     return { stop: () => app.stop(false), workers: isWorker ? count : 1 };
   }
 
-  const pool = superviseWorkers(count, cluster ? (slot, events) => forkNodeWorker(cluster, slot, events) : spawnBunWorker);
+  const lending = lendHub();
+  const steering = process.platform === 'linux' && !cluster ? steerHub() : undefined;
+  const pool = superviseWorkers(count, cluster ? (slot, events) => forkNodeWorker(cluster, lending, slot, events) : (slot, events) => spawnBunWorker(steering, slot, events));
   const processEvents: NodeJS.EventEmitter = process;
   const onSignal = async () => {
     const run = stop();
@@ -314,6 +341,8 @@ export async function startCluster(
   };
   let stopped: Promise<void> | undefined;
   const stop = (): Promise<void> => (stopped ??= (async () => {
+    steering?.close();
+    lending.close();
     // The workers may still need the shared state for their last requests, so this process ends after them
     await Promise.all([pool.stop(drainTimeoutMs), app.stop(false)]);
     pool.release();

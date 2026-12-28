@@ -859,7 +859,7 @@ Without a number of workers, there is one for each CPU that the app may use. Tha
 
 A worker that dies is started again after 200 ms to 5 s, but not after `stop()`, and not when the app never started.
 
-On Linux, the system divides the new connections evenly between the workers, also to one that is busy with a long calculation. A connection stays with its worker until it closes. On macOS and Windows, one worker gets all of them on Bun, and most of them on Windows with Node.js, so several workers do not make the app faster there.
+On Linux, the system divides the new connections evenly between the workers. While one of them is busy with a long calculation, the others get its new connections, on Bun and on Node.js 22.12 or later with `node:http`, also for `barejs/grpc`. That starts after 10 to 40 ms, so shorter work is not affected. `uWebSockets.js` and Deno do not have it. A connection stays with its worker until it closes. On macOS and Windows, one worker gets all of them on Bun, and most of them on Windows with Node.js, so several workers do not make the app faster there.
 
 On Node.js, install `uWebSockets.js` and BareJS uses it by itself, for HTTP and WebSocket. `engine: 'http'` keeps `node:http`, and `engine: 'uws'` fails when the package is missing.
 

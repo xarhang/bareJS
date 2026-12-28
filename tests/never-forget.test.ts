@@ -137,6 +137,26 @@ describe('revokeToken()', () => {
     }
   });
 
+  test('expired entries leave the memory, and none that still counts', () => {
+    const now = Date.now();
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      let most = 0;
+      for (let i = 0; i < 50_000; i++) {
+        clock.mockImplementation(() => now + i);
+        revokeToken(`short-${i}`, 100);
+        if (i % 100 === 0) revokeToken(`long-${i}`, 1e9);
+        // The tests above may have left room for up to 40,000
+        if (i > 45_000) most = Math.max(most, revokedTokens.size);
+      }
+      expect(most).toBeLessThan(2500); // at most 600 of them have not expired
+      for (let i = 0; i < 50_000; i += 100) expect(isTokenRevoked(`long-${i}`)).toBe(true);
+      expect(isTokenRevoked('short-49999')).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test('throws when there is no room, instead of forgetting one', () => {
     const exp = Date.now() + 60_000;
     revokeToken('first', 60_000);

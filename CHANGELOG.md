@@ -32,6 +32,7 @@ All notable changes to **BareJS** are documented in this file.
 - **A clock that is set back**, for example by NTP or when a virtual machine is restored, no longer keeps `circuitBreaker()` open, clients out of `rateLimit()`, or removed keys of `bareAuth({ jwksUri })` valid for that long.
 - **Times over 24.8 days, or `Infinity`**: `queue.drain(Infinity)` waits, `createOtlpExporter({ flushIntervalMs })` no longer sends every span alone, `listenCluster({ drainTimeoutMs })` no longer ends its workers at once, and a long lock is not renewed all the time.
 - **`toIdempotencyStore()`**: when the store fails before the handler runs, the key can be used again. It answered `409` until its time was over.
+- **`revokeToken()`**: entries that have expired are removed as new ones come. They stayed in memory until there were a million of them, and in a worker of `listenCluster()` they stayed for good.
 - **`storeMemoryDriver()`**: when the store fails during `save()`, no record is left behind that `list()` does not show.
 
 ## [0.3.17] - 2026-12-27

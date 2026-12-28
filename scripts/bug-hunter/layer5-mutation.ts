@@ -188,7 +188,9 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/json-body-and-uptime.test.ts',
       'tests/response-parity.test.ts',
       'tests/phase1-core-pool.test.ts',
-      'tests/phase14-squad1.test.ts'
+      'tests/phase14-squad1.test.ts',
+      'tests/limits-not-a-number.test.ts',
+      'tests/audit-a02.test.ts'
     ]
   },
   {
@@ -237,7 +239,8 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/security-regression.test.ts',
       'tests/phase14-redteam-followup.test.ts',
       'tests/round15-hardening.test.ts',
-      'tests/phase14-squad4.test.ts'
+      'tests/phase14-squad4.test.ts',
+      'tests/never-forget.test.ts'
     ]
   },
   {
@@ -279,7 +282,8 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/standard-schema-libraries.test.ts',
       'tests/pre-v04-correctness.test.ts',
       'tests/phase14-squad5.test.ts',
-      'tests/security-hardening.test.ts'
+      'tests/security-hardening.test.ts',
+      'tests/edge-schemas.test.ts'
     ]
   },
   {

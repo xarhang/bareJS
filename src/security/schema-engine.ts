@@ -5,6 +5,7 @@
  */
 
 import type { Context, Middleware, Next } from '../core/context';
+import { checkLimits } from '../core/check-limit';
 import { isProdEnv } from '../core/env';
 import { addResponseFilter } from '../core/pipeline';
 import { requestOf } from '../core/head-request';
@@ -377,6 +378,7 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
     const cookiesProjector = schemas.stripUnknown && cookiesSchema ? compileInputProjector(cookiesSchema) : null;
     const responseFilter = responseSchema !== undefined ? createResponseFilter(responseSchema) : null;
     const maxBodySize = schemas.maxBodySize ?? 1048576;
+    checkLimits('A route', { maxBodySize });
     const queryArrayKeys: string[] = [];
     const queryArrayNumeric = new Set<string>();
     {

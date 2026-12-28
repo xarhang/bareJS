@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { createHmac } from 'node:crypto';
-import { BareJS, circuitBreaker, compress, etag, idempotency, revokeToken } from '../src/index';
+import { BareJS, Type, circuitBreaker, compress, etag, idempotency, revokeToken } from '../src/index';
 import { BareEdge, idempotency as edgeIdempotency, revokeToken as edgeRevokeToken } from '../src/edge';
 import { createAgent } from '../src/utils/agent';
 import { devtools } from '../src/utils/devtools';
@@ -24,6 +24,7 @@ describe('a limit that is not a number is refused', () => {
     ['mcp()', 'maxTools', (n) => mcp({ maxTools: n })],
     ['listen()', 'maxRequestBodySize', (n) => new BareJS().listen(0, '127.0.0.1', false, { maxRequestBodySize: n })],
     ['listen()', 'wsMaxPayloadLength', (n) => new BareJS().listen(0, '127.0.0.1', false, { wsMaxPayloadLength: n })],
+    ['a route', 'maxBodySize', (n) => new BareJS().post('/', { body: Type.Object({}), maxBodySize: n }, () => 'x')],
     ['rpc()', 'maxBatchSize', (n) => new BareJS().rpc('/rpc', {}, { maxBatchSize: n })],
     ['circuitBreaker()', 'failureThreshold', (n) => circuitBreaker({ failureThreshold: n })],
     ['circuitBreaker()', 'resetTimeoutMs', (n) => circuitBreaker({ resetTimeoutMs: n })],

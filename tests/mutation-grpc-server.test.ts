@@ -72,6 +72,66 @@ const quiet = async <T>(fn: () => Promise<T>): Promise<{ value: T; logs: string[
   try { return { value: await fn(), logs }; } finally { console.error = real; }
 };
 
+/** The clock of the computer, which someone can set. */
+const setClock = (ms: number) => {
+  const real = Date.now;
+  Date.now = () => real() + ms;
+  cleanup.push(() => { Date.now = real; });
+};
+
+describeGrpc('gRPC when the clock is set back', () => {
+  it('still ends a call at its deadline', async () => {
+    const { call } = await start(createGrpcServer().service('S', { Go: def(async (m: M) => { setClock(-3_600_000); await later(1000); return m; }) }));
+    const began = performance.now();
+    expect((await call('/S/Go', msg(1), { 'grpc-timeout': '100m' })).status).toBe(GrpcStatus.DEADLINE_EXCEEDED);
+    expect(performance.now() - began).toBeLessThan(900);
+  });
+
+  it('does not add up the resets of a whole hour', async () => {
+    const { client } = await start(createGrpcServer({ maxRstPerSecond: 3 }).service('S', { Hold: def(() => later(200)) }));
+    const reset = async () => {
+      const { req } = open(client, '/S/Hold');
+      req.end(msg(1));
+      await later(20);
+      req.close(http2.constants.NGHTTP2_CANCEL);
+    };
+    for (let i = 0; i < 3; i++) await reset();
+    setClock(-3_600_000);
+    await later(1000);
+    for (let i = 0; i < 3; i++) await reset();
+    await later(50);
+    expect(client.closed || client.destroyed).toBe(false);
+  });
+});
+
+describeGrpc('gRPC metadata that HTTP/2 refuses', () => {
+  const bad = { 'retry-after': ['1', '2'] };
+  const service = {
+    Head: def((m: M, ctx: GrpcContext) => { Object.assign(ctx.responseMetadata, bad); return m; }),
+    Trail: def((m: M, ctx: GrpcContext) => { Object.assign(ctx.trailers, bad); return m; }),
+    Fail: def(() => { throw new GrpcError(GrpcStatus.NOT_FOUND, 'gone', bad); }),
+    FailLate: def(async function* (m: M) { yield m; throw new GrpcError(GrpcStatus.NOT_FOUND, 'gone', bad); }, 'server-stream'),
+    Echo: def((m: M, ctx: GrpcContext) => { Object.assign(ctx.responseMetadata, ctx.metadata, { 'proxy-connection': 'x', 'http2-settings': 'x' }); return m; })
+  };
+
+  it('ends the call with its status, without the metadata', async () => {
+    const { call } = await start(createGrpcServer().service('S', service));
+    for (const [method, status, sent] of [['Head', 0, 1], ['Trail', 0, 1], ['Fail', 5, 0], ['FailLate', 5, 1]] as const) {
+      const { value, logs } = await quiet(() => call(`/S/${method}`));
+      expect([method, value.status, value.out.length, logs.length]).toEqual([method, status, sent, 1]);
+      expect(value.headers['retry-after'] ?? value.trailers['retry-after']).toBeUndefined();
+    }
+  });
+
+  it('lets a handler send the metadata of the request back', async () => {
+    const { call } = await start(createGrpcServer().service('S', service));
+    const body = msg(1, 'longer than the reply');
+    const { value, logs } = await quiet(() => call('/S/Echo', body, { 'content-length': String(body.length), 'x-id': '7' }));
+    expect([value.status, value.headers['x-id'], logs]).toEqual([0, '7', []]);
+    expect(value.headers['content-length']).toBeUndefined();
+  });
+});
+
 describe('gRPC settings', () => {
   it('assertGrpcRuntime() knows Bun 1.5 and Node.js', () => {
     for (const v of ['1.5.0', '1.10.2', '2.0.0']) expect(() => assertGrpcRuntime(v, null)).not.toThrow();

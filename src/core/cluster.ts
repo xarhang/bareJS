@@ -3,6 +3,7 @@ import { clusterHub, type ClusterMember } from './cluster-hub';
 import { CLUSTER_ENV, clusterLink, markServing, type ClusterLink } from './cluster-link';
 import { setRevokedEntry } from '../security/revoked';
 import { timerMs } from './clock';
+import { usableCpus } from './cpus';
 
 /** Configuration and type contract for `ClusterListenOptions`. */
 export interface ClusterListenOptions {
@@ -215,6 +216,21 @@ const forkNodeWorker = (cluster: any, slot: number, { onExit, onMessage }: Worke
   };
 };
 
+const defaultWorkers = async (): Promise<number> => {
+  const os = await import('node:os');
+  const reported = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+  // Deno knows the limit of the container, and would ask the user for permission to read these files
+  if (process.platform !== 'linux' || process.versions.deno) return reported;
+  const { readFileSync } = await import('node:fs');
+  return usableCpus(reported, (path) => {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return undefined;
+    }
+  });
+};
+
 /** Every cluster of this process that is stopping because of a signal. */
 const stops = new Set<Promise<void>>();
 
@@ -232,7 +248,9 @@ const serveAsWorker = async (link: ClusterLink | undefined, listen: () => any): 
   const server = listen();
   if (!link) return;
   markServing();
-  Promise.resolve(server?.ready ?? server).then(() => process.send!({ type: WORKER_READY }), () => {});
+  // Throws when the port is taken: without it, the worker would end without a word
+  await (server?.ready ?? server);
+  process.send!({ type: WORKER_READY });
 };
 
 /**
@@ -249,11 +267,7 @@ export async function startCluster(
   hostname: string = '0.0.0.0',
   options: ClusterListenOptions = {}
 ): Promise<{ stop: () => Promise<void> | void; workers: number }> {
-  const os = await import('node:os');
-  const count = Math.max(
-    1,
-    workers ?? (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length)
-  );
+  const count = Math.max(1, workers ?? (await defaultWorkers()));
   const drainTimeoutMs = Math.max(100, options.drainTimeoutMs ?? 5000);
   const link = clusterLink();
   const isWorker = link !== undefined && !link.main;

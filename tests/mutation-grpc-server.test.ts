@@ -200,6 +200,52 @@ describeGrpc('gRPC when things happen together', () => {
     expect(seen).toEqual([GrpcStatus.INVALID_ARGUMENT]);
   });
 
+  it('a client that leaves in the middle of a complete reply has not cancelled the call', async () => {
+    // Only a cancel in the middle of the work counts for the limit
+    for (const [code, options] of [[http2.constants.NGHTTP2_CANCEL, { maxRstPerSecond: 3 }], [http2.constants.NGHTTP2_INTERNAL_ERROR, {}]] as const) {
+      const signals: AbortSignal[] = [];
+      const { client, call } = await start(createGrpcServer(options).service('S', {
+        Big: def((_: M, ctx: GrpcContext) => { signals.push(ctx.signal); return { n: 1, s: 'x'.repeat(300_000) }; }),
+        Go: def((m: M) => m)
+      }));
+      for (let i = 0; i < 6; i++) {
+        // Nobody reads the reply, so most of it waits in the server
+        const req = client.request({ ':method': 'POST', ':path': '/S/Big', 'content-type': 'application/grpc', te: 'trailers' });
+        req.on('error', () => {});
+        req.end(msg(1));
+        await until(() => signals.length > i, 500);
+        await later(10);
+        req.close(code);
+      }
+      await later(50);
+      expect([code, signals.map((s) => s.aborted)]).toEqual([code, Array(6).fill(false)]);
+      expect((await call('/S/Go')).status).toBe(0);
+    }
+  });
+
+  it('a handler can still read all messages of a client that sent them and left', async () => {
+    const read: number[] = [];
+    let ended: unknown = 'no';
+    let begun = false;
+    const { client } = await start(createGrpcServer().service('S', {
+      In: def(async (input: AsyncIterable<M>, ctx: GrpcContext) => {
+        begun = true;
+        await until(() => ctx.signal.aborted);
+        await later(20);
+        try { for await (const m of input) read.push(m.n); ended = 'end'; } catch (err) { ended = err; }
+        return { n: 1, s: '' };
+      }, 'client-stream')
+    }));
+    const { req } = open(client, '/S/In');
+    for (let n = 1; n <= 5; n++) req.write(msg(n));
+    req.end();
+    await until(() => begun);
+    await later(30);
+    req.close(http2.constants.NGHTTP2_CANCEL);
+    await until(() => ended !== 'no');
+    expect([read, ended]).toEqual([[1, 2, 3, 4, 5], 'end']);
+  });
+
   it('starts no more timers for calls that have ended', async () => {
     const realSet = globalThis.setTimeout;
     const wait = (ms: number) => new Promise<void>((r) => realSet(r, ms));

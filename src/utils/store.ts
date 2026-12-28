@@ -154,7 +154,12 @@ const isPartOfKept = (key: string): boolean =>
 /** Jobs have no limit, but the keys of runs that are long over must not pile up. */
 const JOBS_BEFORE_PRUNE = 100;
 
-interface StoredValue { value: any; expiresAt: number }
+interface StoredValue {
+  value: any;
+  expiresAt: number;
+  /** How long a counter lasts. Another call of `incr()` can have another time, and only the first one counts. */
+  windowMs?: number;
+}
 
 const localStore = (maxEntries: number): BareStore => {
   const map = new Map<string, StoredValue>();
@@ -257,14 +262,17 @@ const localStore = (maxEntries: number): BareStore => {
         else if (place) makeRoomIn(place);
         else pruneIfNeeded();
         const resetAt = now + ttlMs;
-        into.set(key, { value: 1, expiresAt: resetAt });
+        into.set(key, { value: 1, expiresAt: resetAt, windowMs: ttlMs });
         return { count: 1, resetAt };
       }
       const next = (Number(existing.value) || 0) + 1;
       // The clock was set back
-      if (existing.expiresAt - now > ttlMs) existing.expiresAt = now + ttlMs;
+      if (existing.windowMs !== undefined && existing.expiresAt - now > existing.windowMs) existing.expiresAt = now + existing.windowMs;
       // Like the other stores: a counter must not stay forever because `set()` made it without a TTL
-      if (existing.expiresAt === 0) existing.expiresAt = now + ttlMs;
+      if (existing.expiresAt === 0) {
+        existing.expiresAt = now + ttlMs;
+        existing.windowMs = ttlMs;
+      }
       existing.value = next;
       if (map.delete(key)) map.set(key, existing);
       return { count: next, resetAt: existing.expiresAt || now + ttlMs };

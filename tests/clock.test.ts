@@ -41,6 +41,18 @@ describe('A clock that is set back a day', () => {
     }
   });
 
+  it('changes the end of a counter only then, and not when incr() is called with another time', async () => {
+    const store = memoryStore();
+    const { resetAt } = await store.incr('k', 60_000);
+    expect(await store.incr('k', 1000)).toEqual({ count: 2, resetAt });
+    await store.set('plain', 1);
+    const plain = await store.incr('plain', 60_000);
+    expect(await store.incr('plain', 0)).toEqual({ count: 3, resetAt: plain.resetAt });
+    shift = -DAY;
+    const back = await store.incr('k', 1000);
+    expect([back.count, Math.round((back.resetAt - Date.now()) / 1000)]).toEqual([3, 60]);
+  });
+
   it('does not keep the old keys of a JWKS address for a day', async () => {
     const base64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const make = async (kid: string) => {

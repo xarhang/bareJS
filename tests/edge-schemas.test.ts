@@ -195,7 +195,7 @@ describe('schemas of BareEdge in the rest of the framework', () => {
       const app = new App();
       let runs = 0;
       const seen: number[] = [];
-      app.get('/', cache({ ttlMs: 60_000 }), { query: Q, response: Q }, (ctx: any) => { runs++; return { n: ctx.query.n, password: 'x' }; });
+      app.get('/', cache({ wait: true }), { query: Q, response: Q }, (ctx: any) => { runs++; return { n: ctx.query.n, password: 'x' }; });
       for (const n of [1, 1, 2, 2, 1]) {
         expect(await read(app.fetch(new Request(`http://${App.name}.test/?n=${n}`)))).toEqual([200, { n }]);
         seen.push(runs);

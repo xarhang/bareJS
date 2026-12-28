@@ -236,7 +236,11 @@ const RESERVED_METADATA_KEYS = new Set([
   'connection',
   'transfer-encoding',
   'keep-alive',
-  'upgrade'
+  'upgrade',
+  'proxy-connection',
+  'http2-settings',
+  // Of the request, when a handler sends its metadata back: with a wrong length the client drops the connection
+  'content-length'
 ]);
 const METADATA_KEY_RE = /^[a-z0-9._-]+$/;
 const METADATA_ASCII_VALUE_RE = /^[\x20-\x7e]*$/;
@@ -255,6 +259,26 @@ function applyMetadata(target: http2.OutgoingHttpHeaders, meta: GrpcMetadata): v
     } else if (typeof value === 'string' && re.test(value)) {
       target[lower] = value;
     }
+  }
+}
+
+/**
+ * Sends `headers` with the metadata of the app. node:http2 refuses some of it, such as two values for `retry-after`, and
+ * then sends nothing at all: the call must still end, so it goes without the metadata.
+ */
+function sendWithMetadata(
+  headers: http2.OutgoingHttpHeaders,
+  metadata: ReadonlyArray<GrpcMetadata | undefined>,
+  send: (headers: http2.OutgoingHttpHeaders) => void
+): void {
+  const all = { ...headers };
+  for (const meta of metadata) if (meta) applyMetadata(all, meta);
+  try {
+    send(all);
+  } catch (err) {
+    if (Object.keys(all).length === Object.keys(headers).length) throw err;
+    console.error('[BareJS gRPC] The metadata of a reply was left out, because HTTP/2 refuses it:', err);
+    send(headers);
   }
 }
 
@@ -496,7 +520,9 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       const inFlight = new Set<Promise<void>>();
       const activeControllers = new Set<AbortController>();
       let draining = false;
-      let stopped = false;
+      let stopping: Promise<void> | undefined;
+      /** Ends the wait of a stop that lets the calls finish. */
+      let endDrain: (() => void) | undefined;
       let onLastSession: (() => void) | undefined;
 
       const baseOpts: http2.ServerOptions = {
@@ -528,7 +554,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
       const recordReset = (session: http2.ServerHttp2Session | undefined): void => {
         if (!session || session.closed || session.destroyed) return;
-        const now = Date.now();
+        const now = performance.now();
         let state = resetState.get(session);
         if (!state || now - state.windowStart >= 1000) {
           state = { count: 1, windowStart: now };
@@ -559,6 +585,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
       http2Server.on('session', (session: http2.ServerHttp2Session) => {
         sessions.add(session);
+        // A TLS connection that came before the stop, and is ready only now
+        if (draining) session.close();
         session.on('error', () => {});
         session.socket?.on('error', () => {});
         session.once('close', () => {
@@ -638,10 +666,9 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             'grpc-status': String(status)
           };
           if (message) outHeaders['grpc-message'] = encodeGrpcMessage(message);
-          if (extra) applyMetadata(outHeaders, extra);
           try {
             if (!stream.headersSent) {
-              stream.respond(outHeaders, { endStream: true });
+              sendWithMetadata(outHeaders, [extra], (h) => stream.respond(h, { endStream: true }));
               setImmediate(endRequest);
             } else {
               stream.close();
@@ -722,6 +749,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         const rawTimeout = typeof headers['grpc-timeout'] === 'string' ? headers['grpc-timeout'] : undefined;
         const timeoutMs = parseGrpcTimeout(rawTimeout) ?? defaultTimeoutMs;
         const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
+        // The timer goes by a clock that nobody can set
+        const endsAt = performance.now() + (timeoutMs ?? 0);
         const hostShutdown = options.shutdownSignal?.();
 
         const ctx: GrpcContext = {
@@ -750,10 +779,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             if (trailerState.message) {
               outTrailers['grpc-message'] = encodeGrpcMessage(trailerState.message);
             }
-            applyMetadata(outTrailers, ctx.trailers);
-            if (trailerState.metadata) applyMetadata(outTrailers, trailerState.metadata);
             try {
-              stream.sendTrailers(outTrailers);
+              sendWithMetadata(outTrailers, [ctx.trailers, trailerState.metadata], (h) => stream.sendTrailers(h));
             } catch {}
             setImmediate(endRequest);
           });
@@ -761,9 +788,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             ':status': 200,
             'content-type': 'application/grpc'
           };
-          applyMetadata(outHeaders, ctx.responseMetadata);
           try {
-            stream.respond(outHeaders, { waitForTrailers: true });
+            sendWithMetadata(outHeaders, [ctx.responseMetadata], (h) => stream.respond(h, { waitForTrailers: true }));
           } catch {}
         };
 
@@ -777,7 +803,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
         const scheduleDeadline = (): void => {
           if (finished || deadline === undefined) return;
-          const remaining = deadline - Date.now();
+          const remaining = endsAt - performance.now();
           if (remaining <= 0) {
             abortByDeadline();
             return;
@@ -786,7 +812,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           deadlineTimer = setTimeout(() => {
             deadlineTimer = undefined;
             if (finished) return;
-            if (Date.now() >= deadline) {
+            if (performance.now() >= endsAt) {
               abortByDeadline();
             } else {
               scheduleDeadline();
@@ -1033,7 +1059,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       await new Promise<void>((resolve, reject) => {
         http2Server.once('error', reject);
         const listenConfig: { port: number; host: string; reusePort?: boolean } = { port, host };
-        if (reusePort) listenConfig.reusePort = true;
+        // Node.js has it on Linux only and throws elsewhere. app.listen() asks for it by default, and leaves it out there too.
+        if (reusePort && (process.versions.bun || process.platform === 'linux')) listenConfig.reusePort = true;
         http2Server.listen(listenConfig, () => {
           http2Server.removeListener('error', reject);
           http2Server.on('error', () => {});
@@ -1048,61 +1075,65 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       const handle: GrpcListeningServer = {
         port: actualPort,
         host: actualHost,
-        async stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
-          if (stopped) return;
-          stopped = true;
-          draining = true;
-          activeHandles.delete(handle);
+        stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
+          if (stopping && !(timeoutMs > 0)) endDrain?.();
+          return (stopping ??= close(timeoutMs));
+        }
+      };
 
-          const closePromise = new Promise<void>((resolve) => {
-            http2Server.close(() => resolve());
-          });
+      const close = async (timeoutMs: number): Promise<void> => {
+        draining = true;
 
-          for (const session of sessions) {
-            try {
-              if (!session.closed && !session.destroyed) {
-                session.close();
-              }
-            } catch {}
-          }
+        const closePromise = new Promise<void>((resolve) => {
+          http2Server.close(() => resolve());
+        });
 
-          if (timeoutMs > 0) {
-            // Not only for the handlers: a reply is still on its way when its handler returns
-            const lastSession = new Promise<void>((resolve) => {
-              onLastSession = resolve;
-              if (sessions.size === 0) resolve();
-            });
-            await Promise.race([
-              Promise.allSettled([...inFlight, lastSession]),
-              new Promise<void>((resolve) => {
-                const t = setTimeout(resolve, timerMs(timeoutMs));
-                t.unref?.();
-              })
-            ]);
-          }
-
-          for (const ac of activeControllers) {
-            if (!ac.signal.aborted) {
-              ac.abort(new GrpcError(GrpcStatus.UNAVAILABLE, 'Server shutting down'));
+        for (const session of sessions) {
+          try {
+            if (!session.closed && !session.destroyed) {
+              session.close();
             }
-          }
-          activeControllers.clear();
+          } catch {}
+        }
 
-          for (const session of sessions) {
-            try {
-              session.destroy();
-            } catch {}
-          }
-          sessions.clear();
-
+        if (timeoutMs > 0) {
+          // Not only for the handlers: a reply is still on its way when its handler returns
+          const lastSession = new Promise<void>((resolve) => {
+            onLastSession = resolve;
+            if (sessions.size === 0) resolve();
+          });
           await Promise.race([
-            closePromise,
+            Promise.allSettled([...inFlight, lastSession]),
             new Promise<void>((resolve) => {
-              const t = setTimeout(resolve, 200);
+              endDrain = resolve;
+              const t = setTimeout(resolve, timerMs(timeoutMs));
               t.unref?.();
             })
           ]);
         }
+
+        for (const ac of activeControllers) {
+          if (!ac.signal.aborted) {
+            ac.abort(new GrpcError(GrpcStatus.UNAVAILABLE, 'Server shutting down'));
+          }
+        }
+        activeControllers.clear();
+
+        for (const session of sessions) {
+          try {
+            session.destroy();
+          } catch {}
+        }
+        sessions.clear();
+
+        await Promise.race([
+          closePromise,
+          new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 200);
+            t.unref?.();
+          })
+        ]);
+        activeHandles.delete(handle);
       };
 
       activeHandles.add(handle);
@@ -1110,9 +1141,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
     },
 
     async stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
-      const list = [...activeHandles];
-      activeHandles.clear();
-      await Promise.all(list.map((h) => h.stop(timeoutMs)));
+      await Promise.all([...activeHandles].map((h) => h.stop(timeoutMs)));
     }
   };
 

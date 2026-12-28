@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http2 from 'node:http2';
+import tls from 'node:tls';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -888,6 +889,34 @@ describeGrpc('barejs/grpc', () => {
     } finally {
       session.close();
       await handle.stop(50);
+    }
+  });
+
+  it('closes a TLS connection that is ready only after stop()', async () => {
+    const Echo = proto.message({ text: proto.string(1) }, 'TlsLate');
+    let calls = 0;
+    const srv = createGrpcServer().service('sec.Tls', { Ping: { request: Echo, response: Echo, handler: () => { calls++; return { text: 'pong' }; } } });
+    const handle = await srv.listen(0, { host: '127.0.0.1', tls: { key: TEST_KEY, cert: TEST_CERT } });
+    const raw = net.connect(handle.port, '127.0.0.1');
+    raw.on('error', () => {});
+    await new Promise((r) => raw.once('connect', r));
+    await new Promise((r) => setTimeout(r, 50));
+    const stopped = handle.stop(500);
+    const secure = tls.connect({ socket: raw, ca: TEST_CERT, servername: 'localhost', ALPNProtocols: ['h2'] });
+    secure.on('error', () => {});
+    const session = http2.connect('https://localhost', { createConnection: () => secure });
+    session.on('error', () => {});
+    try {
+      const closed = new Promise((r) => session.once('close', () => r(true)));
+      const call = session.request({ ':method': 'POST', ':path': '/sec.Tls/Ping', 'content-type': 'application/grpc' });
+      call.on('error', () => {});
+      call.end(frameGrpcMessage(Echo.encode({ text: 'a' })));
+      expect(await Promise.race([closed, new Promise((r) => setTimeout(r, 1500, false))])).toBe(true);
+      expect(calls).toBe(0);
+    } finally {
+      session.destroy();
+      raw.destroy();
+      await stopped;
     }
   });
 

@@ -27,6 +27,7 @@ export interface MutationTarget {
   name: string;
   file: string;
   tests: string[];
+  minScore?: number;
 }
 
 /** Extensible registry of high-value BareJS modules & their fast targeted test suites. */
@@ -112,6 +113,45 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/security-qa-audit-v2.test.ts',
       'tests/audit-2026-fixes.test.ts',
       'tests/audit-fixes.test.ts'
+    ]
+  },
+  {
+    name: 'static',
+    file: 'src/utils/static.ts',
+    // 73.2% raw (156/213); 57 survivors (fast-path fallbacks, metadata cache, defense-in-depth, races, and mathematically redundant Range checks) documented in MUTATION-EQUIVALENTS-STATIC.md.
+    minScore: 73,
+    tests: [
+      'tests/mutation-static.test.ts',
+      'tests/static-precompressed.test.ts',
+      'tests/static-symlink-swap.test.ts',
+      'tests/dot-segments.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/security-deep-audit.test.ts',
+      'tests/round14-regressions.test.ts',
+      'tests/pre-v04-correctness.test.ts'
+    ]
+  },
+  {
+    name: 'open-inside',
+    file: 'src/utils/open-inside.ts',
+    // 86.0% raw (43/50); 7 survivors (macOS/non-Linux/case-insensitive-FS guards, redundant pre-check, and unlink race) documented in MUTATION-EQUIVALENTS-STATIC.md.
+    minScore: 86,
+    tests: [
+      'tests/mutation-static.test.ts',
+      'tests/static-symlink-swap.test.ts',
+      'tests/static-precompressed.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/dot-segments.test.ts'
+    ]
+  },
+  {
+    name: 'accept-encoding',
+    file: 'src/utils/accept-encoding.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-static.test.ts',
+      'tests/static-precompressed.test.ts'
     ]
   }
 ];
@@ -407,6 +447,10 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
 // Direct CLI execution
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  if (args.includes('--list-targets')) {
+    console.log(JSON.stringify(MUTATION_TARGETS.map((t) => ({ name: t.name, file: t.file, minScore: t.minScore ?? 75 }))));
+    process.exit(0);
+  }
   const getArg = (name: string): string | undefined => {
     const p = args.find((a) => a.startsWith(`--${name}=`));
     return p ? p.slice(name.length + 3) : undefined;

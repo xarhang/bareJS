@@ -179,8 +179,8 @@ function startServer(bin, env) {
   });
 }
 
-function runGo(args) {
-  const res = spawnSync(join(tmp, 'grpc_interop'), args, { encoding: 'utf8', timeout: 60_000 });
+function runGo(args, env = {}) {
+  const res = spawnSync(join(tmp, 'grpc_interop'), args, { encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env } });
   if (res.status !== 0) {
     throw new Error(`grpc_interop failed (${res.status}):\n${res.stdout}\n${res.stderr}`);
   }
@@ -201,25 +201,32 @@ try {
   const bunBin = typeof Bun !== 'undefined' ? process.execPath : 'bun';
   const nodeBin = typeof Bun === 'undefined' ? process.execPath : 'node';
 
-  for (const [label, bin, tls] of [
-    ['Bun h2c', bunBin, false],
-    ['Bun TLS', bunBin, true],
-    ['Node h2c', nodeBin, false],
-    ['Node TLS', nodeBin, true]
+  for (const [label, bin, tls, samePort] of [
+    ['Bun h2c', bunBin, false, false],
+    ['Bun TLS', bunBin, true, false],
+    ['Node h2c', nodeBin, false, false],
+    ['Node TLS', nodeBin, true, false],
+    ['Bun h2c, HTTP on the same port', bunBin, false, true],
+    ['Bun TLS, HTTPS on the same port', bunBin, true, true],
+    ['Node h2c, HTTP on the same port', nodeBin, false, true],
+    ['Node TLS, HTTPS on the same port', nodeBin, true, true]
   ]) {
     console.log(`--- ${label} ---`);
     const { child, info } = await startServer(bin, {
       GRPC_TLS: tls ? '1' : '0',
+      GRPC_SAME_PORT: samePort ? '1' : '0',
       GRPC_TLS_KEY: TEST_KEY,
       GRPC_TLS_CERT: TEST_CERT
     });
     try {
+      if (samePort) assert(info.grpcPort === info.httpPort, 'HTTP and gRPC must have the same port');
+      const scheme = samePort && tls ? 'https' : 'http';
       runGo([
         '-addr', `127.0.0.1:${info.grpcPort}`,
-        '-http', `http://127.0.0.1:${info.httpPort}`,
+        '-http', `${scheme}://127.0.0.1:${info.httpPort}`,
         ...(tls ? ['-ca', caPath] : []),
         '-mode', 'full'
-      ]);
+      ], { SSL_CERT_FILE: caPath });
     } finally {
       child.kill('SIGTERM');
       await new Promise((r) => child.once('exit', r));

@@ -1,15 +1,22 @@
+import { readFileSync } from 'node:fs';
 import type http2 from 'node:http2';
+import type { HeaderBlock } from './hpack';
 import type { ProtoServiceLike } from './proto';
+import type { ServeTlsOptions } from '../runtime/types';
+import type { SharedHost } from './share';
 import {
   assertGrpcRuntime,
-  createGrpcServer,
+  createServer,
+  type GrpcAuthorizeRequest,
   type GrpcListeningServer,
   type GrpcServer,
   type GrpcServerInterceptor,
   type GrpcServerOptions,
   type GrpcServiceDefinition,
-  type GrpcTlsOptions
+  type GrpcTlsOptions,
+  type PluginGrpcServer
 } from './server';
+import type { TransportTls } from './transport';
 
 /** A named gRPC service definition created by `defineService()`. */
 export interface GrpcService {
@@ -31,7 +38,12 @@ export function defineService(name: string, methods: GrpcServiceDefinition): Grp
 /** Options for the `grpc()` BareJS plugin. */
 export interface GrpcPluginOptions extends Omit<GrpcServerOptions, 'authorize' | 'shutdownSignal'> {
   /** Dedicated TCP port for the HTTP/2 gRPC server. Use `0` for an ephemeral port in tests. */
-  port: number;
+  port?: number;
+  /**
+   * Answers gRPC on the port of `app.listen()` instead of a port of its own (default: `false`). The address, `reusePort`
+   * and TLS are then those of the app.
+   */
+  samePort?: boolean;
   /** Services registered on the gRPC server (`defineService(...)[]` or `{ ServiceName: methods }`). */
   services: ReadonlyArray<GrpcService> | Record<string, GrpcServiceDefinition>;
   /** Hostname or IP to bind (defaults to the host passed to `app.listen()`). */
@@ -54,24 +66,54 @@ export interface GrpcPlugin {
   toProto(packageName?: string): string;
 }
 
-function toWebHeaders(raw: http2.IncomingHttpHeaders): Headers {
-  const headers = new Headers();
-  for (const [key, value] of Object.entries(raw)) {
-    if (key.startsWith(':') || value === undefined) continue;
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        try {
-          headers.append(key, value[i]!);
-        } catch {}
-      }
-    } else {
-      try {
-        headers.set(key, value);
-      } catch {}
-    }
-  }
-  return headers;
+const AUTHORITY_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/;
+
+/** What the middleware of the app sees of a call. The same for every call with the same headers. */
+interface WebView {
+  readonly url: string;
+  /** Names and values in turn, as in `rawHeaders` of node:http. */
+  readonly rawHeaders: string[];
 }
+
+/** Makes the address of a call in the app. The last one is kept, because a client mostly calls one method of one server. */
+const createUrlMaker = (): ((asked: string, path: string, scheme: string) => { url: string; authority: string }) => {
+  let last = { asked: '\n', path: '', scheme: '', url: '', authority: '' };
+  return (asked, path, scheme) => {
+    if (last.asked !== asked || last.path !== path || last.scheme !== scheme) {
+      const authority = AUTHORITY_RE.test(asked) && URL.canParse(`${scheme}://${asked}/`) ? asked : '127.0.0.1';
+      const url = new URL(`${scheme}://${authority}${path.startsWith('/') ? path : `/${path}`}`).href;
+      last = { asked, path, scheme, url, authority };
+    }
+    return last;
+  };
+};
+
+function toWebView({ headers, path, scheme }: GrpcAuthorizeRequest, makeUrl: ReturnType<typeof createUrlMaker>): WebView {
+  const { url, authority } = makeUrl(headers[':authority'] ?? headers.host ?? '', path, scheme);
+  // As in every other request: `host` says which address the client has called
+  const rawHeaders = ['host', authority];
+  for (const key in headers) {
+    if (key.charCodeAt(0) === 58 || key === 'host') continue;
+    const value = headers[key]!;
+    if (typeof value === 'string') rawHeaders.push(key, value);
+    else for (const one of value) rawHeaders.push(key, one);
+  }
+  return { url, rawHeaders };
+}
+
+/** What `app.listen()` says about its server. */
+type AppHost = Omit<SharedHost, 'tls'> & { readonly tls: ServeTlsOptions | undefined };
+
+const toPem = (v: string | Uint8Array): string | Uint8Array =>
+  typeof v === 'string' && !v.includes('-----BEGIN') ? readFileSync(v) : v;
+
+/** The certificate of the app, whose options also take the path of a file. */
+const toTransportTls = (tls: ServeTlsOptions): TransportTls => ({
+  key: toPem((tls.keyFileName ?? tls.key)!),
+  cert: toPem((tls.certFileName ?? tls.cert)!),
+  ...(tls.passphrase ? { passphrase: tls.passphrase } : {}),
+  ...(tls.ca ? { ca: toPem(tls.ca) } : {})
+});
 
 async function readErrorMessage(res: Response): Promise<string> {
   const contentType = res.headers.get('content-type') ?? '';
@@ -103,17 +145,31 @@ function normalizeServices(
  */
 export function grpc(options: GrpcPluginOptions): GrpcPlugin {
   assertGrpcRuntime();
-  if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535) {
+  const samePort = options.samePort === true;
+  if (samePort) {
+    for (const name of ['port', 'host', 'reusePort', 'tls'] as const) {
+      if (options[name] !== undefined) {
+        throw new TypeError(`[BareJS gRPC] \`${name}\` cannot be set together with \`samePort\`. Give it to app.listen().`);
+      }
+    }
+    if (typeof (globalThis as any).Deno !== 'undefined') {
+      throw new Error('[BareJS gRPC] `samePort` needs Node.js or Bun.');
+    }
+  } else if (!Number.isInteger(options.port) || options.port! < 0 || options.port! > 65535) {
     throw new RangeError(`[BareJS gRPC] port must be an integer in 0..65535 (got ${options.port})`);
   }
 
   const serviceList = normalizeServices(options.services);
   const drainTimeoutMs = options.drainTimeoutMs ?? 5000;
-  let boundPort: number | undefined;
+  let listening: GrpcListeningServer | undefined;
   let activeServer: GrpcServer | undefined;
 
-  const buildServer = (app?: any, gate?: any): GrpcServer => {
-    const server = createGrpcServer({
+  /** Header blocks live as long as their connection remembers them. */
+  const views = new WeakMap<HeaderBlock, WebView>();
+  const makeUrl = createUrlMaker();
+
+  const buildServer = (app?: any, gate?: any, hasGate?: () => boolean): PluginGrpcServer => {
+    const server = createServer({
       maxMessageBytes: options.maxMessageBytes,
       maxDepth: options.maxDepth,
       maxConcurrentStreams: options.maxConcurrentStreams,
@@ -126,27 +182,10 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       ...(app ? { shutdownSignal: () => app.shutdownSignal } : {}),
       ...(app && gate
         ? {
-            authorize: async ({ path, headers, peerIp, scheme }) => {
-              const rawAuthority =
-                typeof headers[':authority'] === 'string'
-                  ? headers[':authority']
-                  : typeof headers.host === 'string'
-                    ? headers.host
-                    : '';
-              const authority =
-                /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/.test(rawAuthority) &&
-                URL.canParse(`${scheme}://${rawAuthority}/`)
-                  ? rawAuthority
-                  : '127.0.0.1';
-              const safePath = path.startsWith('/') ? path : `/${path}`;
-              const webHeaders = toWebHeaders(headers);
-              // As in every other request: `host` says which address the client has called
-              webHeaders.set('host', authority);
-              const req = new Request(`${scheme}://${authority}${safePath}`, {
-                method: 'POST',
-                headers: webHeaders
-              });
-              const res = await app._authorizeGrpc(gate, req, peerIp);
+            authorize: async (call: GrpcAuthorizeRequest, block: HeaderBlock) => {
+              let view = views.get(block);
+              if (view === undefined) views.set(block, (view = toWebView(call, makeUrl)));
+              const res = await app._authorizeGrpc(gate, view, call.peerIp);
               if (!res.ok) {
                 const status = res.response.status;
                 const message = status >= 500 ? 'Internal error' : await readErrorMessage(res.response);
@@ -164,7 +203,7 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
             }
           }
         : {})
-    });
+    }, hasGate);
 
     if (options.interceptors) {
       for (const interceptor of options.interceptors) {
@@ -186,9 +225,9 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
 
   const plugin: GrpcPlugin = {
     name: 'barejs:grpc',
-    seed: `${options.host ?? ''}:${options.port}:${serviceList.map((s) => s.name).join(',')}`,
+    seed: `${options.host ?? ''}:${samePort ? 'same' : options.port}:${serviceList.map((s) => s.name).join(',')}`,
     get port(): number | undefined {
-      return boundPort;
+      return listening?.port;
     },
     get server(): GrpcServer {
       return activeServer ?? previewServer;
@@ -205,22 +244,32 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       }
       const beforeMiddlewares = Array.isArray(app.groupMiddleware) ? [...app.groupMiddleware] : [];
       const gate = app._createGrpcGate(beforeMiddlewares);
-      const server = buildServer(app, gate);
+      // Without middleware and hooks, the gate lets every call through
+      const hasGate = (): boolean => beforeMiddlewares.length > 0 || app.requestHooks.length > 0;
+      const server = buildServer(app, gate, hasGate);
       activeServer = server;
 
+      if (samePort) {
+        app._shareWithCompanion((host: AppHost) => {
+          const handle = server.share({ ...host, tls: host.tls && toTransportTls(host.tls) });
+          listening = handle;
+          return { stop: (closeActiveConnections = false) => handle.stop(closeActiveConnections ? 0 : drainTimeoutMs) };
+        });
+        return;
+      }
+
       app._registerCompanion(({ hostname, reusePort }: { hostname: string; reusePort: boolean }) => {
-        let listening: GrpcListeningServer | undefined;
+        let own: GrpcListeningServer | undefined;
         let stopRequested: number | undefined;
 
         const ready = server
-          .listen(options.port, {
+          .listen(options.port!, {
             host: options.host ?? hostname,
             reusePort: options.reusePort ?? reusePort,
             tls: options.tls
           })
           .then(async (handle) => {
-            listening = handle;
-            boundPort = handle.port;
+            own = listening = handle;
             if (stopRequested !== undefined) {
               await handle.stop(stopRequested);
             }
@@ -234,8 +283,8 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
           async stop(closeActiveConnections = false): Promise<void> {
             const timeoutMs = closeActiveConnections ? 0 : drainTimeoutMs;
             stopRequested = timeoutMs;
-            if (listening) {
-              await listening.stop(timeoutMs);
+            if (own) {
+              await own.stop(timeoutMs);
             } else {
               await server.stop(timeoutMs);
             }

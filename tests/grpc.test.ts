@@ -604,7 +604,7 @@ describeGrpc('barejs/grpc', () => {
         });
         req.on('error', () => resolve());
         req.on('close', () => resolve());
-        req.write(frameGrpcMessage(SumRequest.encode({ a: 2, b: 0 })));
+        req.end(frameGrpcMessage(SumRequest.encode({ a: 2, b: 0 })));
         setTimeout(() => req.close(http2.constants.NGHTTP2_CANCEL), 40);
       });
 
@@ -2125,6 +2125,30 @@ console.log('READY ' + h.port);
   it('rejects __proto__ field name in proto.message()', () => {
     expect(() => proto.message({ ['__proto__']: proto.string(1) } as any)).toThrow(/__proto__/);
     expect(() => proto.message({ __proto__: proto.string(1) } as any)).toThrow(/__proto__/);
+  });
+
+  it('writes numbers of 64 bits and texts as every other library does', () => {
+    const All = proto.message({ a: proto.int64(1), b: proto.uint64(2), c: proto.sint64(3), d: proto.int32(4), s: proto.string(5) }, 'All');
+    const varint = (value: bigint) => {
+      let v = BigInt.asUintN(64, value);
+      const out: number[] = [];
+      for (; v >= 128n; v >>= 7n) out.push(Number(v & 127n) | 128);
+      return [...out, Number(v)];
+    };
+    const numbers = [1n, 127n, 128n, 2n ** 28n - 1n, 2n ** 28n, 2n ** 32n, 2n ** 53n + 1n, 2n ** 56n, 2n ** 63n - 1n, -1n, -128n, -(2n ** 31n), -(2n ** 63n)];
+    for (const n of numbers) {
+      const d = Number(BigInt.asIntN(32, n));
+      const bytes = All.encode({ a: n, b: BigInt.asUintN(64, n), c: n, d, s: '' });
+      expect([...bytes]).toEqual([8, ...varint(n), 16, ...varint(n), 24, ...varint((n << 1n) ^ (n >> 63n)), ...(d !== 0 ? [32, ...varint(BigInt(d))] : [])]);
+      expect(All.decode(bytes)).toMatchObject({ a: n, b: BigInt.asUintN(64, n), c: n, d });
+    }
+    const texts = ['a', 'x'.repeat(64), 'x'.repeat(65), 'ສະບາຍດີ', `${'x'.repeat(63)}é`, '\ufeffb', '\0\x7f\x80', '\ud800!', '😀'.repeat(50)];
+    for (const s of texts) {
+      const utf8 = new TextEncoder().encode(s);
+      const bytes = All.encode({ a: 0n, b: 0n, c: 0n, d: 0, s });
+      expect([...bytes]).toEqual([42, ...varint(BigInt(utf8.length)), ...utf8]);
+      expect((All.decode(bytes) as any).s).toBe(new TextDecoder('utf-8', { ignoreBOM: true }).decode(utf8));
+    }
   });
 });
 

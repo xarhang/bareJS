@@ -66,11 +66,14 @@ export const bunDriver: RuntimeDriver = {
     const openSockets = new Set<any>();
     const closeSocket = (ws: any) => ws.close(1001, 'Server is shutting down');
     const adapter = wsCfg?.adapter;
+    /** The clients of WebSockets, when the server only sees the address of what is in front of it. */
+    const clientIps = new WeakMap<object, string | undefined>();
+    const address = opts.sharesPort
+      ? { port: 0, hostname: '127.0.0.1' }
+      : { port: opts.port, hostname: opts.hostname, reusePort: opts.reusePort };
     const cfg: any = wsCfg
         ? {
-            port: opts.port,
-            hostname: opts.hostname,
-            reusePort: opts.reusePort,
+            ...address,
             maxRequestBodySize: opts.maxRequestBodySize,
             ...(opts.idleTimeout !== undefined ? { idleTimeout: opts.idleTimeout } : {}),
             ...(opts.http2 !== undefined ? { http2: opts.http2 } : {}),
@@ -84,6 +87,7 @@ export const bunDriver: RuntimeDriver = {
                 if (matched) {
                   const finish = (result: WsUpgradeResult): any => {
                     if (!result.ok) return result.response;
+                    if (opts.sharesPort) clientIps.set(result.data!, srv.requestIP(req)?.address);
                     return srv.upgrade(req, { data: result.data }) ? undefined : new Response('Upgrade failed', { status: 400 });
                   };
                   const result = wsCfg.authorize ? wsCfg.authorize(matched, req, srv) : authorizeWsUpgrade(matched, req);
@@ -98,6 +102,7 @@ export const bunDriver: RuntimeDriver = {
               open(ws: any) {
                 // The upgrade was still being checked when stop() was called
                 if (stopping) return closeSocket(ws);
+                if (opts.sharesPort) Object.defineProperty(ws, 'remoteAddress', { value: clientIps.get(ws.data), configurable: true });
                 openSockets.add(ws);
                 if (relay) relayPublish(ws, relay);
                 adapter!.open(ws);
@@ -108,9 +113,7 @@ export const bunDriver: RuntimeDriver = {
             }
           }
         : {
-            port: opts.port,
-            hostname: opts.hostname,
-            reusePort: opts.reusePort,
+            ...address,
             maxRequestBodySize: opts.maxRequestBodySize,
             ...(opts.idleTimeout !== undefined ? { idleTimeout: opts.idleTimeout } : {}),
             ...(opts.http2 !== undefined ? { http2: opts.http2 } : {}),
@@ -165,7 +168,9 @@ export const bunDriver: RuntimeDriver = {
           );
         });
       },
-      port: server.port ?? opts.port,
+      get port() {
+        return server.port ?? opts.port;
+      },
       raw: server
     };
   },

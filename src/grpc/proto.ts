@@ -172,6 +172,11 @@ const asciiText: (bytes: Uint8Array) => string = (() => {
   return typeof slice === 'function' ? (bytes) => slice.call(bytes, 0, bytes.length) : (bytes) => textDecoder.decode(bytes);
 })();
 
+/** Half surrogate pairs become U+FFFD, as with the encoder. */
+const utf8Write = (globalThis as any).Buffer?.prototype.utf8Write as
+  | ((this: Uint8Array, text: string, offset: number, length: number) => number)
+  | undefined;
+
 /** For the change between a BigInt and two numbers of 32 bits. */
 const halves = new DataView(new ArrayBuffer(8));
 
@@ -322,7 +327,16 @@ class ByteWriter {
         return;
       }
     }
-    this.writeLengthDelimited(textEncoder.encode(text));
+    if (utf8Write === undefined) {
+      this.writeLengthDelimited(textEncoder.encode(text));
+      return;
+    }
+    // Straight into the message, without a copy in between
+    const size = Buffer.byteLength(text);
+    this.writeVarint32(size);
+    this.ensure(size);
+    if (utf8Write.call(this.buf, text, this.pos, size) !== size) throw new Error('[BareJS gRPC] Cannot encode text');
+    this.pos += size;
   }
 
   public finish(): Uint8Array {

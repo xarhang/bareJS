@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import http2 from 'node:http2';
 import net from 'node:net';
 import { createGrpcServer, frameGrpcMessage, proto, type GrpcServer } from '../src/grpc';
 import { HpackDecoder, encodeLiteral } from '../src/grpc/hpack';
@@ -21,6 +22,15 @@ const Msg = proto.message({ n: proto.int32(1), s: proto.string(2) }, 'Msg');
 type M = { n: number; s: string };
 const msg = (n: number, s = '') => Buffer.from(frameGrpcMessage(Msg.encode({ n, s })));
 const def = (handler: any, kind?: any) => ({ ...(kind ? { kind } : {}), request: Msg, response: Msg, handler });
+
+const listenHeaders = async (seen: string[]) => {
+  const server = createGrpcServer().service('S', {
+    Go: def((m: M, ctx: any) => { seen.push(`${ctx.metadata['x-id']}/${ctx.metadata['x-other']}`); return m; })
+  });
+  const handle = await server.listen(0, { host: '127.0.0.1' });
+  cleanup.push(() => handle.stop(0));
+  return handle.port;
+};
 
 const DATA = 0, HEADERS = 1, PRIORITY = 2, RST = 3, SETTINGS = 4, PUSH = 5, PING = 6, GOAWAY = 7, WINDOW = 8, CONT = 9;
 const END_STREAM = 1, END_HEADERS = 4;
@@ -517,5 +527,36 @@ describeGrpc('gRPC against clients that attack', () => {
     go();
     expect((await c.reply(1)).status).toBe(0);
     expect(await until(c.isClosed)).toBe(true);
+  });
+
+  it('reads headers that change with every call, also after the table has dropped old ones', async () => {
+    const seen: string[] = [];
+    const port = await listenHeaders(seen);
+    const session = http2.connect(`http://127.0.0.1:${port}`);
+    cleanup.push(() => session.destroy());
+    const sent: string[] = [];
+    for (let i = 0; i < 400; i++) {
+      const id = `${'0123456789abcdef~{}|^'.slice(i % 15)}-${i * 7919}`;
+      const other = i % 5 === 0 ? 'the same' : 'w'.repeat(i % 90);
+      sent.push(`${id}/${other}`);
+      const stream = session.request({ ':method': 'POST', ':path': '/S/Go', 'content-type': 'application/grpc', te: 'trailers', 'grpc-timeout': `${1e7 + i}u`, 'x-id': id, 'x-other': other });
+      stream.on('error', () => {});
+      stream.resume();
+      stream.end(msg(i));
+      if (i % 50 === 49) await until(() => seen.length === i + 1);
+    }
+    expect(seen).toEqual(sent);
+  });
+
+  it('refuses codes of Huffman that do not exist, and control characters in values', () => {
+    const value = (...bytes: number[]) => Buffer.from([0x00, 1, 0x78, 0x80 | bytes.length, ...bytes]);
+    const decode = (b: Buffer) => new HpackDecoder(1000, 100).decode(b, 0, b.length);
+    expect(decode(value(0x1f)).fields[0]!.value).toBe('a');
+    expect(decode(value(0x1f)).malformed).toBe(false);
+    expect(decode(value(0xff, 0xff, 0xea)).malformed).toBe(false); // \t, 24 bits
+    expect(decode(value(0xff, 0xff, 0xff, 0xf3)).malformed).toBe(true); // \n, 30 bits
+    expect(() => decode(value(0xff, 0xff, 0xff, 0xff))).toThrow('Huffman'); // EOS
+    expect(() => decode(value(0x1f, 0xff))).toThrow('padding'); // 8 bits of padding
+    expect(() => decode(value(0x18))).toThrow('padding'); // Not all of them 1
   });
 });

@@ -337,7 +337,8 @@ class CallContext implements GrpcContext {
   public get deadline(): number | undefined {
     const { endsAt } = this.#call;
     if (endsAt === undefined) return undefined;
-    return (this.#deadline ??= Math.round(Date.now() + endsAt - performance.now()));
+    // Rounded up: Date.now() leaves out a part of a millisecond, and the time must not look shorter than it is
+    return (this.#deadline ??= Math.ceil(Date.now() + endsAt - performance.now()));
   }
 
   public get peerIp(): string {

@@ -126,7 +126,8 @@ checksOf('memory')({ covers: ['createMemory.{embed,maxContentLength,defaultTtlMs
   const { memoryStore } = await t.load('store');
   const A = { tenantId: 't', userId: 'a' };
   await each([[], [0, 0], [NaN], null, 'x', [1, 2, 3]] as any[], async (v) => { let n = 0; const m = createMemory({ embed: () => (n++ ? v : [1, 0]) }); await m.save(A, { id: '1', content: 'one two' }); const r = await orError(() => m.search(A, 'one', { includeLinked: true })); ok(!r || r.every((x: any) => Number.isFinite(x.score)), JSON.stringify(r)); });
-  await each([NaN, -1, 0, null] as any[], async (v) => { const m = createMemory({ defaultTtlMs: v }); await m.save(A, { id: '1', content: 'x' }); ok(await m.get(A, '1')); });
+  await failsWith(() => createMemory({ defaultTtlMs: NaN }), /"defaultTtlMs" is not a number/);
+  await each([-1, 0, null] as any[], async (v) => { const m = createMemory({ defaultTtlMs: v }); await m.save(A, { id: '1', content: 'x' }); ok(await m.get(A, '1')); });
   await failsWith(() => createMemory({ maxContentLength: 0 }).save(A, { content: 'x' }), /exceeds/);
   await each(['', LAO, '%', '*'], async (prefix) => { const d = storeMemoryDriver(memoryStore(), { prefix }); const m = createMemory({ driver: d }); await m.save(A, { id: '1', content: 'x' }); eq([(await m.list(A)).length, (await m.list({ ...A, userId: 'b' })).length], [1, 0]); });
   const good = memoryDriver();

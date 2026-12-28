@@ -411,7 +411,9 @@ export const staticFile = (
     try {
       if (openFirst) opened = openInside(realFile, await getRealRoot());
     } catch (err: any) {
-      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR' && err?.code !== 'ENXIO') throw err;
+      // A socket gives ENXIO, and on macOS EOPNOTSUPP, for which Node.js has only the number
+      const isMissing = err?.errno === -102 || ['ENOENT', 'ENOTDIR', 'ENXIO', 'EOPNOTSUPP'].includes(err?.code);
+      if (!isMissing) throw err;
       metaCache?.delete(filePath);
       return (options.spa && ctx._isStaticFallback) ? serveSpaFallback(next, req) : next?.();
     }

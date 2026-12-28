@@ -44,7 +44,7 @@ import {
   type EdgeMiddleware,
   type EdgeNext
 } from './edge/context';
-import { EdgeRadixNode, type EdgeRouteEntry } from './edge/radix';
+import { expandOptional, EdgeRadixNode, type EdgeRouteEntry } from './edge/radix';
 
 export { EdgeContext, type EdgeCompatMiddleware, type EdgeHandler, type EdgeMiddleware, type EdgeNext };
 export type { BareJwk };
@@ -78,7 +78,7 @@ export class BareEdge<Env = Record<string, any>> {
   private prefix: string = '';
   private _trustProxy: boolean | string[] = false;
   private staticRoutes: Map<string, EdgeRouteEntry<Env>> = new Map();
-  private dynamicTrees: Map<string, EdgeRadixNode<Env>> = new Map();
+  private dynamicTrees: Map<string, EdgeRadixNode<EdgeRouteEntry<Env>>> = new Map();
   private middlewares: EdgeMiddleware<Env>[] = [];
   private requestHooks: Array<(ctx: EdgeContext<Env>) => Promise<void | Response> | void | Response> = [];
   private responseHooks: Array<(ctx: EdgeContext<Env>, res: Response) => Promise<void> | void> = [];
@@ -242,24 +242,13 @@ export class BareEdge<Env = Record<string, any>> {
     this.registeredRoutes.push({ method, path: cleanPath, middlewares, handler, covered });
     const entry: EdgeRouteEntry<Env> = { middlewares, handler, covered };
 
-    // Expand optional `:param?` segments anywhere in the path (e.g. `/:lang?/docs` -> `/docs` and `/:lang/docs`)
-    const expandOptional = (p: string): string[] => {
-      const segs = p.split('/').filter(Boolean);
-      const optIdx = segs.findIndex((s) => s.startsWith(':') && s.endsWith('?'));
-      if (optIdx === -1) return [p];
-      const withoutSegs = segs.filter((_, i) => i !== optIdx);
-      const without = '/' + withoutSegs.join('/');
-      const withParam = '/' + segs.map((s, i) => (i === optIdx ? s.slice(0, -1) : s)).join('/');
-      return [...expandOptional(without), ...expandOptional(withParam)];
-    };
-
     for (const expandedPath of expandOptional(cleanPath)) {
       if (!expandedPath.includes(':') && !expandedPath.includes('*')) {
         this.staticRoutes.set(`${method}:${expandedPath}`, entry);
       } else {
         let tree = this.dynamicTrees.get(method);
         if (!tree) {
-          tree = new EdgeRadixNode<Env>();
+          tree = new EdgeRadixNode<EdgeRouteEntry<Env>>();
           this.dynamicTrees.set(method, tree);
         }
         tree.insert(expandedPath, entry);

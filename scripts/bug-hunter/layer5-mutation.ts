@@ -47,6 +47,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     name: 'queue',
     file: 'src/utils/queue.ts',
     tests: [
+      'tests/mutation-queue.test.ts',
       'tests/audit-fuzz.test.ts',
       'tests/audit-fuzz-2.test.ts',
       'tests/audit-a07.test.ts',
@@ -67,6 +68,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     name: 'mcp',
     file: 'src/utils/mcp.ts',
     tests: [
+      'tests/mutation-mcp.test.ts',
       'tests/limits-not-a-number.test.ts',
       'tests/audit-a08.test.ts',
       'tests/audit-a09.test.ts',

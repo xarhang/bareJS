@@ -7,12 +7,13 @@ Looks for bugs with random input, changed code and wrong options. It runs in Git
 | `bun run test:hunt` | Layers 1 to 4: differential, property, chaos and concurrency tests | every night |
 | `bun run test:mutate` | Layer 5: changes the source and checks that the tests notice (per-file CI matrix, 60 min max per job; `--list-targets` prints the matrix JSON). Equivalent/redundant survivors are recorded in [MUTATION-EQUIVALENTS.md](./MUTATION-EQUIVALENTS.md). | every night |
 | `bun run test:fuzz` | Area fuzzer: areas in `fuzz/areas/` (including Area 21 chunked body parity & linear cost), each on Bun, `node:http`, uWebSockets.js and Deno | every night, and when `src/` changes on `main` |
+| `bun run test:guided` | Fuzzer led by code coverage, for everything that reads data from outside: `--target=jwt,url --seconds=600` | every night, 10 minutes for each target |
 | `bun run test:package` | Installs the npm package on the oldest and newest Bun and Node.js | every night |
 | `bun run test:coverage-table` | One basic check for each export and option. Fails when a new one has no check | as part of `test:package` |
 
 ## Area fuzzer
 
-Every night, each area runs for 10 minutes. After a change of `src/` on `main` it is 5 minutes. For a longer look, for example before a larger release, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes (45 when left empty). The settings are in `schedule.ts`. Area 19 (`19-cron.ts`) runs `app.cron()` with a cron text on a simulated clock and compares it with a walk over every minute; area 20 is reserved for edge schema; Area 18 covers gRPC (`18-grpc.ts`), Area 21 (`21-chunked-body.ts`) checks response parity and linear CPU/memory across 16 KB, 64 B and 1 B chunks over raw `node:net`, and Area 22 (`22-release-diff.ts`) compares the latest published npm release against the current `dist/` build (intentional diffs go in `EXCLUSIONS` with a PR number and reason, and the list must be emptied after each release).
+Every night, each area runs for 10 minutes. After a change of `src/` on `main` it is 5 minutes. For a longer look, for example before a larger release, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes (45 when left empty). The settings are in `schedule.ts`. Area 19 (`19-cron.ts`) runs `app.cron()` with a cron text on a simulated clock and compares it with a walk over every minute; Area 20 (`20-edge-schemas.ts`) sends the same requests to routes with schemas on `BareJS` and `BareEdge`; Area 18 covers gRPC (`18-grpc.ts`), Area 21 (`21-chunked-body.ts`) checks response parity and linear CPU/memory across 16 KB, 64 B and 1 B chunks over raw `node:net`, and Area 22 (`22-release-diff.ts`) compares the latest published npm release against the current `dist/` build (intentional diffs go in `EXCLUSIONS` with a PR number and reason, and the list must be emptied after each release).
 
 ```sh
 bun scripts/bug-hunter/fuzz/run.ts --areas=1,6 --seconds=60
@@ -26,6 +27,12 @@ uWebSockets.js and Deno are skipped unless they are there. Give their place with
 A problem is reported only if the same input breaks again in a new process, in at least 2 of 3 tries. The input is made as small as possible first.
 
 [SECURITY-COVERAGE.md](./SECURITY-COVERAGE.md) says which area or test covers each part of OWASP, CWE and the advisories of other frameworks.
+
+## Fuzzer led by coverage
+
+`guided/targets.ts` has one function for each reader: protobuf, gRPC frames, multipart, schemas, URLs, cookies, tokens and other headers. [Jazzer.js](https://github.com/CodeIntelligenceTesting/jazzer.js) changes the bytes, and keeps an input that reaches new code. Each function compares two ways to read the same bytes, such as `barejs` with `barejs/edge`, or one piece with many. It runs on Node.js 24. The first run installs Jazzer.js into the folder for temporary files; it is not in `package.json`.
+
+`timing.ts` measures if a wrong password or signature takes longer the more of it is right. It is a report for people, not a test: `bun scripts/bug-hunter/timing.ts`.
 
 ## Issues
 

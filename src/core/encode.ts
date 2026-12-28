@@ -13,6 +13,10 @@ export const encodeText = (text: string): string => {
   }
 };
 
+/** For a `Location` header: other letters than those of ASCII make `Headers` throw, or reach the browser as something else. */
+export const encodeLocation = (url: string): string =>
+  /[^\x21-\x7e]/.test(url) ? url.replace(/[^\x21-\x7e]+/g, encodeText) : url;
+
 /** For keys: two texts never give the same result, so one caller cannot reach the entry of another. */
 export const encodeKey = (text: string): string => {
   try {

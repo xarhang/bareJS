@@ -21,6 +21,9 @@ import * as devtools from '../../dist/devtools.js';
 import * as otel from '../../dist/otel.js';
 import * as ssg from '../../dist/ssg.js';
 
+import { Type } from '@sinclair/typebox';
+import { z } from 'zod';
+
 const secret = 'workerd-test-secret-1234567890123456';
 const state = { runs: 0, deferred: 0, waited: 0, cancelled: 0, cached: 0, retries: 0 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -57,6 +60,17 @@ app.get('/cookie/set', async (ctx) => {
   return { ok: true };
 });
 app.get('/cookie/get', async (ctx) => ({ s: await ctx.getSignedCookie('s', secret), p: ctx.cookies.p ?? null }));
+
+app.post('/schema/:id', {
+  params: Type.Object({ id: Type.Integer() }),
+  query: Type.Object({ tag: Type.Optional(Type.Array(Type.Integer())) }),
+  body: Type.Object({ name: Type.String({ minLength: 2 }), mail: Type.Optional(Type.String({ format: 'email' })) }),
+  response: Type.Object({ id: Type.Integer(), tag: Type.Optional(Type.Array(Type.Integer())), body: Type.Any() }),
+  stripUnknown: true
+}, (ctx) => ({ id: ctx.params.id, tag: ctx.query.tag, body: ctx.body, password: 'x' }));
+app.post('/schema-zod', { body: z.object({ a: z.string().refine(async (s) => s === 'ok') }) }, (ctx) => ctx.body);
+app.get('/schema-reply', { response: { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] } }, (ctx) => ctx.json({ password: 'x' }));
+app.get('/openapi-routes', () => generateOpenAPISpec(app.routes, { title: 't' }).paths['/schema/{id}']);
 
 app.get('/gen', async function* () { yield 'a'; await sleep(5); yield { b: 1 }; });
 app.get('/stream', (ctx) => {

@@ -133,16 +133,18 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
                   : typeof headers.host === 'string'
                     ? headers.host
                     : '';
-              const portMatch = rawAuthority.match(/:(\d{1,5})$/);
-              const portOk = !portMatch || Number(portMatch[1]) <= 65535;
               const authority =
-                portOk && /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/.test(rawAuthority)
+                /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/.test(rawAuthority) &&
+                URL.canParse(`${scheme}://${rawAuthority}/`)
                   ? rawAuthority
                   : '127.0.0.1';
               const safePath = path.startsWith('/') ? path : `/${path}`;
+              const webHeaders = toWebHeaders(headers);
+              // As in every other request: `host` says which address the client has called
+              webHeaders.set('host', authority);
               const req = new Request(`${scheme}://${authority}${safePath}`, {
                 method: 'POST',
-                headers: toWebHeaders(headers)
+                headers: webHeaders
               });
               const res = await app._authorizeGrpc(gate, req, peerIp);
               if (!res.ok) {

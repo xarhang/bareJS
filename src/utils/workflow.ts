@@ -389,7 +389,7 @@ export const defineWorkflow = <In = any, Out = any>(
                 updatedAt: now
               };
             }
-            await store.del(ek).catch(() => {});
+            try { await store.del(ek); } catch { /* It ends on its own */ }
             throw new Error(`[BareJS Workflow] Run "${runId}" not found`);
           }
           return execute(existing);

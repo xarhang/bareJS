@@ -59,7 +59,10 @@ export const circuitBreaker = (options: CircuitBreakerOptions = {}): Middleware 
 
   const runWithBreaker = async (exec: () => any) => {
     if (state === 'OPEN') {
-      const elapsed = Date.now() - openedAt;
+      const now = Date.now();
+      // The clock was set back
+      if (now < openedAt) openedAt = now;
+      const elapsed = now - openedAt;
       if (elapsed < resetTimeoutMs) {
         const retryAfterSec = Math.max(1, Math.ceil((resetTimeoutMs - elapsed) / 1000));
         return Response.json(

@@ -178,6 +178,17 @@ describe('app.cron() with a cron text', () => {
     await app.stop();
   }));
 
+  it('counts several small steps back as one', () => withClock('2026-12-28T12:00:30Z', async (clock) => {
+    let runs = 0;
+    const app = new BareJS().cron('job', '*/10 * * * *', () => { runs++; }, { timezone: 'UTC' });
+    clock.set('2026-12-28T11:30:00Z');
+    await clock.pass(MINUTE);
+    clock.set('2026-12-28T10:31:00Z');
+    await clock.pass(25 * MINUTE); // 10:40 and 10:50, not only from 12:10 on
+    expect(runs).toBe(2);
+    await app.stop();
+  }));
+
   it('skips a time while the run before goes on, and goes on after an error', () => withClock('2026-12-28T00:00:30Z', async (clock) => {
     const errors: string[] = [];
     let runs = 0;

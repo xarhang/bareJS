@@ -9,7 +9,7 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 
 ## Advisories of other projects
 
-981 advisories of 114 npm packages: web frameworks, servers, and libraries that do one of the jobs that BareJS does itself, such as tokens, cookies, uploads, WebSocket, caching and SSR. The list, sorted by cause, is in [security-advisories.txt](./security-advisories.txt). Advisories with one cause share one check.
+981 advisories of 114 npm packages: web frameworks, servers, and libraries that do one of the jobs that BareJS does itself, such as tokens, cookies, uploads, WebSocket, caching and SSR. In addition, 192 advisories of gRPC, protobuf and HTTP/2 in 64 packages of all languages, from [OSV](https://osv.dev) on 2026-12-28. The list, sorted by cause, is in [security-advisories.txt](./security-advisories.txt). Advisories with one cause share one check.
 
 | Group | Advisories | What goes wrong | In BareJS |
 | --- | --- | --- | --- |
@@ -21,11 +21,12 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 | `tokens` | 31 | Wrong algorithm, unsigned or expired tokens, public key as secret, `crit`, claims of a wrong type | Area 9; `audit-fuzz-tokens`, `round15-hardening` |
 | `csrf` | 14 | An odd content type or a missing `Origin` passes | Areas 1, 15, 18; `security-catalogue`, `grpc` (internal Symbol gate) |
 | `cors` | 3 | Any origin with credentials | Area 1 |
+| `grpc` | 192 | Floods of resets, PING, SETTINGS and CONTINUATION, tiny DATA frames, deep or cut messages, two hosts, calls that never end | Area 18; `grpc`, `mutation-grpc-server`. HTTP/2 itself is the one of the runtime. Clients, compression, JSON of protobuf and gRPC-Web: n/a |
 | `headers` | 12 | Line breaks in headers, `Vary` or server-sent events; `Host` that is no host | Areas 4, 5, 11, 18; `security-catalogue`, `grpc` (`encodeGrpcMessage`, metadata, `:authority`) |
 | `smuggling` | 5 | Two readings of the length of a body | Areas 5, 6 |
 | `cache` | 32 | A private answer is stored, or a cache key is too short | Areas 7, 15; `audit-fuzz-cache` |
 | `isolation` | 13 | Data of one request shows up in another | Areas 2, 15, 18; `never-forget`, `grpc` |
-| `validation` | 16 | An odd `Content-Type`, header case or body shape goes around the schema | Areas 4, 8, 18, 22; `security-catalogue`, `grpc` (Proto3 UTF-8, varint, depth, service/method names) |
+| `validation` | 16 | An odd `Content-Type`, header case or body shape goes around the schema | Areas 4, 8, 18, 20, 22; `security-catalogue`, `grpc` (Proto3 UTF-8, varint, depth, service/method names) |
 | `dos` | 76 | A small request that uses much memory or time, or stops the process | Areas 4, 13, 14, 18, 21; `grpc` (4 MiB header check, Rapid Reset, stream/session/header limits, backpressure) |
 | `redos` | 32 | A regular expression that is slow for some text | Area 13. A `pattern` in your schema: App |
 | `upload` | 20 | Too many or strangely named parts, uploads that stop halfway | Areas 4, 21; `multipart-many-chunks`. BareJS writes no temporary files |
@@ -41,6 +42,23 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 | `product` | 184 | Accounts, roles, OAuth and databases of Parse Server, Directus, Strapi, Auth.js and others | n/a: BareJS has no accounts |
 | `devtools` | 46 | Development servers and build tools | n/a: BareJS has no development server or bundler |
 | `engine` | 3 | Faults in Bun or workerd | n/a here, see below |
+
+### Public test suites
+
+Run by hand on 2026-12-28 on a development version of 0.4.0, on Linux. BareJS was compared with the plain runtime each time. They are not part of CI.
+
+| Suite | Result |
+| --- | --- |
+| [h2spec](https://github.com/summerwind/h2spec), 145 cases of HTTP/2 | The same as plain Bun and plain `node:http2`, but for two cases of gRPC on Bun, where frames that come after the end of a reply are ignored |
+| [Autobahn](https://github.com/crossbario/autobahn-testsuite), 247 cases of WebSocket | No failure on Bun, `node:http` (with and without `ws`) and uWebSockets.js. Not run: large messages (9) and compression (12, 13), which BareJS does not offer |
+| `find-my-way`, the router of Fastify | The same route and parameters for 655,572 random requests |
+| Bugs that Express, Fastify, Hono and Elysia had and fixed | `other-frameworks` |
+
+### Faults, clocks and timing
+
+- Every single call to a store fails once, for `idempotency()`, `cache()`, workflows, the queue and `barejs/memory`: `store-faults`. A cut network and a client that leaves: areas 13 to 15 and 18.
+- A clock that is set back, and times longer than a timer holds: `clock`.
+- `timing.ts` found no difference in time between a wrong password or signature that is wrong at its start and one that is wrong at its end (2026-12-28, `basicAuth()`, `bareAuth()` with HS256, `getSignedCookie()`).
 
 ### What BareJS itself uses
 
@@ -69,7 +87,7 @@ What OWASP, CWE and the advisories of other frameworks ask for, and what checks 
 | --- | --- |
 | API1 Object level authorization | App |
 | API2 Authentication | Areas 9, 11, 18 |
-| API3 Object property level authorization | Areas 8, 22: undeclared fields stay out of `ctx.body` with `stripUnknown`, and out of replies with a response schema |
+| API3 Object property level authorization | Areas 8, 20, 22: undeclared fields stay out of `ctx.body` with `stripUnknown`, and out of replies with a response schema |
 | API4 Resource consumption | Areas 4, 11, 13, 14, 18, 21 |
 | API5 Function level authorization | Areas 1, 18 for guards and `hasRole()`; which role may do what: App |
 | API6 Sensitive business flows | App, with `rateLimit()` and `idempotency()` (areas 10, 11) |
@@ -91,7 +109,7 @@ By section. The single requirements in a section are not listed here.
 | V1.4 Memory, strings | n/a: JavaScript |
 | V1.5 Deserialization | Areas 4, 8, 16, 18, 21, 22 |
 | V2.1, V2.3 Business logic | App. Repeated requests: area 10 |
-| V2.2 Input validation | Areas 4, 8, 18, 22 |
+| V2.2 Input validation | Areas 4, 8, 18, 20, 22 |
 | V2.4 Automation | Areas 11, 18 (`rateLimit()`) |
 | V3.2 Content interpretation | Areas 7, 17 |
 | V3.3 Cookies | Areas 9, 17; `security-catalogue` |

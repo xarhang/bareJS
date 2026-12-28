@@ -16,7 +16,7 @@ import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
 import { runWsHook, type WebSocketRouteHandler, type WsMatchResult, type WsUpgradeResult } from "./ws-match";
 import { requireAtomicStore } from "../utils/store-lock";
-import { isAppMiddleware, pipelineNext } from "./pipeline";
+import { responseFilterOf, isAppMiddleware, pipelineNext } from "./pipeline";
 import { generatorToResponse, isRawBody, rawBodyResponse, unshareResponse, type RawBody } from "./raw-body";
 import { discardReply } from "./discard-reply";
 import { keepFetched } from "./fetched";
@@ -263,6 +263,8 @@ const replyToError = async (
   let failed = err;
   if (handler) {
     try {
+      // The `response` schema of the route is for the reply of its handler
+      ctx._rFilter = undefined;
       const out = await handler(err, ctx);
       if (out instanceof Response) return finish(out, ctx);
       const status = ctx._status >= 400 ? ctx._status : err?.status >= 400 && err.status < 600 ? err.status : 500;
@@ -554,13 +556,16 @@ export class BareJS<
 
   /** Calls `tick` at the times that `next` gives. Each is found from the one before, so a timer that is early or late changes nothing. */
   private _followClock(next: (after: number) => number, start: (timer: any) => void, tick: (slot: number) => void): void {
+    // The latest time so far, so that several small steps back add up
     let seen = Date.now();
     let slot = next(seen);
     const wait = (): void => start(setTimeout(look, Math.min(Math.max(slot - Date.now(), 1), CLOCK_CHECK_MS)));
     const look = (): void => {
       const now = Date.now();
-      if (now < seen - CLOCK_WAS_WRONG_MS) slot = next(now);
-      seen = now;
+      if (now < seen - CLOCK_WAS_WRONG_MS) {
+        slot = next(now);
+        seen = now;
+      } else if (now > seen) seen = now;
       let due: number | undefined;
       if (now - slot > TOO_LATE_MS) slot = next(now - TOO_LATE_MS);
       // Of several missed times, only the last one runs
@@ -1445,9 +1450,8 @@ export class BareJS<
     }
 
     const len = pipeline.length;
-    const rFilterMw = pipeline.find((fn) => fn?.__responseFilter);
     // With middleware of the app, the filters of all schemas that ran are on `ctx`
-    const rFilter = app ? undefined : rFilterMw?.__responseFilter;
+    const rFilter = app ? undefined : responseFilterOf(pipeline);
     const idemMws = pipeline.filter((fn) => fn?.__idempotencyCommit);
     const idemMw = idemMws[0];
     // Middleware of the app can hold the key with an `idempotency()` of its own, and so can each of two on a route
@@ -1458,7 +1462,7 @@ export class BareJS<
 
     // Static ResponseInit for 200 OK (Zero Allocation)
     const json200 = { status: 200, headers: { "content-type": "application/json" } };
-    const text200 = okInit('text/plain');
+    const text200 = okInit('text/plain; charset=utf-8');
 
     const logStatusCode = isLog ? 'if (!ctx._detached) doLog(finalStatus);' : '';
 

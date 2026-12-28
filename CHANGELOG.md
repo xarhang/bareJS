@@ -7,13 +7,34 @@ All notable changes to **BareJS** are documented in this file.
 ### Added
 - **`app.cron()` at a time of the day**: the second argument can be a cron text, such as `app.cron('report', '0 9 * * 1', fn, { timezone: 'Asia/Vientiane' })`. Milliseconds work as before. Without `timezone`, the clock of the server counts. Each time runs at most once, also with `listenCluster()` or a shared `store`, and when the clocks change.
 - **`barejs/grpc`**: zero-dependency gRPC server subpath over `node:http2` (Bun 1.5+, Node.js 20+; separate port, not included in `barejs/edge`). Define messages in TypeScript with explicit field numbers via `proto`, emit `.proto` IDL with `toProto()`, declare services with `defineService()`, and mount with `app.use(grpc({ port, services }))`. Supports unary, server-streaming, client-streaming, and bidirectional streaming, TLS (`h2`), `reusePort`, `grpc-timeout` + cancel wired to a single `AbortSignal`, BareJS middleware integration (`ctx.user`, `401`/`403`/`429` mapping, `csrf()` bypass via internal gate symbol), bidirectional backpressure, graceful `app.stop()` drain, fatal startup error propagation, and limits for message size (4 MiB checked from the 5-byte header), nesting depth, 10-byte varints, strict UTF-8, streams/memory/headers per connection, and HTTP/2 Rapid Reset.
+- **Schemas on the routes of `barejs/edge`**: `body`, `query`, `params`, `headers`, `cookies`, `response`, `stripUnknown` and `maxBodySize`, as on `barejs`, with JSON Schema, TypeBox, Zod and Standard Schema. The bundle holds no schema library. `app.routes` gives the routes with their schemas to `generateOpenAPISpec()`, and the tools of `mcp()` show them. See [Schemas on routes](docs/guide.md#edge-schemas).
+- **`ctx.queryAll()`** on `barejs/edge`.
+
+### Changed
+- **`barejs/edge`**: adding a route without a handler, or with something that is not a function or schemas, throws, as on `barejs`. It answered `500` or `404`.
 
 ### Fixed
+- **`ctx.query`** on `barejs/edge`: the name of a parameter can start with `?`, as on `barejs`.
+- **`onError()` on a route with a `response` schema** sends its own reply. `ctx.json()` in `onError()` was checked against that schema, so the client got `500 RESPONSE_VALIDATION_FAILED` instead.
+- **Several `response` schemas on one route** all count. Without middleware on the app, only the first one did, so a field that a later schema leaves out was sent.
 - **`mcp()`**: a tool can only reach its own route. With routes `/:team/users` and `/admin/*`, the tool of the first one, called with the team `admin`, ran the second one, even when that was hidden with `detail: { mcp: false }` or its tool asks for more scopes.
 - **Limits that are not a number**: an option such as `verifyWebhook({ toleranceSec })`, `ctx.upload({ maxFileSize })`, `ctx.jsonBody(maxBytes)`, `mcp({ maxBodyBytes, maxDepth })` or `rateLimit({ max })` throws when it is `NaN` or a word. `Number(process.env.UNSET)` is `NaN`, every comparison with it is false, and so the limit silently did not exist: a webhook signed a year ago was accepted.
 - **Node.js (`node:http`)**: a client that is still sending a too large body receives the `413`. The connection was closed at once, so on Windows, and on Linux under load, the client saw only a broken connection. The server now drops what still arrives for up to 2 seconds before it closes.
 - **`d1Store()` on Cloudflare Workers**: when the first client left while the table was being made, every later request of that Worker instance that used the store could answer `500` until the instance was replaced. Another request now makes the table itself.
+- **`ctx.uploadStream()`**: a file whose stream is read in the background, without waiting for it before the next part, no longer receives the bytes of the parts that follow, and these parts are no longer damaged. Such a file now ends with an error, unless it had already arrived in full: read or cancel each file before you ask for the next part.
+- **`ctx.uploadStream({ maxFieldSize })`** accepts a field of exactly that size however the network splits the request. It answered `413` when the split fell inside the boundary after the field.
 - **`ctx.uploadStream()`** reads the request to its end before the loop ends. It stopped at the last boundary, so on Node.js and Deno a client that sent the last bytes slowly on a request with `Connection: close` could lose the answer.
+- **`ctx.redirect()`** encodes letters that a header cannot hold: `ctx.redirect('/ລາວ')` answered `500`. What is encoded already stays as it is.
+- **A string that a handler returns** is sent as `text/plain; charset=utf-8`. On Node.js the charset was missing, so a browser could show other letters.
+- **`bareAuth()`** accepts `Authorization: bearer <token>` in small letters, as `basicAuth()` and `mcp()` do.
+- **`etag()`** keeps `Set-Cookie` on a `304`. A session cookie that is renewed on each request was lost.
+- **`ctx.getSignedCookie()`** on `barejs` accepts only the exact text of a signature. Its last letter could be one of four.
+- **A clock that is set back**, for example by NTP or when a virtual machine is restored, no longer keeps `circuitBreaker()` open, clients out of `rateLimit()`, or removed keys of `bareAuth({ jwksUri })` valid for that long.
+- **Times over 24.8 days, or `Infinity`**: `queue.drain(Infinity)` waits, `createOtlpExporter({ flushIntervalMs })` no longer sends every span alone, `listenCluster({ drainTimeoutMs })` no longer ends its workers at once, and a long lock is not renewed all the time.
+- **`toIdempotencyStore()`**: when the store fails before the handler runs, the key can be used again. It answered `409` until its time was over.
+- **`cache()` on Bun**: a reply from the cache keeps the type of `new Response('text')`. It was sent as `application/octet-stream`, so a browser could offer it as a download.
+- **`revokeToken()`**: entries that have expired are removed as new ones come. They stayed in memory until there were a million of them, and in a worker of `listenCluster()` they stayed for good.
+- **`storeMemoryDriver()`**: when the store fails during `save()`, no record is left behind that `list()` does not show.
 
 ## [0.3.17] - 2026-12-27
 

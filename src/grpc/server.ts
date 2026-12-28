@@ -10,6 +10,7 @@ import {
   type GrpcMetadata,
   type GrpcStatusCode
 } from './status';
+import { timerMs } from '../core/clock';
 
 /** Supported gRPC method call patterns. */
 export type GrpcMethodKind = 'unary' | 'server-stream' | 'client-stream' | 'bidi-stream';
@@ -496,6 +497,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       const activeControllers = new Set<AbortController>();
       let draining = false;
       let stopped = false;
+      let onLastSession: (() => void) | undefined;
 
       const baseOpts: http2.ServerOptions = {
         maxSessionMemory: Math.max(1, Math.ceil(maxSessionMemory / (1024 * 1024))),
@@ -561,6 +563,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         session.socket?.on('error', () => {});
         session.once('close', () => {
           sessions.delete(session);
+          if (sessions.size === 0) onLastSession?.();
         });
       });
 
@@ -581,6 +584,28 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
         let responseStarted = false;
         let rstCounted = false;
+        /** The client has left, or the reply is complete. */
+        const isGone = (): boolean => stream.closed || stream.destroyed;
+        /**
+         * Ends a request that the client is still sending, once the reply is complete. Otherwise the
+         * stream stays open, and each one takes up a place in `maxConcurrentStreams`.
+         * Call it with `setImmediate()`: the runtime then still checks the frames that came together.
+         */
+        const endRequest = (delayMs = 0): void => {
+          if (stream.readableEnded || isGone()) return;
+          const { localClose, remoteClose } = stream.state;
+          if (remoteClose === 1) {
+            // All of it is here already: read the rest, so that the stream can go
+            stream.resume();
+            return;
+          }
+          // node:http2 drops a reply that is still waiting to be sent when the stream is closed
+          if (localClose !== 1) {
+            setTimeout(endRequest, delayMs, Math.min(1000, delayMs * 2 + 1)).unref?.();
+            return;
+          }
+          stream.close(http2.constants.NGHTTP2_NO_ERROR);
+        };
         const trailerState: { status: GrpcStatusCode; message: string; metadata?: GrpcMetadata } = {
           status: GrpcStatus.OK,
           message: ''
@@ -604,7 +629,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           message: string,
           extra?: GrpcMetadata
         ): void => {
-          if (finished || stream.closed || stream.destroyed) return;
+          if (finished || isGone()) return;
           finished = true;
           cleanupTimer();
           const outHeaders: http2.OutgoingHttpHeaders = {
@@ -617,6 +642,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           try {
             if (!stream.headersSent) {
               stream.respond(outHeaders, { endStream: true });
+              setImmediate(endRequest);
             } else {
               stream.close();
             }
@@ -635,7 +661,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             sendTrailersOnly(norm.status, norm.message, norm.metadata);
             return;
           }
-          if (finished || stream.closed || stream.destroyed) return;
+          if (finished || isGone()) return;
           finished = true;
           cleanupTimer();
           trailerState.status = norm.status;
@@ -666,6 +692,9 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           return;
         }
 
+        // The address of the call is `:authority`. A `host` header beside it may name another server.
+        if (typeof headers[':authority'] === 'string') delete headers.host;
+
         const path = typeof headers[':path'] === 'string' ? headers[':path'] : '';
         const httpMethod = typeof headers[':method'] === 'string' ? headers[':method'] : '';
 
@@ -686,6 +715,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
         const kind: GrpcMethodKind = route.def.kind ?? 'unary';
         const ac = new AbortController();
+        /** Nothing more can be sent. */
+        const isOver = (): boolean => finished || ac.signal.aborted || isGone();
         activeControllers.add(ac);
         const peerIp = session?.socket?.remoteAddress ?? '0.0.0.0';
         const rawTimeout = typeof headers['grpc-timeout'] === 'string' ? headers['grpc-timeout'] : undefined;
@@ -709,10 +740,10 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         };
 
         const ensureResponseStarted = (): void => {
-          if (responseStarted || finished || stream.closed || stream.destroyed || stream.headersSent) return;
+          if (responseStarted || finished || isGone() || stream.headersSent) return;
           responseStarted = true;
           stream.on('wantTrailers', () => {
-            if (stream.closed || stream.destroyed) return;
+            if (isGone()) return;
             const outTrailers: http2.OutgoingHttpHeaders = {
               'grpc-status': String(trailerState.status)
             };
@@ -724,6 +755,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             try {
               stream.sendTrailers(outTrailers);
             } catch {}
+            setImmediate(endRequest);
           });
           const outHeaders: http2.OutgoingHttpHeaders = {
             ':status': 200,
@@ -788,7 +820,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         });
 
         const writeReplyMessage = async (reply: any): Promise<boolean> => {
-          if (finished || stream.closed || stream.destroyed || ac.signal.aborted) return false;
+          if (isOver()) return false;
           const encoded = route.def.response.encode(reply);
           if (encoded.byteLength > maxMessageBytes) {
             throw new GrpcError(
@@ -802,7 +834,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         };
 
         const finishOk = (reply?: any): void => {
-          if (finished || stream.closed || stream.destroyed) return;
+          if (finished || isGone()) return;
           if (reply !== undefined) {
             // Encode and validate size BEFORE committing response headers or setting finished = true
             // so encoder failures propagate cleanly to failStream() as INTERNAL.
@@ -830,136 +862,66 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
           }
         };
 
-        const executeHandler = async (): Promise<void> => {
-          if (finished || ac.signal.aborted || stream.closed || stream.destroyed) return;
-
-          if (kind === 'bidi-stream') {
-            ensureResponseStarted();
-            const reqQueue = new AsyncQueue<any>(
-              maxMessageBytes,
-              () => {
-                try {
-                  if (!stream.closed && !stream.destroyed) stream.pause();
-                } catch {}
-              },
-              () => {
-                try {
-                  if (!stream.closed && !stream.destroyed) stream.resume();
-                } catch {}
-              }
-            );
-            let streamError: unknown;
-            const decoder = createGrpcFrameDecoder(maxMessageBytes, (payload) => {
-              try {
-                reqQueue.push(decodeProtoSafe(route.def.request, payload, maxDepth), payload.byteLength);
-              } catch (err) {
-                streamError = err;
-                reqQueue.fail(err);
-              }
-            });
-
-            stream.on('data', (chunk: Uint8Array) => {
-              if (finished || streamError !== undefined) return;
-              try {
-                decoder.push(chunk);
-              } catch (err) {
-                streamError = err;
-                reqQueue.fail(err);
-              }
-            });
-            stream.on('end', () => {
-              if (streamError !== undefined) return;
-              if (decoder.hasIncomplete()) {
-                reqQueue.fail(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Incomplete gRPC frame'));
-              } else {
-                reqQueue.end();
-              }
-            });
-            stream.once('close', () => {
-              if (!stream.readableEnded) {
-                reqQueue.fail(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
-              }
-            });
-            if (ac.signal.aborted || stream.closed || stream.destroyed) {
-              reqQueue.fail(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
-              return;
+        /** The messages of the client, for a handler that reads a stream. */
+        const readMessages = (): { queue: AsyncQueue<any>; error: () => unknown } | undefined => {
+          const queue = new AsyncQueue<any>(
+            maxMessageBytes,
+            () => { if (!isGone()) stream.pause(); },
+            () => { if (!isGone()) stream.resume(); }
+          );
+          let streamError: unknown;
+          const fail = (err: unknown): void => {
+            streamError = err;
+            queue.fail(err);
+          };
+          const decoder = createGrpcFrameDecoder(maxMessageBytes, (payload) => {
+            try {
+              queue.push(decodeProtoSafe(route.def.request, payload, maxDepth), payload.byteLength);
+            } catch (err) {
+              fail(err);
             }
-            ac.signal.addEventListener('abort', () => reqQueue.fail(ac.signal.reason), { once: true });
-
-            const result = await route.def.handler(reqQueue, ctx);
-            if (isAsyncIterable<any>(result)) {
-              for await (const item of result) {
-                if (finished || ac.signal.aborted) break;
-                const ok = await writeReplyMessage(item);
-                if (!ok) break;
-              }
-            } else if (isIterable<any>(result)) {
-              for (const item of result) {
-                if (finished || ac.signal.aborted) break;
-                const ok = await writeReplyMessage(item);
-                if (!ok) break;
-              }
+          });
+          stream.on('data', (chunk: Uint8Array) => {
+            if (finished || streamError !== undefined) return;
+            try {
+              decoder.push(chunk);
+            } catch (err) {
+              fail(err);
             }
-            if (streamError !== undefined) throw streamError;
-            finishOk();
-            return;
+          });
+          stream.on('end', () => {
+            if (decoder.hasIncomplete()) {
+              queue.fail(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Incomplete gRPC frame'));
+            } else {
+              queue.end();
+            }
+          });
+          // Every way for a call to end early aborts the signal
+          if (isOver()) return undefined;
+          ac.signal.addEventListener('abort', () => queue.fail(ac.signal.reason), { once: true });
+          // For work that still reads after the handler has returned
+          stream.once('close', () => queue.fail(new GrpcError(GrpcStatus.CANCELLED, 'The call has ended')));
+          return { queue, error: () => streamError };
+        };
+
+        const writeReplies = async (result: unknown): Promise<void> => {
+          if (!isAsyncIterable<any>(result) && !isIterable<any>(result)) return;
+          for await (const item of result) {
+            if (isOver() || !(await writeReplyMessage(item))) break;
           }
+        };
 
-          if (kind === 'client-stream') {
-            const reqQueue = new AsyncQueue<any>(
-              maxMessageBytes,
-              () => {
-                try {
-                  if (!stream.closed && !stream.destroyed) stream.pause();
-                } catch {}
-              },
-              () => {
-                try {
-                  if (!stream.closed && !stream.destroyed) stream.resume();
-                } catch {}
-              }
-            );
-            let streamError: unknown;
-            const decoder = createGrpcFrameDecoder(maxMessageBytes, (payload) => {
-              try {
-                reqQueue.push(decodeProtoSafe(route.def.request, payload, maxDepth), payload.byteLength);
-              } catch (err) {
-                streamError = err;
-                reqQueue.fail(err);
-              }
-            });
+        const executeHandler = async (): Promise<void> => {
+          if (isOver()) return;
 
-            stream.on('data', (chunk: Uint8Array) => {
-              if (finished || streamError !== undefined) return;
-              try {
-                decoder.push(chunk);
-              } catch (err) {
-                streamError = err;
-                reqQueue.fail(err);
-              }
-            });
-            stream.on('end', () => {
-              if (streamError !== undefined) return;
-              if (decoder.hasIncomplete()) {
-                reqQueue.fail(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Incomplete gRPC frame'));
-              } else {
-                reqQueue.end();
-              }
-            });
-            stream.once('close', () => {
-              if (!stream.readableEnded) {
-                reqQueue.fail(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
-              }
-            });
-            if (ac.signal.aborted || stream.closed || stream.destroyed) {
-              reqQueue.fail(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
-              return;
-            }
-            ac.signal.addEventListener('abort', () => reqQueue.fail(ac.signal.reason), { once: true });
-
-            const reply = await route.def.handler(reqQueue, ctx);
-            if (streamError !== undefined) throw streamError;
-            finishOk(reply);
+          if (kind === 'bidi-stream' || kind === 'client-stream') {
+            if (kind === 'bidi-stream') ensureResponseStarted();
+            const input = readMessages();
+            if (input === undefined) return;
+            const result = await route.def.handler(input.queue, ctx);
+            if (kind === 'bidi-stream') await writeReplies(result);
+            if (input.error() !== undefined) throw input.error();
+            finishOk(kind === 'client-stream' ? result : undefined);
             return;
           }
 
@@ -972,7 +934,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
               settled = true;
               reject(err);
             };
-            if (finished || ac.signal.aborted || stream.closed || stream.destroyed) {
+            if (isOver()) {
               settleErr(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
               return;
             }
@@ -1008,25 +970,13 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             ac.signal.addEventListener('abort', () => settleErr(ac.signal.reason), { once: true });
           });
 
-          if (finished || ac.signal.aborted || stream.closed || stream.destroyed) return;
+          if (isOver()) return;
           const reqObj = decodeProtoSafe(route.def.request, singlePayload, maxDepth);
 
           if (kind === 'server-stream') {
             ensureResponseStarted();
             const result = await route.def.handler(reqObj, ctx);
-            if (isAsyncIterable<any>(result)) {
-              for await (const item of result) {
-                if (finished || ac.signal.aborted) break;
-                const ok = await writeReplyMessage(item);
-                if (!ok) break;
-              }
-            } else if (isIterable<any>(result)) {
-              for (const item of result) {
-                if (finished || ac.signal.aborted) break;
-                const ok = await writeReplyMessage(item);
-                if (!ok) break;
-              }
-            }
+            await writeReplies(result);
             finishOk();
             return;
           }
@@ -1051,11 +1001,11 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             if (auth.state) Object.assign(ctx.state, auth.state);
           }
 
-          if (finished || ac.signal.aborted || stream.closed || stream.destroyed) return;
+          if (isOver()) return;
 
           let index = 0;
           const runNext = async (): Promise<void> => {
-            if (finished || ac.signal.aborted || stream.closed || stream.destroyed) return;
+            if (isOver()) return;
             if (index < interceptors.length) {
               const fn = interceptors[index++]!;
               await fn(ctx, runNext);
@@ -1116,11 +1066,16 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
             } catch {}
           }
 
-          if (inFlight.size > 0 && timeoutMs > 0) {
+          if (timeoutMs > 0) {
+            // Not only for the handlers: a reply is still on its way when its handler returns
+            const lastSession = new Promise<void>((resolve) => {
+              onLastSession = resolve;
+              if (sessions.size === 0) resolve();
+            });
             await Promise.race([
-              Promise.allSettled([...inFlight]),
+              Promise.allSettled([...inFlight, lastSession]),
               new Promise<void>((resolve) => {
-                const t = setTimeout(resolve, timeoutMs);
+                const t = setTimeout(resolve, timerMs(timeoutMs));
                 t.unref?.();
               })
             ]);

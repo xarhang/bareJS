@@ -795,4 +795,10 @@ describe('Mutation coverage: validators.ts standalone engines & helpers', () => 
     await qOptArrMw(cQMissing, undefined as any);
     expect(Object.hasOwn(cQMissing._query!, 'tags')).toBe(false);
   });
+
+  it('TypeBox knows the formats of BareJS', async () => {
+    const mw = typebox(Type.Object({ mail: Type.String({ format: 'email' }) }));
+    const go = (mail: string) => mw(jsonReq(JSON.stringify({ mail })) as any, () => new Response('ok'));
+    expect([(await go('a@b.co')).status, (await go('ab.co')).status]).toEqual([200, 400]);
+  });
 });

@@ -4,6 +4,7 @@
  * @module
  */
 
+import { keepTextType, withTextType } from '../core/content-type';
 import { ADDRESS_HEADERS, isHarmlessHeader, isNeutralHeader } from '../core/known-headers';
 import { findRewrites, findValues, trackReads, trackValues, watchCopies, type ReadLog } from '../core/read-tracker';
 import type { Context, Middleware, Next } from '../core/context';
@@ -369,7 +370,7 @@ export const cache = (options: CacheOptions = {}): Middleware => {
         if (uncacheable || !copy || (ahead && 'gone' in ahead)) {
           dropCopy();
         } else {
-          const headers = new Headers(out.headers);
+          let headers = new Headers(out.headers);
           // Set for this caller by middleware ahead of `cache()`, which also sets them on a reply from the cache
           for (const name in earlier) {
             if (!KEPT_HEADERS.has(name) && headers.get(name) === earlier[name]) headers.delete(name);
@@ -381,6 +382,8 @@ export const cache = (options: CacheOptions = {}): Middleware => {
             return late;
           };
           const put = async () => {
+            // Text is there at once. What has to be waited for is a stream, and that has no type of its own.
+            const isStream = ahead !== undefined && 'pending' in ahead && ahead.pending !== undefined;
             let body: Uint8Array | ReadableStream<Uint8Array> | null = null;
             if (ahead && 'bytes' in ahead) body = ahead.bytes;
             else if (ahead) {
@@ -391,8 +394,12 @@ export const cache = (options: CacheOptions = {}): Middleware => {
               if ('bytes' in read) {
                 if (isLate()) return;
                 body = read.bytes;
-              } else body = guardBody(resumeBody(read), isLate);
+              } else {
+                if (!isStream) headers = withTextType(headers, read.chunks[0]);
+                body = guardBody(resumeBody(read), isLate);
+              }
             }
+            if (body instanceof Uint8Array && !isStream) keepTextType(headers, body);
             const stored = keepFetched(out, new Response(body as any, { status: out.status, statusText: out.statusText, headers }));
             await webCache.put(cacheReq, stored, { signal });
           };

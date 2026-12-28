@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { BareJS, idempotency, isTokenRevoked, revokeToken } from '../src/index';
 import { BareEdge, idempotency as edgeIdempotency, isTokenRevoked as isEdgeTokenRevoked, revokeToken as edgeRevokeToken } from '../src/edge';
-import { revokedTokens } from '../src/security/revoked';
+import { revokedTokens, setRevokedEntry } from '../src/security/revoked';
 import { memoryStore, toIdempotencyStore } from '../src/utils/store';
 import { createQueue } from '../src/utils/queue';
 import { defineWorkflow } from '../src/utils/workflow';
@@ -134,6 +134,28 @@ describe('revokeToken()', () => {
       expect(isRevoked('jti-1')).toBe(true);
       expect(isRevoked(long)).toBe(true);
       expect(isRevoked(`aaaa.${'b'.repeat(399)}c.cccc`)).toBe(false);
+    }
+  });
+
+  test('expired entries leave the memory, and none that still counts', () => {
+    // How many entries start a removal depends on what other tests have revoked, so cause one first
+    for (let i = 0, size = -1; revokedTokens.size > size; i++) { size = revokedTokens.size; setRevokedEntry(`old-${i}`, 0); }
+    expect(revokedTokens.size).toBe(0);
+    const now = Date.now();
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      let most = 0;
+      for (let i = 0; i < 50_000; i++) {
+        clock.mockImplementation(() => now + i);
+        revokeToken(`short-${i}`, 100);
+        if (i % 100 === 0) revokeToken(`long-${i}`, 1e9);
+        most = Math.max(most, revokedTokens.size);
+      }
+      expect(most).toBeLessThan(2500); // at most 600 of them have not expired
+      for (let i = 0; i < 50_000; i += 100) expect(isTokenRevoked(`long-${i}`)).toBe(true);
+      expect(isTokenRevoked('short-49999')).toBe(true);
+    } finally {
+      clock.mockRestore();
     }
   });
 

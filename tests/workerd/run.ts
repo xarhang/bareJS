@@ -94,6 +94,22 @@ test('bodies', async () => {
   form.append('file', new File(['ສະບາຍດີ'], 'a.txt'));
   assert.deepEqual(await json('/form', post(form)), { a: ['x'], file: ['a.txt', 'ສະບາຍດີ'] });
 });
+test('schemas on routes', async () => {
+  const send = (body: string) => post(body, { 'content-type': 'application/json' });
+  assert.deepEqual(await json('/schema/7?tag=1&tag=2', send('{"name":"ab","role":"admin"}')), { id: 7, tag: [1, 2], body: { name: 'ab' } });
+  for (const [path, body, code] of [
+    ['/schema/x', '{"name":"ab"}', 'PARAMS_INVALID'], ['/schema/7?tag=x', '{"name":"ab"}', 'QUERY_INVALID'],
+    ['/schema/7', '{"name":"a"}', 'VALIDATION_FAILED'], ['/schema/7', '{"name":"ab","mail":"a@b"}', 'VALIDATION_FAILED'], ['/schema-zod', '{"a":"no"}', 'VALIDATION_FAILED']
+  ] as const) {
+    const res = await get(path, send(body));
+    assert.deepEqual([path, body, res.status, ((await res.json()) as any).code], [path, body, 400, code]);
+  }
+  assert.deepEqual(await json('/schema-zod', send('{"a":"ok"}')), { a: 'ok' });
+  const refused = await get('/schema-reply');
+  assert.equal(refused.status, 500);
+  assert.ok(!(await refused.text()).includes('password'));
+  assert.ok((await json('/openapi-routes')).post.requestBody);
+});
 test('cookies', async () => {
   const set = (await get('/cookie/set')).headers.getSetCookie();
   assert.equal(set.length, 2);

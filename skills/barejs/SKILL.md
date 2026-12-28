@@ -55,7 +55,7 @@ Do not invent an option: if `llms.txt` does not have it, it does not exist. The 
 | `rateLimit({ max: Number(process.env.MAX) })` | `Number(process.env.MAX ?? 100)`. `NaN` throws. |
 | `return new Response(JSON.stringify(row))` on a route with a `response` schema | `return row` or `ctx.status(201).json(row)`, which remove secret fields |
 | `import { BareJS } from 'barejs'` on Cloudflare Workers | `from 'barejs/edge'` |
-| `import { BareJS } from 'barejs/edge'` and then `{ body: schema }`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `derive()` or `macro()` | These are only in `'barejs'`. On the edge, check the body in the handler. |
+| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `derive()` or `macro()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
 | `setTimeout(() => log(ctx.ip), 100)` | `const ip = ctx.ip` before you return |
 | `new BareJS({ poolSize })`, `normalizePoolSize()`, `bareTreaty()` | Leave the first two out; use `bareRpc()` |
 | `npm install cors helmet express-rate-limit jsonwebtoken bcrypt multer ws` | `cors()`, `securityHeaders()`, `rateLimit()`, `createToken()`, `Hash`, `ctx.upload()`, `app.ws()` |
@@ -225,10 +225,11 @@ const { text } = await agent.run('Where is order 42?');
 
 ## Edge and serverless
 
-`barejs/edge` is a smaller framework: routes, `group()`, middleware, logins, cookies, SSE and the typed client. See the table of mistakes for what it does not have.
+`barejs/edge` is a smaller framework: routes with schemas, `group()`, middleware, logins, cookies, SSE and the typed client. See the table of mistakes for what it does not have.
 
 ```typescript
 import { BareJS, bareAuth, cors, type EdgeContext } from 'barejs/edge';
+import { z } from 'zod'; // your own import: barejs/edge has no Type or Z
 
 type Env = { JWT_SECRET: string };
 
@@ -236,11 +237,7 @@ const login = (ctx: EdgeContext<Env>, next: () => Promise<any>) => bareAuth({ se
 
 const app = new BareJS<Env>()
   .use(cors())
-  .post('/orders', async (ctx) => {
-    const order = await ctx.jsonBody(); // check it yourself: no schemas on routes here
-    if (typeof order?.item !== 'string') return ctx.problem(400, 'item is missing');
-    return ctx.status(201).json({ item: order.item });
-  })
+  .post('/orders', { body: z.object({ item: z.string() }) }, (ctx) => ctx.status(201).json({ item: ctx.body.item }))
   .get('/me', login, (ctx) => ({ id: ctx.user!.id }));
 
 export default app; // Cloudflare Workers, Vercel Edge, Deno Deploy

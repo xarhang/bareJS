@@ -172,6 +172,8 @@ export function compileBareApp(host: BareCompilerHost): void {
     const hError = (err: any, ctx: Context): Response | Promise<Response> => {
       if (customError) {
         try {
+          // The `response` schema of the route is for the reply of its handler
+          ctx._rFilter = undefined;
           const res = customError(err, ctx);
           if (res && typeof res.then === 'function') {
             return Promise.resolve(res).then((resolved: any) => formatCustomError(resolved, ctx, err)).catch((handlerErr: any) => defaultErrorRes(handlerErr, ctx));

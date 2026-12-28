@@ -208,9 +208,11 @@ export const storeMemoryDriver = (store: BareStore, options: { prefix?: string; 
     async put(r) {
       const s = { tenantId: r.tenantId, userId: r.userId, namespace: r.namespace };
       await withLock(idxKey(s), async () => {
-        await store.set(recKey(s, r.id), r, ttlOf(r));
+        // First the list: when the store fails in between, `list()` drops a name without a record, but a record that is
+        // not in the list would stay in the store, and nobody could find and delete it
         const ids = (await store.get<string[]>(idxKey(s))) ?? [];
         if (!ids.includes(r.id)) await store.set(idxKey(s), [...ids, r.id]);
+        await store.set(recKey(s, r.id), r, ttlOf(r));
       });
     },
     async get(s, id) {

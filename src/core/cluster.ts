@@ -2,6 +2,7 @@ import type { ServeTlsOptions } from '../runtime/types';
 import { clusterHub, type ClusterMember } from './cluster-hub';
 import { CLUSTER_ENV, clusterLink, markServing, type ClusterLink } from './cluster-link';
 import { setRevokedEntry } from '../security/revoked';
+import { timerMs } from './clock';
 
 /** Configuration and type contract for `ClusterListenOptions`. */
 export interface ClusterListenOptions {
@@ -78,7 +79,7 @@ const superviseWorkers = (count: number, spawn: (slot: number, events: WorkerEve
   };
 
   const run = (slot: number, failures: number): void => {
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     let worker: LiveWorker | undefined;
     let ended = false;
     let onEnded!: () => void;
@@ -90,7 +91,7 @@ const superviseWorkers = (count: number, spawn: (slot: number, events: WorkerEve
       if (worker) live.delete(worker);
       onEnded?.();
       if (stopping || wanted) return;
-      const failed = Date.now() - startedAt < HEALTHY_AFTER_MS ? failures + 1 : 0;
+      const failed = performance.now() - startedAt < HEALTHY_AFTER_MS ? failures + 1 : 0;
       const delay = Math.min(MAX_RESTART_DELAY_MS, MIN_RESTART_DELAY_MS * 2 ** Math.max(0, failed - 1));
       const restart = () => {
         if (stopping) return;
@@ -158,7 +159,7 @@ const superviseWorkers = (count: number, spawn: (slot: number, events: WorkerEve
           timer = setTimeout(() => {
             for (const w of workers) if (live.has(w)) w.kill();
             resolve();
-          }, drainTimeoutMs);
+          }, timerMs(drainTimeoutMs));
         })
       ]);
       clearTimeout(timer);
@@ -271,7 +272,7 @@ export async function startCluster(
       const end = () => {
         if (ending) return;
         ending = true;
-        setTimeout(() => process.exit(0), drainTimeoutMs).unref();
+        setTimeout(() => process.exit(0), timerMs(drainTimeoutMs)).unref();
         Promise.resolve(app.stop(false)).then(() => (app._exit ? app._exit() : process.exit(0)), () => process.exit(1));
       };
       // Ctrl-C and service managers signal every process of the cluster, so a worker can get the signal while it is

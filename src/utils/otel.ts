@@ -5,6 +5,7 @@
  */
 
 import { tracing, type TracingSpan } from './tracing';
+import { timerMs } from '../core/clock';
 
 /** Configuration and type contract for `OtlpExporterOptions`. */
 export interface OtlpExporterOptions {
@@ -168,7 +169,7 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
   if (flushIntervalMs > 0) {
     timer = setInterval(() => {
       if (buffer.length > 0 && active < MAX_EXPORTS) void flush();
-    }, flushIntervalMs);
+    }, timerMs(flushIntervalMs));
     if (typeof (timer as any).unref === 'function') (timer as any).unref();
   }
 

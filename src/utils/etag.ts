@@ -31,6 +31,8 @@ const DEFAULT_RETAINED = [
   'etag',
   'expires',
   'vary',
+  // Not about the body: without it, a session that is renewed on each request ends
+  'set-cookie',
   'access-control-allow-origin',
   'access-control-allow-credentials',
   'access-control-expose-headers'
@@ -113,6 +115,10 @@ export const etag = (options: EtagOptions = {}): Middleware => {
     const h = new Headers();
     for (let i = 0; i < retained.length; i++) {
       const k = retained[i]!;
+      if (k.toLowerCase() === 'set-cookie') {
+        for (const cookie of sourceHeaders.getSetCookie()) h.append(k, cookie);
+        continue;
+      }
       const v = sourceHeaders.get(k);
       if (v !== null) h.set(k, v);
     }

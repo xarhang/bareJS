@@ -261,6 +261,8 @@ const localStore = (maxEntries: number): BareStore => {
         return { count: 1, resetAt };
       }
       const next = (Number(existing.value) || 0) + 1;
+      // The clock was set back
+      if (existing.expiresAt - now > ttlMs) existing.expiresAt = now + ttlMs;
       // Like the other stores: a counter must not stay forever because `set()` made it without a TTL
       if (existing.expiresAt === 0) existing.expiresAt = now + ttlMs;
       existing.value = next;
@@ -797,7 +799,13 @@ export const toIdempotencyStore = (store: BareStore): IdempotencyStore => {
       const { count } = await store.incr(lockKey, ttlMs);
       if (count !== 1) return null;
       const token = crypto.randomUUID();
-      await store.set(`idem:owner:${key}`, token, ttlMs);
+      try {
+        await store.set(`idem:owner:${key}`, token, ttlMs);
+      } catch (err) {
+        // The handler does not run. Without this, the key would be refused until the lock ends.
+        try { await store.del(lockKey); } catch { /* It ends on its own */ }
+        throw err;
+      }
       return token;
     }
   };

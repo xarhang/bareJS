@@ -63,14 +63,25 @@ export const joinPipeline = <T extends Function>(mw: T): T => {
   return Object.assign(joined, mw);
 };
 
-/** Keeps the response filter of a schema for the handler. */
-export const addResponseFilter = (ctx: Context, filter: (data: any, status?: number) => any): void => {
-  const outer = ctx._schemaFilter;
-  if (outer === filter) return;
-  ctx._schemaFilter = outer === undefined
-    ? filter
+export type ResponseFilter = (data: any, status?: number) => any;
+
+/** Several `response` schemas on one route all apply, the one closest to the handler first. */
+export const joinFilters = (outer: ResponseFilter | undefined, inner: ResponseFilter): ResponseFilter =>
+  outer === undefined
+    ? inner
     : (data, status) => {
-        const out = filter(data, status);
+        const out = inner(data, status);
         return typeof out?.then === 'function' ? out.then((v: any) => outer(v, status)) : outer(out, status);
       };
+
+/** The filter of all schemas in `pipeline`, or `undefined`. */
+export const responseFilterOf = (pipeline: any[]): ResponseFilter | undefined => {
+  let filter: ResponseFilter | undefined;
+  for (const fn of pipeline) if (fn?.__responseFilter) filter = joinFilters(filter, fn.__responseFilter);
+  return filter;
+};
+
+/** Keeps the response filter of a schema for the handler. */
+export const addResponseFilter = (ctx: Context, filter: ResponseFilter): void => {
+  if (ctx._schemaFilter !== filter) ctx._schemaFilter = joinFilters(ctx._schemaFilter, filter);
 };

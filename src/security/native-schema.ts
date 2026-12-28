@@ -2,7 +2,6 @@
  * Pure JSON Schema / Native Validation Engine & Default Format Registry.
  * Zero external runtime dependencies.
  */
-import { FormatRegistry } from '@sinclair/typebox';
 
 const EMAIL_LOCAL_RE = /^[^\s@]+$/;
 const EMAIL_DOMAIN_RE = /^[^\s@.]+(?:\.[^\s@.]+)+$/;
@@ -98,6 +97,10 @@ const isMultipleOf = (val: number, mul: number): boolean => {
   return Math.abs(val - Math.round(q) * mul) <= 1e-9 * Math.max(1, Math.abs(val));
 };
 
+let ownFormat: (name: string) => ((v: string) => boolean) | undefined = () => undefined;
+/** @internal Lets formats of the app, from the `FormatRegistry` of TypeBox, win over the ones below. */
+export const setFormatLookup = (lookup: typeof ownFormat): void => { ownFormat = lookup; };
+
 /** BareJS exported `DEFAULT_FORMATS`. */
 export const DEFAULT_FORMATS: Record<string, (v: string) => boolean> = {
   email: (v) => {
@@ -153,6 +156,7 @@ const matchesJsonType = (val: any, expected: string | string[] | undefined): boo
   if (expected === 'number') return typeof val === 'number' && Number.isFinite(val);
   if (expected === 'object') return val !== null && typeof val === 'object' && !Array.isArray(val);
   if (expected === 'null') return val === null;
+  if (expected === 'void') return val === undefined;
   return typeof val === expected;
 };
 
@@ -273,6 +277,28 @@ export const isNativeRefSchema = (schema: any): boolean => {
     return true;
   };
   return visit(schema) && hasRef;
+};
+
+/** @internal What a TypeBox schema uses that this engine cannot check, or `undefined`. `Void` is a reply without a body. */
+export const findUncheckable = (schema: any): string | undefined => {
+  if (isObj(schema) && (schema[TYPEBOX_KIND] === 'Void' || schema[TYPEBOX_KIND] === 'Undefined')) return undefined;
+  const seen = new Set<object>();
+  const visit = (node: any): string | undefined => {
+    if (!isObj(node) || seen.has(node)) return undefined;
+    seen.add(node);
+    const kind = node[TYPEBOX_KIND];
+    if (kind !== undefined && kind !== 'Unsafe' && !JSON_KINDS.has(kind)) return `Type.${kind}()`;
+    if (kind === 'String' && node.format !== undefined && !ownFormat(node.format) && !Object.hasOwn(DEFAULT_FORMATS, node.format)) {
+      return `the format '${node.format}'`;
+    }
+    for (const k of Object.keys(node)) {
+      if (k === 'const' || k === 'enum' || k === 'default' || k === 'examples') continue;
+      const found = visit(node[k]);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return visit(schema);
 };
 
 interface NativeCheckState {
@@ -437,7 +463,7 @@ const validateJsonSchemaNode = (
     }
     if (typeof schema.format === 'string') {
       const fmtFn =
-        FormatRegistry.Get(schema.format) ??
+        ownFormat(schema.format) ??
         (Object.hasOwn(DEFAULT_FORMATS, schema.format) ? DEFAULT_FORMATS[schema.format] : undefined);
       if (fmtFn && !fmtFn(val)) {
         return { ok: false, error: { message: `Field '${path}' must match format '${schema.format}'`, path } };
@@ -621,7 +647,9 @@ export const compileNativeCheck = (schema: any, root?: any): ((val: any, memo?: 
   );
   const topRequireAll = !hasCombinators && !hasValueConstraint && !Array.isArray(schema?.required) && Boolean(schema?.properties);
   const isCondition = Boolean(schema && typeof schema === 'object' && !schema.properties && (Object.hasOwn(schema, 'not') || Object.hasOwn(schema, 'if')));
-  const topExpectsObj = (schema?.type === 'object' && !root) || (!schema?.type && !hasCombinators && !hasValueConstraint && !isCondition);
+  // `Type.Any()` has no `type` either, but it does say that anything goes
+  const isTypeBox = isObj(schema) && schema[TYPEBOX_KIND] !== undefined;
+  const topExpectsObj = (schema?.type === 'object' && !root) || (!schema?.type && !isTypeBox && !hasCombinators && !hasValueConstraint && !isCondition);
   const state: NativeCheckState = { regexps: new Map(), refs: new Map(), memo: null, rare: false };
   prepareSchema(schema, root ?? schema, state, new Set());
   return (val: any, memo?: NativeCheckMemo) => {

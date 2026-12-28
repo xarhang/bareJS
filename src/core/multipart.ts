@@ -229,7 +229,6 @@ export async function* streamMultipartUpload(
     const reader = req.body.getReader();
     let buf: Uint8Array = new Uint8Array(0);
     let eof = false;
-    let pendingRead: Promise<boolean> | null = null;
 
     const advancePastBoundary = (pos: number, needleLen: number): void => {
       let after = pos + needleLen;
@@ -237,23 +236,16 @@ export async function* streamMultipartUpload(
       buf = buf.subarray(after);
     };
 
-    const readMore = (): Promise<boolean> => {
-      if (eof) return Promise.resolve(false);
-      if (pendingRead) return pendingRead;
-      pendingRead = (async () => {
-        try {
-          const { done, value } = await reader.read();
-          if (done || !value) {
-            eof = true;
-            return false;
-          }
-          buf = concatBytes(buf, value);
-          return true;
-        } finally {
-          pendingRead = null;
-        }
-      })();
-      return pendingRead;
+    // Only one caller at a time: the loop over the parts waits for a pull() before it reads on
+    const readMore = async (): Promise<boolean> => {
+      if (eof) return false;
+      const { done, value } = await reader.read();
+      if (done || !value) {
+        eof = true;
+        return false;
+      }
+      buf = concatBytes(buf, value);
+      return true;
     };
 
     const ensureBytes = async (minLen: number): Promise<boolean> => {
@@ -380,7 +372,8 @@ export async function* streamMultipartUpload(
             }
             break;
           }
-          if (buf.byteLength > 16384) {
+          // The last 3 bytes can be the start of the blank line
+          if (buf.byteLength > 16384 + 3) {
             throw Object.assign(new Error('Multipart header too large'), { status: 400 });
           }
           hdrScanned = Math.max(0, buf.byteLength - 3);
@@ -432,7 +425,7 @@ export async function* streamMultipartUpload(
             }
             // A boundary and the padding after it can still be split across chunks
             scanned = Math.max(0, buf.byteLength - partBoundary.byteLength - 66);
-            if (buf.byteLength - partBoundary.byteLength > maxFieldSize) {
+            if (scanned > maxFieldSize) {
               throw Object.assign(new Error(`Field size exceeds ${maxFieldSize} bytes`), { status: 413 });
             }
             if (!(await readMore())) {
@@ -459,50 +452,62 @@ export async function* streamMultipartUpload(
           let streamDone = false;
           let streamCancelled = false;
           let streamErrored: any = null;
+          let skipped = false;
+          let pulling: Promise<void> | null = null;
+          let fileController!: ReadableStreamDefaultController<Uint8Array>;
           const keepTail = partBoundary.byteLength + 2;
 
-          const stream = new ReadableStream<Uint8Array>({
-            async pull(controller) {
-              while (!streamCancelled) {
-                const found = findVerifiedBoundary(buf, partBoundary);
-                if (found.idx !== -1) {
-                  const slice = buf.subarray(0, found.idx);
+          const pullFile = async (controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
+            while (!streamCancelled) {
+              const found = findVerifiedBoundary(buf, partBoundary);
+              if (found.idx !== -1) {
+                const slice = buf.subarray(0, found.idx);
+                fileBytes += slice.byteLength;
+                if (fileBytes > maxFileSize) {
+                  streamErrored = Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
+                  controller.error(streamErrored);
+                  return;
+                }
+                if (slice.byteLength > 0) controller.enqueue(slice);
+                advancePastBoundary(found.idx, partBoundary.byteLength);
+                boundaryConsumed = true;
+                streamDone = true;
+                controller.close();
+                return;
+              }
+
+              if (!found.needMore) {
+                const safeLen = buf.byteLength - keepTail;
+                if (safeLen > 0) {
+                  const slice = buf.subarray(0, safeLen);
                   fileBytes += slice.byteLength;
                   if (fileBytes > maxFileSize) {
                     streamErrored = Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
                     controller.error(streamErrored);
                     return;
                   }
-                  if (slice.byteLength > 0) controller.enqueue(slice);
-                  advancePastBoundary(found.idx, partBoundary.byteLength);
-                  boundaryConsumed = true;
-                  streamDone = true;
-                  controller.close();
-                  return;
-                }
-
-                if (!found.needMore) {
-                  const safeLen = buf.byteLength - keepTail;
-                  if (safeLen > 0) {
-                    const slice = buf.subarray(0, safeLen);
-                    fileBytes += slice.byteLength;
-                    if (fileBytes > maxFileSize) {
-                      streamErrored = Object.assign(new Error(`File exceeds max size of ${maxFileSize} bytes`), { status: 413 });
-                      controller.error(streamErrored);
-                      return;
-                    }
-                    buf = buf.subarray(safeLen);
-                    controller.enqueue(slice);
-                    return;
-                  }
-                }
-
-                if (!(await readMore())) {
-                  streamErrored = Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
-                  controller.error(streamErrored);
+                  buf = buf.subarray(safeLen);
+                  controller.enqueue(slice);
                   return;
                 }
               }
+
+              if (!(await readMore())) {
+                streamErrored = Object.assign(new Error('Malformed multipart/form-data payload'), { status: 400 });
+                controller.error(streamErrored);
+                return;
+              }
+            }
+          };
+
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              fileController = controller;
+            },
+            pull(controller) {
+              if (skipped) return;
+              pulling = pullFile(controller).finally(() => { pulling = null; });
+              return pulling;
             },
             cancel() {
               streamCancelled = true;
@@ -536,9 +541,13 @@ export async function* streamMultipartUpload(
             }
           }
 
-          // Wait for any in-flight pull() read before draining so reader.read() is never called concurrently
-          if (pendingRead) {
-            await pendingRead;
+          // From here on only this loop may take bytes: a pull() that goes on would eat the parts that follow
+          skipped = true;
+          if (pulling) await pulling;
+          if (streamErrored) throw streamErrored;
+          if (!streamDone) {
+            // Locked and not read to its end. An error, because a normal end would look like a whole file.
+            fileController.error(new Error('This file was not read to its end before the next part was asked for'));
           }
 
           // If stream was cancelled (or locked) before reaching partBoundary, drain remaining file bytes

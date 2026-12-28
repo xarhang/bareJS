@@ -45,7 +45,7 @@ BareJS works in these cases. Each has a limit that is better known early.
 
 | Your project | What to know |
 | :--- | :--- |
-| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. It has no schemas on routes, so you check the input in the handler, and no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
+| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. Schemas on routes work, but bring no schema library with them. It has no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
 | An app that moves from Express | The [migration guide](migration.md#1-migrating-from-expressjs) shows the code side by side. Express middleware, `(req, res, next)`, does not run in BareJS; replace it, often with a built-in one. |
 | An app that runs for years | BareJS is below 1.0, so a new version can change behaviour when a fix needs it. Keep an exact version in `package.json`, and read the [migration guide](migration.md) before you update. |
 | A team that uses many plugins | Much is built in, but BareJS is young: there are few plugins, articles and examples from other people yet. |

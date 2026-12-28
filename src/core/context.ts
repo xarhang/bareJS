@@ -1,21 +1,11 @@
 import { checkLimits } from './check-limit';
+import { isJsonType } from './json-type';
 import { okInit } from './ok-init';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const _peek: ((p: any) => any) | undefined = (globalThis as any).Bun?.peek;
 /** @internal Marks Requests framed by a real HTTP server driver (Bun, Node, uWS) where Content-Length is enforced at the socket layer. */
 export const TRUSTED_FRAMING = Symbol('barejs.trustedFraming');
-/** @internal Whether a `Content-Type` header is JSON: `application/json`, or any type that ends in `+json`. */
-export const isJsonType = (contentType: string | null | undefined): boolean => {
-  if (!contentType) return false;
-  if (contentType === "application/json") return true;
-  const semi = contentType.indexOf(';');
-  const mime = (semi === -1 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
-  if (mime === "application/json") return true;
-  if (!mime.endsWith("+json")) return false;
-  const slash = mime.indexOf('/');
-  return slash > 0 && slash < mime.length - 6;
-};
 
 /** @internal The whole body of a Request, set by a driver that has it in memory already, so that nothing has to read it from a stream. */
 export const BODY_BYTES = Symbol('barejs.bodyBytes');
@@ -149,12 +139,12 @@ export interface UploadStreamPart {
 
 import { extractPeerIp, isTrustedProxyIp, stripForwardedPort } from './proxy-ip';
 import { parseSafeJson } from './safe-json';
-import { formParams } from '../utils/form-params';
+import { formParams, queryValues } from '../utils/form-params';
 import { requireSecret } from './web-crypto';
 import { readLimited } from './read-body';
 import { createSseResponse } from './sse';
 import { parseMultipartUpload, streamMultipartUpload } from './multipart';
-import { encodeText } from './encode';
+import { encodeLocation, encodeText } from './encode';
 import { NOT_IN_COOKIE_DOMAIN, NOT_IN_COOKIE_NAME, NOT_IN_COOKIE_PATH, trimSpace } from './cookie-text';
 export { isTrustedProxyIp };
 
@@ -357,16 +347,7 @@ export class Context {
 
   /** All values for a (possibly repeated) query key, in order. */
   public queryAll(key: string): string[] {
-    const url = this._src?.url;
-    const qIdx = url ? url.indexOf('?') : -1;
-    if (qIdx === -1) return [];
-    const hashIdx = url!.indexOf('#', qIdx);
-    // With its `?`, because `URLSearchParams` drops the first one and a name can start with another
-    const search = hashIdx === -1 ? url!.slice(qIdx) : url!.slice(qIdx, hashIdx);
-    const out: string[] = [];
-    const sp = formParams(search);
-    for (const [k, v] of sp) if (k === key) out.push(v);
-    return out;
+    return queryValues(this._src?.url, key);
   }
 
   public getQuery(key: string): string | undefined {
@@ -458,9 +439,9 @@ export class Context {
     const value = raw.slice(0, dotIdx);
     const sigB64 = raw.slice(dotIdx + 1);
     if (!/^[A-Za-z0-9_-]{43}$/.test(sigB64)) return null;
-    const expected = createHmac('sha256', secret).update(`${name}=${value}`).digest();
-    const actual = Buffer.from(sigB64, 'base64url');
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    const expected = createHmac('sha256', secret).update(`${name}=${value}`).digest('base64url');
+    // As text: the last letter of a signature has two bits that decoding drops
+    if (!timingSafeEqual(Buffer.from(sigB64), Buffer.from(expected))) {
       return null;
     }
     return value;
@@ -660,7 +641,10 @@ export class Context {
         const cookiesSnap = this._setCookies;
         this._setCookies = undefined;
         return filtered.then((val: any) => {
-          if (val instanceof Response) return val;
+          if (val instanceof Response) {
+            if (cookiesSnap) this._setCookies = this._setCookies ? [...cookiesSnap, ...this._setCookies] : cookiesSnap;
+            return val;
+          }
           let r: Response;
           if (isNullBody) {
             r = new Response(null, headersSnap ? { status, headers: headersSnap as any } : { status });
@@ -864,9 +848,10 @@ export class Context {
     if (/[\r\n]/.test(url)) {
       throw new Error('Invalid redirect URL');
     }
+    const location = encodeLocation(url);
     const headers: Record<string, string> = this._headers
-      ? { ...this._headers, 'location': url }
-      : { 'location': url };
+      ? { ...this._headers, location }
+      : { location };
     return this._applyCookies(new Response(null, { status, headers }));
   }
 

@@ -158,6 +158,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     file: 'src/core/context.ts',
     minScore: 90,
     tests: [
+      'tests/mutation-gaps.test.ts',
       'tests/mutation-rate-cookie.test.ts',
       'tests/core.test.ts',
       'tests/security-hardening.test.ts',
@@ -174,6 +175,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     file: 'src/security/auth.ts',
     minScore: 90,
     tests: [
+      'tests/mutation-gaps.test.ts',
       'tests/mutation-auth-jwt.test.ts',
       'tests/security-hardening.test.ts',
       'tests/security-audit.test.ts',
@@ -191,6 +193,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     file: 'src/security/jwt-algs.ts',
     minScore: 90,
     tests: [
+      'tests/mutation-gaps.test.ts',
       'tests/mutation-auth-jwt.test.ts',
       'tests/phase5-security-coverage.test.ts',
       'tests/security-hardening.test.ts',
@@ -221,6 +224,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     file: 'src/security/validators.ts',
     minScore: 90,
     tests: [
+      'tests/mutation-gaps.test.ts',
       'tests/mutation-validators.test.ts',
       'tests/phase3-validation-serialization.test.ts',
       'tests/standard-schema-libraries.test.ts',
@@ -233,6 +237,8 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     file: 'src/security/native-schema.ts',
     minScore: 90,
     tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/audit-a06.test.ts',
       'tests/mutation-native-schema.test.ts',
       'tests/full-tables-and-unions.test.ts',
       'tests/phase3-validation-serialization.test.ts',
@@ -248,6 +254,8 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     // 69.6% raw (277/398); 121 survivors (memo caches, redundant guards, JIT/interpreted fallbacks, and minor gaps) documented in MUTATION-EQUIVALENTS-NATIVE-SCHEMA.md.
     minScore: 69,
     tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/audit-a06.test.ts',
       'tests/mutation-native-schema.test.ts',
       'tests/full-tables-and-unions.test.ts',
       'tests/phase3-validation-serialization.test.ts',
@@ -263,6 +271,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     // 73.2% raw (156/213); 57 survivors (fast-path fallbacks, metadata cache, defense-in-depth, races, and mathematically redundant Range checks) documented in MUTATION-EQUIVALENTS-STATIC.md.
     minScore: 73,
     tests: [
+      'tests/mutation-gaps.test.ts',
       'tests/mutation-static.test.ts',
       'tests/static-precompressed.test.ts',
       'tests/static-symlink-swap.test.ts',
@@ -280,6 +289,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     // 86.0% raw (43/50); 7 survivors (macOS/non-Linux/case-insensitive-FS guards, redundant pre-check, and unlink race) documented in MUTATION-EQUIVALENTS-STATIC.md.
     minScore: 86,
     tests: [
+      'tests/mutation-gaps.test.ts',
       'tests/mutation-static.test.ts',
       'tests/static-symlink-swap.test.ts',
       'tests/static-precompressed.test.ts',

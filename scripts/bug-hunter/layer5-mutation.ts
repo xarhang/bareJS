@@ -168,6 +168,53 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/phase1-core-pool.test.ts',
       'tests/phase14-squad1.test.ts'
     ]
+  },
+  {
+    name: 'auth',
+    file: 'src/security/auth.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-auth-jwt.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/phase5-security-coverage.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/enhancements-v2.test.ts',
+      'tests/phase14-squad4.test.ts',
+      'tests/security.test.ts'
+    ]
+  },
+  {
+    name: 'jwt-algs',
+    file: 'src/security/jwt-algs.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-auth-jwt.test.ts',
+      'tests/phase5-security-coverage.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/enhancements-v2.test.ts',
+      'tests/phase14-squad4.test.ts',
+      'tests/audit-fuzz-tokens.test.ts'
+    ]
+  },
+  {
+    name: 'revoked',
+    file: 'src/security/revoked.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-auth-jwt.test.ts',
+      'tests/phase5-security-coverage.test.ts',
+      'tests/enhancements-v2.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/phase14-squad4.test.ts'
+    ]
   }
 ];
 

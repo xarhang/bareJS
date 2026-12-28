@@ -73,43 +73,68 @@ jobs:
             gh issue create --title "$TITLE" --label bug-hunter --body-file /tmp/issue-body.md
           fi
 
+  mutation-plan:
+    name: Layer 5 Mutation Plan
+    if: github.event_name == 'schedule' && github.repository == 'xarhang/bareJS'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - id: plan
+        run: echo "matrix=$(bun scripts/bug-hunter/layer5-mutation.ts --list-targets)" >> "$GITHUB_OUTPUT"
+
   mutation-audit:
-    name: Layer 5 AST Mutation Testing
+    name: Layer 5 Mutation (${{ matrix.name }})
+    needs: mutation-plan
     if: github.event_name == 'schedule' && github.repository == 'xarhang/bareJS'
     permissions:
       contents: read
       issues: write
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include: ${{ fromJson(needs.mutation-plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
-      - name: Run Layer 5 AST Mutation Engine
+      - name: Run Layer 5 AST Mutation Engine (${{ matrix.name }})
         env:
-          MUTATE_MAX: all
           REPORT_FILE: /tmp/mutation-report.md
-        run: bun run test:mutate --min-score=75
+        run: bun run test:mutate --target="${{ matrix.name }}" --max-mutants=all --min-score="${{ matrix.minScore }}"
       - name: Open or update GitHub Issue on low mutation score
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EVENT_NAME: ${{ github.event_name }}
+          TARGET_NAME: ${{ matrix.name }}
         run: |
-          TITLE="[Bug-Hunter] Layer 5 Mutation Score dropped below threshold"
+          TITLE="[Bug-Hunter] Layer 5 Mutation Score dropped: ${TARGET_NAME}"
           {
             echo "Triggered by \`${EVENT_NAME}\` · [View GitHub Actions Run](${RUN_URL})"
             echo ""
             if [ -f /tmp/mutation-report.md ]; then
               cat /tmp/mutation-report.md
             else
-              echo "Layer 5 AST Mutation Testing failed before generating a report. Check the [workflow logs](${RUN_URL})."
+              echo "Layer 5 AST Mutation Testing (${TARGET_NAME}) failed before generating a report. Check the [workflow logs](${RUN_URL})."
             fi
           } > /tmp/issue-body.md
           gh label create bug-hunter --color d93f0b --description "Automated findings from Autonomous Bug-Hunter" --force || true
-          EXISTING=$(gh issue list --label bug-hunter --state open --search "Layer 5 Mutation Score in:title" --json number --jq '.[0].number // empty')
+          EXISTING=$(gh issue list --label bug-hunter --state open --search "Layer 5 Mutation Score dropped: ${TARGET_NAME} in:title" --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --body-file /tmp/issue-body.md
           else

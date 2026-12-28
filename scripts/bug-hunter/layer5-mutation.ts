@@ -256,6 +256,45 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/phase14-squad5.test.ts',
       'tests/security-hardening.test.ts'
     ]
+  },
+  {
+    name: 'static',
+    file: 'src/utils/static.ts',
+    // 73.2% raw (156/213); 57 survivors (fast-path fallbacks, metadata cache, defense-in-depth, races, and mathematically redundant Range checks) documented in MUTATION-EQUIVALENTS-STATIC.md.
+    minScore: 73,
+    tests: [
+      'tests/mutation-static.test.ts',
+      'tests/static-precompressed.test.ts',
+      'tests/static-symlink-swap.test.ts',
+      'tests/dot-segments.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/security-deep-audit.test.ts',
+      'tests/round14-regressions.test.ts',
+      'tests/pre-v04-correctness.test.ts'
+    ]
+  },
+  {
+    name: 'open-inside',
+    file: 'src/utils/open-inside.ts',
+    // 86.0% raw (43/50); 7 survivors (macOS/non-Linux/case-insensitive-FS guards, redundant pre-check, and unlink race) documented in MUTATION-EQUIVALENTS-STATIC.md.
+    minScore: 86,
+    tests: [
+      'tests/mutation-static.test.ts',
+      'tests/static-symlink-swap.test.ts',
+      'tests/static-precompressed.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/dot-segments.test.ts'
+    ]
+  },
+  {
+    name: 'accept-encoding',
+    file: 'src/utils/accept-encoding.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-static.test.ts',
+      'tests/static-precompressed.test.ts'
+    ]
   }
 ];
 
@@ -380,7 +419,7 @@ async function runTestsInDir(dir: string, tests: string[], timeoutMs = 20_000): 
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    try { proc.kill(); } catch {}
+    try { proc.kill('SIGKILL'); } catch {}
   }, timeoutMs);
 
   const code = await proc.exited;

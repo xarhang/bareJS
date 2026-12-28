@@ -34,11 +34,7 @@ export interface GrpcRoute {
   readonly def: GrpcMethodDef<any, any>;
 }
 
-/** The headers come as the client sent them too, for work that can be kept for the next call with the same ones. */
-export type Authorize = (
-  req: GrpcAuthorizeRequest,
-  headers: HeaderBlock
-) => GrpcAuthorizeResult | Promise<GrpcAuthorizeResult>;
+export type Authorize = (req: GrpcAuthorizeRequest) => GrpcAuthorizeResult | Promise<GrpcAuthorizeResult>;
 
 /** What the calls of one server need to know of it. */
 export interface CallHost {
@@ -805,17 +801,14 @@ export class Call extends H2Stream {
   private async passGate(authorize: NonNullable<CallHost['authorize']>): Promise<boolean> {
     const { headers } = this;
     let record: IncomingHttpHeaders | undefined;
-    const answer = authorize(
-      {
-        path: this.route.path,
-        get headers() {
-          return (record ??= toRecord(headers, true) as IncomingHttpHeaders);
-        },
-        peerIp: this.connection.peerIp,
-        scheme: this.host.scheme
+    const answer = authorize({
+      path: this.route.path,
+      get headers() {
+        return (record ??= toRecord(headers, true) as IncomingHttpHeaders);
       },
-      headers
-    );
+      peerIp: this.connection.peerIp,
+      scheme: this.host.scheme
+    });
     const auth = isThenable(answer) ? await answer : answer;
     if (!auth.ok) {
       const status = httpStatusToGrpcStatus(auth.status);

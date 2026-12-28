@@ -190,10 +190,8 @@ function isGrpcContentType(header: string | string[] | undefined): boolean {
   return media === 'application/grpc' || media === 'application/grpc+proto';
 }
 
-/** What the headers of a request say. The same for every request with the same header block. */
+/** What the headers of a request say. */
 interface Verdict {
-  /** The services that were known at that time. */
-  readonly routes: number;
   readonly route: GrpcRoute | undefined;
   readonly refusal: Uint8Array | undefined;
   readonly timeoutMs: number | undefined;
@@ -272,7 +270,6 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
   const activeHandles = new Set<{ stop(timeoutMs?: number): Promise<void> }>();
 
   const refuse = (status: GrpcStatusCode, message: string): Verdict => ({
-    routes: routesVersion,
     route: undefined,
     refusal: Buffer.concat([
       encodeLiteral('grpc-status', String(status)),
@@ -292,7 +289,7 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
     const { path, contentType } = headers;
     const timeoutMs = parseGrpcTimeout(headers.timeout) ?? defaultTimeoutMs;
     if (path === lastRoute?.path && headers.method === 'POST' && contentType === 'application/grpc' && lastRouteOf === routesVersion) {
-      return { routes: routesVersion, route: lastRoute, refusal: undefined, timeoutMs };
+      return { route: lastRoute, refusal: undefined, timeoutMs };
     }
     if (headers.method !== 'POST') return refuse(GrpcStatus.UNIMPLEMENTED, 'gRPC requires HTTP POST');
     if (!isGrpcContentType(contentType)) {
@@ -304,7 +301,7 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
     }
     lastRoute = route;
     lastRouteOf = routesVersion;
-    return { routes: routesVersion, route, refusal: undefined, timeoutMs };
+    return { route, refusal: undefined, timeoutMs };
   };
 
   /** The calls and connections of one port. */
@@ -343,11 +340,9 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
 
     const handler: H2Handler = {
       open(connection: H2Connection, id: number, sendWindow: number, headers: HeaderBlock): H2Stream {
-        let verdict = headers.verdict as Verdict | undefined;
-        if (verdict === undefined || verdict.routes !== routesVersion) headers.verdict = verdict = judge(headers);
-        const { route, timeoutMs } = verdict;
+        const { route, refusal, timeoutMs } = judge(headers);
         if (route === undefined) {
-          return new Refusal(connection, id, sendWindow, headers, verdict.refusal!);
+          return new Refusal(connection, id, sendWindow, headers, refusal!);
         }
         let endsAt: number | undefined;
         if (timeoutMs !== undefined) {

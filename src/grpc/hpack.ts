@@ -124,7 +124,7 @@ export interface HeaderField {
   readonly nameKind: number;
 }
 
-/** The headers of one request. Blocks are shared by the requests that sent the same bytes: never change one. */
+/** The headers of one request. */
 export interface HeaderBlock {
   readonly fields: readonly HeaderField[];
   method: string;
@@ -139,8 +139,6 @@ export interface HeaderBlock {
   /** All headers, also those that were too many to keep. */
   count: number;
   malformed: boolean;
-  /** For the server: what it has found out about these headers. */
-  verdict?: unknown;
 }
 
 /** Thrown for input after which the tables of both sides may differ. The connection has to end. */
@@ -250,21 +248,9 @@ function field(name: string, nameKind: number, value: string, badValue: boolean)
 
 const STATIC_FIELDS: readonly HeaderField[] = STATIC_TABLE.map(([name, value]) => field(name, kindOfName(name), value, false));
 
-const CACHED_BLOCKS = 4;
-/** After so many blocks in a row that were all new, only one in `MISSED_BLOCKS` is kept, as keeping one has its price. */
-const MISSED_BLOCKS = 16;
-const MAX_CACHED_BLOCK_BYTES = 512;
-
 /** Faster than `toString('latin1')` for short text. Bun and Node.js have it, but not their types. */
 const latin1 = (bytes: Buffer, start: number, end: number): string =>
   (bytes as Buffer & { latin1Slice(start: number, end: number): string }).latin1Slice(start, end);
-
-interface LiteralName {
-  /** With the length in front. */
-  readonly bytes: Uint8Array;
-  readonly name: string;
-  readonly nameKind: number;
-}
 
 /** Decodes the header blocks of one connection. */
 export class HpackDecoder {
@@ -274,16 +260,9 @@ export class HpackDecoder {
   private entries = 0;
   private tableSize = 0;
   private maxTableSize = DEFAULT_TABLE_SIZE;
-  /** Changes with the table. A block that was seen before means the same again only while it stands still. */
-  private version = 0;
   private pos = 0;
-  private readonly seen: Array<{ bytes: Uint8Array; version: number; block: HeaderBlock } | undefined> = [];
-  private seenNext = 0;
-  /** Blocks since the last one that was seen before. */
-  private missed = 0;
   /** Whether the last text has a control character. */
   private control = false;
-  private last: LiteralName | undefined = undefined;
   private scratch: Buffer = Buffer.allocUnsafe(256);
   private readonly maxListBytes: number;
   private readonly maxListPairs: number;
@@ -293,31 +272,8 @@ export class HpackDecoder {
     this.maxListPairs = maxListPairs;
   }
 
+  /** Every request is read from its own bytes. Only the table of HPACK is kept between them. */
   public decode(bytes: Buffer, start: number, end: number): HeaderBlock {
-    const length = end - start;
-    next: for (let i = 0; i < this.seen.length; i++) {
-      const known = this.seen[i]!;
-      if (known.version !== this.version || known.bytes.length !== length) continue;
-      for (let k = 0; k < length; k++) {
-        if (known.bytes[k] !== bytes[start + k]) continue next;
-      }
-      this.missed = 0;
-      return known.block;
-    }
-    const version = this.version;
-    const block = this.read(bytes, start, end);
-    if (
-      version === this.version &&
-      length <= MAX_CACHED_BLOCK_BYTES &&
-      (this.missed++ < MISSED_BLOCKS || this.missed % MISSED_BLOCKS === 0)
-    ) {
-      this.seen[this.seenNext] = { bytes: new Uint8Array(bytes.subarray(start, end)), version, block };
-      this.seenNext = (this.seenNext + 1) % CACHED_BLOCKS;
-    }
-    return block;
-  }
-
-  private read(bytes: Buffer, start: number, end: number): HeaderBlock {
     this.pos = start;
     const fields: HeaderField[] = [];
     const block: HeaderBlock = {
@@ -346,7 +302,6 @@ export class HpackDecoder {
         const size = this.integer(bytes, 5, end);
         if (size > DEFAULT_TABLE_SIZE) throw new HpackError('table size over the limit');
         this.maxTableSize = size;
-        this.version++;
         this.evict(0);
         continue;
       } else {
@@ -355,7 +310,8 @@ export class HpackDecoder {
         let name: string;
         let nameKind: number;
         if (index === 0) {
-          ({ name, nameKind } = this.literalName(bytes, end));
+          name = this.text(bytes, end);
+          nameKind = kindOfName(name);
         } else {
           ({ name, nameKind } = this.at(index));
         }
@@ -429,7 +385,6 @@ export class HpackDecoder {
 
   private add(f: HeaderField): void {
     const size = f.name.length + f.value.length + ENTRY_OVERHEAD;
-    this.version++;
     this.evict(size);
     // One that is larger than the table only empties it
     if (size > this.maxTableSize) return;
@@ -458,23 +413,6 @@ export class HpackDecoder {
       value += (b & 0x7f) << shift;
       if (b < 0x80) return value;
     }
-  }
-
-  /** Some clients write a name out every time. Then it is mostly the same as the last one. */
-  private literalName(bytes: Buffer, end: number): LiteralName {
-    const start = this.pos;
-    const { last } = this;
-    if (last !== undefined && last.bytes.length <= end - start) {
-      let i = 0;
-      while (i < last.bytes.length && last.bytes[i] === bytes[start + i]) i++;
-      if (i === last.bytes.length) {
-        this.pos = start + i;
-        return last;
-      }
-    }
-    const name = this.text(bytes, end);
-    this.last = { bytes: new Uint8Array(bytes.subarray(start, this.pos)), name, nameKind: kindOfName(name) };
-    return this.last;
   }
 
   private text(bytes: Buffer, end: number): string {

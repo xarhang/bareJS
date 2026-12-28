@@ -27,6 +27,7 @@ export interface MutationTarget {
   name: string;
   file: string;
   tests: string[];
+  minScore?: number;
 }
 
 /** Extensible registry of high-value BareJS modules & their fast targeted test suites. */
@@ -112,6 +113,60 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/security-qa-audit-v2.test.ts',
       'tests/audit-2026-fixes.test.ts',
       'tests/audit-fixes.test.ts'
+    ]
+  },
+  {
+    name: 'rate-limit',
+    file: 'src/security/rateLimit.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-rate-cookie.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/security.test.ts'
+    ]
+  },
+  {
+    name: 'rate-table',
+    file: 'src/security/rate-table.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-rate-cookie.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security.test.ts'
+    ]
+  },
+  {
+    name: 'cookie-text',
+    file: 'src/core/cookie-text.ts',
+    // 2/10 mutants (lines 14 & 15 loop boundaries) are mathematically equivalent; 8/8 non-equivalent killed (100%).
+    minScore: 80,
+    tests: [
+      'tests/mutation-rate-cookie.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/core.test.ts'
+    ]
+  },
+  {
+    name: 'context',
+    file: 'src/core/context.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-rate-cookie.test.ts',
+      'tests/core.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/json-body-and-uptime.test.ts',
+      'tests/response-parity.test.ts',
+      'tests/phase1-core-pool.test.ts',
+      'tests/phase14-squad1.test.ts'
     ]
   }
 ];
@@ -407,6 +462,10 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
 // Direct CLI execution
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  if (args.includes('--list-targets')) {
+    console.log(JSON.stringify(MUTATION_TARGETS.map((t) => ({ name: t.name, file: t.file, minScore: t.minScore ?? 75 }))));
+    process.exit(0);
+  }
   const getArg = (name: string): string | undefined => {
     const p = args.find((a) => a.startsWith(`--${name}=`));
     return p ? p.slice(name.length + 3) : undefined;

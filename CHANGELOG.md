@@ -15,9 +15,12 @@ The number jumps from 0.3 to 0.90 because npm still blocks 0.4.0 to 0.12.0, whic
 - **`ctx.queryAll()`** on `barejs/edge`.
 
 ### Changed
+- **`listenCluster()` without a number of workers** follows the CPU limit of the container, such as `docker run --cpus=2` or a limit in Kubernetes. On Bun and Node.js it could start one worker for each core of the machine, which made the app slower. Half a CPU or more counts as one, so 1.5 CPUs give two workers.
+- **`listenCluster()` on Linux**: while a worker is busy with a long calculation, new connections go to the others, on Bun and on Node.js with `node:http`, also for `barejs/grpc`. Before, a busy worker still got its share, and these connections waited.
 - **`barejs/edge`**: adding a route without a handler, or with something that is not a function or schemas, throws, as on `barejs`. It answered `500` or `404`.
 
 ### Fixed
+- **`listenCluster()` on Node.js and Deno** says when the port is already in use. It ended with `exit code 0` and no reason.
 - **`ctx.query`** on `barejs/edge`: the name of a parameter can start with `?`, as on `barejs`.
 - **`onError()` on a route with a `response` schema** sends its own reply. `ctx.json()` in `onError()` was checked against that schema, so the client got `500 RESPONSE_VALIDATION_FAILED` instead.
 - **Several `response` schemas on one route** all count. Without middleware on the app, only the first one did, so a field that a later schema leaves out was sent.

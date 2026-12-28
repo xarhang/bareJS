@@ -27,6 +27,14 @@ jobs:
       - run: bun run build
       - run: bun run typecheck
       - run: bun test
+      - name: listenCluster() follows a CPU limit
+        timeout-minutes: 5
+        run: |
+          for app in bun node; do
+            for limit in 100:1 150:2 200:2; do
+              sudo systemd-run --scope -q -p "CPUQuota=${limit%:*}%" "$(which $app)" tests/cpu-limit.mjs "${limit#*:}"
+            done
+          done
       - run: bun run test:docs
       - run: bun run audit:security
       - run: bun run test:consumer

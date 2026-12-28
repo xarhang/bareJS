@@ -899,22 +899,24 @@ import { BareJS } from 'barejs';
 
 const app = new BareJS().get('/ping', () => 'pong');
 
-// port, workers (default: one for each core), host, options
+// port, workers (leave it out to fit the CPUs), host, options
 app.listenCluster(8443, 4, '0.0.0.0', {
   tls: { keyFileName: '/certs/server.key', certFileName: '/certs/server.crt' }, // optional HTTPS
   maxRequestBodySize: 2 * 1024 * 1024
 });
 ```
 
+Without a number of workers, there is one for each CPU that the app may use. That follows the limit of a container, such as `docker run --cpus=2` or a CPU limit in Kubernetes: 1.5 CPUs give two workers, and 1.4 give one. With one CPU, the app runs in one process. A number that you give always counts.
+
 A worker that dies is started again after 200 ms to 5 s, but not after `stop()`, and not when the app never started.
 
-On Linux, the system divides the connections between the workers. On macOS and Windows, one worker gets all of them on Bun, and most of them on Windows with Node.js, so several workers do not make the app faster there.
+On Linux, the system divides the new connections evenly between the workers. While one of them is busy with a long calculation, the others get its new connections, on Bun and on Node.js 22.12 or later with `node:http`, also for `barejs/grpc`. That starts after 10 to 40 ms, so shorter work is not affected. `uWebSockets.js` and Deno do not have it. A connection stays with its worker until it closes. On macOS and Windows, one worker gets all of them on Bun, and most of them on Windows with Node.js, so several workers do not make the app faster there.
 
 On Node.js, install `uWebSockets.js` and BareJS uses it by itself, for HTTP and WebSocket. `engine: 'http'` keeps `node:http`, and `engine: 'uws'` fails when the package is missing.
 
 ### What the workers share
 
-`listenCluster()` starts one process per CPU core. The built-in parts work as if they were one process, without any setting:
+The built-in parts work as if the workers were one process, without any setting:
 
 | Part | With several workers | To change it |
 | :--- | :--- | :--- |

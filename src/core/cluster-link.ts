@@ -61,6 +61,8 @@ interface ClusterGlobal {
   workerCrons: Set<string>;
   /** `storeKey` of the queues that this process has used outside of a worker. */
   queues: Set<string>;
+  /** In a worker on Node.js: starts a server on a socket that the main process has too. */
+  listen?: (server: any, where: any) => void;
 }
 
 // Every entry point in dist has its own copy of this module
@@ -247,6 +249,17 @@ export const clusterLink = (): ClusterLink | undefined => {
   if (shared.checked) return shared.link;
   shared.checked = true;
   return (shared.link = connectToMain());
+};
+
+export const setClusterListen = (listen: ClusterGlobal['listen']): void => {
+  shared.listen = listen;
+};
+
+/** `server.listen(where)`, in a worker of `listenCluster()` on the port that they share. */
+export const listenOn = (server: any, where: any, onListening?: () => void): void => {
+  if (onListening) server.once('listening', onListening);
+  if (shared.listen && where.reusePort) shared.listen(server, where);
+  else server.listen(where);
 };
 
 /** Makes this process the main one, or with `undefined` an ordinary one. */

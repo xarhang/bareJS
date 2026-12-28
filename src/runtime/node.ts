@@ -13,6 +13,7 @@ import { isValidHostHeader } from '../core/proxy-ip';
 import { LAZY_METHODS, originOf, PLAIN_TARGET_RE } from './plain-target';
 import { readBodyStart } from './body-start';
 import { readyOf } from './ready';
+import { listenOn } from '../core/cluster-link';
 import { serveUws, tryLoadUws } from './uws';
 import { createWsRelay } from '../core/ws-relay';
 import { attachNodeWebSocket, shouldUpgradeCallback, WS_CLOSE } from './node-ws';
@@ -680,7 +681,7 @@ export const nodeDriver: RuntimeDriver = {
         listenOpts.reusePort = true;
       }
     }
-    server.listen(listenOpts);
+    listenOn(server, listenOpts);
 
     const ready = readyOf(server, (resolve, reject) => {
       if (server.listening) {

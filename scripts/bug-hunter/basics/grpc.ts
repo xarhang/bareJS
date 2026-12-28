@@ -1,3 +1,4 @@
+import { connect } from 'node:http2';
 import { checksOf, eq, failsWith, is, ok } from './lib.ts';
 
 const check = checksOf('grpc');
@@ -172,6 +173,41 @@ check(
     await server.stop(50);
   }
 );
+
+check({ name: 'samePort answers gRPC and HTTP/1.1 on the port of the app', kind: 'basic', covers: ['grpc.samePort'] }, async (t) => {
+  const { grpc, defineService, frameGrpcMessage, proto } = t.lib;
+  const Msg = proto.message({ n: proto.int32(1) }, 'Msg');
+  const svc = defineService('test.Same', { Add: { request: Msg, response: Msg, handler: ({ n }: { n: number }) => ({ n: n + 1 }) } });
+  const app = new t.App();
+  app.get('/web', () => ({ web: true }));
+  app.use(grpc({ samePort: true, services: [svc] }));
+  const server = await app.listen(0, '127.0.0.1');
+  t.cleanup(() => app.stop(true));
+  const origin = `http://127.0.0.1:${server.port}`;
+  eq(await (await fetch(`${origin}/web`)).json(), { web: true });
+
+  const client = connect(origin);
+  t.cleanup(() => client.destroy());
+  const reply = await new Promise<{ body: Buffer; status: unknown }>((resolve, reject) => {
+    const parts: Buffer[] = [];
+    let status: unknown;
+    client.on('error', reject);
+    const call = client.request({ ':method': 'POST', ':path': '/test.Same/Add', 'content-type': 'application/grpc', te: 'trailers' });
+    call.on('trailers', (h) => { status = h['grpc-status']; });
+    call.on('data', (part: Buffer) => parts.push(part));
+    call.on('end', () => resolve({ body: Buffer.concat(parts), status }));
+    call.on('error', reject);
+    call.end(frameGrpcMessage(Msg.encode({ n: 41 })));
+  });
+  is(reply.status, '0');
+  is(Msg.decode(reply.body.subarray(5)).n, 42);
+});
+
+check({ name: 'samePort refuses a port, host or tls of its own', kind: 'wrong-input', covers: ['grpc.samePort'] }, async ({ lib }) => {
+  for (const own of [{ port: 1 }, { host: '127.0.0.1' }, { tls: {} }]) {
+    await failsWith(() => lib.grpc({ samePort: true, services: [], ...own }), /cannot be set together with `samePort`/);
+  }
+});
 
 check(
   {

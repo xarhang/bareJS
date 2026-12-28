@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import type http2 from 'node:http2';
-import type { HeaderBlock } from './hpack';
 import type { ProtoServiceLike } from './proto';
 import type { ServeTlsOptions } from '../runtime/types';
 import type { SharedHost } from './share';
@@ -68,7 +67,7 @@ export interface GrpcPlugin {
 
 const AUTHORITY_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/;
 
-/** What the middleware of the app sees of a call. The same for every call with the same headers. */
+/** What the middleware of the app sees of a call. */
 interface WebView {
   readonly url: string;
   /** Names and values in turn, as in `rawHeaders` of node:http. */
@@ -164,8 +163,6 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
   let listening: GrpcListeningServer | undefined;
   let activeServer: GrpcServer | undefined;
 
-  /** Header blocks live as long as their connection remembers them. */
-  const views = new WeakMap<HeaderBlock, WebView>();
   const makeUrl = createUrlMaker();
 
   const buildServer = (app?: any, gate?: any, hasGate?: () => boolean): PluginGrpcServer => {
@@ -182,10 +179,8 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       ...(app ? { shutdownSignal: () => app.shutdownSignal } : {}),
       ...(app && gate
         ? {
-            authorize: async (call: GrpcAuthorizeRequest, block: HeaderBlock) => {
-              let view = views.get(block);
-              if (view === undefined) views.set(block, (view = toWebView(call, makeUrl)));
-              const res = await app._authorizeGrpc(gate, view, call.peerIp);
+            authorize: async (call: GrpcAuthorizeRequest) => {
+              const res = await app._authorizeGrpc(gate, toWebView(call, makeUrl), call.peerIp);
               if (!res.ok) {
                 const status = res.response.status;
                 const message = status >= 500 ? 'Internal error' : await readErrorMessage(res.response);

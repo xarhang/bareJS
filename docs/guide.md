@@ -973,7 +973,7 @@ export default app;
 [Schemas](#validation) go between the path and the handler, as on `barejs`, with the same options and error codes. `barejs/edge` brings no schema library, so that it stays small. Plain JSON Schema needs none; for others, install and import the library:
 
 ```typescript
-import { BareJS, generateOpenAPISpec } from 'barejs/edge';
+import { BareJS } from 'barejs/edge';
 import { z } from 'zod'; // or Type from '@sinclair/typebox', Valibot, ArkType
 
 const app = new BareJS();
@@ -983,7 +983,7 @@ app.post('/orders', {
   response: { type: 'object', properties: { id: { type: 'integer' }, item: { type: 'string' } }, required: ['id'] }
 }, (ctx) => ({ id: 1, item: ctx.body.item, internal_cost: 9 })); // internal_cost is not sent
 
-app.get('/openapi.json', () => generateOpenAPISpec(app.routes, { title: 'Orders' }));
+app.docs('/docs', { title: 'Orders' }); // a page at /docs and OpenAPI 3.1 at /docs/json
 
 export default app;
 ```
@@ -1014,8 +1014,9 @@ export default netlify(app);             // Netlify Functions v2
 
 - `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
 - `Type`, `Z` and the middleware `z()`, `native()`, `standard()` and `validate()` are only in `barejs`. [Schemas on routes](#edge-schemas) work, with a library that you import yourself.
-- `app.docs()`, `app.rpc()`, `app.useLog()`, `app.onStart()` and `app.onStop()` are only in `barejs`.
-- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`), `barejs/grpc` and `derive()`/`macro()` are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
+- `app.derive()`, `app.macro()`, `app.docs()` and `app.rpc()` work as on `barejs`. Without `title`, the docs are named `App`, because a Worker has no `package.json` to read. An app that you add with `app.route()` does not bring its macros, so register them in the app whose routes use them.
+- `app.useLog()`, `app.onStart()` and `app.onStop()` are only in `barejs`. For logs, use `logger()`.
+- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; `file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()` and `barejs/grpc` need a server of Node.js or Bun, so `barejs/edge` does not have them.
 
 | Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
 |---|---|---|
@@ -1023,7 +1024,8 @@ export default netlify(app);             // Netlify Functions v2
 | `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
 | `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
 | Schemas on routes, `response` filter | Yes (compiled) | Yes (interpreted, no TypeBox or Zod in the bundle) |
-| JIT routing / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
+| `derive()`, `macro()`, `docs()`, `rpc()` | Yes | Yes |
+| JIT routing | Yes (auto-fallback to interpreted) | No (interpreted) |
 | `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
 | `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
 | Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |

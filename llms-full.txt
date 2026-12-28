@@ -75,7 +75,7 @@ BareJS is not related to Holepunch's Bare runtime. Runtimes: Bun 1.4.4 or later,
 | `rateLimit({ max: Number(process.env.MAX) })` | `Number(process.env.MAX ?? 100)`. `NaN` throws. |
 | `return new Response(JSON.stringify(row))` on a route with a `response` schema | `return row` or `ctx.status(201).json(row)`, which remove secret fields |
 | `import { BareJS } from 'barejs'` on Cloudflare Workers | `from 'barejs/edge'` |
-| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `app.rpc()`, `derive()` or `macro()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
+| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()` or `app.cron()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
 | `setTimeout(() => log(ctx.ip), 100)` | `const ip = ctx.ip` before you return |
 | `new BareJS({ poolSize })`, `normalizePoolSize()`, `bareTreaty()` | Leave the first two out; use `bareRpc()` |
 | `npm install cors helmet express-rate-limit jsonwebtoken bcrypt multer ws` | `cors()`, `securityHeaders()`, `rateLimit()`, `createToken()`, `Hash`, `ctx.upload()`, `app.ws()` |
@@ -506,7 +506,7 @@ const app = new BareJS<{ API_KEY: string }>()
 export default app; // Cloudflare Workers, Vercel Edge, Deno Deploy
 ```
 
-`barejs/edge` is a smaller framework. It has routes with schemas, `group()`, all middleware of "Protect an app", logins, cookies, SSE and the typed client. It has no `Type` or `Z` of its own, and no `listen()`, `ws()`, `rpc()`, `docs()`, `cron()`, `derive()`, `macro()`, `useLog()`, `onStart()`, `onStop()`, `file()` or `staticFile()`.
+`barejs/edge` is a smaller framework. It has routes with schemas, `group()`, all middleware of "Protect an app", logins, `derive()`, `macro()`, `docs()`, `rpc()`, cookies, SSE and the typed client. It has no `Type` or `Z` of its own, and no `listen()`, `ws()`, `cron()`, `useLog()`, `onStart()`, `onStop()`, `file()` or `staticFile()`.
 
 - AWS Lambda: `export const handler = awsLambda(app)` from `barejs/aws-lambda`.
 - Cloudflare Pages: `export const onRequest = handle(app)` from `barejs/cloudflare-pages`.
@@ -851,7 +851,7 @@ BareJS works in these cases. Each has a limit that is better known early.
 
 | Your project | What to know |
 | :--- | :--- |
-| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. Schemas on routes work, but bring no schema library with them. It has no `app.docs()`, `app.ws()`, `app.cron()`, gRPC, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
+| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. Schemas on routes work, but bring no schema library with them. It has no `app.ws()`, `app.cron()` or gRPC. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
 | An app that moves from Express | The [migration guide](migration.md#1-migrating-from-expressjs) shows the code side by side. Express middleware, `(req, res, next)`, does not run in BareJS; replace it, often with a built-in one. |
 | An app that runs for years | BareJS is below 1.0, so a new version can change behaviour when a fix needs it. Keep an exact version in `package.json`, and read the [migration guide](migration.md) before you update. |
 | A team that uses many plugins | Much is built in, but BareJS is young: there are few plugins, articles and examples from other people yet. |
@@ -1852,7 +1852,7 @@ export default app;
 [Schemas](#validation) go between the path and the handler, as on `barejs`, with the same options and error codes. `barejs/edge` brings no schema library, so that it stays small. Plain JSON Schema needs none; for others, install and import the library:
 
 ```typescript
-import { BareJS, generateOpenAPISpec } from 'barejs/edge';
+import { BareJS } from 'barejs/edge';
 import { z } from 'zod'; // or Type from '@sinclair/typebox', Valibot, ArkType
 
 const app = new BareJS();
@@ -1862,7 +1862,7 @@ app.post('/orders', {
   response: { type: 'object', properties: { id: { type: 'integer' }, item: { type: 'string' } }, required: ['id'] }
 }, (ctx) => ({ id: 1, item: ctx.body.item, internal_cost: 9 })); // internal_cost is not sent
 
-app.get('/openapi.json', () => generateOpenAPISpec(app.routes, { title: 'Orders' }));
+app.docs('/docs', { title: 'Orders' }); // a page at /docs and OpenAPI 3.1 at /docs/json
 
 export default app;
 ```
@@ -1893,8 +1893,9 @@ export default netlify(app);             // Netlify Functions v2
 
 - `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
 - `Type`, `Z` and the middleware `z()`, `native()`, `standard()` and `validate()` are only in `barejs`. [Schemas on routes](#edge-schemas) work, with a library that you import yourself.
-- `app.docs()`, `app.rpc()`, `app.useLog()`, `app.onStart()` and `app.onStop()` are only in `barejs`.
-- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`), `barejs/grpc` and `derive()`/`macro()` are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
+- `app.derive()`, `app.macro()`, `app.docs()` and `app.rpc()` work as on `barejs`. Without `title`, the docs are named `App`, because a Worker has no `package.json` to read. An app that you add with `app.route()` does not bring its macros, so register them in the app whose routes use them.
+- `app.useLog()`, `app.onStart()` and `app.onStop()` are only in `barejs`. For logs, use `logger()`.
+- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; `file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()` and `barejs/grpc` need a server of Node.js or Bun, so `barejs/edge` does not have them.
 
 | Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
 |---|---|---|
@@ -1902,7 +1903,8 @@ export default netlify(app);             // Netlify Functions v2
 | `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
 | `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
 | Schemas on routes, `response` filter | Yes (compiled) | Yes (interpreted, no TypeBox or Zod in the bundle) |
-| JIT routing / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
+| `derive()`, `macro()`, `docs()`, `rpc()` | Yes | Yes |
+| JIT routing | Yes (auto-fallback to interpreted) | No (interpreted) |
 | `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
 | `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
 | Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
@@ -2080,7 +2082,7 @@ Options of `listen()` and `listenCluster()`:
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `title` | `string` | name of the app (`app.docs()`) | Title of the API. |
+| `title` | `string` | name of the app (`app.docs()`), `App` on `barejs/edge` | Title of the API. |
 | `version` | `string` | `'1.0.0'` | Version of your API. |
 | `description` | `string` | — | Text under the title. |
 | `servers` | `{ url: string; description?: string }[]` | — | Base URLs of the API. |
@@ -2331,7 +2333,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->52.0 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->53.3 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (<!-- AUTO:CLIENT_SIZE -->6.0 KB gz<!-- /AUTO:CLIENT_SIZE -->) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller. [Options](#mcpoptions). |
 | `barejs/devtools` | Server · 0 deps | `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production. [Options](#devtoolsoptions). |

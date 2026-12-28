@@ -56,3 +56,27 @@ export type ExtractRouteParams<P extends string> =
           ? { [K in CleanParam<Param>]?: string }
           : { [K in CleanParam<Param>]: string })
       : Record<string, string>;
+
+/** What a macro is, whatever `ctx` it gets. */
+export type MacroShape<V> = {
+  beforeHandle?: (ctx: any, value: V) => any;
+  resolve?: (ctx: any, value: V) => any;
+};
+
+type UnionToIntersection<U> = (U extends any ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
+
+/** The options that `app.macro()` adds to a route. */
+export type MacroOptions<Macros> = {
+  [K in keyof Macros]?: Macros[K] extends MacroShape<infer V> ? V | false : any;
+};
+
+/** The values that the macros in the options `S` of a route put on `ctx`. */
+export type MacroResolved<Macros, S> = [keyof Macros & keyof S] extends [never]
+  ? {}
+  : UnionToIntersection<{
+      [K in keyof Macros & keyof S]: S[K] extends false | undefined
+        ? {}
+        : Macros[K] extends { resolve: (...args: any[]) => infer R }
+          ? Awaited<R>
+          : {};
+    }[keyof Macros & keyof S]>;

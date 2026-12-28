@@ -8,7 +8,8 @@ import { findUncheckable } from '../security/native-schema';
 import { rejectHandler, ROUTE_SCHEMA_KEYS } from '../core/route-options';
 import { responseFilterOf } from '../core/pipeline';
 import { isRawBody } from '../core/raw-body';
-import type { EdgeContext, EdgeHandler, EdgeMiddleware } from './context';
+import { macroMiddleware } from '../core/derive';
+import { isContextName, type EdgeContext, type EdgeHandler, type EdgeMiddleware } from './context';
 
 const engine = createSchemaEngine();
 const SCHEMA_PARTS = ['body', 'query', 'params', 'headers', 'cookies', 'response'] as const;
@@ -25,7 +26,7 @@ const checkSchema = (where: string, rawSchema: any): void => {
 };
 
 /** Turns the schemas of a route into middleware, and refuses what would otherwise be ignored without a word. */
-export const resolveHandlers = <Env>(where: string, items: unknown[]): Array<EdgeMiddleware<Env>> => {
+export const resolveHandlers = <Env>(where: string, items: unknown[], macros: Record<string, any>): Array<EdgeMiddleware<Env>> => {
   const out: Array<EdgeMiddleware<Env>> = [];
   for (const item of items) {
     if (item === false) continue;
@@ -36,12 +37,13 @@ export const resolveHandlers = <Env>(where: string, items: unknown[]): Array<Edg
     if (!item || typeof item !== 'object' || Array.isArray(item)) rejectHandler(where, item);
     const schemas = item as RouteSchemas;
     for (const key of Object.keys(schemas)) {
-      if (!ROUTE_SCHEMA_KEYS.has(key)) {
-        throw new TypeError(`${where}: unknown route option "${key}". Schemas go under body/query/params/headers/cookies/response.`);
+      if (!ROUTE_SCHEMA_KEYS.has(key) && !Object.hasOwn(macros, key)) {
+        throw new TypeError(`${where}: unknown route option "${key}". Schemas go under body/query/params/headers/cookies/response, and a macro must be registered with app.macro() first.`);
       }
     }
     for (const part of SCHEMA_PARTS) if (schemas[part] !== undefined) checkSchema(`${where}: ${part}`, schemas[part]);
-    out.push(engine.schemaValidator(schemas) as unknown as EdgeMiddleware<Env>);
+    if (Object.keys(schemas).some((key) => ROUTE_SCHEMA_KEYS.has(key))) out.push(engine.schemaValidator(schemas) as unknown as EdgeMiddleware<Env>);
+    out.push(...macroMiddleware(macros, schemas, isContextName));
   }
   if (typeof items[items.length - 1] !== 'function') throw new TypeError(`${where}: a route needs a handler function`);
   return out;

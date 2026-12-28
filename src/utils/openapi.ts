@@ -155,6 +155,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
   const shared = new SharedSchemas();
   // Parameters are listed one by one, so these need the object itself and not a reference to it
   const objectSchema = (schema: any): Record<string, any> => shared.follow(shared.add(extractSchema(schema)));
+  const operationIds = new Set<string | undefined>();
   let usesBearer = false;
   let usesBasic = false;
 
@@ -279,7 +280,11 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
       };
     }
 
+    // Unique in OpenAPI, and `all()` or an optional parameter makes several routes of one
+    const operationId = operationIds.has(detail?.operationId) ? undefined : detail?.operationId;
+    operationIds.add(operationId);
     paths[openApiPath][method] = {
+      ...(operationId ? { operationId } : {}),
       summary: detail?.summary || `${route.method} ${openApiPath}`,
       ...(detail?.description ? { description: detail.description } : {}),
       ...(detail?.tags ? { tags: detail.tags } : {}),

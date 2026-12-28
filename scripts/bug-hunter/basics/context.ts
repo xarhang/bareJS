@@ -133,6 +133,9 @@ main({ covers: ['Ctx.{queryAll,getQuery,getHeader,header}()'], kind: 'basic', na
   eq(await read(t, (c) => [c.queryAll('a'), c.queryAll('z'), c.getQuery('a'), c.getQuery('z')], {}, '/?a=1&b=2&a=3'), [['1', '3'], [], '3', undefined]);
   eq(await read(t, (c) => [c.getHeader('X-One'), c.header('x-one'), c.getHeader('x-none'), c.header('x-empty')], { headers: { 'x-one': '1', 'x-empty': '' } }), ['1', '1', undefined, undefined]);
 });
+checksOf('edge')({ covers: ['Ctx.queryAll()'], kind: 'basic', name: 'every value of a repeated query parameter' }, async (t) => {
+  eq(await read(t, (c) => [c.queryAll('a'), c.queryAll('z')], {}, '/?a=1&b=2&a=3'), [['1', '3'], []]);
+});
 main({ covers: ['Ctx.{queryAll,getQuery,getHeader,header}()'], kind: 'wrong-input', name: 'any key gives undefined or an empty list' }, (t) => each(TEXTS, async (s) => {
   eq(await read(t, (c) => [c.queryAll(s), c.getQuery(s)]), [[], undefined]);
   try { is(await read(t, (c) => c.getHeader(s)), undefined); } catch (e) { ok(e instanceof TypeError); /* a name that no header can have */ }

@@ -25,7 +25,7 @@ import { Type } from '@sinclair/typebox';
 import { z } from 'zod';
 
 const secret = 'workerd-test-secret-1234567890123456';
-const state = { runs: 0, deferred: 0, waited: 0, cancelled: 0, cached: 0, retries: 0 };
+const state = { disposed: 0, runs: 0, deferred: 0, waited: 0, cancelled: 0, cached: 0, retries: 0 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const app = new BareEdge<any>();
@@ -52,6 +52,13 @@ app.get('/bytes', () => new Uint8Array([1, 2, 255]));
 app.get('/empty', () => null);
 app.get('/html', (ctx) => ctx.html(String(html`<p>${'<script>'}</p>`)));
 app.use(healthcheck());
+const extended = new BareEdge<any>()
+  .derive((ctx) => ({ who: ctx.req.headers.get('x-who') ?? 'nobody', kv: ctx.env.KV, res: { [Symbol.asyncDispose]: async () => { state.disposed++; } } }))
+  .macro({ need: { beforeHandle: (ctx, who: string) => (ctx.who === who ? undefined : ctx.status(403).json({ need: who })), resolve: (_ctx, who: string) => ({ checked: who }) } })
+  .get('/who', { need: 'me' }, async (ctx) => ({ who: ctx.who, checked: ctx.checked, kv: await ctx.kv.get('missing') }))
+  .rpc('/rpc', { who: (_params, ctx) => ctx.who })
+  .docs('/docs', { title: 'Extended' });
+app.route('/extended', extended);
 app.get('/openapi', () => generateOpenAPISpec(app.listRoutes() as any, { title: 't', version: '1' } as any));
 
 app.get('/cookie/set', async (ctx) => {

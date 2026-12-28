@@ -6,6 +6,7 @@ import {
   type Handler
 } from '../core/context';
 import { schemaValidator, type RouteSchemas } from '../security/validators';
+import { mountedHandler } from '../utils/docs-routes';
 import { rejectHandler, ROUTE_SCHEMA_KEYS } from './route-options';
 
 import type { RouteEndpoint, RouteSchema } from '../client/index';
@@ -315,7 +316,7 @@ export class RouterCore {
       this.routes.push({
         method: r.method,
         path: fullPath || "",
-        handlers: [...middleware, ...r.handlers]
+        handlers: [...middleware, ...r.handlers.map((h: any) => (typeof h === 'function' ? mountedHandler(h, base, middleware) : h))]
       });
     }
     this._onMergeRouter(base, router, [...own, ...subAppHooks(router, true)]);

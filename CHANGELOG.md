@@ -12,6 +12,7 @@ The number jumps from 0.3 to 0.90 because npm still blocks 0.4.0 to 0.12.0, whic
 - **`app.cron()` at a time of the day**: the second argument can be a cron text, such as `app.cron('report', '0 9 * * 1', fn, { timezone: 'Asia/Vientiane' })`. Milliseconds work as before. Without `timezone`, the clock of the server counts. Each time runs at most once, also with `listenCluster()` or a shared `store`, and when the clocks change.
 - **`barejs/grpc`**: a gRPC server without dependencies, on Bun 1.5 or later and Node.js 20 or later. Messages and services are written in TypeScript, and `toProto()` prints the `.proto` file for other languages. `app.use(grpc({ port, services }))` starts it on its own port next to the app, behind the middleware that stands before it, so `bareAuth()` and `rateLimit()` count there too. The app itself can run on uWebSockets.js. With `samePort: true` gRPC answers on the port of `app.listen()` instead, on Bun and `node:http`; on Bun, each HTTP request of such an app then takes a few microseconds more. It has its own HTTP/2, all four kinds of calls, deadlines, TLS and limits against hostile clients. See the [reference](docs/reference.md#grpcoptions).
 - **Schemas on the routes of `barejs/edge`**: `body`, `query`, `params`, `headers`, `cookies`, `response`, `stripUnknown` and `maxBodySize`, as on `barejs`, with JSON Schema, TypeBox, Zod and Standard Schema. The bundle holds no schema library. `app.routes` gives the routes with their schemas to `generateOpenAPISpec()`, and the tools of `mcp()` show them. See [Schemas on routes](docs/guide.md#edge-schemas).
+- **`derive()`, `macro()`, `docs()` and `rpc()`** on `barejs/edge`, as on `barejs`.
 - **`ctx.queryAll()`** on `barejs/edge`.
 
 ### Changed
@@ -45,6 +46,9 @@ The number jumps from 0.3 to 0.90 because npm still blocks 0.4.0 to 0.12.0, whic
 - **`bareRpc()`**: a part of the path after a method can have a name that functions have, such as `api.post.name.get()` or `api.get.call.post()`.
 - **`metrics()`**: a `\r` in a label or a help text no longer makes Prometheus refuse the whole page. It is written as the two characters `\` and `r`.
 - **OpenAPI docs and `mcp()`**: schemas that are used twice under one id, or that hold themselves, can be shown. Their `$ref` led nowhere. They are now in `components.schemas`, and in `$defs` of a tool. A Zod schema that holds itself and a date made the docs page answer `500`.
+- **`app.docs()` in an app that `route()` or `use(prefix, app)` adds to another one**: the page finds its JSON, and shows the paths and logins that the routes have there. It stayed empty.
+- **`app.docs()` with a path outside ASCII** no longer lists its own two routes.
+- **`detail.operationId`** is in the OpenAPI document and names the tool of `mcp()`, as documented. It was ignored.
 - **`bareClient()`** reads server-sent events of other servers that end their lines with `\r`.
 - **`storeMemoryDriver()`**: when the store fails during `save()`, no record is left behind that `list()` does not show.
 

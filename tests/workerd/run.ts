@@ -72,6 +72,15 @@ test('replies of each kind', async () => {
   assert.ok((await json('/health')).status);
   assert.ok((await json('/openapi')).openapi);
 });
+test('derive(), macro(), rpc() and docs()', async () => {
+  assert.equal((await get('/extended/who')).status, 403);
+  const me = { 'x-who': 'me' };
+  assert.deepEqual(await json('/extended/who', { headers: me }), { who: 'me', checked: 'me', kv: null });
+  assert.deepEqual(await json('/extended/rpc', post('{"jsonrpc":"2.0","method":"who","id":1}', { ...me, 'content-type': 'application/json' })), { jsonrpc: '2.0', result: 'me', id: 1 });
+  const url = (await (await get('/extended/docs')).text()).match(/data-url="([^"]*)"/)![1]!;
+  assert.deepEqual(Object.keys((await json(url)).paths), ['/extended/who', '/extended/rpc']);
+  assert.equal((await json('/state')).disposed, 5);
+});
 test('errors do not show their message', async () => {
   const res = await get('/error');
   assert.equal(res.status, 500);

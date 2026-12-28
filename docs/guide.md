@@ -914,6 +914,30 @@ const app = new BareJS<{ API_KEY: string }>()
 export default app;
 ```
 
+<a id="edge-schemas"></a>
+### Schemas on routes
+
+[Schemas](#validation) go between the path and the handler, as on `barejs`, with the same options and error codes. `barejs/edge` brings no schema library, so that it stays small. Plain JSON Schema needs none; for others, install and import the library:
+
+```typescript
+import { BareJS, generateOpenAPISpec } from 'barejs/edge';
+import { z } from 'zod'; // or Type from '@sinclair/typebox', Valibot, ArkType
+
+const app = new BareJS();
+
+app.post('/orders', {
+  body: z.object({ item: z.string().min(1), qty: z.number().int().positive() }),
+  response: { type: 'object', properties: { id: { type: 'integer' }, item: { type: 'string' } }, required: ['id'] }
+}, (ctx) => ({ id: 1, item: ctx.body.item, internal_cost: 9 })); // internal_cost is not sent
+
+app.get('/openapi.json', () => generateOpenAPISpec(app.routes, { title: 'Orders' }));
+
+export default app;
+```
+
+- For TypeBox, the text and the `path` of an error differ from `barejs` (`qty` instead of `/qty`), but the `code` is the same.
+- `Type.Date()`, `Type.Uint8Array()` and other types that JSON does not have, and a `format` that BareJS does not know, throw when the route is added. The formats of the `FormatRegistry` of TypeBox are only used by `barejs`.
+
 <a id="aws-lambda-cloudflare-pages--netlify-adapters"></a>
 ### AWS Lambda, Cloudflare Pages and Netlify
 
@@ -936,16 +960,17 @@ export default netlify(app);             // Netlify Functions v2
 ### What `barejs/edge` leaves out
 
 - `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
-- A route on `BareEdge` takes no schemas: `app.post('/x', { body: schema }, handler)` is a type error there. Check the body in the handler, for example with Zod: `const order = Order.safeParse(await ctx.jsonBody())`.
+- `Type`, `Z` and the middleware `z()`, `native()`, `standard()` and `validate()` are only in `barejs`. [Schemas on routes](#edge-schemas) work, with a library that you import yourself.
 - `app.docs()`, `app.rpc()`, `app.useLog()`, `app.onStart()` and `app.onStop()` are only in `barejs`.
-- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
+- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and `derive()`/`macro()` are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
 
 | Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
 |---|---|---|
 | Runtime | Bun, Node.js, Deno | Workers, Lambda, Pages, Netlify, any Web-standard runtime |
 | `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
 | `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
-| JIT routing / schema / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
+| Schemas on routes, `response` filter | Yes (compiled) | Yes (interpreted, no TypeBox or Zod in the bundle) |
+| JIT routing / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
 | `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
 | `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
 | Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |

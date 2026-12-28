@@ -75,7 +75,7 @@ BareJS is not related to Holepunch's Bare runtime. Runtimes: Bun 1.4.4 or later,
 | `rateLimit({ max: Number(process.env.MAX) })` | `Number(process.env.MAX ?? 100)`. `NaN` throws. |
 | `return new Response(JSON.stringify(row))` on a route with a `response` schema | `return row` or `ctx.status(201).json(row)`, which remove secret fields |
 | `import { BareJS } from 'barejs'` on Cloudflare Workers | `from 'barejs/edge'` |
-| `import { BareJS } from 'barejs/edge'` and then `{ body: schema }`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `derive()` or `macro()` | These are only in `'barejs'`. On the edge, check the body in the handler. |
+| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `derive()` or `macro()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
 | `setTimeout(() => log(ctx.ip), 100)` | `const ip = ctx.ip` before you return |
 | `new BareJS({ poolSize })`, `normalizePoolSize()`, `bareTreaty()` | Leave the first two out; use `bareRpc()` |
 | `npm install cors helmet express-rate-limit jsonwebtoken bcrypt multer ws` | `cors()`, `securityHeaders()`, `rateLimit()`, `createToken()`, `Hash`, `ctx.upload()`, `app.ws()` |
@@ -501,15 +501,12 @@ const app = new BareJS<{ API_KEY: string }>()
   .use(securityHeaders())
   .use(cors())
   .get('/users/:id', (ctx) => ({ id: Number(ctx.params.id), hasKey: Boolean(ctx.env.API_KEY) }))
-  .post('/orders', async (ctx) => {
-    const order = Order.safeParse(await ctx.jsonBody()); // no schemas on the route here: check the body yourself
-    return order.success ? ctx.status(201).json(order.data) : ctx.problem(400, 'Wrong order');
-  });
+  .post('/orders', { body: Order }, (ctx) => ctx.status(201).json(ctx.body)); // the schema library is your own import
 
 export default app; // Cloudflare Workers, Vercel Edge, Deno Deploy
 ```
 
-`barejs/edge` is a smaller framework. It has routes, `group()`, all middleware of "Protect an app", logins, cookies, SSE and the typed client. It has **no schemas on routes**, and no `listen()`, `ws()`, `rpc()`, `docs()`, `cron()`, `derive()`, `macro()`, `useLog()`, `onStart()`, `onStop()`, `file()` or `staticFile()`.
+`barejs/edge` is a smaller framework. It has routes with schemas, `group()`, all middleware of "Protect an app", logins, cookies, SSE and the typed client. It has no `Type` or `Z` of its own, and no `listen()`, `ws()`, `rpc()`, `docs()`, `cron()`, `derive()`, `macro()`, `useLog()`, `onStart()`, `onStop()`, `file()` or `staticFile()`.
 
 - AWS Lambda: `export const handler = awsLambda(app)` from `barejs/aws-lambda`.
 - Cloudflare Pages: `export const onRequest = handle(app)` from `barejs/cloudflare-pages`.
@@ -852,7 +849,7 @@ BareJS works in these cases. Each has a limit that is better known early.
 
 | Your project | What to know |
 | :--- | :--- |
-| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. It has no schemas on routes, so you check the input in the handler, and no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
+| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. Schemas on routes work, but bring no schema library with them. It has no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
 | An app that moves from Express | The [migration guide](migration.md#1-migrating-from-expressjs) shows the code side by side. Express middleware, `(req, res, next)`, does not run in BareJS; replace it, often with a built-in one. |
 | An app that runs for years | BareJS is below 1.0, so a new version can change behaviour when a fix needs it. Keep an exact version in `package.json`, and read the [migration guide](migration.md) before you update. |
 | A team that uses many plugins | Much is built in, but BareJS is young: there are few plugins, articles and examples from other people yet. |
@@ -1794,6 +1791,30 @@ const app = new BareJS<{ API_KEY: string }>()
 export default app;
 ```
 
+<a id="edge-schemas"></a>
+### Schemas on routes
+
+[Schemas](#validation) go between the path and the handler, as on `barejs`, with the same options and error codes. `barejs/edge` brings no schema library, so that it stays small. Plain JSON Schema needs none; for others, install and import the library:
+
+```typescript
+import { BareJS, generateOpenAPISpec } from 'barejs/edge';
+import { z } from 'zod'; // or Type from '@sinclair/typebox', Valibot, ArkType
+
+const app = new BareJS();
+
+app.post('/orders', {
+  body: z.object({ item: z.string().min(1), qty: z.number().int().positive() }),
+  response: { type: 'object', properties: { id: { type: 'integer' }, item: { type: 'string' } }, required: ['id'] }
+}, (ctx) => ({ id: 1, item: ctx.body.item, internal_cost: 9 })); // internal_cost is not sent
+
+app.get('/openapi.json', () => generateOpenAPISpec(app.routes, { title: 'Orders' }));
+
+export default app;
+```
+
+- For TypeBox, the text and the `path` of an error differ from `barejs` (`qty` instead of `/qty`), but the `code` is the same.
+- `Type.Date()`, `Type.Uint8Array()` and other types that JSON does not have, and a `format` that BareJS does not know, throw when the route is added. The formats of the `FormatRegistry` of TypeBox are only used by `barejs`.
+
 <a id="aws-lambda-cloudflare-pages--netlify-adapters"></a>
 ### AWS Lambda, Cloudflare Pages and Netlify
 
@@ -1816,16 +1837,17 @@ export default netlify(app);             // Netlify Functions v2
 ### What `barejs/edge` leaves out
 
 - `barejs/edge` (zero `node:*` imports, zero external deps) supports `BareEdge` (`BareJS`), `EdgeContext` (including Web Crypto `setCookie({ secret })` / `getSignedCookie()`), `group(prefix, ...mws, cb)`, `setNotFound()`, `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `tracing`, `html`, `etag`, and `bareClient`/`bareRpc`.
-- A route on `BareEdge` takes no schemas: `app.post('/x', { body: schema }, handler)` is a type error there. Check the body in the handler, for example with Zod: `const order = Order.safeParse(await ctx.jsonBody())`.
+- `Type`, `Z` and the middleware `z()`, `native()`, `standard()` and `validate()` are only in `barejs`. [Schemas on routes](#edge-schemas) work, with a library that you import yourself.
 - `app.docs()`, `app.rpc()`, `app.useLog()`, `app.onStart()` and `app.onStop()` are only in `barejs`.
-- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and server-only schema/derive/macro compilation are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
+- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; Node/Bun server APIs (`file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()`) and `derive()`/`macro()` are intentionally excluded from `barejs/edge` to keep the zero-Node edge bundle compact.
 
 | Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
 |---|---|---|
 | Runtime | Bun, Node.js, Deno | Workers, Lambda, Pages, Netlify, any Web-standard runtime |
 | `app.listen()`, `app.ws()`, `app.cron()`, `file()`/`staticFile()` | Yes | No (export `app.fetch`) |
 | `group(prefix, ...mws, cb)`, `setNotFound()` | Yes | Yes (same signature) |
-| JIT routing / schema / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
+| Schemas on routes, `response` filter | Yes (compiled) | Yes (interpreted, no TypeBox or Zod in the bundle) |
+| JIT routing / `derive` / `macro` | Yes (auto-fallback to interpreted) | No (compact, zero `node:*`) |
 | `listRoutes()`, `findRouteIssues()`, `suggestRoute()`, dev 404 `hint` | Yes | Yes |
 | `app.request('/relative')` for tests | Yes (relative paths only; use `app.fetch(new Request(url))` for custom Host) | Use `app.fetch(new Request(url))` |
 | Security middlewares (`cors`, `csrf`, `rateLimit`, ...) | Yes | Yes |
@@ -1898,7 +1920,7 @@ Every route handler and middleware receives its own `Context` (or `EdgeContext` 
 | `ctx.body` | `any` (typed when schema present) | Validated & parsed request body (when route schema is attached). |
 | `await ctx.jsonBody(maxBytes?, throwOnSyntaxError?)` | `1_048_576` (1 MB), `true` | The JSON body of a route without a `body` schema. `null` when it is empty or has no JSON `Content-Type`, so check it before you read a field. Wrong JSON gets `400`, or gives `null` when the second argument is `false`. Too large: `413`. On `EdgeContext`, the `Content-Type` does not matter, and there is no second argument. |
 | `await ctx.upload(opts?)` | `{ maxFileSize?, maxFiles?, allowedTypes? }` | Safe `multipart/form-data` upload parser (default 5 MB per file, 10 files, all types); returns `{ fields, files }` where each file has `{ fieldName, filename, safeName, type, size, file }`. |
-| `ctx.uploadStream(opts?)` | `{ maxFileSize?, maxFiles?, maxFieldSize?, maxFields?, allowedTypes? }` | Streaming `multipart/form-data` parser: an async generator with a `ReadableStream` per file, so memory use does not grow with the file. Defaults: 100 MB per file, 10 files, 1 MB per text field, 1000 fields, all types. |
+| `ctx.uploadStream(opts?)` | `{ maxFileSize?, maxFiles?, maxFieldSize?, maxFields?, allowedTypes? }` | Streaming `multipart/form-data` parser: an async generator with a `ReadableStream` per file, so memory use does not grow with the file. Read or cancel each file before the next part: a file that is still being read then ends with an error. Defaults: 100 MB per file, 10 files, 1 MB per text field, 1000 fields, all types. |
 | `ctx.cookies` | `Record<string, string>` | Lazy parsed request cookies (null-prototype object). |
 | `await ctx.setCookie(k, v, opts?)` | `HttpOnly; SameSite=Lax` default | Sets a cookie; optional `{ secret, maxAge, expires, path, domain, secure, httpOnly, sameSite }` (HMAC-SHA256 `secret` signing works on both `Context` and `EdgeContext`). Sync (`this`) on `Context`; returns `Promise<this>` on `EdgeContext` when `secret` is set (Web Crypto), so `await` is safe everywhere. |
 | `await ctx.getSignedCookie(k, secret)` | `Promise<string \| null>` | Constant-time HMAC-SHA256 signed cookie verification (supported on both `Context` and `EdgeContext`). |
@@ -2254,7 +2276,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->38.5 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->50.8 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (<!-- AUTO:CLIENT_SIZE -->6.0 KB gz<!-- /AUTO:CLIENT_SIZE -->) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller. [Options](#mcpoptions). |
 | `barejs/devtools` | Server · 0 deps | `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production. [Options](#devtoolsoptions). |

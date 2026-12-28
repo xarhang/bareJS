@@ -12,6 +12,7 @@
         "arktype": "^3.0.11",
         "bcryptjs": "^3.0.3",
         "elysia": "latest",
+        "esbuild": "^0.28.2",
         "hono": "latest",
         "mitata": "^1.0.34",
         "playwright-core": "^1.66.1",

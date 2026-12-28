@@ -23,6 +23,12 @@ export interface GrpcFrameDecoder {
   reset(): void;
 }
 
+/** For the server, which counts what a connection holds. */
+export interface SizedFrameDecoder extends GrpcFrameDecoder {
+  /** Bytes of messages that are not complete yet. */
+  size(): number;
+}
+
 /**
  * Creates a streaming gRPC frame decoder backed by a single geometrically growing buffer
  * (capped at `5 + maxMessageBytes` and never preallocated from the 5-byte header).
@@ -32,6 +38,14 @@ export function createGrpcFrameDecoder(
   maxMessageBytes: number,
   onFrame: (payload: Uint8Array) => void
 ): GrpcFrameDecoder {
+  return createSizedFrameDecoder(maxMessageBytes, onFrame);
+}
+
+/** The same decoder, for the server. */
+export function createSizedFrameDecoder(
+  maxMessageBytes: number,
+  onFrame: (payload: Uint8Array) => void
+): SizedFrameDecoder {
   let buf: Uint8Array = EMPTY;
   let readPos = 0;
   let writePos = 0;
@@ -148,6 +162,10 @@ export function createGrpcFrameDecoder(
 
     hasIncomplete(): boolean {
       return writePos > readPos;
+    },
+
+    size(): number {
+      return writePos - readPos;
     },
 
     reset

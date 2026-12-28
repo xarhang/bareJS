@@ -104,7 +104,7 @@ describeGrpc('gRPC when the clock is set back', () => {
   });
 });
 
-describeGrpc('gRPC metadata that HTTP/2 refuses', () => {
+describeGrpc('gRPC metadata that node:http2 refuses', () => {
   const bad = { 'retry-after': ['1', '2'] };
   const service = {
     Head: def((m: M, ctx: GrpcContext) => { Object.assign(ctx.responseMetadata, bad); return m; }),
@@ -114,12 +114,13 @@ describeGrpc('gRPC metadata that HTTP/2 refuses', () => {
     Echo: def((m: M, ctx: GrpcContext) => { Object.assign(ctx.responseMetadata, ctx.metadata, { 'proxy-connection': 'x', 'http2-settings': 'x' }); return m; })
   };
 
-  it('ends the call with its status, without the metadata', async () => {
+  it('is sent, and the call ends with its status', async () => {
     const { call } = await start(createGrpcServer().service('S', service));
     for (const [method, status, sent] of [['Head', 0, 1], ['Trail', 0, 1], ['Fail', 5, 0], ['FailLate', 5, 1]] as const) {
       const { value, logs } = await quiet(() => call(`/S/${method}`));
-      expect([method, value.status, value.out.length, logs.length]).toEqual([method, status, sent, 1]);
-      expect(value.headers['retry-after'] ?? value.trailers['retry-after']).toBeUndefined();
+      expect([method, value.status, value.out.length, logs.length]).toEqual([method, status, sent, 0]);
+      // The client is node:http2, which keeps the first of the two
+      expect(value.headers['retry-after'] ?? value.trailers['retry-after']).toBe('1');
     }
   });
 
@@ -213,12 +214,12 @@ describeGrpc('gRPC when things happen together', () => {
     cleanup.push(() => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; });
     let begun = 0;
     const { client, call } = await start(createGrpcServer().service('S', {
-      Go: def((m: M) => { begun += long.size; return m; }),
       Fail: def(() => { throw new GrpcError(GrpcStatus.NOT_FOUND); }),
-      Hold: def((_: M, ctx: GrpcContext) => new Promise((r) => ctx.signal.addEventListener('abort', r)))
+      Hold: def((_: M, ctx: GrpcContext) => new Promise((r) => ctx.signal.addEventListener('abort', r))),
+      Later: def((m: M) => new Promise((r) => { setImmediate(() => { begun += long.size; r(m); }); }))
     }));
     const hours = { 'grpc-timeout': '99H' };
-    await call('/S/Go', msg(1), hours);
+    await call('/S/Later', msg(1), hours);
     await call('/S/Fail', msg(1), hours);
     const { req, done } = open(client, '/S/Hold', hours);
     req.end(msg(1));
@@ -437,13 +438,13 @@ describeGrpc('createGrpcServer()', () => {
     expect(Object.keys(a.metadata).filter((k) => k.startsWith(':'))).toEqual([]);
     expect(a.deadline - before).toBeGreaterThanOrEqual(5000);
     expect(a.deadline - before).toBeLessThan(7000);
-    expect([b.kind, 'deadline' in b]).toEqual(['server-stream', false]);
+    expect([b.kind, b.deadline]).toEqual(['server-stream', undefined]);
     const { call: plain } = await start(createGrpcServer({ defaultTimeoutMs: 9000 }).service('S', { Go: def(handler) }));
     await plain('/S/Go');
     await plain('/S/Go', msg(1), { 'grpc-timeout': 'junk' });
     await plain('/S/Go', msg(1), { 'grpc-timeout': '1S' });
     expect(seen.slice(2).map((c) => Math.round((c.deadline! - Date.now()) / 1000))).toEqual([9, 9, 1]);
-    expect('shutdownSignal' in seen[2]!).toBe(false);
+    expect(seen[2]!.shutdownSignal).toBeUndefined();
   });
 
   it('reads exactly one message for a unary call', async () => {

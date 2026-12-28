@@ -604,7 +604,7 @@ describeGrpc('barejs/grpc', () => {
         });
         req.on('error', () => resolve());
         req.on('close', () => resolve());
-        req.write(frameGrpcMessage(SumRequest.encode({ a: 2, b: 0 })));
+        req.end(frameGrpcMessage(SumRequest.encode({ a: 2, b: 0 })));
         setTimeout(() => req.close(http2.constants.NGHTTP2_CANCEL), 40);
       });
 

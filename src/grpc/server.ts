@@ -1,16 +1,14 @@
-import http2 from 'node:http2';
-import type { AddressInfo } from 'node:net';
-import { DEFAULT_MAX_MESSAGE_BYTES, createGrpcFrameDecoder, frameGrpcMessage } from './framing';
+import type { IncomingHttpHeaders } from 'node:http2';
+import { Call, type CallHost, type GrpcRoute } from './call';
+import { DEFAULT_MAX_MESSAGE_BYTES } from './framing';
+import { H2Stream, type H2Connection, type H2Handler } from './h2';
+import { encodeLiteral, type HeaderBlock } from './hpack';
 import { DEFAULT_MAX_PROTO_DEPTH, toProto, type ProtoCodec, type ProtoServiceLike } from './proto';
-import {
-  GrpcError,
-  GrpcStatus,
-  encodeGrpcMessage,
-  parseGrpcTimeout,
-  type GrpcMetadata,
-  type GrpcStatusCode
-} from './status';
+import { GrpcError, GrpcStatus, encodeGrpcMessage, parseGrpcTimeout, type GrpcMetadata, type GrpcStatusCode } from './status';
+import { listenHttp2 } from './transport';
 import { timerMs } from '../core/clock';
+
+export { httpStatusToGrpcStatus } from './status';
 
 /** Supported gRPC method call patterns. */
 export type GrpcMethodKind = 'unary' | 'server-stream' | 'client-stream' | 'bidi-stream';
@@ -60,7 +58,7 @@ export type GrpcAuthorizeResult =
 /** Request descriptor passed to the `authorize` gate hook before decoding or calling the handler. */
 export interface GrpcAuthorizeRequest {
   readonly path: string;
-  readonly headers: http2.IncomingHttpHeaders;
+  readonly headers: IncomingHttpHeaders;
   readonly peerIp: string;
   readonly scheme: 'http' | 'https';
 }
@@ -115,7 +113,7 @@ export interface GrpcListeningServer {
   stop(timeoutMs?: number): Promise<void>;
 }
 
-/** Zero-dependency gRPC server backed by `node:http2`. */
+/** Zero-dependency gRPC server with its own HTTP/2. */
 export interface GrpcServer {
   use(interceptor: GrpcServerInterceptor): GrpcServer;
   service(name: string, definition: GrpcServiceDefinition): GrpcServer;
@@ -130,8 +128,6 @@ const DEFAULT_MAX_HEADER_LIST_PAIRS = 128;
 const DEFAULT_MAX_HEADER_LIST_BYTES = 16_384;
 const DEFAULT_MAX_RST_PER_SECOND = 100;
 const DEFAULT_DRAIN_TIMEOUT_MS = 5000;
-const MAX_QUEUED_ITEMS = 16;
-const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** Verifies the current runtime supports `barejs/grpc` (Node.js or Bun 1.5+). */
 export function assertGrpcRuntime(
@@ -158,24 +154,6 @@ export function assertGrpcRuntime(
   }
 }
 
-/** Maps an HTTP status code returned by BareJS middleware to a gRPC status code. */
-export function httpStatusToGrpcStatus(httpStatus: number): GrpcStatusCode {
-  switch (httpStatus) {
-    case 400: return GrpcStatus.INVALID_ARGUMENT;
-    case 401: return GrpcStatus.UNAUTHENTICATED;
-    case 403: return GrpcStatus.PERMISSION_DENIED;
-    case 404: return GrpcStatus.NOT_FOUND;
-    case 408:
-    case 504: return GrpcStatus.DEADLINE_EXCEEDED;
-    case 409: return GrpcStatus.ABORTED;
-    case 413:
-    case 429: return GrpcStatus.RESOURCE_EXHAUSTED;
-    case 501: return GrpcStatus.UNIMPLEMENTED;
-    case 503: return GrpcStatus.UNAVAILABLE;
-    default: return httpStatus >= 500 ? GrpcStatus.INTERNAL : GrpcStatus.UNKNOWN;
-  }
-}
-
 function assertPositiveInt(name: string, value: number | undefined, fallback: number): number {
   if (value === undefined) return fallback;
   if (!Number.isInteger(value) || value <= 0) {
@@ -199,251 +177,46 @@ function isGrpcContentType(header: string | string[] | undefined): boolean {
   return media === 'application/grpc' || media === 'application/grpc+proto';
 }
 
-function estimateHeaderBytes(headers: http2.IncomingHttpHeaders): number {
-  let bytes = 0;
-  for (const [key, value] of Object.entries(headers)) {
-    if (value === undefined) continue;
-    bytes += key.length + 32;
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        bytes += value[i]!.length;
-      }
-    } else {
-      bytes += value.length;
-    }
-  }
-  return bytes;
+/** What the headers of a request say. The same for every request with the same header block. */
+interface Verdict {
+  /** The services that were known at that time. */
+  readonly routes: number;
+  readonly route: GrpcRoute | undefined;
+  readonly refusal: Uint8Array | undefined;
+  readonly timeoutMs: number | undefined;
 }
 
-function extractMetadata(headers: http2.IncomingHttpHeaders): GrpcMetadata {
-  const out: GrpcMetadata = Object.create(null) as GrpcMetadata;
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.startsWith(':') || value === undefined) continue;
-    out[key.toLowerCase()] = value;
-  }
-  return out;
-}
+/** Answers a request that has no handler. */
+class Refusal extends H2Stream {
+  private readonly connection: H2Connection;
+  private readonly status: Uint8Array;
 
-const RESERVED_METADATA_KEYS = new Set([
-  '__proto__',
-  'constructor',
-  'prototype',
-  'content-type',
-  'grpc-status',
-  'grpc-message',
-  'te',
-  'host',
-  'connection',
-  'transfer-encoding',
-  'keep-alive',
-  'upgrade',
-  'proxy-connection',
-  'http2-settings',
-  // Of the request, when a handler sends its metadata back: with a wrong length the client drops the connection
-  'content-length'
-]);
-const METADATA_KEY_RE = /^[a-z0-9._-]+$/;
-const METADATA_ASCII_VALUE_RE = /^[\x20-\x7e]*$/;
-const METADATA_BIN_VALUE_RE = /^[A-Za-z0-9+/=]*$/;
-
-function applyMetadata(target: http2.OutgoingHttpHeaders, meta: GrpcMetadata): void {
-  for (const [key, value] of Object.entries(meta)) {
-    const lower = key.toLowerCase();
-    if (lower.startsWith(':') || RESERVED_METADATA_KEYS.has(lower) || !METADATA_KEY_RE.test(lower)) {
-      continue;
-    }
-    const re = lower.endsWith('-bin') ? METADATA_BIN_VALUE_RE : METADATA_ASCII_VALUE_RE;
-    if (Array.isArray(value)) {
-      const safeValues = value.filter((v): v is string => typeof v === 'string' && re.test(v));
-      if (safeValues.length > 0) target[lower] = safeValues;
-    } else if (typeof value === 'string' && re.test(value)) {
-      target[lower] = value;
-    }
+  public constructor(connection: H2Connection, id: number, sendWindow: number, headers: HeaderBlock, status: Uint8Array) {
+    super(id, sendWindow, headers);
+    this.connection = connection;
+    this.status = status;
   }
+
+  public onOpen(): void {
+    this.connection.sendStatusOnly(this, this.status);
+  }
+
+  public onData(): void {}
+  public onEnd(): void {}
+  public onClose(): void {}
+  public onDrain(): void {}
 }
 
 /**
- * Sends `headers` with the metadata of the app. node:http2 refuses some of it, such as two values for `retry-after`, and
- * then sends nothing at all: the call must still end, so it goes without the metadata.
- */
-function sendWithMetadata(
-  headers: http2.OutgoingHttpHeaders,
-  metadata: ReadonlyArray<GrpcMetadata | undefined>,
-  send: (headers: http2.OutgoingHttpHeaders) => void
-): void {
-  const all = { ...headers };
-  for (const meta of metadata) if (meta) applyMetadata(all, meta);
-  try {
-    send(all);
-  } catch (err) {
-    if (Object.keys(all).length === Object.keys(headers).length) throw err;
-    console.error('[BareJS gRPC] The metadata of a reply was left out, because HTTP/2 refuses it:', err);
-    send(headers);
-  }
-}
-
-function isAsyncIterable<T>(value: unknown): value is AsyncIterable<T> {
-  return value !== null && typeof value === 'object' && Symbol.asyncIterator in (value as object);
-}
-
-function isIterable<T>(value: unknown): value is Iterable<T> {
-  return value !== null && typeof value === 'object' && Symbol.iterator in (value as object);
-}
-
-/** Bounded push-to-AsyncIterable queue with stream pause/resume backpressure. */
-class AsyncQueue<T> implements AsyncIterable<T> {
-  private readonly buffer: Array<{ item: T; bytes: number }> = [];
-  private readonly waiters: Array<{
-    resolve: (res: IteratorResult<T>) => void;
-    reject: (err: unknown) => void;
-  }> = [];
-  private queuedBytes = 0;
-  private paused = false;
-  private ended = false;
-  private error: unknown = undefined;
-  private hasError = false;
-  private readonly maxQueuedBytes: number;
-  private readonly onPause?: () => void;
-  private readonly onResume?: () => void;
-
-  public constructor(maxQueuedBytes: number, onPause?: () => void, onResume?: () => void) {
-    this.maxQueuedBytes = maxQueuedBytes;
-    this.onPause = onPause;
-    this.onResume = onResume;
-  }
-
-  public push(item: T, bytes = 0): void {
-    if (this.ended || this.hasError) return;
-    const waiter = this.waiters.shift();
-    if (waiter) {
-      waiter.resolve({ value: item, done: false });
-      return;
-    }
-    this.buffer.push({ item, bytes });
-    this.queuedBytes += bytes;
-    if (!this.paused && (this.buffer.length >= MAX_QUEUED_ITEMS || this.queuedBytes >= this.maxQueuedBytes)) {
-      this.paused = true;
-      this.onPause?.();
-    }
-  }
-
-  public end(): void {
-    if (this.ended || this.hasError) return;
-    this.ended = true;
-    while (this.waiters.length > 0) {
-      this.waiters.shift()!.resolve({ value: undefined as T, done: true });
-    }
-  }
-
-  public fail(err: unknown): void {
-    if (this.ended || this.hasError) return;
-    this.hasError = true;
-    this.error = err;
-    this.buffer.length = 0;
-    this.queuedBytes = 0;
-    while (this.waiters.length > 0) {
-      this.waiters.shift()!.reject(err);
-    }
-  }
-
-  public [Symbol.asyncIterator](): AsyncIterator<T> {
-    return {
-      next: (): Promise<IteratorResult<T>> => {
-        if (this.buffer.length > 0) {
-          const entry = this.buffer.shift()!;
-          this.queuedBytes = Math.max(0, this.queuedBytes - entry.bytes);
-          if (
-            this.paused &&
-            this.buffer.length <= MAX_QUEUED_ITEMS >> 1 &&
-            this.queuedBytes <= this.maxQueuedBytes >> 1
-          ) {
-            this.paused = false;
-            this.onResume?.();
-          }
-          return Promise.resolve({ value: entry.item, done: false });
-        }
-        if (this.hasError) {
-          return Promise.reject(this.error);
-        }
-        if (this.ended) {
-          return Promise.resolve({ value: undefined as T, done: true });
-        }
-        return new Promise<IteratorResult<T>>((resolve, reject) => {
-          this.waiters.push({ resolve, reject });
-        });
-      }
-    };
-  }
-}
-
-function normalizeError(err: unknown): {
-  status: GrpcStatusCode;
-  message: string;
-  metadata?: GrpcMetadata;
-} {
-  if (err instanceof GrpcError) {
-    return {
-      status: err.status,
-      message: err.details,
-      ...(err.metadata !== undefined ? { metadata: err.metadata } : {})
-    };
-  }
-  return {
-    status: GrpcStatus.INTERNAL,
-    message: 'Internal error'
-  };
-}
-
-function writeWithBackpressure(
-  stream: http2.ServerHttp2Stream,
-  frame: Uint8Array,
-  signal: AbortSignal
-): Promise<boolean> {
-  if (stream.closed || stream.destroyed || signal.aborted) {
-    return Promise.resolve(false);
-  }
-  let ok: boolean;
-  try {
-    ok = stream.write(frame);
-  } catch {
-    return Promise.resolve(false);
-  }
-  if (ok) return Promise.resolve(true);
-
-  return new Promise<boolean>((resolve) => {
-    let settled = false;
-    const finish = (result: boolean): void => {
-      if (settled) return;
-      settled = true;
-      stream.removeListener('drain', onDrain);
-      stream.removeListener('close', onStop);
-      stream.removeListener('error', onStop);
-      signal.removeEventListener('abort', onStop);
-      resolve(result);
-    };
-    const onDrain = (): void => finish(true);
-    const onStop = (): void => finish(false);
-    stream.once('drain', onDrain);
-    stream.once('close', onStop);
-    stream.once('error', onStop);
-    signal.addEventListener('abort', onStop, { once: true });
-  });
-}
-
-function decodeProtoSafe<T>(codec: ProtoCodec<T>, payload: Uint8Array, maxDepth: number): T {
-  try {
-    return codec.decode(payload, { maxDepth });
-  } catch (err) {
-    if (err instanceof GrpcError) throw err;
-    throw new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Invalid protobuf message');
-  }
-}
-
-/**
- * Creates a zero-dependency gRPC server backed by `node:http2`.
+ * Creates a zero-dependency gRPC server with its own HTTP/2.
  * Supports unary, server-streaming, client-streaming, and full-duplex bidirectional streaming.
  */
 export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
+  return createServer(options);
+}
+
+/** For the plugin: `hasGate` says for each call whether there is something for `authorize` to run. */
+export function createServer(options: GrpcServerOptions, hasGate: () => boolean = () => true): GrpcServer {
   assertGrpcRuntime();
 
   const maxMessageBytes = assertPositiveInt('maxMessageBytes', options.maxMessageBytes, DEFAULT_MAX_MESSAGE_BYTES);
@@ -480,9 +253,39 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
   }
 
   const interceptors: GrpcServerInterceptor[] = [];
-  const routes = new Map<string, { service: string; method: string; def: GrpcMethodDef<any, any> }>();
+  const routes = new Map<string, GrpcRoute>();
+  let routesVersion = 0;
   const services: Record<string, GrpcServiceDefinition> = Object.create(null) as Record<string, GrpcServiceDefinition>;
   const activeHandles = new Set<{ stop(timeoutMs?: number): Promise<void> }>();
+
+  const judge = (headers: HeaderBlock): Verdict => {
+    const refuse = (status: GrpcStatusCode, message: string): Verdict => ({
+      routes: routesVersion,
+      route: undefined,
+      refusal: Buffer.concat([
+        encodeLiteral('grpc-status', String(status)),
+        encodeLiteral('grpc-message', encodeGrpcMessage(message))
+      ]),
+      timeoutMs: undefined
+    });
+    if (headers.size > maxHeaderListBytes || headers.count > maxHeaderListPairs) {
+      return refuse(GrpcStatus.RESOURCE_EXHAUSTED, 'Header list exceeds limit');
+    }
+    if (headers.method !== 'POST') return refuse(GrpcStatus.UNIMPLEMENTED, 'gRPC requires HTTP POST');
+    if (!isGrpcContentType(headers.contentType)) {
+      return refuse(GrpcStatus.INVALID_ARGUMENT, 'Expected content-type: application/grpc');
+    }
+    const route = routes.get(headers.path);
+    if (route === undefined) {
+      return refuse(GrpcStatus.UNIMPLEMENTED, `Method not found: ${headers.path.slice(0, 128)}`);
+    }
+    return {
+      routes: routesVersion,
+      route,
+      refusal: undefined,
+      timeoutMs: parseGrpcTimeout(headers.timeout) ?? defaultTimeoutMs
+    };
+  };
 
   const serverApi: GrpcServer = {
     use(interceptor: GrpcServerInterceptor): GrpcServer {
@@ -502,8 +305,10 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
         if (!methodName || !/^[A-Za-z0-9_-]+$/.test(methodName) || !def || typeof def.handler !== 'function') {
           throw new TypeError(`[BareJS gRPC] Invalid method definition "${name}/${methodName}"`);
         }
-        routes.set(`/${name}/${methodName}`, { service: name, method: methodName, def });
+        const path = `/${name}/${methodName}`;
+        routes.set(path, { path, service: name, method: methodName, kind: def.kind ?? 'unary', def });
       }
+      routesVersion++;
       return serverApi;
     },
 
@@ -515,566 +320,91 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       assertGrpcRuntime();
       const host = listenOpts.host ?? '0.0.0.0';
       const reusePort = listenOpts.reusePort === true;
-      const scheme: 'http' | 'https' = listenOpts.tls ? 'https' : 'http';
-      const sessions = new Set<http2.ServerHttp2Session>();
-      const inFlight = new Set<Promise<void>>();
-      const activeControllers = new Set<AbortController>();
+      const connections = new Set<H2Connection>();
+      const running = new Set<Call>();
       let draining = false;
       let stopping: Promise<void> | undefined;
       /** Ends the wait of a stop that lets the calls finish. */
       let endDrain: (() => void) | undefined;
-      let onLastSession: (() => void) | undefined;
+      let onIdle: (() => void) | undefined;
+      const checkIdle = (): void => {
+        if (onIdle !== undefined && connections.size === 0 && running.size === 0) onIdle();
+      };
 
-      const baseOpts: http2.ServerOptions = {
-        maxSessionMemory: Math.max(1, Math.ceil(maxSessionMemory / (1024 * 1024))),
-        maxHeaderListPairs,
-        settings: {
+      const callHost: CallHost = {
+        scheme: listenOpts.tls ? 'https' : 'http',
+        maxMessageBytes,
+        maxDepth,
+        interceptors,
+        get authorize() {
+          return options.authorize !== undefined && hasGate() ? options.authorize : undefined;
+        },
+        shutdownSignal: options.shutdownSignal,
+        running,
+        finished(call: Call): void {
+          running.delete(call);
+          checkIdle();
+        }
+      };
+
+      /** Calls that came with the input that is being read, and that have a time limit. */
+      let timed: Call[] = [];
+      /** When that input came. */
+      let now = 0;
+
+      const handler: H2Handler = {
+        open(connection: H2Connection, id: number, sendWindow: number, headers: HeaderBlock): H2Stream {
+          let verdict = headers.verdict as Verdict | undefined;
+          if (verdict === undefined || verdict.routes !== routesVersion) headers.verdict = verdict = judge(headers);
+          const { route, timeoutMs } = verdict;
+          if (route === undefined) {
+            return new Refusal(connection, id, sendWindow, headers, verdict.refusal!);
+          }
+          let endsAt: number | undefined;
+          if (timeoutMs !== undefined) {
+            if (now === 0) now = performance.now();
+            endsAt = now + timeoutMs;
+          }
+          const call = new Call(callHost, connection, id, sendWindow, headers, route, endsAt);
+          if (endsAt !== undefined) timed.push(call);
+          return call;
+        },
+        settle(): void {
+          now = 0;
+          if (timed.length === 0) return;
+          const calls = timed;
+          timed = [];
+          for (const call of calls) call.arm();
+        }
+      };
+
+      const transport = await listenHttp2({
+        port,
+        host,
+        reusePort,
+        tls: listenOpts.tls,
+        handler,
+        connection: {
           maxConcurrentStreams,
-          maxHeaderListSize: maxHeaderListBytes
+          maxBufferedBytes: maxSessionMemory,
+          maxHeaderListBytes,
+          maxHeaderListPairs,
+          maxResetsPerSecond: maxRstPerSecond
+        },
+        onOpen(connection: H2Connection): void {
+          connections.add(connection);
+          // A TLS connection that came before the stop, and is ready only now
+          if (draining) connection.drain();
+        },
+        onClose(connection: H2Connection): void {
+          connections.delete(connection);
+          checkIdle();
         }
-      };
-
-      const toPem = (v: string | Uint8Array): string | Buffer =>
-        typeof v === 'string' ? v : Buffer.from(v.buffer, v.byteOffset, v.byteLength);
-      const toCa = (v: string | Uint8Array | Array<string | Uint8Array>): string | Buffer | Array<string | Buffer> =>
-        Array.isArray(v) ? v.map(toPem) : toPem(v);
-
-      const http2Server: http2.Http2Server | http2.Http2SecureServer = listenOpts.tls
-        ? http2.createSecureServer({
-            ...baseOpts,
-            key: toPem(listenOpts.tls.key),
-            cert: toPem(listenOpts.tls.cert),
-            ...(listenOpts.tls.ca !== undefined ? { ca: toCa(listenOpts.tls.ca) } : {}),
-            minVersion: 'TLSv1.2',
-            allowHTTP1: false
-          })
-        : http2.createServer(baseOpts);
-
-      const resetState = new WeakMap<http2.ServerHttp2Session, { count: number; windowStart: number }>();
-
-      const recordReset = (session: http2.ServerHttp2Session | undefined): void => {
-        if (!session || session.closed || session.destroyed) return;
-        const now = performance.now();
-        let state = resetState.get(session);
-        if (!state || now - state.windowStart >= 1000) {
-          state = { count: 1, windowStart: now };
-          resetState.set(session, state);
-          return;
-        }
-        state.count++;
-        if (state.count > maxRstPerSecond) {
-          // Close the session outside the stream event loop so nghttp2 finishes walking its
-          // receive buffer before the JS stream wrappers are torn down (nodejs/node#64850, #66515).
-          try {
-            session.goaway(http2.constants.NGHTTP2_ENHANCE_YOUR_CALM);
-          } catch {}
-          try {
-            session.close();
-          } catch {}
-          setImmediate(() => {
-            if (!session.destroyed) {
-              try {
-                session.destroy();
-              } catch {}
-            }
-          });
-        }
-      };
-
-      http2Server.on('sessionError', () => {});
-
-      http2Server.on('session', (session: http2.ServerHttp2Session) => {
-        sessions.add(session);
-        // A TLS connection that came before the stop, and is ready only now
-        if (draining) session.close();
-        session.on('error', () => {});
-        session.socket?.on('error', () => {});
-        session.once('close', () => {
-          sessions.delete(session);
-          if (sessions.size === 0) onLastSession?.();
-        });
       });
-
-      const handleStream = async (
-        stream: http2.ServerHttp2Stream,
-        headers: http2.IncomingHttpHeaders
-      ): Promise<void> => {
-        stream.on('error', () => {});
-        const session = stream.session as http2.ServerHttp2Session | undefined;
-        if (session?.closed || session?.destroyed) {
-          try {
-            stream.close();
-          } catch {}
-          return;
-        }
-        let finished = false;
-        let timedOut = false;
-        let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-        let responseStarted = false;
-        let rstCounted = false;
-        /** The client has left, or the reply is complete. */
-        const isGone = (): boolean => stream.closed || stream.destroyed;
-        /**
-         * Ends a request that the client is still sending, once the reply is complete. Otherwise the
-         * stream stays open, and each one takes up a place in `maxConcurrentStreams`.
-         * Call it with `setImmediate()`: the runtime then still checks the frames that came together.
-         */
-        const endRequest = (delayMs = 0): void => {
-          if (stream.readableEnded || isGone()) return;
-          const { localClose, remoteClose } = stream.state;
-          if (remoteClose === 1) {
-            // All of it is here already: read the rest, so that the stream can go
-            stream.resume();
-            return;
-          }
-          // node:http2 drops a reply that is still waiting to be sent when the stream is closed
-          if (localClose !== 1) {
-            setTimeout(endRequest, delayMs, Math.min(1000, delayMs * 2 + 1)).unref?.();
-            return;
-          }
-          stream.close(http2.constants.NGHTTP2_NO_ERROR);
-        };
-        const trailerState: { status: GrpcStatusCode; message: string; metadata?: GrpcMetadata } = {
-          status: GrpcStatus.OK,
-          message: ''
-        };
-
-        const countRstOnce = (): void => {
-          if (rstCounted) return;
-          rstCounted = true;
-          recordReset(session);
-        };
-
-        const cleanupTimer = (): void => {
-          if (deadlineTimer !== undefined) {
-            clearTimeout(deadlineTimer);
-            deadlineTimer = undefined;
-          }
-        };
-
-        const sendTrailersOnly = (
-          status: GrpcStatusCode,
-          message: string,
-          extra?: GrpcMetadata
-        ): void => {
-          if (finished || isGone()) return;
-          finished = true;
-          cleanupTimer();
-          const outHeaders: http2.OutgoingHttpHeaders = {
-            ':status': 200,
-            'content-type': 'application/grpc',
-            'grpc-status': String(status)
-          };
-          if (message) outHeaders['grpc-message'] = encodeGrpcMessage(message);
-          try {
-            if (!stream.headersSent) {
-              sendWithMetadata(outHeaders, [extra], (h) => stream.respond(h, { endStream: true }));
-              setImmediate(endRequest);
-            } else {
-              stream.close();
-            }
-          } catch {}
-        };
-
-        let errorLogged = false;
-        const failStream = (err: unknown): void => {
-          if (!errorLogged && !(err instanceof GrpcError)) {
-            errorLogged = true;
-            const label = typeof headers[':path'] === 'string' ? headers[':path'].slice(0, 128) : '<unknown>';
-            console.error(`[BareJS gRPC] Unhandled error in ${label}:`, err);
-          }
-          const norm = normalizeError(err);
-          if (!responseStarted && !stream.headersSent) {
-            sendTrailersOnly(norm.status, norm.message, norm.metadata);
-            return;
-          }
-          if (finished || isGone()) return;
-          finished = true;
-          cleanupTimer();
-          trailerState.status = norm.status;
-          trailerState.message = norm.message;
-          if (norm.metadata) trailerState.metadata = norm.metadata;
-          try {
-            stream.end();
-          } catch {}
-        };
-
-        // Track premature resets even on rejected streams (Rapid Reset mitigation)
-        stream.once('aborted', () => {
-          countRstOnce();
-        });
-        stream.once('close', () => {
-          if (!stream.writableEnded && stream.rstCode !== 0) {
-            countRstOnce();
-          }
-        });
-
-        if (draining) {
-          sendTrailersOnly(GrpcStatus.UNAVAILABLE, 'Server is shutting down');
-          return;
-        }
-
-        if (estimateHeaderBytes(headers) > maxHeaderListBytes) {
-          sendTrailersOnly(GrpcStatus.RESOURCE_EXHAUSTED, 'Header list exceeds limit');
-          return;
-        }
-
-        // The address of the call is `:authority`. A `host` header beside it may name another server.
-        if (typeof headers[':authority'] === 'string') delete headers.host;
-
-        const path = typeof headers[':path'] === 'string' ? headers[':path'] : '';
-        const httpMethod = typeof headers[':method'] === 'string' ? headers[':method'] : '';
-
-        if (httpMethod !== 'POST') {
-          sendTrailersOnly(GrpcStatus.UNIMPLEMENTED, 'gRPC requires HTTP POST');
-          return;
-        }
-        if (!isGrpcContentType(headers['content-type'])) {
-          sendTrailersOnly(GrpcStatus.INVALID_ARGUMENT, 'Expected content-type: application/grpc');
-          return;
-        }
-
-        const route = routes.get(path);
-        if (!route) {
-          sendTrailersOnly(GrpcStatus.UNIMPLEMENTED, `Method not found: ${path.slice(0, 128)}`);
-          return;
-        }
-
-        const kind: GrpcMethodKind = route.def.kind ?? 'unary';
-        const ac = new AbortController();
-        /** Nothing more can be sent. */
-        const isOver = (): boolean => finished || ac.signal.aborted || isGone();
-        activeControllers.add(ac);
-        const peerIp = session?.socket?.remoteAddress ?? '0.0.0.0';
-        const rawTimeout = typeof headers['grpc-timeout'] === 'string' ? headers['grpc-timeout'] : undefined;
-        const timeoutMs = parseGrpcTimeout(rawTimeout) ?? defaultTimeoutMs;
-        const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
-        // The timer goes by a clock that nobody can set
-        const endsAt = performance.now() + (timeoutMs ?? 0);
-        const hostShutdown = options.shutdownSignal?.();
-
-        const ctx: GrpcContext = {
-          service: route.service,
-          method: route.method,
-          path,
-          kind,
-          metadata: extractMetadata(headers),
-          responseMetadata: Object.create(null) as GrpcMetadata,
-          trailers: Object.create(null) as GrpcMetadata,
-          signal: ac.signal,
-          ...(hostShutdown ? { shutdownSignal: hostShutdown } : {}),
-          ...(deadline !== undefined ? { deadline } : {}),
-          peerIp,
-          state: {}
-        };
-
-        const ensureResponseStarted = (): void => {
-          if (responseStarted || finished || isGone() || stream.headersSent) return;
-          responseStarted = true;
-          stream.on('wantTrailers', () => {
-            if (isGone()) return;
-            const outTrailers: http2.OutgoingHttpHeaders = {
-              'grpc-status': String(trailerState.status)
-            };
-            if (trailerState.message) {
-              outTrailers['grpc-message'] = encodeGrpcMessage(trailerState.message);
-            }
-            try {
-              sendWithMetadata(outTrailers, [ctx.trailers, trailerState.metadata], (h) => stream.sendTrailers(h));
-            } catch {}
-            setImmediate(endRequest);
-          });
-          const outHeaders: http2.OutgoingHttpHeaders = {
-            ':status': 200,
-            'content-type': 'application/grpc'
-          };
-          try {
-            sendWithMetadata(outHeaders, [ctx.responseMetadata], (h) => stream.respond(h, { waitForTrailers: true }));
-          } catch {}
-        };
-
-        const abortByDeadline = (): void => {
-          if (finished) return;
-          timedOut = true;
-          const err = new GrpcError(GrpcStatus.DEADLINE_EXCEEDED, 'Deadline exceeded');
-          ac.abort(err);
-          failStream(err);
-        };
-
-        const scheduleDeadline = (): void => {
-          if (finished || deadline === undefined) return;
-          const remaining = endsAt - performance.now();
-          if (remaining <= 0) {
-            abortByDeadline();
-            return;
-          }
-          const step = Math.min(remaining, MAX_TIMEOUT_MS);
-          deadlineTimer = setTimeout(() => {
-            deadlineTimer = undefined;
-            if (finished) return;
-            if (performance.now() >= endsAt) {
-              abortByDeadline();
-            } else {
-              scheduleDeadline();
-            }
-          }, step);
-          deadlineTimer.unref?.();
-        };
-
-        if (deadline !== undefined) {
-          scheduleDeadline();
-        }
-
-        const abortByCancel = (): void => {
-          if (finished || timedOut) return;
-          finished = true;
-          cleanupTimer();
-          ac.abort(new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
-        };
-
-        stream.on('error', () => {
-          countRstOnce();
-          abortByCancel();
-        });
-        stream.on('aborted', abortByCancel);
-        stream.on('close', () => {
-          if (!finished && !stream.writableEnded) {
-            abortByCancel();
-          } else {
-            cleanupTimer();
-          }
-        });
-
-        const writeReplyMessage = async (reply: any): Promise<boolean> => {
-          if (isOver()) return false;
-          const encoded = route.def.response.encode(reply);
-          if (encoded.byteLength > maxMessageBytes) {
-            throw new GrpcError(
-              GrpcStatus.RESOURCE_EXHAUSTED,
-              `Response message size ${encoded.byteLength} exceeds limit ${maxMessageBytes}`
-            );
-          }
-          const framed = frameGrpcMessage(encoded);
-          ensureResponseStarted();
-          return writeWithBackpressure(stream, framed, ac.signal);
-        };
-
-        const finishOk = (reply?: any): void => {
-          if (finished || isGone()) return;
-          if (reply !== undefined) {
-            // Encode and validate size BEFORE committing response headers or setting finished = true
-            // so encoder failures propagate cleanly to failStream() as INTERNAL.
-            const encoded = route.def.response.encode(reply);
-            if (encoded.byteLength > maxMessageBytes) {
-              throw new GrpcError(
-                GrpcStatus.RESOURCE_EXHAUSTED,
-                `Response message size ${encoded.byteLength} exceeds limit ${maxMessageBytes}`
-              );
-            }
-            const framed = frameGrpcMessage(encoded);
-            ensureResponseStarted();
-            finished = true;
-            cleanupTimer();
-            try {
-              stream.end(framed);
-            } catch {}
-          } else {
-            ensureResponseStarted();
-            finished = true;
-            cleanupTimer();
-            try {
-              stream.end();
-            } catch {}
-          }
-        };
-
-        /** The messages of the client, for a handler that reads a stream. */
-        const readMessages = (): { queue: AsyncQueue<any>; error: () => unknown } | undefined => {
-          const queue = new AsyncQueue<any>(
-            maxMessageBytes,
-            () => { if (!isGone()) stream.pause(); },
-            () => { if (!isGone()) stream.resume(); }
-          );
-          let streamError: unknown;
-          const fail = (err: unknown): void => {
-            streamError = err;
-            queue.fail(err);
-          };
-          const decoder = createGrpcFrameDecoder(maxMessageBytes, (payload) => {
-            try {
-              queue.push(decodeProtoSafe(route.def.request, payload, maxDepth), payload.byteLength);
-            } catch (err) {
-              fail(err);
-            }
-          });
-          stream.on('data', (chunk: Uint8Array) => {
-            if (finished || streamError !== undefined) return;
-            try {
-              decoder.push(chunk);
-            } catch (err) {
-              fail(err);
-            }
-          });
-          stream.on('end', () => {
-            if (decoder.hasIncomplete()) {
-              queue.fail(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Incomplete gRPC frame'));
-            } else {
-              queue.end();
-            }
-          });
-          // Every way for a call to end early aborts the signal
-          if (isOver()) return undefined;
-          ac.signal.addEventListener('abort', () => queue.fail(ac.signal.reason), { once: true });
-          // For work that still reads after the handler has returned
-          stream.once('close', () => queue.fail(new GrpcError(GrpcStatus.CANCELLED, 'The call has ended')));
-          return { queue, error: () => streamError };
-        };
-
-        const writeReplies = async (result: unknown): Promise<void> => {
-          if (!isAsyncIterable<any>(result) && !isIterable<any>(result)) return;
-          for await (const item of result) {
-            if (isOver() || !(await writeReplyMessage(item))) break;
-          }
-        };
-
-        const executeHandler = async (): Promise<void> => {
-          if (isOver()) return;
-
-          if (kind === 'bidi-stream' || kind === 'client-stream') {
-            if (kind === 'bidi-stream') ensureResponseStarted();
-            const input = readMessages();
-            if (input === undefined) return;
-            const result = await route.def.handler(input.queue, ctx);
-            if (kind === 'bidi-stream') await writeReplies(result);
-            if (input.error() !== undefined) throw input.error();
-            finishOk(kind === 'client-stream' ? result : undefined);
-            return;
-          }
-
-          // Unary or server-stream: read single framed request
-          const singlePayload = await new Promise<Uint8Array>((resolve, reject) => {
-            let received: Uint8Array | undefined;
-            let settled = false;
-            const settleErr = (err: unknown): void => {
-              if (settled) return;
-              settled = true;
-              reject(err);
-            };
-            if (isOver()) {
-              settleErr(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
-              return;
-            }
-            const decoder = createGrpcFrameDecoder(maxMessageBytes, (payload) => {
-              if (received !== undefined) {
-                settleErr(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Expected a single request message'));
-                return;
-              }
-              received = payload;
-            });
-            stream.on('data', (chunk: Uint8Array) => {
-              if (settled || finished) return;
-              try {
-                decoder.push(chunk);
-              } catch (err) {
-                settleErr(err);
-              }
-            });
-            stream.on('end', () => {
-              if (settled) return;
-              if (decoder.hasIncomplete() || received === undefined) {
-                settleErr(new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Incomplete gRPC request frame'));
-                return;
-              }
-              settled = true;
-              resolve(received);
-            });
-            stream.once('close', () => {
-              if (!settled) {
-                settleErr(ac.signal.reason ?? new GrpcError(GrpcStatus.CANCELLED, 'Client cancelled request'));
-              }
-            });
-            ac.signal.addEventListener('abort', () => settleErr(ac.signal.reason), { once: true });
-          });
-
-          if (isOver()) return;
-          const reqObj = decodeProtoSafe(route.def.request, singlePayload, maxDepth);
-
-          if (kind === 'server-stream') {
-            ensureResponseStarted();
-            const result = await route.def.handler(reqObj, ctx);
-            await writeReplies(result);
-            finishOk();
-            return;
-          }
-
-          const reply = await route.def.handler(reqObj, ctx);
-          finishOk(reply);
-        };
-
-        try {
-          // Run BareJS middleware gate (if mounted via grpc() plugin) before decoding body or calling handler
-          if (options.authorize) {
-            const auth = await options.authorize({ path, headers, peerIp, scheme });
-            if (!auth.ok) {
-              const mapped = httpStatusToGrpcStatus(auth.status);
-              const msg = auth.status >= 500 && mapped === GrpcStatus.INTERNAL
-                ? 'Internal error'
-                : (auth.message ?? '');
-              sendTrailersOnly(mapped, msg);
-              return;
-            }
-            if (auth.user !== undefined) ctx.user = auth.user;
-            if (auth.state) Object.assign(ctx.state, auth.state);
-          }
-
-          if (isOver()) return;
-
-          let index = 0;
-          const runNext = async (): Promise<void> => {
-            if (isOver()) return;
-            if (index < interceptors.length) {
-              const fn = interceptors[index++]!;
-              await fn(ctx, runNext);
-              return;
-            }
-            await executeHandler();
-          };
-          await runNext();
-        } catch (err) {
-          failStream(err);
-        } finally {
-          cleanupTimer();
-          activeControllers.delete(ac);
-        }
-      };
-
-      http2Server.on('stream', (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
-        const task = handleStream(stream, headers);
-        inFlight.add(task);
-        task.finally(() => {
-          inFlight.delete(task);
-        });
-      });
-
-      await new Promise<void>((resolve, reject) => {
-        http2Server.once('error', reject);
-        const listenConfig: { port: number; host: string; reusePort?: boolean } = { port, host };
-        // Node.js has it on Linux only and throws elsewhere. app.listen() asks for it by default, and leaves it out there too.
-        if (reusePort && (process.versions.bun || process.platform === 'linux')) listenConfig.reusePort = true;
-        http2Server.listen(listenConfig, () => {
-          http2Server.removeListener('error', reject);
-          http2Server.on('error', () => {});
-          resolve();
-        });
-      });
-
-      const addr = http2Server.address() as AddressInfo;
-      const actualPort = addr.port;
-      const actualHost = addr.address;
 
       const handle: GrpcListeningServer = {
-        port: actualPort,
-        host: actualHost,
+        port: transport.port,
+        host: transport.host,
         stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
           if (stopping && !(timeoutMs > 0)) endDrain?.();
           return (stopping ??= close(timeoutMs));
@@ -1083,48 +413,24 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
       const close = async (timeoutMs: number): Promise<void> => {
         draining = true;
-
-        const closePromise = new Promise<void>((resolve) => {
-          http2Server.close(() => resolve());
-        });
-
-        for (const session of sessions) {
-          try {
-            if (!session.closed && !session.destroyed) {
-              session.close();
-            }
-          } catch {}
-        }
+        const closePromise = transport.close();
+        for (const connection of [...connections]) connection.drain();
 
         if (timeoutMs > 0) {
-          // Not only for the handlers: a reply is still on its way when its handler returns
-          const lastSession = new Promise<void>((resolve) => {
-            onLastSession = resolve;
-            if (sessions.size === 0) resolve();
+          await new Promise<void>((resolve) => {
+            endDrain = resolve;
+            // Not only the handlers: a reply is still on its way when its handler returns
+            onIdle = resolve;
+            const t = setTimeout(resolve, timerMs(timeoutMs));
+            t.unref?.();
+            checkIdle();
           });
-          await Promise.race([
-            Promise.allSettled([...inFlight, lastSession]),
-            new Promise<void>((resolve) => {
-              endDrain = resolve;
-              const t = setTimeout(resolve, timerMs(timeoutMs));
-              t.unref?.();
-            })
-          ]);
         }
 
-        for (const ac of activeControllers) {
-          if (!ac.signal.aborted) {
-            ac.abort(new GrpcError(GrpcStatus.UNAVAILABLE, 'Server shutting down'));
-          }
+        for (const call of [...running]) {
+          call.abort(new GrpcError(GrpcStatus.UNAVAILABLE, 'Server shutting down'));
         }
-        activeControllers.clear();
-
-        for (const session of sessions) {
-          try {
-            session.destroy();
-          } catch {}
-        }
-        sessions.clear();
+        for (const connection of [...connections]) connection.abort();
 
         await Promise.race([
           closePromise,

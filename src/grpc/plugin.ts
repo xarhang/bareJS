@@ -2,7 +2,7 @@ import type http2 from 'node:http2';
 import type { ProtoServiceLike } from './proto';
 import {
   assertGrpcRuntime,
-  createGrpcServer,
+  createServer,
   type GrpcListeningServer,
   type GrpcServer,
   type GrpcServerInterceptor,
@@ -112,8 +112,8 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
   let boundPort: number | undefined;
   let activeServer: GrpcServer | undefined;
 
-  const buildServer = (app?: any, gate?: any): GrpcServer => {
-    const server = createGrpcServer({
+  const buildServer = (app?: any, gate?: any, hasGate?: () => boolean): GrpcServer => {
+    const server = createServer({
       maxMessageBytes: options.maxMessageBytes,
       maxDepth: options.maxDepth,
       maxConcurrentStreams: options.maxConcurrentStreams,
@@ -164,7 +164,7 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
             }
           }
         : {})
-    });
+    }, hasGate);
 
     if (options.interceptors) {
       for (const interceptor of options.interceptors) {
@@ -205,7 +205,9 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       }
       const beforeMiddlewares = Array.isArray(app.groupMiddleware) ? [...app.groupMiddleware] : [];
       const gate = app._createGrpcGate(beforeMiddlewares);
-      const server = buildServer(app, gate);
+      // Without middleware and hooks, the gate lets every call through
+      const hasGate = (): boolean => beforeMiddlewares.length > 0 || app.requestHooks.length > 0;
+      const server = buildServer(app, gate, hasGate);
       activeServer = server;
 
       app._registerCompanion(({ hostname, reusePort }: { hostname: string; reusePort: boolean }) => {

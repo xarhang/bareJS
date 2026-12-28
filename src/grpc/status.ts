@@ -40,6 +40,24 @@ export class GrpcError extends Error {
   }
 }
 
+/** Maps an HTTP status code returned by BareJS middleware to a gRPC status code. */
+export function httpStatusToGrpcStatus(httpStatus: number): GrpcStatusCode {
+  switch (httpStatus) {
+    case 400: return GrpcStatus.INVALID_ARGUMENT;
+    case 401: return GrpcStatus.UNAUTHENTICATED;
+    case 403: return GrpcStatus.PERMISSION_DENIED;
+    case 404: return GrpcStatus.NOT_FOUND;
+    case 408:
+    case 504: return GrpcStatus.DEADLINE_EXCEEDED;
+    case 409: return GrpcStatus.ABORTED;
+    case 413:
+    case 429: return GrpcStatus.RESOURCE_EXHAUSTED;
+    case 501: return GrpcStatus.UNIMPLEMENTED;
+    case 503: return GrpcStatus.UNAVAILABLE;
+    default: return httpStatus >= 500 ? GrpcStatus.INTERNAL : GrpcStatus.UNKNOWN;
+  }
+}
+
 /**
  * Parses a `grpc-timeout` header value (units `H`, `M`, `S`, `m`, `u`, `n`) into milliseconds.
  * Returns `undefined` when missing or malformed.

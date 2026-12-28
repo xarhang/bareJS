@@ -339,21 +339,29 @@ describe('metrics()', () => {
 });
 
 describe('OpenAPI and MCP: references of a schema', () => {
-  const User = Z.object({ id: Z.string() }).meta({ id: 'User' });
-  const Tree: any = Z.object({ name: Z.string(), get kids() { return Z.array(Tree); } });
-  const Dated: any = Z.object({ at: Z.date(), get next() { return Dated.optional(); } });
+  // Zod 3, which the tests use on Deno, has no ids and no schemas that hold themselves, so JSON Schema and TypeBox stand in
+  const isZod4 = typeof (Z.object({}) as any).meta === 'function';
+  const user = (props: any, required: string[]) => ({ type: 'object', properties: { a: { $ref: '#/$defs/User' }, b: { $ref: '#/$defs/User' } }, required: ['a'], $defs: { User: { type: 'object', properties: props, required } } });
+  const zodUser = (shape: any) => (Z.object(shape) as any).meta({ id: 'User' });
+  const User = isZod4 ? zodUser({ id: Z.string() }) : { $ref: '#/$defs/User', $defs: user({ id: { type: 'string' } }, ['id']).$defs };
+  const Two = isZod4 ? Z.object({ a: User, b: User }) : user({ id: { type: 'string' } }, ['id']);
+  const Other = isZod4 ? Z.object({ a: zodUser({ other: Z.number() }) }) : user({ other: { type: 'number' } }, ['other']);
+  const Tree: any = isZod4
+    ? Z.object({ name: Z.string(), get kids() { return Z.array(Tree); } })
+    : { type: 'object', properties: { name: { type: 'string' }, kids: { type: 'array', items: { $ref: '#' } } }, required: ['name', 'kids'] };
+  const Dated: any = isZod4 ? Z.object({ at: Z.date(), get next() { return Dated.optional(); } }) : Z.object({ at: Z.date() });
   const Node = Type.Recursive((This) => Type.Object({ v: Type.String(), next: Type.Array(This) }));
   const plain = { type: 'object', properties: { a: { $ref: '#/definitions/a~1b' }, $ref: { type: 'string' } }, default: { $ref: '#/no' }, definitions: { 'a/b': { type: 'integer' } } };
   const app = new BareJS() as any;
-  app.post('/two', { body: Z.object({ a: User, b: User }), response: { 200: Z.object({ user: User }), 404: Tree } }, () => 1);
+  app.post('/two', { body: Two, response: { 200: Two, 404: Tree } }, () => 1);
   app.post('/user', { body: User }, () => 1);
   app.post('/tree', { body: Tree }, () => 1);
   app.post('/dated', { body: Dated }, () => 1);
   app.post('/node', { body: Node }, () => 1);
   app.post('/plain', { body: plain }, () => 1);
-  app.get('/q', { query: Z.object({ a: User, b: User }) }, () => 1);
+  app.get('/q', { query: Two }, () => 1);
   app.get('/q2', { query: Tree }, () => 1);
-  app.post('/other', { body: Z.object({ a: Z.object({ other: Z.number() }).meta({ id: 'User' }) }) }, () => 1);
+  app.post('/other', { body: Other }, () => 1);
 
   /** Follows every reference from the root of the document. */
   const refs = (doc: any): string[] => {
@@ -382,7 +390,7 @@ describe('OpenAPI and MCP: references of a schema', () => {
     expect(spec.components.schemas[body(spec, '/other').properties.a.$ref.split('/').pop()].properties).toEqual({ other: { type: 'number' } });
     expect(body(spec, '/plain')).toEqual({ type: 'object', properties: { a: { $ref: '#/components/schemas/a_b' }, $ref: { type: 'string' } }, default: { $ref: '#/no' } });
     expect(spec.paths['/q2'].get.parameters.map((p: any) => p.name)).toEqual(['name', 'kids']);
-    const dated = spec.components.schemas[body(spec, '/dated').$ref.split('/').pop()];
+    const dated = isZod4 ? spec.components.schemas[body(spec, '/dated').$ref.split('/').pop()] : body(spec, '/dated');
     expect(dated.properties.at).toEqual({ type: 'string', format: 'date-time' });
   });
 

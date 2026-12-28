@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http2';
-import { Call, type CallHost, type GrpcRoute } from './call';
+import { Call, type Authorize, type CallHost, type GrpcRoute } from './call';
 import { DEFAULT_MAX_MESSAGE_BYTES } from './framing';
 import { H2Stream, type H2Connection, type H2Handler } from './h2';
 import { encodeLiteral, type HeaderBlock } from './hpack';
@@ -123,6 +123,11 @@ export interface GrpcServer {
   stop(timeoutMs?: number): Promise<void>;
 }
 
+/** `authorize` of the plugin also gets the headers as they came. */
+interface PluginServerOptions extends Omit<GrpcServerOptions, 'authorize'> {
+  authorize?: Authorize;
+}
+
 /** What the plugin has besides the public methods. */
 export interface PluginGrpcServer extends GrpcServer {
   /** Answers gRPC on the port of the app. */
@@ -178,6 +183,7 @@ function assertNonNegativeInt(name: string, value: number | undefined, fallback:
 }
 
 function isGrpcContentType(header: string | string[] | undefined): boolean {
+  if (header === 'application/grpc') return true;
   if (typeof header !== 'string') return false;
   const semi = header.indexOf(';');
   const media = (semi === -1 ? header : header.slice(0, semi)).trim().toLowerCase();
@@ -223,7 +229,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 }
 
 /** For the plugin: `hasGate` says for each call whether there is something for `authorize` to run. */
-export function createServer(options: GrpcServerOptions, hasGate: () => boolean = () => true): PluginGrpcServer {
+export function createServer(options: PluginServerOptions, hasGate: () => boolean = () => true): PluginGrpcServer {
   assertGrpcRuntime();
 
   const maxMessageBytes = assertPositiveInt('maxMessageBytes', options.maxMessageBytes, DEFAULT_MAX_MESSAGE_BYTES);
@@ -265,33 +271,40 @@ export function createServer(options: GrpcServerOptions, hasGate: () => boolean 
   const services: Record<string, GrpcServiceDefinition> = Object.create(null) as Record<string, GrpcServiceDefinition>;
   const activeHandles = new Set<{ stop(timeoutMs?: number): Promise<void> }>();
 
+  const refuse = (status: GrpcStatusCode, message: string): Verdict => ({
+    routes: routesVersion,
+    route: undefined,
+    refusal: Buffer.concat([
+      encodeLiteral('grpc-status', String(status)),
+      encodeLiteral('grpc-message', encodeGrpcMessage(message))
+    ]),
+    timeoutMs: undefined
+  });
+
+  /** The last route that was found. Clients call one method many times. */
+  let lastRoute: GrpcRoute | undefined;
+  let lastRouteOf = 0;
+
   const judge = (headers: HeaderBlock): Verdict => {
-    const refuse = (status: GrpcStatusCode, message: string): Verdict => ({
-      routes: routesVersion,
-      route: undefined,
-      refusal: Buffer.concat([
-        encodeLiteral('grpc-status', String(status)),
-        encodeLiteral('grpc-message', encodeGrpcMessage(message))
-      ]),
-      timeoutMs: undefined
-    });
     if (headers.size > maxHeaderListBytes || headers.count > maxHeaderListPairs) {
       return refuse(GrpcStatus.RESOURCE_EXHAUSTED, 'Header list exceeds limit');
     }
+    const { path, contentType } = headers;
+    const timeoutMs = parseGrpcTimeout(headers.timeout) ?? defaultTimeoutMs;
+    if (path === lastRoute?.path && headers.method === 'POST' && contentType === 'application/grpc' && lastRouteOf === routesVersion) {
+      return { routes: routesVersion, route: lastRoute, refusal: undefined, timeoutMs };
+    }
     if (headers.method !== 'POST') return refuse(GrpcStatus.UNIMPLEMENTED, 'gRPC requires HTTP POST');
-    if (!isGrpcContentType(headers.contentType)) {
+    if (!isGrpcContentType(contentType)) {
       return refuse(GrpcStatus.INVALID_ARGUMENT, 'Expected content-type: application/grpc');
     }
-    const route = routes.get(headers.path);
+    const route = routes.get(path);
     if (route === undefined) {
-      return refuse(GrpcStatus.UNIMPLEMENTED, `Method not found: ${headers.path.slice(0, 128)}`);
+      return refuse(GrpcStatus.UNIMPLEMENTED, `Method not found: ${path.slice(0, 128)}`);
     }
-    return {
-      routes: routesVersion,
-      route,
-      refusal: undefined,
-      timeoutMs: parseGrpcTimeout(headers.timeout) ?? defaultTimeoutMs
-    };
+    lastRoute = route;
+    lastRouteOf = routesVersion;
+    return { routes: routesVersion, route, refusal: undefined, timeoutMs };
   };
 
   /** The calls and connections of one port. */

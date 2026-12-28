@@ -34,13 +34,19 @@ export interface GrpcRoute {
   readonly def: GrpcMethodDef<any, any>;
 }
 
+/** The headers come as the client sent them too, for work that can be kept for the next call with the same ones. */
+export type Authorize = (
+  req: GrpcAuthorizeRequest,
+  headers: HeaderBlock
+) => GrpcAuthorizeResult | Promise<GrpcAuthorizeResult>;
+
 /** What the calls of one server need to know of it. */
 export interface CallHost {
   readonly scheme: 'http' | 'https';
   readonly maxMessageBytes: number;
   readonly maxDepth: number;
   readonly interceptors: readonly GrpcServerInterceptor[];
-  readonly authorize: ((req: GrpcAuthorizeRequest) => GrpcAuthorizeResult | Promise<GrpcAuthorizeResult>) | undefined;
+  readonly authorize: Authorize | undefined;
   readonly shutdownSignal: (() => AbortSignal | undefined) | undefined;
   /** Calls with work that goes on after the current task, also when their client has left. */
   readonly running: Set<Call>;
@@ -797,12 +803,20 @@ export class Call extends H2Stream {
 
   /** Runs the middleware of the app, before the body is read. */
   private async passGate(authorize: NonNullable<CallHost['authorize']>): Promise<boolean> {
-    const auth = await authorize({
-      path: this.route.path,
-      headers: toRecord(this.headers, true) as IncomingHttpHeaders,
-      peerIp: this.connection.peerIp,
-      scheme: this.host.scheme
-    });
+    const { headers } = this;
+    let record: IncomingHttpHeaders | undefined;
+    const answer = authorize(
+      {
+        path: this.route.path,
+        get headers() {
+          return (record ??= toRecord(headers, true) as IncomingHttpHeaders);
+        },
+        peerIp: this.connection.peerIp,
+        scheme: this.host.scheme
+      },
+      headers
+    );
+    const auth = isThenable(answer) ? await answer : answer;
     if (!auth.ok) {
       const status = httpStatusToGrpcStatus(auth.status);
       const hidden = auth.status >= 500 && status === GrpcStatus.INTERNAL;

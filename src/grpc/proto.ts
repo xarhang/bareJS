@@ -163,6 +163,18 @@ function wireTypeFor(field: ProtoFieldDef<any>): number {
 
 const MAX_KEPT_WRITER = 65_536;
 
+/** Up to here the length takes one byte. */
+const SHORT_TEXT = 64;
+
+/** Reads bytes below 128 as text. Bun and Node.js have a function for it that is faster than a decoder. */
+const asciiText: (bytes: Uint8Array) => string = (() => {
+  const slice = (globalThis as any).Buffer?.prototype.latin1Slice;
+  return typeof slice === 'function' ? (bytes) => slice.call(bytes, 0, bytes.length) : (bytes) => textDecoder.decode(bytes);
+})();
+
+/** For the change between a BigInt and two numbers of 32 bits. */
+const halves = new DataView(new ArrayBuffer(8));
+
 class ByteWriter {
   public buf: Uint8Array;
   private view: DataView;
@@ -209,18 +221,24 @@ class ByteWriter {
       this.writeVarint32(n);
       return;
     }
-    // Proto3 negative int32 is encoded as 10-byte two's-complement 64-bit varint
-    this.writeVarint64(BigInt(n));
+    // Proto3 writes a negative int32 as 64 bits, which takes 10 bytes
+    this.writeHalves(n >>> 0, 0xffffffff);
   }
 
   public writeVarint64(value: bigint): void {
-    let v = BigInt.asUintN(64, value);
+    halves.setBigInt64(0, value, true);
+    this.writeHalves(halves.getUint32(0, true), halves.getUint32(4, true));
+  }
+
+  /** A varint of 64 bits, without the price of BigInt for each byte. */
+  private writeHalves(low: number, high: number): void {
     this.ensure(10);
-    while (v >= 0x80n) {
-      this.buf[this.pos++] = Number(v & 0x7fn) | 0x80;
-      v >>= 7n;
+    while (high > 0 || low >= 0x80) {
+      this.buf[this.pos++] = (low & 0x7f) | 0x80;
+      low = ((low >>> 7) | (high << 25)) >>> 0;
+      high >>>= 7;
     }
-    this.buf[this.pos++] = Number(v);
+    this.buf[this.pos++] = low;
   }
 
   public writeSint32(value: number): void {
@@ -285,6 +303,28 @@ class ByteWriter {
     this.writeBytesRaw(bytes);
   }
 
+  public writeString(text: string): void {
+    const { length } = text;
+    if (length <= SHORT_TEXT) {
+      // Most texts are short and ASCII, and then this takes less time than a call of the encoder
+      this.ensure(length + 1);
+      const { buf } = this;
+      let at = this.pos;
+      buf[at++] = length;
+      let all = 0;
+      for (let i = 0; i < length; i++) {
+        const c = text.charCodeAt(i);
+        all |= c;
+        buf[at + i] = c;
+      }
+      if (all < 0x80) {
+        this.pos = at + length;
+        return;
+      }
+    }
+    this.writeLengthDelimited(textEncoder.encode(text));
+  }
+
   public finish(): Uint8Array {
     return this.buf.slice(0, this.pos);
   }
@@ -315,17 +355,22 @@ class ByteReader {
   }
 
   public readVarint64(): bigint {
-    let result = 0n;
-    let shift = 0n;
-    while (this.pos < this.end) {
+    // 28, 28 and 8 bits
+    let first = 0;
+    let second = 0;
+    let third = 0;
+    for (let shift = 0; this.pos < this.end; shift += 7) {
       const b = this.buf[this.pos++]!;
-      if (shift === 63n && b > 1) {
-        throw new Error('[BareJS gRPC] Protobuf varint overflow');
-      }
-      result |= BigInt(b & 0x7f) << shift;
-      if ((b & 0x80) === 0) return result;
-      shift += 7n;
-      if (shift >= 70n) throw new Error('[BareJS gRPC] Protobuf varint overflow');
+      if (shift < 28) first |= (b & 0x7f) << shift;
+      else if (shift < 56) second |= (b & 0x7f) << (shift - 28);
+      else if (shift < 63) third |= b & 0x7f;
+      else if (b > 1) throw new Error('[BareJS gRPC] Protobuf varint overflow');
+      else third |= b << 7;
+      if (b >= 0x80) continue;
+      if (second === 0 && third === 0) return BigInt(first);
+      halves.setInt32(0, first | (second << 28), true);
+      halves.setInt32(4, (second >>> 4) | (third << 24), true);
+      return halves.getBigUint64(0, true);
     }
     throw new Error('[BareJS gRPC] Truncated protobuf varint');
   }
@@ -414,6 +459,16 @@ class ByteReader {
     const slice = this.buf.subarray(this.pos, this.pos + len);
     this.pos += len;
     return slice;
+  }
+
+  public readString(): string {
+    const bytes = this.readLengthDelimited();
+    if (bytes.length <= SHORT_TEXT) {
+      let all = 0;
+      for (let i = 0; i < bytes.length; i++) all |= bytes[i]!;
+      if (all < 0x80) return asciiText(bytes);
+    }
+    return textDecoder.decode(bytes);
   }
 
   public skipField(wireType: number): void {
@@ -553,7 +608,7 @@ function writeScalarValue(writer: ByteWriter, kind: ProtoFieldDef<any>['kind'], 
       writer.writeVarint32(value ? 1 : 0);
       return;
     case 'string':
-      writer.writeLengthDelimited(textEncoder.encode(String(value)));
+      writer.writeString(String(value));
       return;
     case 'bytes':
       writer.writeLengthDelimited(value instanceof Uint8Array ? value : new Uint8Array(value));
@@ -597,7 +652,7 @@ function readScalarValue(reader: ByteReader, kind: ProtoFieldDef<any>['kind']): 
     case 'bool':
       return reader.readVarint64() !== 0n;
     case 'string':
-      return textDecoder.decode(reader.readLengthDelimited());
+      return reader.readString();
     case 'bytes':
       return reader.readLengthDelimited().slice();
     default:

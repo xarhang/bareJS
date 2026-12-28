@@ -63,12 +63,16 @@ export function httpStatusToGrpcStatus(httpStatus: number): GrpcStatusCode {
  * Returns `undefined` when missing or malformed.
  */
 export function parseGrpcTimeout(header: string | undefined): number | undefined {
-  if (typeof header !== 'string' || header.length < 2) return undefined;
-  const unit = header.charAt(header.length - 1);
-  const raw = header.slice(0, -1);
-  if (!/^\d{1,8}$/.test(raw)) return undefined;
-  const value = Number(raw);
-  switch (unit) {
+  if (typeof header !== 'string') return undefined;
+  const digits = header.length - 1;
+  if (digits < 1 || digits > 8) return undefined;
+  let value = 0;
+  for (let i = 0; i < digits; i++) {
+    const d = header.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return undefined;
+    value = value * 10 + d;
+  }
+  switch (header[digits]) {
     case 'H': return value * 3_600_000;
     case 'M': return value * 60_000;
     case 'S': return value * 1000;

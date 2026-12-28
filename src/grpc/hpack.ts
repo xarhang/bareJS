@@ -120,6 +120,8 @@ export interface HeaderField {
   readonly name: string;
   readonly value: string;
   readonly kind: number;
+  /** What the name alone says, for the next value under it. */
+  readonly nameKind: number;
 }
 
 /** The headers of one request. Blocks are shared by the requests that sent the same bytes: never change one. */
@@ -146,15 +148,24 @@ export class HpackError extends Error {}
 
 const ENTRY_OVERHEAD = 32;
 const DEFAULT_TABLE_SIZE = 4096;
+const RING_SIZE = DEFAULT_TABLE_SIZE / ENTRY_OVERHEAD;
 
 /**
- * Huffman decoding, four bits at a time: `next[state << 4 | bits]` is the next state, and `symbol` holds the character
- * that ends there. No code is shorter than 5 bits, so there is one at most.
+ * Huffman decoding, a byte at a time: `HUFFMAN[state << 8 | byte]` has the next state, how many characters end in this byte
+ * (0 to 2, as no code is shorter than 5 bits), and these characters. All entries fit in 256 KB.
  */
-const HUFFMAN_NEXT = new Uint16Array(256 * 16);
-const HUFFMAN_SYMBOL = new Int16Array(256 * 16).fill(-1);
+const HUFFMAN = new Int32Array(256 * 256);
 const HUFFMAN_ACCEPT = new Uint8Array(256);
-const NO_STATE = 0xffff;
+const COUNT_SHIFT = 8;
+const FIRST_SHIFT = 10;
+const SECOND_SHIFT = 18;
+/** One of the characters is a control character, which no value may have. */
+const HUFFMAN_CONTROL = 1 << 26;
+/** No code goes on like this. */
+const HUFFMAN_BAD = 1 << 27;
+
+/** Not allowed in a value (RFC 9113, 8.2.1). A tab is. */
+const isControl = (c: number): boolean => (c < 0x20 && c !== 0x09) || c === 0x7f;
 
 (function buildHuffman(): void {
   // Inner nodes of the code tree. EOS is left out, so its path ends in NO_STATE
@@ -179,22 +190,27 @@ const NO_STATE = 0xffff;
     }
   }
   for (let state = 0; state < child.length; state++) {
-    for (let bits = 0; bits < 16; bits++) {
+    for (let byte = 0; byte < 256; byte++) {
       let node = state;
-      for (let i = 3; i >= 0; i--) {
-        const to = child[node]![((bits >> i) & 1) as 0 | 1];
+      let entry = 0;
+      let count = 0;
+      for (let i = 7; i >= 0; i--) {
+        const to = child[node]![((byte >> i) & 1) as 0 | 1];
         if (to === 0) {
-          node = NO_STATE;
+          entry = HUFFMAN_BAD;
+          node = 0;
           break;
         }
         if (to & LEAF) {
-          HUFFMAN_SYMBOL[(state << 4) | bits] = to & 0xff;
+          const sym = to & 0xff;
+          entry |= sym << (count++ === 0 ? FIRST_SHIFT : SECOND_SHIFT);
+          if (isControl(sym)) entry |= HUFFMAN_CONTROL;
           node = 0;
         } else {
           node = to;
         }
       }
-      HUFFMAN_NEXT[(state << 4) | bits] = node;
+      HUFFMAN[(state << 8) | byte] = entry | (count << COUNT_SHIFT) | node;
     }
   }
   // The padding is the start of EOS: up to 7 bits, all of them 1
@@ -225,30 +241,37 @@ const NAME_RE = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/;
 // eslint-disable-next-line no-control-regex
 const BAD_VALUE_RE = /[\x00-\x08\x0a-\x1f\x7f]/;
 
-function classify(name: string, value: string): number {
-  if (BAD_VALUE_RE.test(value)) return MALFORMED;
-  const known = KINDS.get(name);
-  if (known !== undefined) return known;
-  if (!NAME_RE.test(name)) return MALFORMED;
-  if (name === 'te' && value.toLowerCase() !== 'trailers') return MALFORMED;
-  return REGULAR;
+const kindOfName = (name: string): number => KINDS.get(name) ?? (NAME_RE.test(name) ? REGULAR : MALFORMED);
+
+function field(name: string, nameKind: number, value: string, badValue: boolean): HeaderField {
+  const malformed = badValue || (name === 'te' && value.toLowerCase() !== 'trailers');
+  return { name, value, kind: malformed ? MALFORMED : nameKind, nameKind };
 }
 
-const field = (name: string, value: string): HeaderField => ({ name, value, kind: classify(name, value) });
-
-const STATIC_FIELDS: readonly HeaderField[] = STATIC_TABLE.map(([name, value]) => field(name, value));
+const STATIC_FIELDS: readonly HeaderField[] = STATIC_TABLE.map(([name, value]) => field(name, kindOfName(name), value, false));
 
 const CACHED_BLOCKS = 4;
+/** After so many blocks in a row that were all new, only one in `MISSED_BLOCKS` is kept, as keeping one has its price. */
+const MISSED_BLOCKS = 16;
 const MAX_CACHED_BLOCK_BYTES = 512;
 
 /** Faster than `toString('latin1')` for short text. Bun and Node.js have it, but not their types. */
 const latin1 = (bytes: Buffer, start: number, end: number): string =>
   (bytes as Buffer & { latin1Slice(start: number, end: number): string }).latin1Slice(start, end);
 
+interface LiteralName {
+  /** With the length in front. */
+  readonly bytes: Uint8Array;
+  readonly name: string;
+  readonly nameKind: number;
+}
+
 /** Decodes the header blocks of one connection. */
 export class HpackDecoder {
-  /** Newest last: an entry is added for much less than with `unshift()`. */
-  private table: HeaderField[] = [];
+  /** A ring: `newest` is where the last entry is. Every entry counts 32 bytes at least, so there is always room. */
+  private readonly table: Array<HeaderField | undefined> = new Array(RING_SIZE).fill(undefined);
+  private newest = 0;
+  private entries = 0;
   private tableSize = 0;
   private maxTableSize = DEFAULT_TABLE_SIZE;
   /** Changes with the table. A block that was seen before means the same again only while it stands still. */
@@ -256,6 +279,11 @@ export class HpackDecoder {
   private pos = 0;
   private readonly seen: Array<{ bytes: Uint8Array; version: number; block: HeaderBlock } | undefined> = [];
   private seenNext = 0;
+  /** Blocks since the last one that was seen before. */
+  private missed = 0;
+  /** Whether the last text has a control character. */
+  private control = false;
+  private last: LiteralName | undefined = undefined;
   private scratch: Buffer = Buffer.allocUnsafe(256);
   private readonly maxListBytes: number;
   private readonly maxListPairs: number;
@@ -273,11 +301,16 @@ export class HpackDecoder {
       for (let k = 0; k < length; k++) {
         if (known.bytes[k] !== bytes[start + k]) continue next;
       }
+      this.missed = 0;
       return known.block;
     }
     const version = this.version;
     const block = this.read(bytes, start, end);
-    if (version === this.version && length <= MAX_CACHED_BLOCK_BYTES) {
+    if (
+      version === this.version &&
+      length <= MAX_CACHED_BLOCK_BYTES &&
+      (this.missed++ < MISSED_BLOCKS || this.missed % MISSED_BLOCKS === 0)
+    ) {
       this.seen[this.seenNext] = { bytes: new Uint8Array(bytes.subarray(start, end)), version, block };
       this.seenNext = (this.seenNext + 1) % CACHED_BLOCKS;
     }
@@ -319,8 +352,15 @@ export class HpackDecoder {
       } else {
         const add = (first & 0x40) !== 0;
         const index = this.integer(bytes, add ? 6 : 4, end);
-        const name = index === 0 ? this.text(bytes, end) : this.at(index).name;
-        f = field(name, this.text(bytes, end));
+        let name: string;
+        let nameKind: number;
+        if (index === 0) {
+          ({ name, nameKind } = this.literalName(bytes, end));
+        } else {
+          ({ name, nameKind } = this.at(index));
+        }
+        const value = this.text(bytes, end);
+        f = field(name, nameKind, value, this.control);
         if (add) this.add(f);
       }
 
@@ -382,9 +422,9 @@ export class HpackDecoder {
 
   private at(index: number): HeaderField {
     if (index > 0 && index <= STATIC_FIELDS.length) return STATIC_FIELDS[index - 1]!;
-    const entry = index === 0 ? undefined : this.table[this.table.length - (index - STATIC_FIELDS.length)];
-    if (entry === undefined) throw new HpackError('unknown index');
-    return entry;
+    const back = index - STATIC_FIELDS.length - 1;
+    if (index === 0 || back >= this.entries) throw new HpackError('unknown index');
+    return this.table[(this.newest - back) & (RING_SIZE - 1)]!;
   }
 
   private add(f: HeaderField): void {
@@ -393,17 +433,19 @@ export class HpackDecoder {
     this.evict(size);
     // One that is larger than the table only empties it
     if (size > this.maxTableSize) return;
-    this.table.push(f);
+    this.newest = (this.newest + 1) & (RING_SIZE - 1);
+    this.table[this.newest] = f;
+    this.entries++;
     this.tableSize += size;
   }
 
   private evict(room: number): void {
-    let gone = 0;
-    while (gone < this.table.length && this.tableSize + room > this.maxTableSize) {
-      const old = this.table[gone++]!;
+    while (this.entries > 0 && this.tableSize + room > this.maxTableSize) {
+      const at = (this.newest - --this.entries) & (RING_SIZE - 1);
+      const old = this.table[at]!;
+      this.table[at] = undefined;
       this.tableSize -= old.name.length + old.value.length + ENTRY_OVERHEAD;
     }
-    if (gone > 0) this.table.splice(0, gone);
   }
 
   private integer(bytes: Buffer, prefix: number, end: number): number {
@@ -418,6 +460,23 @@ export class HpackDecoder {
     }
   }
 
+  /** Some clients write a name out every time. Then it is mostly the same as the last one. */
+  private literalName(bytes: Buffer, end: number): LiteralName {
+    const start = this.pos;
+    const { last } = this;
+    if (last !== undefined && last.bytes.length <= end - start) {
+      let i = 0;
+      while (i < last.bytes.length && last.bytes[i] === bytes[start + i]) i++;
+      if (i === last.bytes.length) {
+        this.pos = start + i;
+        return last;
+      }
+    }
+    const name = this.text(bytes, end);
+    this.last = { bytes: new Uint8Array(bytes.subarray(start, this.pos)), name, nameKind: kindOfName(name) };
+    return this.last;
+  }
+
   private text(bytes: Buffer, end: number): string {
     if (this.pos >= end) throw new HpackError('header block cut');
     const huffman = (bytes[this.pos]! & 0x80) !== 0;
@@ -425,25 +484,36 @@ export class HpackDecoder {
     const start = this.pos;
     if (length > end - start) throw new HpackError('header block cut');
     this.pos = start + length;
-    if (!huffman) return latin1(bytes, start, start + length);
+    if (!huffman) {
+      const text = latin1(bytes, start, start + length);
+      if (length > 32) {
+        this.control = BAD_VALUE_RE.test(text);
+        return text;
+      }
+      // Cheaper than a call of the expression
+      this.control = false;
+      for (let i = start; i < start + length; i++) if (isControl(bytes[i]!)) this.control = true;
+      return text;
+    }
 
     // The shortest code has 5 bits
-    const longest = Math.ceil((length * 8) / 5);
+    const longest = Math.ceil((length * 8) / 5) + 2;
     if (this.scratch.length < longest) this.scratch = Buffer.allocUnsafe(longest * 2);
     const out = this.scratch;
     let n = 0;
     let state = 0;
+    let all = 0;
     for (let i = start; i < start + length; i++) {
-      const b = bytes[i]!;
-      let at = (state << 4) | (b >> 4);
-      if (HUFFMAN_SYMBOL[at]! >= 0) out[n++] = HUFFMAN_SYMBOL[at]!;
-      state = HUFFMAN_NEXT[at]!;
-      if (state === NO_STATE) throw new HpackError('bad Huffman code');
-      at = (state << 4) | (b & 15);
-      if (HUFFMAN_SYMBOL[at]! >= 0) out[n++] = HUFFMAN_SYMBOL[at]!;
-      state = HUFFMAN_NEXT[at]!;
-      if (state === NO_STATE) throw new HpackError('bad Huffman code');
+      const entry = HUFFMAN[(state << 8) | bytes[i]!]!;
+      all |= entry;
+      // Written in any case, and counted only if it is there. `longest` leaves room for that
+      out[n] = entry >> FIRST_SHIFT;
+      out[n + 1] = entry >> SECOND_SHIFT;
+      n += (entry >> COUNT_SHIFT) & 3;
+      state = entry & 0xff;
     }
+    if (all & HUFFMAN_BAD) throw new HpackError('bad Huffman code');
+    this.control = (all & HUFFMAN_CONTROL) !== 0;
     if (HUFFMAN_ACCEPT[state] !== 1) throw new HpackError('bad Huffman padding');
     return latin1(out, 0, n);
   }

@@ -1,4 +1,5 @@
 import { checkLimits } from './check-limit';
+import { LazyRequest } from './lazy-request';
 import { okInit } from './ok-init';
 import { BareRouter, type RouterCore, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes, type ExtractRouteParams } from './router';
 import { RadixNode } from './radix';
@@ -219,6 +220,27 @@ interface Lifecycle {
   others?: ServerHandle[];
   closed?: Promise<void>;
 }
+
+/** The headers of a gRPC call, as names and values in turn. Kept for all calls with the same headers. */
+interface GrpcCallView {
+  readonly url: string;
+  readonly rawHeaders: readonly string[];
+  headers?: Headers;
+}
+
+const noBody = (): ReadableStream<Uint8Array> => new ReadableStream({ start: (controller) => controller.close() });
+
+const grpcRequest = (call: GrpcCallView): Request => {
+  if (call.headers === undefined) {
+    call.headers = new Headers();
+    for (let i = 0; i < call.rawHeaders.length; i += 2) {
+      try {
+        call.headers.append(call.rawHeaders[i]!, call.rawHeaders[i + 1]!);
+      } catch {} // Allowed in HTTP/2, but not here
+    }
+  }
+  return new Request(call.url, { method: 'POST', headers: call.headers });
+};
 
 /** What a guest on the port of the app has to know. */
 interface PortHost {
@@ -1016,7 +1038,7 @@ export class BareJS<
     });
   }
 
-  private _grpcGrants = new WeakMap<Request, WsGrant>();
+  private _grpcGrants = new WeakMap<Request | LazyRequest, WsGrant>();
   private _companions: Array<(opts: { hostname: string; reusePort: boolean }) => { stop(closeActiveConnections?: boolean): Promise<void> | void; ready?: Promise<void> }> = [];
 
   /** @internal Builds an isolated sub-app that runs snapshotted middleware for companion gRPC calls. */
@@ -1034,7 +1056,7 @@ export class BareJS<
     const grants = this._grpcGrants;
     const grpcGateKey = Symbol.for('barejs.grpcGate');
     gate.use((ctx: Context, next: () => any) => {
-      const grant = grants.get(ctx.req)!;
+      const grant = grants.get(ctx._src)!;
       ctx.params = grant.params;
       ctx.set(WS_GRANT_KEY, grant);
       ctx.set(grpcGateKey as any, true);
@@ -1056,12 +1078,17 @@ export class BareJS<
   /** @internal Executes a companion gRPC middleware gate for a single RPC call. */
   public async _authorizeGrpc(
     gate: BareJS<any, any, any>,
-    req: Request,
+    call: GrpcCallView,
     peerIp?: string
   ): Promise<{ ok: true; data: { store: Map<any, any>; user?: any } } | { ok: false; response: Response }> {
     const grant: WsGrant = { params: {} };
+    if (!gate.compiled) gate.compile();
+    const lazyFetch = gate.fetch === gate.lazyFetch ? gate.lazyFetch : null;
+    const req = lazyFetch
+      ? new LazyRequest(call.url, 'POST', call as any, true, false, 0, () => grpcRequest(call), noBody)
+      : grpcRequest(call);
     this._grpcGrants.set(req, grant);
-    const response = await gate.fetch(req, peerIp);
+    const response = await (lazyFetch ?? gate.fetch)(req as Request, peerIp);
     return grant.data && response.status < 400 ? { ok: true, data: grant.data } : { ok: false, response };
   }
 

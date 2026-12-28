@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import type http2 from 'node:http2';
+import type { HeaderBlock } from './hpack';
 import type { ProtoServiceLike } from './proto';
 import type { ServeTlsOptions } from '../runtime/types';
 import type { SharedHost } from './share';
 import {
   assertGrpcRuntime,
   createServer,
+  type GrpcAuthorizeRequest,
   type GrpcListeningServer,
   type GrpcServer,
   type GrpcServerInterceptor,
@@ -64,23 +66,39 @@ export interface GrpcPlugin {
   toProto(packageName?: string): string;
 }
 
-function toWebHeaders(raw: http2.IncomingHttpHeaders): Headers {
-  const headers = new Headers();
-  for (const [key, value] of Object.entries(raw)) {
-    if (key.startsWith(':') || value === undefined) continue;
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        try {
-          headers.append(key, value[i]!);
-        } catch {}
-      }
-    } else {
-      try {
-        headers.set(key, value);
-      } catch {}
+const AUTHORITY_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/;
+
+/** What the middleware of the app sees of a call. The same for every call with the same headers. */
+interface WebView {
+  readonly url: string;
+  /** Names and values in turn, as in `rawHeaders` of node:http. */
+  readonly rawHeaders: string[];
+}
+
+/** Makes the address of a call in the app. The last one is kept, because a client mostly calls one method of one server. */
+const createUrlMaker = (): ((asked: string, path: string, scheme: string) => { url: string; authority: string }) => {
+  let last = { asked: '\n', path: '', scheme: '', url: '', authority: '' };
+  return (asked, path, scheme) => {
+    if (last.asked !== asked || last.path !== path || last.scheme !== scheme) {
+      const authority = AUTHORITY_RE.test(asked) && URL.canParse(`${scheme}://${asked}/`) ? asked : '127.0.0.1';
+      const url = new URL(`${scheme}://${authority}${path.startsWith('/') ? path : `/${path}`}`).href;
+      last = { asked, path, scheme, url, authority };
     }
+    return last;
+  };
+};
+
+function toWebView({ headers, path, scheme }: GrpcAuthorizeRequest, makeUrl: ReturnType<typeof createUrlMaker>): WebView {
+  const { url, authority } = makeUrl(headers[':authority'] ?? headers.host ?? '', path, scheme);
+  // As in every other request: `host` says which address the client has called
+  const rawHeaders = ['host', authority];
+  for (const key in headers) {
+    if (key.charCodeAt(0) === 58 || key === 'host') continue;
+    const value = headers[key]!;
+    if (typeof value === 'string') rawHeaders.push(key, value);
+    else for (const one of value) rawHeaders.push(key, one);
   }
-  return headers;
+  return { url, rawHeaders };
 }
 
 /** What `app.listen()` says about its server. */
@@ -146,6 +164,10 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
   let listening: GrpcListeningServer | undefined;
   let activeServer: GrpcServer | undefined;
 
+  /** Header blocks live as long as their connection remembers them. */
+  const views = new WeakMap<HeaderBlock, WebView>();
+  const makeUrl = createUrlMaker();
+
   const buildServer = (app?: any, gate?: any, hasGate?: () => boolean): PluginGrpcServer => {
     const server = createServer({
       maxMessageBytes: options.maxMessageBytes,
@@ -160,27 +182,10 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       ...(app ? { shutdownSignal: () => app.shutdownSignal } : {}),
       ...(app && gate
         ? {
-            authorize: async ({ path, headers, peerIp, scheme }) => {
-              const rawAuthority =
-                typeof headers[':authority'] === 'string'
-                  ? headers[':authority']
-                  : typeof headers.host === 'string'
-                    ? headers.host
-                    : '';
-              const authority =
-                /^(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/.test(rawAuthority) &&
-                URL.canParse(`${scheme}://${rawAuthority}/`)
-                  ? rawAuthority
-                  : '127.0.0.1';
-              const safePath = path.startsWith('/') ? path : `/${path}`;
-              const webHeaders = toWebHeaders(headers);
-              // As in every other request: `host` says which address the client has called
-              webHeaders.set('host', authority);
-              const req = new Request(`${scheme}://${authority}${safePath}`, {
-                method: 'POST',
-                headers: webHeaders
-              });
-              const res = await app._authorizeGrpc(gate, req, peerIp);
+            authorize: async (call: GrpcAuthorizeRequest, block: HeaderBlock) => {
+              let view = views.get(block);
+              if (view === undefined) views.set(block, (view = toWebView(call, makeUrl)));
+              const res = await app._authorizeGrpc(gate, view, call.peerIp);
               if (!res.ok) {
                 const status = res.response.status;
                 const message = status >= 500 ? 'Internal error' : await readErrorMessage(res.response);

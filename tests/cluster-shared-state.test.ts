@@ -26,6 +26,8 @@ import { appendFileSync } from 'node:fs';
 import { BareJS, bareAuth, idempotency, rateLimit, revokeToken } from ${url(entry)};
 import { memoryStore, toIdempotencyStore } from ${url(store)};
 import { defineWorkflow } from ${url(store.replace('store.', 'workflow.'))};
+const now = Date.now;
+Date.now = () => now() + Number(process.env.SHIFT);
 const log = (line) => appendFileSync(process.env.LOG, line + '\\n');
 const app = new BareJS();
 const store = memoryStore();
@@ -53,6 +55,9 @@ app.get('/exit', () => { setTimeout(() => process.exit(3), 20); return 'ok'; });
 app.cron('tick', 300, () => log('tick ' + process.pid));
 app.cron('first', 3_600_000, () => log('first'), { runOnStart: true });
 app.cron('own', 3_600_000, () => log('own ' + process.pid), { runOnStart: true, perWorker: true });
+app.cron('text', '* * * * *', () => log('text ' + Math.floor(Date.now() / 60_000)));
+app.cron('text-own', '* * * * *', () => log('mine ' + Math.floor(Date.now() / 60_000) + ' ' + process.pid), { perWorker: true });
+app.cron('text-first', '0 0 1 1 *', () => log('once'), { runOnStart: true });
 await app.listenCluster(Number(process.env.PORT), 2, '127.0.0.1', { engine: 'http' });
 `;
 
@@ -94,8 +99,10 @@ for (const [name, command, entry, store, isReady] of [
       const file = join(dir, 'app.mjs');
       writeFileSync(file, app(entry, store));
       writeFileSync(join(dir, 'log'), '');
+      // The clock of the app reaches a full minute after 6 seconds, for the jobs with a cron text
+      const shift = 54_000 - Date.now() % 60_000;
       main = spawn(command, [file], {
-        stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', NODE_CLUSTER_SCHED_POLICY: 'rr', PORT: String(port), LOG: join(dir, 'log') }
+        stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', NODE_CLUSTER_SCHED_POLICY: 'rr', PORT: String(port), LOG: join(dir, 'log'), SHIFT: String(shift) }
       });
       await bothServe();
     }, 30_000);
@@ -163,6 +170,16 @@ for (const [name, command, entry, store, isReady] of [
       expect(lines('first').length).toBe(1);
       expect(lines('own').length).toBe(3); // the main process runs the code of the app too
     });
+
+    it('cron() with a cron text runs once per time', async () => {
+      for (const end = Date.now() + 70_000; lines('mine').length < 2 && Date.now() < end;) await wait(100);
+      await wait(500);
+      const minutes = lines('text').map((l) => l.split(' ')[1]);
+      expect(minutes.length).toBeGreaterThanOrEqual(1);
+      expect(new Set(minutes).size).toBe(minutes.length);
+      expect(new Set(lines('mine').map((l) => l.split(' ')[2])).size).toBe(2);
+      expect(lines('once').length).toBe(1);
+    }, 80_000);
 
     it('revokeToken() holds in every worker, and a new worker knows all of it', async () => {
       const headers = { authorization: `Bearer ${await createToken({ id: 1, exp: Math.floor(Date.now() / 1000) + 600 }, SECRET)}` };

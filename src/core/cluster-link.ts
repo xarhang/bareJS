@@ -42,6 +42,10 @@ interface CronRun {
   running: boolean;
   /** The worker that runs the job each time, while it lives. */
   owner?: unknown;
+  /** Of a job with a cron text: the last of its times that was given out. */
+  slot?: number;
+  /** When that was, in the time of `performance.now()`, which nobody can set. */
+  slotAt?: number;
 }
 
 interface ClusterGlobal {
@@ -316,7 +320,29 @@ export const claimCronRun = (id: string, intervalMs: number, owner: unknown): bo
   return true;
 };
 
-/** Ends a run that `claimCronRun()` allowed. */
+/** For how long a time of a cron text stays given out. After that, the same time comes again only because the clock was set. */
+export const SLOT_TTL_MS = 3_600_000;
+
+/**
+ * Whether `owner` may run a job with a cron text for its time `slot`, which only one worker gets. `null` is the run at
+ * the start of the app.
+ */
+export const claimCronSlot = (id: string, slot: number | null, owner: unknown): boolean => {
+  const run = cronRuns.get(id);
+  const slotAt = performance.now();
+  if (run) {
+    if (slot === null || (run.slot !== undefined && slot <= run.slot && slotAt - run.slotAt! < SLOT_TTL_MS)) return false;
+    // Also when the run before still goes on: this time is skipped, and a worker that comes late must not run it
+    run.slot = slot;
+    run.slotAt = slotAt;
+    if (run.running) return false;
+  }
+  const now = Date.now();
+  cronRuns.set(id, { startedAt: now, endedAt: now, running: true, owner, slot: slot ?? undefined, slotAt });
+  return true;
+};
+
+/** Ends a run that `claimCronRun()` or `claimCronSlot()` allowed. */
 export const endCronRun = (id: string, owner: unknown): void => {
   const run = cronRuns.get(id);
   if (!run || run.owner !== owner) return;

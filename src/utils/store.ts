@@ -138,7 +138,7 @@ type Place = 'idempotency' | 'locks' | 'jobs';
 /** `undefined` for an entry that may be dropped when there are too many. */
 const placeOf = (key: string, value: any): Place | undefined => {
   if (key.startsWith('idem:')) return 'idempotency';
-  // The app has a fixed number of cron jobs and queues
+  // The app has a fixed number of cron jobs and queues. A job with a cron text has one key per run, for an hour.
   if (key.startsWith('cron:') || key.startsWith('bare:queue') || isQueueSnapshot(value)) return 'jobs';
   if (key.startsWith('wf:') && value?.status !== 'completed' && value?.status !== 'failed') return 'locks';
 };
@@ -150,6 +150,9 @@ const isQueueSnapshot = (value: any): boolean =>
 /** Belongs to something that has its place already, so it is not refused. */
 const isPartOfKept = (key: string): boolean =>
   key.startsWith('idem:data:') || key.startsWith('idem:owner:') || key.startsWith('wf:sleep-idx:');
+
+/** Jobs have no limit, but the keys of runs that are long over must not pile up. */
+const JOBS_BEFORE_PRUNE = 100;
 
 interface StoredValue { value: any; expiresAt: number }
 
@@ -180,10 +183,10 @@ const localStore = (maxEntries: number): BareStore => {
     while (cachedBytes > MAX_CACHED_BODY_CHARS) drop(cached.keys().next().value!);
   };
 
-  const prunedAt = { idempotency: 0, locks: 0 };
+  const prunedAt = { idempotency: 0, locks: 0, jobs: 0 };
   const makeRoomIn = (place: Place) => {
     const table = kept[place];
-    if (place === 'jobs' || table.size < maxEntries) return;
+    if (table.size < (place === 'jobs' ? JOBS_BEFORE_PRUNE : maxEntries)) return;
     const now = Date.now();
     if (now - prunedAt[place] >= 1000 || now < prunedAt[place]) {
       prunedAt[place] = now;
@@ -191,7 +194,7 @@ const localStore = (maxEntries: number): BareStore => {
         if (entry.expiresAt > 0 && now >= entry.expiresAt) table.delete(k);
       }
     }
-    if (table.size >= maxEntries) {
+    if (place !== 'jobs' && table.size >= maxEntries) {
       const what = place === 'locks' ? 'locks and unfinished workflows' : 'Idempotency-Keys';
       throw Object.assign(new Error(`[BareJS Store] memoryStore() is full of ${maxEntries} ${what} that must not be forgotten yet. Raise maxEntries, or use another store.`), { status: 503 });
     }

@@ -726,10 +726,32 @@ const app = new BareJS()
 ### Jobs at fixed times
 
 ```typescript
-app.cron('clean-up', 60_000, async () => { /* every minute */ }, { onError: (err) => console.error(err) });
+// Every 60 seconds, counted from the start of the app
+app.cron('clean-up', 60_000, async () => { /* ... */ }, { onError: (err) => console.error(err) });
+
+// Every Monday at 9:00 in Laos
+app.cron('weekly-report', '0 9 * * 1', async () => { /* ... */ }, { timezone: 'Asia/Vientiane' });
 ```
 
 A run never overlaps with the one before it. One worker of `listenCluster()` runs the job; for several machines, add `{ store }`.
+
+**Set `timezone` for a job at a time of the day.** Without it, the clock of the server counts, and many servers and containers run on UTC: there, `'0 9 * * *'` is 16:00 in Laos.
+
+A cron text has five parts: minute, hour, day of the month, month, and day of the week (0 and 7 are Sunday).
+
+| Text | Runs |
+| :--- | :--- |
+| `'0 9 * * 1'` or `'0 9 * * MON'` | Mondays at 9:00 |
+| `'*/15 * * * *'` | Every 15 minutes, at :00, :15, :30 and :45 |
+| `'0 8-17 * * MON-FRI'` | Each full hour from 8:00 to 17:00, on working days |
+| `'30 0 1,15 * *'` | On the 1st and the 15th at 0:30 |
+| `'0 0 13 * 5'` | On the 13th, and on every Friday: with both kinds of days, one is enough |
+| `'@hourly'`, `'@daily'`, `'@weekly'`, `'@monthly'`, `'@yearly'` | At the start of each |
+
+- A wrong text, an unknown time zone, and a date that never comes (30 February) throw a `RangeError` when the app starts.
+- **A time runs at most once.** A time that comes while the app is down, or while the run before still goes on, is left out. A job that has to finish after a crash belongs in a [`barejs/workflow`](#workflows-that-survive-a-restart) that the cron job starts.
+- When the clocks change for summer or winter, a job at a fixed time runs once that day. A job with `*` in the minute or hour follows the clock.
+- On Cloudflare Workers there is no `app.cron()`. Their Cron Triggers always use UTC, and there `1` is **Sunday**: write `MON`.
 
 <a id="background-queue-barejsqueue-signed-webhooks-barejswebhooks-prometheus-barejsmetrics--ai-streaming-barejsai"></a>
 ### Work after the reply, and webhooks

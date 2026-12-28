@@ -132,6 +132,124 @@ describeGrpc('gRPC metadata that HTTP/2 refuses', () => {
   });
 });
 
+describeGrpc('gRPC when things happen together', () => {
+  it('cuts the calls when a second stop() does not wait', async () => {
+    for (const stop of [(h: any) => h.stop(0), (_: any, server: GrpcServer) => server.stop(0)]) {
+      const server = createGrpcServer().service('S', { Hold: def(() => later(3000)) });
+      const { handle, client } = await start(server);
+      const { req, done } = open(client, '/S/Hold');
+      req.end(msg(1));
+      await later(50);
+      const began = performance.now();
+      const first = handle.stop(2500);
+      await later(20);
+      await stop(handle, server);
+      await Promise.all([first, done]);
+      expect(performance.now() - began).toBeLessThan(1500);
+    }
+  });
+
+  it('app.stop(true) after app.stop() cuts the calls too', async () => {
+    const plugin = grpc({ port: 0, host: '127.0.0.1', services: [defineService('S', { Hold: def(() => later(4000)) })] });
+    const app = new BareJS().use(plugin as any);
+    await app.listen(0, '127.0.0.1');
+    await until(() => plugin.port);
+    const client = http2.connect(`http://127.0.0.1:${plugin.port}`);
+    client.on('error', () => {});
+    cleanup.push(() => client.destroy());
+    const { req, done } = open(client, '/S/Hold');
+    req.end(msg(1));
+    await later(50);
+    const began = performance.now();
+    const first = app.stop();
+    await later(20);
+    await app.stop(true);
+    await Promise.all([first, done]);
+    expect(performance.now() - began).toBeLessThan(2000);
+  });
+
+  it('gives a handler nothing that came after a broken message', async () => {
+    const seen: any[] = [];
+    const read = async (input: AsyncIterable<M>) => {
+      await later(40);
+      try { for await (const m of input) seen.push(m.n); } catch (err: any) { seen.push(err.status); }
+      return { n: 0, s: '' };
+    };
+    const { call } = await start(createGrpcServer().service('S', { Up: def(read, 'client-stream') }));
+    const broken = frameGrpcMessage(new Uint8Array([0xff]));
+    expect((await call('/S/Up', Buffer.concat([msg(1), broken, msg(3)]))).status).toBe(GrpcStatus.INVALID_ARGUMENT);
+    expect(seen).toEqual([GrpcStatus.INVALID_ARGUMENT]);
+  });
+
+  it('keeps no timer of a call that has ended', async () => {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const long = new Set<unknown>();
+    globalThis.setTimeout = ((fn: any, ms: number, ...rest: any[]) => {
+      const timer = realSet(fn, ms, ...rest);
+      if (ms > 1_000_000) long.add(timer);
+      return timer;
+    }) as any;
+    globalThis.clearTimeout = ((timer: any) => { long.delete(timer); realClear(timer); }) as any;
+    cleanup.push(() => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; });
+    let begun = 0;
+    const { client, call } = await start(createGrpcServer().service('S', {
+      Go: def((m: M) => { begun += long.size; return m; }),
+      Fail: def(() => { throw new GrpcError(GrpcStatus.NOT_FOUND); }),
+      Hold: def((_: M, ctx: GrpcContext) => new Promise((r) => ctx.signal.addEventListener('abort', r)))
+    }));
+    const hours = { 'grpc-timeout': '99H' };
+    await call('/S/Go', msg(1), hours);
+    await call('/S/Fail', msg(1), hours);
+    const { req, done } = open(client, '/S/Hold', hours);
+    req.end(msg(1));
+    await later(30);
+    req.close(http2.constants.NGHTTP2_CANCEL);
+    await done;
+    expect(await until(() => long.size === 0, 1000)).toBe(true);
+    expect(begun).toBe(1);
+  });
+
+  it('sends the headers of a bidi call before the first message, and of a client stream with the reply', async () => {
+    const { client } = await start(createGrpcServer().service('S', {
+      Both: def(async function* (input: AsyncIterable<M>) { for await (const m of input) yield m; }, 'bidi-stream'),
+      Up: def(async (input: AsyncIterable<M>) => { for await (const _ of input); return { n: 9, s: '' }; }, 'client-stream')
+    }));
+    for (const [path, early] of [['/S/Both', true], ['/S/Up', false]] as const) {
+      const { req, done } = open(client, path);
+      let headers = false;
+      req.on('response', () => { headers = true; });
+      req.write(new Uint8Array(0));
+      (req as any).flushHeaders?.();
+      await until(() => headers, 150);
+      expect([path, headers]).toEqual([path, early]);
+      req.end(msg(1));
+      expect((await done).status).toBe(0);
+    }
+  });
+
+  it('does not run the next interceptor when the client has left', async () => {
+    let second = 0;
+    let left: Promise<unknown> | undefined;
+    const server = createGrpcServer().service('S', { Go: def((m: M) => m) });
+    server.use(async (ctx, next) => {
+      left = new Promise((r) => ctx.signal.addEventListener('abort', r));
+      await left;
+      await next();
+    });
+    server.use(async (_, next) => { second++; await next(); });
+    const { client } = await start(server);
+    const { req, done } = open(client, '/S/Go');
+    req.end(msg(1));
+    await until(() => left);
+    req.close(http2.constants.NGHTTP2_CANCEL);
+    await done;
+    await left;
+    await later(20);
+    expect(second).toBe(0);
+  });
+});
+
 describe('gRPC settings', () => {
   it('assertGrpcRuntime() knows Bun 1.5 and Node.js', () => {
     for (const v of ['1.5.0', '1.10.2', '2.0.0']) expect(() => assertGrpcRuntime(v, null)).not.toThrow();

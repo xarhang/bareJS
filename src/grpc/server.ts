@@ -520,7 +520,9 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       const inFlight = new Set<Promise<void>>();
       const activeControllers = new Set<AbortController>();
       let draining = false;
-      let stopped = false;
+      let stopping: Promise<void> | undefined;
+      /** Ends the wait of a stop that lets the calls finish. */
+      let endDrain: (() => void) | undefined;
       let onLastSession: (() => void) | undefined;
 
       const baseOpts: http2.ServerOptions = {
@@ -583,6 +585,8 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
 
       http2Server.on('session', (session: http2.ServerHttp2Session) => {
         sessions.add(session);
+        // A TLS connection that came before the stop, and is ready only now
+        if (draining) session.close();
         session.on('error', () => {});
         session.socket?.on('error', () => {});
         session.once('close', () => {
@@ -1070,61 +1074,65 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
       const handle: GrpcListeningServer = {
         port: actualPort,
         host: actualHost,
-        async stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
-          if (stopped) return;
-          stopped = true;
-          draining = true;
-          activeHandles.delete(handle);
+        stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
+          if (stopping && !(timeoutMs > 0)) endDrain?.();
+          return (stopping ??= close(timeoutMs));
+        }
+      };
 
-          const closePromise = new Promise<void>((resolve) => {
-            http2Server.close(() => resolve());
-          });
+      const close = async (timeoutMs: number): Promise<void> => {
+        draining = true;
 
-          for (const session of sessions) {
-            try {
-              if (!session.closed && !session.destroyed) {
-                session.close();
-              }
-            } catch {}
-          }
+        const closePromise = new Promise<void>((resolve) => {
+          http2Server.close(() => resolve());
+        });
 
-          if (timeoutMs > 0) {
-            // Not only for the handlers: a reply is still on its way when its handler returns
-            const lastSession = new Promise<void>((resolve) => {
-              onLastSession = resolve;
-              if (sessions.size === 0) resolve();
-            });
-            await Promise.race([
-              Promise.allSettled([...inFlight, lastSession]),
-              new Promise<void>((resolve) => {
-                const t = setTimeout(resolve, timerMs(timeoutMs));
-                t.unref?.();
-              })
-            ]);
-          }
-
-          for (const ac of activeControllers) {
-            if (!ac.signal.aborted) {
-              ac.abort(new GrpcError(GrpcStatus.UNAVAILABLE, 'Server shutting down'));
+        for (const session of sessions) {
+          try {
+            if (!session.closed && !session.destroyed) {
+              session.close();
             }
-          }
-          activeControllers.clear();
+          } catch {}
+        }
 
-          for (const session of sessions) {
-            try {
-              session.destroy();
-            } catch {}
-          }
-          sessions.clear();
-
+        if (timeoutMs > 0) {
+          // Not only for the handlers: a reply is still on its way when its handler returns
+          const lastSession = new Promise<void>((resolve) => {
+            onLastSession = resolve;
+            if (sessions.size === 0) resolve();
+          });
           await Promise.race([
-            closePromise,
+            Promise.allSettled([...inFlight, lastSession]),
             new Promise<void>((resolve) => {
-              const t = setTimeout(resolve, 200);
+              endDrain = resolve;
+              const t = setTimeout(resolve, timerMs(timeoutMs));
               t.unref?.();
             })
           ]);
         }
+
+        for (const ac of activeControllers) {
+          if (!ac.signal.aborted) {
+            ac.abort(new GrpcError(GrpcStatus.UNAVAILABLE, 'Server shutting down'));
+          }
+        }
+        activeControllers.clear();
+
+        for (const session of sessions) {
+          try {
+            session.destroy();
+          } catch {}
+        }
+        sessions.clear();
+
+        await Promise.race([
+          closePromise,
+          new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 200);
+            t.unref?.();
+          })
+        ]);
+        activeHandles.delete(handle);
       };
 
       activeHandles.add(handle);
@@ -1132,9 +1140,7 @@ export function createGrpcServer(options: GrpcServerOptions = {}): GrpcServer {
     },
 
     async stop(timeoutMs: number = drainTimeoutMs): Promise<void> {
-      const list = [...activeHandles];
-      activeHandles.clear();
-      await Promise.all(list.map((h) => h.stop(timeoutMs)));
+      await Promise.all([...activeHandles].map((h) => h.stop(timeoutMs)));
     }
   };
 

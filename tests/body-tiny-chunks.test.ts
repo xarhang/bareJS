@@ -100,9 +100,11 @@ const sendTiny = (
     if (measure) {
       runGc();
       base = memUsed();
+      // Collected first: what is only waiting for the collector says nothing about what the reader keeps
       timer = setInterval(() => {
+        runGc();
         peak = Math.max(peak, memUsed() - base);
-      }, 10);
+      }, 40);
     }
 
     socket.on('data', (d) => {

@@ -356,6 +356,25 @@ it('a limit that is NaN throws, instead of not existing', async () => {
   expect(await sendWebhook('https://example.com', {}, { secret: 'x'.repeat(32), timeoutMs: Infinity, fetchImpl })).toMatchObject({ ok: true });
 });
 
+it('a limit that is a word throws, instead of not existing', async () => {
+  const word = 'x' as any;
+  for (const name of ['max', 'windowMs', 'maxEntries']) expect(() => rateLimit({ [name]: word })).toThrow(`rateLimit(): "${name}" is not a number`);
+  for (const name of ['concurrency', 'maxQueueSize', 'retries', 'backoffMs']) expect(() => createQueue({ [name]: word })).toThrow('is not a number');
+  for (const name of ['maxEntries', 'maxKnownKeys']) expect(() => memoryStore({ [name]: word })).toThrow(`"${name}" is not a number`);
+  for (const name of ['maxKeys', 'maxBytes', 'maxKnownKeys']) expect(() => idempotency({ [name]: word })).toThrow('is not a number');
+  expect(() => createAgent({ maxSteps: word, model: {}, tools: [] } as any)).toThrow(/maxSteps/);
+  expect(() => tokenBudgetInterceptor({ maxTotalTokens: word })).toThrow(/maxTotalTokens/);
+  await expect(sendWebhook('https://example.com', {}, { secret: 'x'.repeat(32), retries: word })).rejects.toThrow(/retries/);
+  // An object is no limit either; digits from the environment are
+  expect(() => rateLimit({ max: {} as any })).toThrow(/max/);
+  const limited = new BareJS();
+  limited.use(rateLimit({ max: '2' as any, windowMs: 60_000 }));
+  limited.get('/', () => 'ok');
+  const statuses: number[] = [];
+  for (let i = 0; i < 3; i++) statuses.push((await limited.fetch(new Request('http://a.test/'))).status);
+  expect(statuses).toEqual([200, 200, 429]);
+});
+
 it('a missing middleware or handler throws', () => {
   expect(() => new BareEdge().use(undefined as any)).toThrow(TypeError);
   expect(() => new BareEdge().use([] as any)).toThrow(TypeError);

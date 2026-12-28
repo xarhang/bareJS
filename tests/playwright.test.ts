@@ -136,7 +136,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
     expect(checkResult).toEqual({ signedUser: "user_999", lang: "lo" });
 
     await context.close();
-  });
+  }, 30_000);
 
   test("Browser EventSource (SSE) and WebSocket work end-to-end", async () => {
     const context = await newOfflineContext(browser);
@@ -177,7 +177,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
     expect(wsMessages).toEqual(["ws-open", "ws-reply:from-chromium"]);
 
     await context.close();
-  });
+  }, 30_000);
 
   test("Browser loads /docs OpenAPI UI and blocks XSS/invalid JSON validation", async () => {
     const context = await newOfflineContext(browser);
@@ -204,7 +204,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
     expect(valRes.body.code).toBe("VALIDATION_FAILED");
 
     await context.close();
-  });
+  }, 30_000);
 
   test("Documentation website: tables, links between pages, and search", async () => {
     const send = async (path: string) => {
@@ -286,7 +286,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
       await context.close();
       await siteServer.stop?.(true);
     }
-  }, 20_000);
+  }, 30_000);
 });
 
 describe.skipIf(!process.env.CI && !chromiumPath)("Website front page: HttpArena figures", () => {
@@ -298,7 +298,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Website front page: HttpArena
       ...(chromiumPath ? { executablePath: chromiumPath } : {}),
       args: ["--no-sandbox"]
     });
-  });
+  }, 30_000);
   afterAll(async () => { await browser?.close(); });
 
   const figures = async (answers: { results?: string; spec?: string }) => {

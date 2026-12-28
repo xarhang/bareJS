@@ -651,9 +651,20 @@ const runServer = async (c: Extract<Case, { kind: 'server' }>, t: Target): Promi
   const isRegistered = c.path === '/fuzz.Svc/Echo' || c.path === '/fuzz.Svc/Fail';
   const badFrame = c.rawFlag !== 0 || c.rawLen > 4096 || (c.rawLen >= 0 && c.rawLen !== Math.min(c.payload.length, 64));
   if (c.method === 'POST' && (c.ct === 'grpc' || c.ct === 'grpc+proto') && c.auth === 'valid' && isRegistered && res.status >= 0) {
-    if (c.failShape === 'mw-throw' || (c.path === '/fuzz.Svc/Fail' && !badFrame)) {
-      if (res.status !== G.GrpcStatus.INTERNAL && !(zeroDeadline && res.status === G.GrpcStatus.DEADLINE_EXCEEDED)) {
-        fail('grpc: unexpected error status for internal throw', { c, res });
+    const fails = c.failShape === 'mw-throw' || (c.path === '/fuzz.Svc/Fail' && !badFrame);
+    // Bytes that are not a message never get to the handler that throws
+    let isMessage = true;
+    if (fails && c.failShape !== 'mw-throw') {
+      try {
+        Msg.decode(body.subarray(5));
+      } catch {
+        isMessage = false;
+      }
+    }
+    if (fails) {
+      const expected = isMessage ? G.GrpcStatus.INTERNAL : G.GrpcStatus.INVALID_ARGUMENT;
+      if (res.status !== expected && !(zeroDeadline && res.status === G.GrpcStatus.DEADLINE_EXCEEDED)) {
+        fail(isMessage ? 'grpc: unexpected error status for internal throw' : 'grpc: unexpected error status for a message that is not protobuf', { c, res });
       }
     }
   }

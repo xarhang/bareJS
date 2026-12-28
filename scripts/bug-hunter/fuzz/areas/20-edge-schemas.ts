@@ -153,6 +153,8 @@ const toZod = (z: any, n: Node): any => {
 };
 /** Whether the schema names every field that it lets through. */
 const isClosed = (n: Node): boolean => n.k === 'any' || n.k === 'record' || n.k === 'not' || n.k === 'union' || n.k === 'both' || n.extra === 'string'
+  // Without a schema for its items, a list takes anything
+  || ((n.k === 'arr' || n.k === 'tuple') && !n.of?.length)
   ? false
   : [...(n.of ?? []), ...(n.props ?? []).map(([, one]) => one)].every(isClosed);
 

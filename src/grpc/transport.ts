@@ -109,7 +109,7 @@ class BunSocket implements H2Socket {
 
   public write(bytes: Buffer, length: number): boolean {
     if (this.ended) return false;
-    const taken = this.restBytes > 0 ? 0 : Math.max(0, this.socket.write(bytes, 0, length));
+    const taken = this.restBytes > 0 ? 0 : this.send(bytes, 0, length);
     if (taken === length) return false;
     this.rest.push(Buffer.from(bytes.subarray(taken, length)));
     this.restBytes += length - taken;
@@ -120,10 +120,21 @@ class BunSocket implements H2Socket {
     return this.restBytes;
   }
 
+  private send(bytes: Buffer, offset: number, length: number): number {
+    const taken = this.socket.write(bytes, offset, length);
+    if (taken >= 0) return taken;
+    // The client has gone. Bun does not say so while the socket is paused, so nothing would ever end the calls
+    queueMicrotask(() => {
+      this.connection?.abort();
+      this.destroy();
+    });
+    return 0;
+  }
+
   public drain(): void {
     while (this.rest.length > 0) {
       const first = this.rest[0]!;
-      const taken = Math.max(0, this.socket.write(first, 0, first.length));
+      const taken = this.send(first, 0, first.length);
       this.restBytes -= taken;
       if (taken < first.length) {
         this.rest[0] = first.subarray(taken);

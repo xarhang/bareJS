@@ -438,6 +438,31 @@ describeGrpc('gRPC against clients that attack', () => {
     expect(await until(() => ended === 1)).toBe(true);
   }, 20_000);
 
+  it('ends the handler of every client that leaves in the middle of a large reply', async () => {
+    let begun = 0;
+    let ended = 0;
+    const first = Buffer.concat([PREFACE, settings([4, 0x7fffffff]), frame(WINDOW, 0, 0, u32(0x7fff0000 - 65_535))]);
+    const { port } = await start(createGrpcServer().service('S', {
+      Go: def(async function* () {
+        begun++;
+        try { for (;;) yield { n: 1, s: 'x'.repeat(10_000) }; } finally { ended++; }
+      }, 'server-stream')
+    }));
+    for (let round = 0; round < 6; round++) {
+      await Promise.all([0, 1, 2, 3].map(async (k) => {
+        const i = round * 4 + k;
+        const c = await connect(port, first);
+        c.socket.pause();
+        c.send(...call(1));
+        await later(20 + ((i * 7) % 60));
+        c.socket.resume();
+        await later((i * 13) % 25);
+        c.socket.destroy();
+      }));
+    }
+    expect(await until(() => begun === 24 && ended === 24)).toBe(true);
+  }, 20_000);
+
   it('answers no more PINGs than a client reads', async () => {
     const { client: c } = await start(echo());
     c.socket.pause();

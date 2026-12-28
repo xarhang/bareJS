@@ -163,7 +163,7 @@ test('creates an order', async () => {
 - **Query**: `query: Type.Object({ limit: Type.Optional(Type.Integer()) })` turns text into numbers. With Zod, write `z.coerce.number()`.
 - **Repeated requests**: `app.post('/pay', idempotency(), handler)` runs once per `Idempotency-Key` header and caller.
 - **Metrics with a password**: `app.use(basicAuth({ user, pass }), metrics())` as the last line, after all routes and `mcp()`. The password then holds only for `/metrics`, and all routes are counted. In a `group()`, it counts only the routes of the group.
-- **App**: `use`, `group`, `route`, `derive`, `macro`, `ws`, `rpc`, `docs`, `cron(name, ms, fn)`, `onRequest`, `onResponse`, `onError`, `setNotFound`, `onStart`, `onDrain`, `onStop`, `trustProxy`, `useLog`, `request`, `listen`, `listenCluster`, `stop`.
+- **App**: `use`, `group`, `route`, `derive`, `macro`, `ws`, `rpc`, `docs`, `cron(name, msOrCronText, fn)`, `onRequest`, `onResponse`, `onError`, `setNotFound`, `onStart`, `onDrain`, `onStop`, `trustProxy`, `useLog`, `request`, `listen`, `listenCluster`, `stop`.
 
 ## Typed client
 

@@ -5,6 +5,7 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **`app.cron()` at a time of the day**: the second argument can be a cron text, such as `app.cron('report', '0 9 * * 1', fn, { timezone: 'Asia/Vientiane' })`. Milliseconds work as before. Without `timezone`, the clock of the server counts. Each time runs at most once, also with `listenCluster()` or a shared `store`, and when the clocks change.
 - **`barejs/grpc`**: zero-dependency gRPC server subpath over `node:http2` (Bun 1.5+, Node.js 20+; separate port, not included in `barejs/edge`). Define messages in TypeScript with explicit field numbers via `proto`, emit `.proto` IDL with `toProto()`, declare services with `defineService()`, and mount with `app.use(grpc({ port, services }))`. Supports unary, server-streaming, client-streaming, and bidirectional streaming, TLS (`h2`), `reusePort`, `grpc-timeout` + cancel wired to a single `AbortSignal`, BareJS middleware integration (`ctx.user`, `401`/`403`/`429` mapping, `csrf()` bypass via internal gate symbol), bidirectional backpressure, graceful `app.stop()` drain, fatal startup error propagation, and limits for message size (4 MiB checked from the 5-byte header), nesting depth, 10-byte varints, strict UTF-8, streams/memory/headers per connection, and HTTP/2 Rapid Reset.
 
 ### Fixed

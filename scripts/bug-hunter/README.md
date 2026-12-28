@@ -12,7 +12,7 @@ Looks for bugs with random input, changed code and wrong options. It runs in Git
 
 ## Area fuzzer
 
-Every night, each area runs for 10 minutes. After a change of `src/` on `main` it is 5 minutes. For a longer look, for example before a larger release, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes (45 when left empty). The settings are in `schedule.ts`. Areas 19–20 are reserved for cron and edge schema; Area 18 covers gRPC (`18-grpc.ts`), Area 21 (`21-chunked-body.ts`) checks response parity and linear CPU/memory across 16 KB, 64 B and 1 B chunks over raw `node:net`, and Area 22 (`22-release-diff.ts`) compares the latest published npm release against the current `dist/` build (intentional diffs go in `EXCLUSIONS` with a PR number and reason, and the list must be emptied after each release).
+Every night, each area runs for 10 minutes. After a change of `src/` on `main` it is 5 minutes. For a longer look, for example before a larger release, open the workflow under **Actions**, choose **Run workflow** and give the areas and minutes (45 when left empty). The settings are in `schedule.ts`. Area 19 (`19-cron.ts`) runs `app.cron()` with a cron text on a simulated clock and compares it with a walk over every minute; area 20 is reserved for edge schema; Area 18 covers gRPC (`18-grpc.ts`), Area 21 (`21-chunked-body.ts`) checks response parity and linear CPU/memory across 16 KB, 64 B and 1 B chunks over raw `node:net`, and Area 22 (`22-release-diff.ts`) compares the latest published npm release against the current `dist/` build (intentional diffs go in `EXCLUSIONS` with a PR number and reason, and the list must be emptied after each release).
 
 ```sh
 bun scripts/bug-hunter/fuzz/run.ts --areas=1,6 --seconds=60

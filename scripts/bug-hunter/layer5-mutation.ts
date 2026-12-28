@@ -224,7 +224,6 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/mutation-validators.test.ts',
       'tests/phase3-validation-serialization.test.ts',
       'tests/standard-schema-libraries.test.ts',
-      'tests/wrapped-middleware.test.ts',
       'tests/security-hardening.test.ts',
       'tests/phase13-core-redteam-audit.test.ts'
     ]
@@ -349,14 +348,26 @@ function collectMutants(target: MutationTarget, sourceText: string): Mutant[] {
   return mutants;
 }
 
-function createSandbox(repoRoot: string): string {
+export function createSandbox(repoRoot: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'barejs-mutate-'));
   cpSync(join(repoRoot, 'src'), join(dir, 'src'), { recursive: true });
   cpSync(join(repoRoot, 'tests'), join(dir, 'tests'), { recursive: true });
-  cpSync(join(repoRoot, 'package.json'), join(dir, 'package.json'));
-  cpSync(join(repoRoot, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+  for (const file of ['package.json', 'tsconfig.json', 'jsr.json']) cpSync(join(repoRoot, file), join(dir, file));
   symlinkSync(join(repoRoot, 'node_modules'), join(dir, 'node_modules'), 'dir');
   return dir;
+}
+
+/**
+ * Throws when the tests of a target do not pass on the unchanged source: every mutant would count as killed, a false 100%.
+ * `dist/` is not in the sandbox, since a test of the built package never sees the changed source.
+ */
+export async function assertCleanBaseline(dir: string, targets: Pick<MutationTarget, 'name' | 'tests'>[]): Promise<void> {
+  for (const { name, tests } of targets) {
+    const outcome = await runTestsInDir(dir, tests);
+    if (outcome !== 'survived') {
+      throw new Error(`The tests of mutation target "${name}" ${outcome === 'timeout' ? 'time out' : 'fail'} without any mutation, so its score would be false`);
+    }
+  }
 }
 
 async function runTestsInDir(dir: string, tests: string[], timeoutMs = 20_000): Promise<'killed' | 'survived' | 'timeout'> {
@@ -475,6 +486,7 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
   let cursor = 0;
 
   try {
+    await assertCleanBaseline(sandboxes[0]!, targets);
     await Promise.all(
       sandboxes.map(async (sandboxDir) => {
         while (true) {

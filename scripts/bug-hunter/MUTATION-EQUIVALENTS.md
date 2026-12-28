@@ -14,6 +14,8 @@ The tests of a target must pass in the copy that the mutation run makes, or ever
 | `auth` | 94.4% | 90 |
 | `jwt-algs` | 92.9% | 90 |
 | `context` | 90.7% | 90 |
+| `queue` | 92.2% | 90 |
+| `mcp` | 90.1% | 90 |
 | `validators` | 93.1% | 90 |
 | `native-schema` | 91.9% | 90 |
 | `accept-encoding` | 100% | 90 |
@@ -45,6 +47,16 @@ The tests of a target must pass in the copy that the mutation run makes, or ever
 - `isZodBody`: Zod errors are caught in `compileSingleSchema()`.
 - `root && isNativeRefSchema(root)`: TypeBox throws on such a `$ref`, and the same fallback runs.
 - Real gaps, not equivalent: `FormatRegistry.Has(name)`, `schema.type` in `validate()`, and `root !== schema` for a schema that refers to itself.
+
+## `queue`
+- `unref()` of the timer of `restore()`, and waiters of `drain()` that stay in the list after a timeout: only kept a little longer.
+- `>` against `>=` where the work would be on nothing.
+
+## `mcp`
+- `__proto__`, `constructor` and `prototype` are left out by the JSON parser and again from the arguments: each check alone is enough.
+- The second search for path parameters: OpenAPI has found them already.
+- The size of a body without a stream: no engine gives such a request a body.
+- `origin !== 'http://localhost'`: the parts of the path are encoded before. Second line of defence.
 
 ## `native-schema`
 - The ranges of month and day: `Date.UTC()` and back gives another date.

@@ -46,6 +46,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
   {
     name: 'queue',
     file: 'src/utils/queue.ts',
+    minScore: 90,
     tests: [
       'tests/mutation-queue.test.ts',
       'tests/audit-fuzz.test.ts',
@@ -67,6 +68,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
   {
     name: 'mcp',
     file: 'src/utils/mcp.ts',
+    minScore: 90,
     tests: [
       'tests/mutation-mcp.test.ts',
       'tests/limits-not-a-number.test.ts',

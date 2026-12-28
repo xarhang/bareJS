@@ -300,9 +300,9 @@ describe('mcp: other kinds of app and route', () => {
   });
 
   it('needs a wildcard under a fixed part only when the route says so', async () => {
-    const app = withMcp({}, (a) => a.get('/w/*', () => 'w'));
-    expect(text(await call(app, 'get_w_wildcard', {}))).toBe('w');
-    expect(text(await call(app, 'get_w_wildcard', { wildcard: null }))).toBe('w');
+    const app = withMcp({}, (a) => a.get('/w/*', (ctx: any) => new URL(ctx.req.url).pathname));
+    expect(text(await call(app, 'get_w_wildcard', {}))).toBe('/w');
+    expect(text(await call(app, 'get_w_wildcard', { wildcard: null }))).toBe('/w');
   });
 });
 
@@ -370,13 +370,16 @@ describe('mcp: calling a tool', () => {
     expect((await at('2', deep)).body.error.code).toBe(-32000);
   });
 
-  it('stops reading a stream when the client has left', async () => {
+  it.each(['while it is read', 'before'])('stops reading a stream when the client has left %s', async (when) => {
     let cancelled = false;
-    const slow = withMcp({}, (a) => a.get('/slow', () => new Response(new ReadableStream({
-      start(c) { c.enqueue(new Uint8Array([97])); },
-      cancel() { cancelled = true; }
-    }))));
     const gone = new AbortController();
+    const slow = withMcp({}, (a) => a.get('/slow', () => {
+      if (when === 'before') gone.abort();
+      return new Response(new ReadableStream({
+        start(c) { c.enqueue(new Uint8Array([97])); },
+        cancel() { cancelled = true; }
+      }));
+    }));
     const reply = slow.fetch(new Request('http://a.test/mcp', {
       method: 'POST', headers: { 'content-type': 'application/json' }, signal: gone.signal,
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_slow' } })
@@ -639,6 +642,7 @@ describe('mcp: resources and prompts', () => {
       { name: 'object', description: 'O', get: () => ({ description: 'own', messages: [] }) },
       { name: 'inherit', description: 'I', get: () => ({ messages: [] }) },
       { name: 'plain', get: () => [] },
+      { name: 'args', get: (args) => ({ description: JSON.stringify(args), messages: [] }) },
       { name: 'null', get: () => null as any },
       { name: 'fail', get: () => { throw new Error('secret'); } },
       { name: 'odd', get: () => { throw undefined; } }
@@ -676,6 +680,7 @@ describe('mcp: resources and prompts', () => {
     expect(sent.description).toBe('L');
     expect(JSON.parse(sent.messages[0].content.text)).toEqual({ a: '1', c: 'true' });
     for (const args of [undefined, null, 'a', ['a'], { b: 1 }, { a: null }]) expect((await prompt('list', args)).message).toBe('Missing required prompt argument: a');
+    for (const args of [['a'], 'ab', 7, null]) expect((await prompt('args', args)).description).toBe('{}');
     expect((await prompt('list', { a: { toString: 1 } })).message).toBe('Invalid prompt arguments');
     expect(await prompt('object')).toEqual({ description: 'own', messages: [] });
     expect(await prompt('inherit')).toEqual({ description: 'I', messages: [] });

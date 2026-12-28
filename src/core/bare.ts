@@ -22,7 +22,8 @@ import { keepFetched } from "./fetched";
 import { LazyReply, ON_NODE } from "./lazy-request";
 import { authorizeWsUpgrade, wrapWsHandlerWithValidation } from "./ws-adapter";
 import { startCluster, type ClusterListenOptions } from "./cluster";
-import { claimCronRun, clusterLink, endCronRun, sharedId, workerCrons } from "./cluster-link";
+import { claimCronRun, claimCronSlot, clusterLink, endCronRun, sharedId, SLOT_TTL_MS, workerCrons } from "./cluster-link";
+import { parseCron } from "./cron-time";
 import { canUseJit, compileBareApp } from "./jit-compiler";
 import { buildBunRoutes, buildUwsRoutes } from "./native-routes";
 import { isProdEnv, isDevEnv } from "./env";
@@ -40,10 +41,12 @@ export interface CronOptions {
   onError?: (err: any) => void | Promise<void>;
   /** Optional distributed store (e.g. from `barejs/store`) so multi-worker / Kubernetes pods never run the same cron tick twice. */
   store?: { incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }>; readonly atomic?: boolean };
-  /** Distributed lock TTL in ms (default: `Math.max(1000, Math.floor(intervalMs * 0.9))`). */
+  /** Distributed lock TTL in ms (default: `Math.max(1000, Math.floor(intervalMs * 0.9))`). Not for a cron text, where each time has its own lock. */
   lockTtlMs?: number;
   /** Run the job in every worker of `listenCluster()`, for work on the memory of the worker itself. Default: `false`, one worker runs it. */
   perWorker?: boolean;
+  /** Time zone of a cron text, such as `'Asia/Vientiane'`. Default: the clock of the server, which is often UTC. */
+  timezone?: string;
 }
 
 /** Configuration and type contract for `NotFoundResponse`. */
@@ -193,6 +196,12 @@ export interface BareJSOptions {
 
 const ON_BUN = typeof (globalThis as any).Bun !== 'undefined';
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** How often a job with a cron text looks at the clock, which can be set, or stand still while the machine sleeps. */
+const CLOCK_CHECK_MS = 60_000;
+/** A job with a cron text that could not start for this long waits for its next time. Shorter than `SLOT_TTL_MS`, because clocks of machines differ. */
+const TOO_LATE_MS = 1_800_000;
+/** A clock that goes back by more than this was wrong before. */
+const CLOCK_WAS_WRONG_MS = 3_600_000;
 /** The onDrain or the onStop hooks of an app, while they run and after. */
 interface HookRun {
   done: Promise<void>;
@@ -445,10 +454,6 @@ export class BareJS<
     }
   }
 
-  /**
-   * Built-in overlap-safe background interval scheduler.
-   * Automatically cleared when app.stop() is called.
-   */
   private _shutdownController?: AbortController;
 
   /**
@@ -463,22 +468,35 @@ export class BareJS<
     return this._shutdownController.signal;
   }
 
+  /**
+   * Runs `fn` again and again: every `when` milliseconds, or at the times of a cron text, such as `'0 9 * * 1'` for
+   * Mondays at 9:00 in `options.timezone`. A run never overlaps with the one before. `app.stop()` ends the job.
+   */
   public cron(
     name: string,
-    intervalMs: number,
+    when: number | string,
     fn: () => void | Promise<void>,
     options: CronOptions = {}
   ): this {
-    if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
-      throw new RangeError(`cron("${name}") intervalMs must be a positive finite number`);
+    let next: ((after: number) => number) | undefined;
+    if (typeof when === 'string') {
+      try {
+        next = parseCron(when, options.timezone);
+      } catch (err: any) {
+        throw new RangeError(`cron("${name}"): ${err.message}`);
+      }
+    } else if (!Number.isFinite(when) || when <= 0) {
+      throw new RangeError(`cron("${name}") intervalMs must be a positive finite number, or a cron text such as "0 9 * * 1"`);
     }
+    const intervalMs = next ? 0 : when as number;
     const distStore = options.store;
     if (distStore) requireAtomicStore(distStore, `cron("${name}")`);
     const lockTtlMs = options.lockTtlMs ?? Math.max(1000, Math.floor(intervalMs * 0.9));
-    const id = sharedId('cron', name, undefined, intervalMs);
+    const id = sharedId('cron', name, undefined, next ? [when, options.timezone] : when);
     clusterLink()?.cast('cronAdded', [id]);
     let running = false;
-    const tick = async () => {
+    /** `slot` is the time that a cron text gave, or `null` for the run at the start. */
+    const tick = async (slot: number | null = null) => {
       if (running) return;
       running = true;
       let end: (() => void) | undefined;
@@ -488,11 +506,15 @@ export class BareJS<
         if (link?.main && workerCrons.has(id)) return;
         if (!distStore && !options.perWorker) {
           // Runs before listenCluster() count too: the main process starts the app's code first
-          if (!(link ? await link.call<boolean>('cronClaim', [id, intervalMs], () => link.cast('cronEnd', [id])) : claimCronRun(id, 0, undefined))) return;
+          if (!(link
+            ? await link.call<boolean>(next ? 'cronSlot' : 'cronClaim', [id, next ? slot : intervalMs], () => link.cast('cronEnd', [id]))
+            : next ? claimCronSlot(id, slot, undefined) : claimCronRun(id, 0, undefined))) return;
           end = () => (link ? link.cast('cronEnd', [id]) : endCronRun(id, undefined));
         }
         if (distStore) {
-          const { count } = await distStore.incr(`cron:lock:${name}`, lockTtlMs);
+          const { count } = next
+            ? await distStore.incr(`cron:slot:${slot ?? 'start'}:${name}`, SLOT_TTL_MS)
+            : await distStore.incr(`cron:lock:${name}`, lockTtlMs);
           if (count > 1) return;
         }
         await fn();
@@ -519,13 +541,36 @@ export class BareJS<
         wait(intervalMs);
         void tick();
       }, Math.min(left, MAX_TIMER_MS)));
-    if (intervalMs > MAX_TIMER_MS) wait(intervalMs);
-    else start(setInterval(tick, intervalMs));
+    if (next) this._followClock(next, start, tick);
+    else if (intervalMs > MAX_TIMER_MS) wait(intervalMs);
+    else start(setInterval(() => void tick(), intervalMs));
     this.crons.push(job);
     if (options.runOnStart) {
       void tick();
     }
     return this;
+  }
+
+  /** Calls `tick` at the times that `next` gives. Each is found from the one before, so a timer that is early or late changes nothing. */
+  private _followClock(next: (after: number) => number, start: (timer: any) => void, tick: (slot: number) => void): void {
+    let seen = Date.now();
+    let slot = next(seen);
+    const wait = (): void => start(setTimeout(look, Math.min(Math.max(slot - Date.now(), 1), CLOCK_CHECK_MS)));
+    const look = (): void => {
+      const now = Date.now();
+      if (now < seen - CLOCK_WAS_WRONG_MS) slot = next(now);
+      seen = now;
+      let due: number | undefined;
+      if (now - slot > TOO_LATE_MS) slot = next(now - TOO_LATE_MS);
+      // Of several missed times, only the last one runs
+      while (slot <= now) {
+        due = slot;
+        slot = next(slot);
+      }
+      wait();
+      if (due !== undefined) void tick(due);
+    };
+    wait();
   }
 
   public stop(closeActiveConnections = false): Promise<void> {

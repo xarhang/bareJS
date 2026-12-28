@@ -309,7 +309,7 @@ const app = new BareJS()
 
 ## 7. Multi-Core Cluster, Distributed Cron, Restart-Safe In-Process Queue & Graceful Shutdown
 
-> **Scaling note:** on one machine, the workers of `listenCluster()` run each `app.cron()` job once per tick without a `store` ([what the workers share](guide.md#what-the-workers-share)). For several machines or Kubernetes pods, `app.cron({ store })` uses a distributed lock so only **one** instance executes per tick. `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per pod (e.g. `process.env.POD_NAME`; the workers of one `listenCluster()` separate their jobs by themselves) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()`, or `d1Store(env.DB)` on Cloudflare, for shared multi-node state (`kvStore()` has no locks, so `app.cron({ store })` and `restore()` throw with it).
+> **Scaling note:** on one machine, the workers of `listenCluster()` run each `app.cron()` job once per tick without a `store` ([what the workers share](guide.md#what-the-workers-share)). For several machines or Kubernetes pods, `app.cron({ store })` uses a distributed lock so only **one** instance executes per tick. This works with milliseconds and with a cron text (`'0 9 * * 1'`). `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per pod (e.g. `process.env.POD_NAME`; the workers of one `listenCluster()` separate their jobs by themselves) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()`, or `d1Store(env.DB)` on Cloudflare, for shared multi-node state (`kvStore()` has no locks, so `app.cron({ store })` and `restore()` throw with it).
 
 ```typescript
 import { BareJS, healthcheck } from 'barejs';
@@ -332,6 +332,7 @@ const app = new BareJS()
   .onStart(async () => { await jobs.restore(); })
   // The store makes one pod run the job per tick; the workers of one machine do not need it
   .cron('sync-invoices', 60_000, async () => { /* ... */ }, { store, lockTtlMs: 55_000 })
+  .cron('weekly-report', '0 9 * * 1', async () => { /* ... */ }, { store, timezone: 'Asia/Vientiane' })
   // Clean rolling-update exit for long-lived SSE / AI streams
   .get('/events', (ctx) => ctx.sse(async (send) => {
     const combined = AbortSignal.any([ctx.signal, app.shutdownSignal]);

@@ -1,4 +1,4 @@
-import { claimCronRun, createClusterPeer, cronRuns, endCronRun, mainQueues, setMainLink, workerCrons, type ClusterPeer } from './cluster-link';
+import { claimCronRun, claimCronSlot, createClusterPeer, cronRuns, endCronRun, mainQueues, setMainLink, workerCrons, type ClusterPeer } from './cluster-link';
 import type { IdempotencyLimits } from '../security/idempotency-guard';
 import { IdempotencyTable, runInTable } from '../security/idempotency-store';
 import { RateTable } from '../security/rate-table';
@@ -165,6 +165,7 @@ const createClusterHub = (): ClusterHub => {
     },
     cronAdded(from, id: string) { if (from) workerCrons.add(id); },
     cronClaim: (from, id: string, intervalMs: number) => claimCronRun(id, intervalMs, from),
+    cronSlot: (from, id: string, slot: number | null) => claimCronSlot(id, slot, from),
     cronEnd: (from, id: string) => endCronRun(id, from),
     /** A WebSocket message for the subscribers in the other workers. */
     publish(from, server: string, topic: string, data: string, isBinary: number) {

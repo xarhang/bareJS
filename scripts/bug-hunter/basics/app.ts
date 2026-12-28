@@ -356,8 +356,29 @@ main({ covers: ['App.cron()', 'App.cron.{runOnStart,onError,store,lockTtlMs}', '
   is(ticks, at);
   await failsWith(() => new t.App().cron('x', 1000, () => {}, { store: { ...store, atomic: false } }), /atomic/i);
 });
+main({ covers: ['App.cron()', 'App.cron.timezone'], kind: 'basic', name: 'a cron text runs at its times in the time zone' }, async (t) => {
+  const now = Date.now;
+  t.cleanup(() => { Date.now = now; });
+  const runs: string[] = [];
+  // 200 ms before 9:00 on a Monday in Laos
+  const ahead = Date.UTC(2026, 11, 28, 2) - 200 - now();
+  Date.now = () => now() + ahead;
+  const app = new t.App()
+    .cron('monday', '0 9 * * 1', () => { runs.push('monday'); }, { timezone: 'Asia/Vientiane' })
+    .cron('utc', '0 9 * * 1', () => { runs.push('utc'); }, { timezone: 'UTC' })
+    .cron('tuesday', '0 9 * * TUE', () => { runs.push('tuesday'); }, { timezone: 'Asia/Vientiane' });
+  t.cleanup(() => app.stop(true));
+  await until(() => runs.length > 0);
+  await sleep(50);
+  eq(runs, ['monday']);
+});
+main({ covers: ['App.cron()', 'App.cron.timezone'], kind: 'wrong-input', name: 'a wrong cron text or time zone is refused' }, async (t) => {
+  const start = (when: any, timezone?: any) => { const app = new t.App(); t.cleanup(() => app.stop(true)); app.cron('x', when, () => {}, { timezone }); };
+  await each(['5', '', '* * * *', '* * * * * *', '60 * * * *', '0 0 30 2 *', '5-1 * * * *', '*/0 * * * *'], (v) => failsWith(() => start(v), /cron\("x"\)/));
+  await each(['', 'Asia/Nope', 7, {}, null], (v) => failsWith(() => start('@daily', v), /timezone/));
+});
 main({ covers: ['App.cron()', 'App.cron.{store,onError}'], kind: 'wrong-input', name: 'intervals that would run all the time are refused; an onError that throws is contained' }, async (t) => {
-  await each([0, -1, NaN, Infinity, undefined, null, '5', ''], (v) => failsWith(() => { const app = new t.App(); t.cleanup(() => app.stop(true)); app.cron('x', v as any, () => {}); }, /positive/));
+  await each([0, -1, NaN, Infinity, undefined, null, {}], (v) => failsWith(() => { const app = new t.App(); t.cleanup(() => app.stop(true)); app.cron('x', v as any, () => {}); }, /positive/));
   const lines = capture(t, 'error');
   const app = new t.App().cron('x', 1e6, () => { throw new Error('a'); }, { runOnStart: true, onError: () => { throw new Error('b'); } });
   t.cleanup(() => app.stop(true));

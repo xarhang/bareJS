@@ -27,6 +27,7 @@ BareJS is a framework for APIs, servers and AI apps in TypeScript. This page hel
 | The backend of a React, Vue or Svelte app | The app calls your routes with [`bareRpc`](guide.md#typed-client-openapi-and-json-rpc), a client that knows their types without generated code. [`staticFile()` with `spa: true`](integrations.md#10-frontend-ssr-spa--full-stack-patterns) serves the built files from the same server, and every page address opens the app. |
 | Logins and protection | [Passwords, tokens, cookies, roles](guide.md#logins-and-security), CSRF, security headers and [rate limits](guide.md#limits-and-repeated-requests) are built in. With `idempotency()`, a payment request that is sent twice runs once. |
 | Chat, live updates, notifications | [WebSocket and SSE](guide.md#websocket-and-sse) are in the core, with types on both ends. |
+| Services that call each other | [gRPC](guide.md#grpc) on Bun and Node.js, next to the routes and behind the same login. Messages are written in TypeScript, and other languages get a `.proto` file. |
 | Uploads and downloads | [Files](guide.md#files) have limits on size, number and type. Large uploads can be streamed to disk, and a stopped download can continue. |
 | Work after the reply, or in many steps | [Jobs, signed webhooks](guide.md#work-after-the-reply-and-webhooks), and [workflows that survive a restart](guide.md#workflows-that-survive-a-restart), such as an order that is paid, packed and sent. |
 | Simple web pages without a front end framework | [HTML templates, JSX on the server and static sites](guide.md#html-jsx-and-static-sites) made at build time. |
@@ -45,7 +46,7 @@ BareJS works in these cases. Each has a limit that is better known early.
 
 | Your project | What to know |
 | :--- | :--- |
-| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. Schemas on routes work, but bring no schema library with them. It has no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
+| An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. Schemas on routes work, but bring no schema library with them. It has no `app.docs()`, `app.ws()`, `app.cron()`, gRPC, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
 | An app that moves from Express | The [migration guide](migration.md#1-migrating-from-expressjs) shows the code side by side. Express middleware, `(req, res, next)`, does not run in BareJS; replace it, often with a built-in one. |
 | An app that runs for years | BareJS is below 1.0, so a new version can change behaviour when a fix needs it. Keep an exact version in `package.json`, and read the [migration guide](migration.md) before you update. |
 | A team that uses many plugins | Much is built in, but BareJS is young: there are few plugins, articles and examples from other people yet. |

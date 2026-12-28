@@ -466,7 +466,7 @@ test('creates an item', async () => {
 import { BareJS } from 'barejs';
 
 const app = new BareJS().get('/', () => 'ok');
-await app.listenCluster(3000, 4); // 4 processes; without the number, one for each core
+await app.listenCluster(3000, 4); // 4 processes; without the number, one for each CPU that the app may use
 ```
 
 The main process of `listenCluster()` serves no requests, but runs your file up to that line: start timers and queues in `app.onStart()`. On Node.js, `npm install uNetworking/uWebSockets.js#v20.72.0` makes HTTP faster; BareJS then uses it by itself.
@@ -497,7 +497,7 @@ export default app; // Cloudflare Workers, Vercel Edge, Deno Deploy
 
 - Set `NODE_ENV=production`, add `healthcheck()`, and set `trustProxy()` to the address of your proxy.
 - There is no build step. A container starts the program itself: `CMD ["bun", "server.ts"]`, not `npm start`.
-- In a container with fewer cores than the machine, give `listenCluster()` the number of workers.
+- Without a number of workers, `listenCluster()` follows the CPU limit of a container (`--cpus`, Kubernetes).
 - `uWebSockets.js` needs glibc 2.38: `node:24-trixie`, not `node:24-alpine` or `node:24-slim`.
 - Complete Dockerfile, systemd, Caddy, Cloudflare and AWS files: [deploy.md](https://xarhang.github.io/bareJS/docs/deploy.md).
 
@@ -567,7 +567,7 @@ Only on `EdgeContext` (`barejs/edge`):
 - `app.trustProxy(val)` (`boolean | string[]`): Enables forwarded IP resolution; accepts CIDR/IP allowlist (e.g. `['10.0.0.0/8', '127.0.0.1']`).
 - `app.useLog(opts)` (`{ enabled?: true, format?: 'pretty' | 'json', onLog? }`): Built-in request logger (off by default). `app.useLog(true)` turns it on with the format `'pretty'`. `onLog(entry)` receives each entry in place of the console.
 - `app.listen(port?, host?, reusePort?, opts?)` (`{ engine?: 'auto' | 'uws' | 'http', tls?, maxRequestBodySize?, trustProxy?, http2?, http3?, idleTimeout?, wsMaxPayloadLength? }`): Starts the HTTP/WebSocket server (`await` it to catch a port that is in use) on Bun (supports `http2`/`http3`/`idleTimeout` on Bun 1.5+), Node.js (`uWebSockets.js` with `wsMaxPayloadLength` default `16 MiB` / `node:http`), or Deno. Automatically falls back to interpreted routing/projection if `new Function` is blocked (e.g. `--disallow-code-generation-from-strings`).
-- `app.listenCluster(port?, workers?, host?, opts?)` (Same as `listen()` + `drainTimeoutMs?`): Spawns multi-core workers (`reusePort` on Bun or `node:cluster` on Node.js) with TLS support. The main process serves no requests; it keeps the state that the workers share ([list](https://xarhang.github.io/bareJS/docs/guide.md#what-the-workers-share)). Resolves to `{ stop(), workers }` when the first worker serves, and rejects when none could start.
+- `app.listenCluster(port?, workers?, host?, opts?)` (Same as `listen()` + `drainTimeoutMs?`): Spawns multi-core workers (`reusePort` on Bun or `node:cluster` on Node.js) with TLS support; without `workers`, one for each CPU that the app may use, within the CPU limit of a container. The main process serves no requests; it keeps the state that the workers share ([list](https://xarhang.github.io/bareJS/docs/guide.md#what-the-workers-share)). Resolves to `{ stop(), workers }` when the first worker serves, and rejects when none could start.
 - `app.stop()` (`Promise<void>`): Stops the server: runs the `onDrain` and `onStop` hooks, lets open requests end, and stops cron jobs.
 - `app.listRoutes()` (`{ method, path }[]`): All registered routes. A WebSocket route has the method `WS`. `bun app.ts --routes` prints them and exits.
 - `app.findRouteIssues()` (`string[]`): Routes that are registered twice, and routes with different parameter names at the same place. `listen()` prints these in development.

@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { lookup } from 'node:dns/promises';
 import net, { type AddressInfo, type Socket } from 'node:net';
 import tls from 'node:tls';
+import { listenOn } from '../core/cluster-link';
 import { H2Connection, type H2Handler, type H2Options, type H2Socket } from './h2';
 
 /** How long a client has to close its side, before the socket is cut. */
@@ -307,7 +308,7 @@ export async function listenHttp2(options: TransportOptions): Promise<Transport>
     const where: { port: number; host: string; reusePort?: boolean } = { port: options.port, host: options.host };
     // Node.js has it on Linux only and throws elsewhere. app.listen() asks for it by default, and leaves it out there too.
     if (options.reusePort && (process.versions.bun || process.platform === 'linux')) where.reusePort = true;
-    server.listen(where, () => {
+    listenOn(server, where, () => {
       server.removeListener('error', reject);
       server.on('error', () => {});
       resolve();

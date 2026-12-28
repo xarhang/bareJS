@@ -262,6 +262,7 @@ describe.skipIf(!process.env.CI && !chromiumPath)("Playwright Real Browser E2E &
       // The last heading cannot reach the top of the window, but it is the one asked for until the reader scrolls
       const marked = (h: string | null) => page.waitForFunction((x) =>
         document.querySelector("#toc-wrap [aria-current]")?.getAttribute("href") === x, h);
+      await page.setViewportSize({ width: 1280, height: 1000 }); // Higher than the last section
       await page.click('.side-link[data-doc="start"]');
       await page.waitForSelector('#toc-wrap a[href^="#start/"]');
       const last = page.locator("#toc-wrap a").last();

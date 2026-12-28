@@ -252,4 +252,5 @@ There is no build step. `Ctrl+C` or a `SIGTERM` lets running requests finish bef
 | Use a database, an auth provider or Next.js | [Integrations](integrations.md) |
 | Come from Express, Hono or Elysia | [Migration](migration.md) |
 | Deploy with Docker, on a VPS, on Workers or on Lambda | [Deploy](deploy.md) |
+| Answer gRPC calls | [gRPC](guide.md#grpc) |
 | Use all CPU cores | [Clustering](guide.md#several-cpu-cores) |

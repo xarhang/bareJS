@@ -22,8 +22,8 @@ export const H2Error = {
 
 /** What the connection needs of its socket. */
 export interface H2Socket {
-  /** Sends the first `length` bytes of `bytes`. The buffer is used again after the call. */
-  write(bytes: Buffer, length: number): void;
+  /** Sends the first `length` bytes of `bytes`. True when the socket keeps the buffer: do not write to it again. */
+  write(bytes: Buffer, length: number): boolean;
   /** Bytes that the network has not taken yet. The connection waits for `onDrain()` while there are too many. */
   pending(): number;
   pause(): void;
@@ -782,7 +782,7 @@ export class H2Connection {
           }
           stream.onDrain();
         }
-        if (this.outLength >= MAX_UNSENT) {
+        if (this.outLength >= OUTPUT_AT_ONCE) {
           this.push();
           if (this.stalled) return;
         }
@@ -888,8 +888,10 @@ export class H2Connection {
     if (this.outLength > 0) {
       const n = this.outLength;
       this.outLength = 0;
-      this.socket.write(this.out, n);
-      if (this.out.length > KEPT_OUTPUT) this.out = Buffer.allocUnsafe(16_384);
+      if (this.socket.write(this.out, n) || this.out.length > KEPT_OUTPUT) {
+        // As large as it was needed, so that the next piece does not have to grow
+        this.out = Buffer.allocUnsafeSlow(n > 32_768 ? OUTPUT_AT_ONCE + 2 * FRAME_SIZE : 16_384);
+      }
     }
     if (!this.stalled && this.socket.pending() > MAX_UNSENT) {
       // A client that sends but does not read

@@ -1,8 +1,8 @@
 # Plan: faster gRPC
 
-Status: planned, 28 December 2026. Nothing here is built yet, and work starts after 0.90.0.
+Status, 28 December 2026: step 1 is built and waits for 0.90.0. The other steps are planned.
 
-`barejs/grpc` runs on `node:http2`. The plan is to replace that layer with an HTTP/2 server of our own, written for gRPC, and to enter BareJS in the gRPC tests of [HttpArena](https://github.com/MDA2AV/HttpArena). TypeScript comes first. A Rust version follows only if the results call for it.
+`barejs/grpc` ran on `node:http2`. The plan is to replace that layer with an HTTP/2 server of our own, written for gRPC, and to enter BareJS in the gRPC tests of [HttpArena](https://github.com/MDA2AV/HttpArena). TypeScript comes first. A Rust version follows only if the results call for it.
 
 ## Goals
 
@@ -42,10 +42,10 @@ It has to do everything the current server does:
 
 Before it is merged:
 
-- [ ] h2spec passes
-- [ ] fuzz area 18 runs against it, with damaged and cut frames
-- [ ] the grpc-go interop tests pass on Bun and Node.js, with and without TLS
-- [ ] the known HTTP/2 attacks are covered: rapid reset, CONTINUATION, SETTINGS, PING and HPACK floods
+- [x] h2spec passes
+- [x] fuzz area 18 runs against it, with damaged and cut frames
+- [x] the grpc-go interop tests pass on Bun and Node.js, with and without TLS
+- [x] the known HTTP/2 attacks are covered: rapid reset, CONTINUATION, SETTINGS, PING and HPACK floods
 - [ ] the same input gives the same replies as the `node:http2` server
 - [ ] slower than `node:http2` in no common case
 

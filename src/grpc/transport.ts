@@ -39,9 +39,11 @@ class NodeSocket implements H2Socket {
     this.socket = socket;
   }
 
-  public write(bytes: Buffer, length: number): void {
-    // A copy: the socket may keep it until the network takes it
-    this.socket.write(Buffer.from(bytes.subarray(0, length)));
+  public write(bytes: Buffer, length: number): boolean {
+    // The socket may keep it until the network takes it. A copy of a small piece costs less than a new buffer
+    const keep = length > 32_768;
+    this.socket.write(keep ? bytes.subarray(0, length) : Buffer.from(bytes.subarray(0, length)));
+    return keep;
   }
 
   public pending(): number {
@@ -105,12 +107,13 @@ class BunSocket implements H2Socket {
     this.socket = socket;
   }
 
-  public write(bytes: Buffer, length: number): void {
-    if (this.ended) return;
+  public write(bytes: Buffer, length: number): boolean {
+    if (this.ended) return false;
     const taken = this.restBytes > 0 ? 0 : Math.max(0, this.socket.write(bytes, 0, length));
-    if (taken === length) return;
+    if (taken === length) return false;
     this.rest.push(Buffer.from(bytes.subarray(taken, length)));
     this.restBytes += length - taken;
+    return false;
   }
 
   public pending(): number {

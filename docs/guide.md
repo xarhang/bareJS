@@ -10,7 +10,7 @@ One chapter for each task, with examples to copy. All options with their default
 | Answer requests | [Routes](#routes) · [Validation](#validation) · [Middleware and plugins](#middleware-and-plugins) |
 | Protect the app | [Logins and security](#logins-and-security) · [Limits and repeated requests](#limits-and-repeated-requests) |
 | Send and receive more than JSON | [Files](#files) · [WebSocket and SSE](#websocket-and-sse) · [HTML, JSX and static sites](#html-jsx-and-static-sites) |
-| Make it easy to call | [Typed client, OpenAPI and JSON-RPC](#typed-client-openapi-and-json-rpc) |
+| Make it easy to call | [Typed client, OpenAPI and JSON-RPC](#typed-client-openapi-and-json-rpc) · [gRPC](#grpc) |
 | Make replies cheaper | [Caching and compression](#caching-and-compression) |
 | Work with AI | [AI: tools, agents and memory](#ai-tools-agents-and-memory) |
 | Work in the background | [Stores, jobs and workflows](#stores-jobs-and-workflows) |
@@ -141,7 +141,7 @@ The API docs and the MCP tools need the JSON Schema of a schema. TypeBox, Zod an
 
 ## Middleware and plugins
 
-Middleware is a function `(ctx, next)`. Return a reply to stop the request, or `next()` to let it continue. `app.use()` adds it to the routes that come after it (on `BareEdge`, to every route of the app or group, also earlier ones). For a single route, put it before the handler: `app.get('/admin', hasRole('admin'), handler)`.
+Middleware is a function `(ctx, next)`. Return a reply to stop the request, or `next()` to let it continue. `app.use()` adds it to the routes that come after it, also on `BareEdge` and inside a group. For a single route, put it before the handler: `app.get('/admin', hasRole('admin'), handler)`.
 
 <a id="middleware-order-and-next"></a>
 ### Order and `next()`
@@ -488,6 +488,57 @@ if (res.ok) {
   }
 }
 ```
+
+---
+
+## gRPC
+
+[gRPC](https://grpc.io) lets services call each other with small binary messages, from many languages. `barejs/grpc` answers such calls next to your routes, on Bun 1.5 or later and Node.js 20 or later. You need no `.proto` file and no code generator: you write the messages in TypeScript.
+
+<!-- docs-run: skip gRPC needs a real port and Bun 1.5 -->
+```typescript
+import { BareJS, bareAuth } from 'barejs';
+import { GrpcError, GrpcStatus, defineService, grpc, proto } from 'barejs/grpc';
+
+const GetOrder = proto.message({ id: proto.int32(1) }, 'GetOrder'); // 1 is the field number
+const Order = proto.message({ id: proto.int32(1), item: proto.string(2) }, 'Order');
+
+const orders = defineService('shop.Orders', {
+  Get: {
+    request: GetOrder,
+    response: Order,
+    handler: (req) => {
+      if (req.id > 100) throw new GrpcError(GrpcStatus.NOT_FOUND, `No order ${req.id}`);
+      return { id: req.id, item: 'tea' };
+    }
+  },
+  List: {
+    kind: 'server-stream', // or 'client-stream', 'bidi-stream'
+    request: GetOrder,
+    response: Order,
+    async *handler() {
+      for (let id = 1; id <= 3; id++) yield { id, item: 'tea' };
+    }
+  }
+});
+
+const plugin = grpc({ port: 50051, services: [orders] });
+
+const app = new BareJS()
+  .get('/', () => 'Hello over HTTP')
+  .use(bareAuth({ secret: process.env.JWT_SECRET! })) // also counts for the gRPC calls
+  .use(plugin);
+
+await app.listen(3000); // HTTP on 3000, gRPC on 50051
+console.log(plugin.toProto()); // the .proto file for clients in other languages
+```
+
+- **Middleware that stands before `grpc()` runs for each call**, so logins and rate limits hold there too. The client sends the token as metadata: `authorization: Bearer <token>`. A `401` arrives as `UNAUTHENTICATED`, a `403` as `PERMISSION_DENIED` and a `429` as `RESOURCE_EXHAUSTED`.
+- **In a handler**, the second argument has `ctx.user`, `ctx.metadata` and `ctx.signal`, which ends when the client leaves or its time is over.
+- **One port for both**: `grpc({ samePort: true, services })` answers on the port of `app.listen()`. See [what it costs and when it does not work](reference.md#grpc-same-port).
+- **`app.stop()`** lets running calls end first, for up to 5 seconds.
+- A browser cannot call gRPC. Use [`bareRpc`](#typed-client-openapi-and-json-rpc) there.
+- To put it behind Caddy or nginx, see [Deploy](deploy.md#grpc-next-to-the-app). All options are in the [reference](reference.md#grpcoptions).
 
 ---
 
@@ -963,7 +1014,7 @@ export default netlify(app);             // Netlify Functions v2
 - `Type`, `Z` and the middleware `z()`, `native()`, `standard()` and `validate()` are only in `barejs`. [Schemas on routes](#edge-schemas) work, with a library that you import yourself.
 - `app.derive()`, `app.macro()`, `app.docs()` and `app.rpc()` work as on `barejs`. Without `title`, the docs are named `App`, because a Worker has no `package.json` to read. An app that you add with `app.route()` does not bring its macros, so register them in the app whose routes use them.
 - `app.useLog()`, `app.onStart()` and `app.onStop()` are only in `barejs`. For logs, use `logger()`.
-- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; `file()`, `staticFile()`, `app.listen()`, `app.ws()` and `app.cron()` need a server of Node.js or Bun, so `barejs/edge` does not have them.
+- API differences on `BareEdge`: `onRequest(ctx)` / `onResponse(ctx, res)` receive `EdgeContext`; `file()`, `staticFile()`, `app.listen()`, `app.ws()`, `app.cron()` and `barejs/grpc` need a server of Node.js or Bun, so `barejs/edge` does not have them.
 
 | Capability | `BareJS` (`barejs`) | `BareEdge` (`barejs/edge`) |
 |---|---|---|

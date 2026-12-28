@@ -351,7 +351,8 @@ export class H2Connection {
         if (id === 0 || id > this.lastId) throw new ConnectionError(H2Error.PROTOCOL_ERROR, 'RST_STREAM');
         const stream = this.streams.get(id);
         if (stream !== undefined) {
-          this.countReset();
+          // Not when the reply is complete and only waits for room: that call was no work for nothing
+          if (!stream.localEnded && stream.waiting?.trailers === undefined) this.countReset();
           this.close(stream);
         }
         return;

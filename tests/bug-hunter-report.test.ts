@@ -191,6 +191,27 @@ describe.skipIf(process.platform === 'win32')('fuzz issue reporter', () => {
     expect(body).toContain('### Steps to reproduce');
   });
 
+  it('KNOWN-BUGS.md names only areas, kinds and tests that exist', async () => {
+    const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    const rows = read('scripts/bug-hunter/KNOWN-BUGS.md').split('\n').filter((line) => /^\| (?!Kind of bug|---)/.test(line));
+    const area = read('scripts/bug-hunter/fuzz/areas/23-other-projects.ts');
+    const kinds = new Set<string>();
+    expect(rows.length).toBeGreaterThan(30);
+    for (const row of rows) {
+      const by = row.split(' | ').at(-1)!;
+      const areas = by.replace(/`[^`]*`/g, '').match(/\d+/g) ?? [];
+      expect(areas.length, row).toBeGreaterThan(0);
+      for (const id of areas) expect(areaIds, row).toContain(Number(id));
+      for (const [, name] of by.matchAll(/`([^`]+)`/g)) {
+        if (name === 'other-frameworks') continue;
+        expect(area, row).toContain(`kind: '${name}'`);
+        kinds.add(name!);
+      }
+    }
+    // Every kind of area 23 is in the list
+    expect([...new Set([...area.matchAll(/kind: '(\w+)'/g)].map((m) => m[1]!))].sort()).toEqual([...kinds].sort());
+  });
+
   it('validates Area 22 EXCLUSIONS entries and includes Area 22 in areaIds', async () => {
     const mod = await import('../scripts/bug-hunter/fuzz/areas/22-release-diff');
     expect(areaIds).toContain(22);

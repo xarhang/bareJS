@@ -556,13 +556,16 @@ export class BareJS<
 
   /** Calls `tick` at the times that `next` gives. Each is found from the one before, so a timer that is early or late changes nothing. */
   private _followClock(next: (after: number) => number, start: (timer: any) => void, tick: (slot: number) => void): void {
+    // The latest time so far, so that several small steps back add up
     let seen = Date.now();
     let slot = next(seen);
     const wait = (): void => start(setTimeout(look, Math.min(Math.max(slot - Date.now(), 1), CLOCK_CHECK_MS)));
     const look = (): void => {
       const now = Date.now();
-      if (now < seen - CLOCK_WAS_WRONG_MS) slot = next(now);
-      seen = now;
+      if (now < seen - CLOCK_WAS_WRONG_MS) {
+        slot = next(now);
+        seen = now;
+      } else if (now > seen) seen = now;
       let due: number | undefined;
       if (now - slot > TOO_LATE_MS) slot = next(now - TOO_LATE_MS);
       // Of several missed times, only the last one runs

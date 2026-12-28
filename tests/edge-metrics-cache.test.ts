@@ -21,6 +21,30 @@ for (const [name, make] of [['BareJS', () => new BareJS()], ['BareEdge', () => n
   });
 }
 
+test('a text from cache() keeps its type, in one piece and as a stream (issue 151)', async () => {
+  const kept = new Map<string, Response>();
+  const store = { match: async (req: any) => kept.get(req.url)?.clone(), put: async (req: any, res: Response) => { kept.set(req.url, res); } };
+  const app = new BareJS();
+  const slow = () => new ReadableStream({ async start(c) { c.enqueue(new TextEncoder().encode('ລາວ')); await new Promise((r) => setTimeout(r, 30)); c.enqueue(new Uint8Array([33])); c.close(); } });
+  app.get('/text', cache({ cache: store as any, wait: true }), () => new Response('ລາວ'));
+  app.get('/bytes', cache({ cache: store as any, wait: true }), () => new Response(new Uint8Array([0, 255])));
+  app.get('/stream', cache({ cache: store as any, wait: true }), () => new Response(slow(), { headers: { 'content-type': 'text/html' } }));
+  await app.listen(0);
+  try {
+    const types: Array<string | undefined> = [];
+    for (const path of ['text', 'text', 'bytes', 'bytes', 'stream', 'stream']) {
+      const res = await fetch(`http://127.0.0.1:${app.server!.port}/${path}`);
+      await res.arrayBuffer();
+      types.push(res.headers.get('content-type')?.replace(/; ?charset=/i, ' ').toLowerCase());
+    }
+    expect(types.slice(0, 2)).toEqual(['text/plain utf-8', 'text/plain utf-8']);
+    expect(types.slice(3)).toEqual([types[2], 'text/html', 'text/html']);
+    expect(kept.size).toBe(3);
+  } finally {
+    await app.stop(true);
+  }
+});
+
 test('BareEdge: a request whose client leaves is no longer in flight, and is counted down once (issue 111)', async () => {
   const app = new BareEdge();
   let end = () => {};

@@ -412,7 +412,7 @@ const app = new BareJS()
   .onStop(() => jobs.stop());
 ```
 
-- `app.cron()` takes milliseconds, not a cron text, and never runs twice at the same time. Its timer starts at the call, also in a test that imports the app.
+- `app.cron()` takes milliseconds, or a cron text with five parts: `.cron('report', '0 9 * * 1', fn, { timezone: 'Asia/Vientiane' })`. Set `timezone`, or the clock of the server counts, often UTC. A job never runs twice at the same time. Its timer starts at the call, also in a test that imports the app.
 - A queue job may run again after a restart: make it safe to repeat.
 - `(await orderFlow.status(runId))?.output` is the result, not `.result`.
 
@@ -855,7 +855,6 @@ BareJS works in these cases. Each has a limit that is better known early.
 | An API on Cloudflare Workers or Vercel Edge | `barejs/edge` runs there and is made small for it. It has no schemas on routes, so you check the input in the handler, and no `app.docs()`, `app.ws()`, `app.cron()`, `derive()` or `macro()`. See [what it leaves out](guide.md#what-barejsedge-leaves-out). |
 | An app that moves from Express | The [migration guide](migration.md#1-migrating-from-expressjs) shows the code side by side. Express middleware, `(req, res, next)`, does not run in BareJS; replace it, often with a built-in one. |
 | An app that runs for years | BareJS is below 1.0, so a new version can change behaviour when a fix needs it. Keep an exact version in `package.json`, and read the [migration guide](migration.md) before you update. |
-| Jobs at a set time | `app.cron()` repeats a job after a number of milliseconds, such as every hour. It cannot take a time such as "every Monday at 9"; use the cron of your system or host for that. |
 | A team that uses many plugins | Much is built in, but BareJS is young: there are few plugins, articles and examples from other people yet. |
 
 BareJS needs Bun 1.4.4, Node.js 20 or Deno 2, or a later version. It serves HTTP/2 and HTTP/3 itself only on Bun 1.5 or later; elsewhere, put a proxy such as Caddy in front.
@@ -1607,10 +1606,32 @@ const app = new BareJS()
 ### Jobs at fixed times
 
 ```typescript
-app.cron('clean-up', 60_000, async () => { /* every minute */ }, { onError: (err) => console.error(err) });
+// Every 60 seconds, counted from the start of the app
+app.cron('clean-up', 60_000, async () => { /* ... */ }, { onError: (err) => console.error(err) });
+
+// Every Monday at 9:00 in Laos
+app.cron('weekly-report', '0 9 * * 1', async () => { /* ... */ }, { timezone: 'Asia/Vientiane' });
 ```
 
 A run never overlaps with the one before it. One worker of `listenCluster()` runs the job; for several machines, add `{ store }`.
+
+**Set `timezone` for a job at a time of the day.** Without it, the clock of the server counts, and many servers and containers run on UTC: there, `'0 9 * * *'` is 16:00 in Laos.
+
+A cron text has five parts: minute, hour, day of the month, month, and day of the week (0 and 7 are Sunday).
+
+| Text | Runs |
+| :--- | :--- |
+| `'0 9 * * 1'` or `'0 9 * * MON'` | Mondays at 9:00 |
+| `'*/15 * * * *'` | Every 15 minutes, at :00, :15, :30 and :45 |
+| `'0 8-17 * * MON-FRI'` | Each full hour from 8:00 to 17:00, on working days |
+| `'30 0 1,15 * *'` | On the 1st and the 15th at 0:30 |
+| `'0 0 13 * 5'` | On the 13th, and on every Friday: with both kinds of days, one is enough |
+| `'@hourly'`, `'@daily'`, `'@weekly'`, `'@monthly'`, `'@yearly'` | At the start of each |
+
+- A wrong text, an unknown time zone, and a date that never comes (30 February) throw a `RangeError` when the app starts.
+- **A time runs at most once.** A time that comes while the app is down, or while the run before still goes on, is left out. A job that has to finish after a crash belongs in a [`barejs/workflow`](#workflows-that-survive-a-restart) that the cron job starts.
+- When the clocks change for summer or winter, a job at a fixed time runs once that day. A job with `*` in the minute or hour follows the clock.
+- On Cloudflare Workers there is no `app.cron()`. Their Cron Triggers always use UTC, and there `1` is **Sunday**: write `MON`.
 
 <a id="background-queue-barejsqueue-signed-webhooks-barejswebhooks-prometheus-barejsmetrics--ai-streaming-barejsai"></a>
 ### Work after the reply, and webhooks
@@ -1929,7 +1950,7 @@ Only on `EdgeContext` (`barejs/edge`):
 | `app.ws(path, handlers)` | `{ body?, query?, headers?, allowedOrigins?, open?, message?, close?, drain?, onValidationError? }` | Native WebSocket route with fail-closed validation and pub/sub (`subscribe`, `unsubscribe`, `publish`), also between the workers of `listenCluster()`. Middleware registered before the route runs on the upgrade; `ws.data` carries `params`, `user` and `store`. Browser origins on another host need `allowedOrigins`. |
 | `app.docs(path?, opts?)` | `{ title?, version?, description?, servers?, tags?, securitySchemes?, security?, excludePaths? }` | Mounts the OpenAPI 3.1 JSON at `<path>/json` and the Scalar UI at `<path>` (default `/docs`). [Options](#generateopenapispecroutes-options). |
 | `app.rpc(path, procedures, opts?)` | `{ maxBatchSize?: 100 }` | Mounts a JSON-RPC 2.0 endpoint for single and batch calls. A larger batch is refused. |
-| `app.cron(name, intervalMs, fn, opts?)` | `this` | Registers an overlap-locked scheduled task (`{ store?, lockTtlMs?, runOnStart?, perWorker?, onError? }`; `lockTtlMs` is 90% of `intervalMs` by default, at least 1 second). One worker of `listenCluster()` runs it, or every worker with `perWorker: true`. Pass a shared `BareStore` to run it once across several machines. The timer starts at this call, also in a test that only imports the app, and stops with `app.stop()`. |
+| `app.cron(name, when, fn, opts?)` | `this` | Runs `fn` every `when` milliseconds, or at the times of a cron text such as `'0 9 * * 1'` ([format](guide.md#jobs-at-fixed-times)), never twice at the same time. Options: `{ timezone?, store?, lockTtlMs?, runOnStart?, perWorker?, onError? }`. `timezone` is for a cron text; without it, the clock of the server counts, which is often UTC. `lockTtlMs` is for milliseconds: 90% of `when` by default, at least 1 second. One worker of `listenCluster()` runs the job, or every worker with `perWorker: true`. Pass a shared `BareStore` to run it once across several machines. The timer starts at this call, also in a test that only imports the app, and stops with `app.stop()`. |
 | `app.onRequest(fn)` / `app.onResponse(fn)` | `this` | Global request/response lifecycle hooks (0 ns overhead when unused). On `BareJS`: `(req, peerIp?)` / `(req, res, durationMs)`; on `BareEdge`: `(ctx)` / `(ctx, res)`. |
 | `app.onError(fn)` / `app.setNotFound(fn)` | `this` | Custom error handler and 404 handler (both chainable; supported on both `BareJS` and `BareEdge`). |
 | `app.onStart(fn)` / `app.onDrain(fn)` / `app.onStop(fn)` | `this` | Server startup, graceful in-flight drain, and shutdown hooks. `app.shutdownSignal` (`AbortSignal`) aborts before `onDrain` for clean SSE/WebSocket shutdown. |
@@ -2233,7 +2254,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->38.4 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->38.6 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (<!-- AUTO:CLIENT_SIZE -->6.0 KB gz<!-- /AUTO:CLIENT_SIZE -->) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller. [Options](#mcpoptions). |
 | `barejs/devtools` | Server · 0 deps | `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production. [Options](#devtoolsoptions). |
@@ -3341,7 +3362,7 @@ const app = new BareJS()
 
 ## 7. Multi-Core Cluster, Distributed Cron, Restart-Safe In-Process Queue & Graceful Shutdown
 
-> **Scaling note:** on one machine, the workers of `listenCluster()` run each `app.cron()` job once per tick without a `store` ([what the workers share](guide.md#what-the-workers-share)). For several machines or Kubernetes pods, `app.cron({ store })` uses a distributed lock so only **one** instance executes per tick. `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per pod (e.g. `process.env.POD_NAME`; the workers of one `listenCluster()` separate their jobs by themselves) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()`, or `d1Store(env.DB)` on Cloudflare, for shared multi-node state (`kvStore()` has no locks, so `app.cron({ store })` and `restore()` throw with it).
+> **Scaling note:** on one machine, the workers of `listenCluster()` run each `app.cron()` job once per tick without a `store` ([what the workers share](guide.md#what-the-workers-share)). For several machines or Kubernetes pods, `app.cron({ store })` uses a distributed lock so only **one** instance executes per tick. This works with milliseconds and with a cron text (`'0 9 * * 1'`). `barejs/queue` is a lightweight **in-process** background queue with restart recovery (`restore()` acquires a short claim lock to prevent duplicate claims during rolling restarts) — scope `storeKey` per pod (e.g. `process.env.POD_NAME`; the workers of one `listenCluster()` separate their jobs by themselves) or use a dedicated distributed broker (**BullMQ**, **Upstash QStash**, **AWS SQS**) for horizontally scaled multi-pod job queues. Likewise, `sqliteStore()` is for single-node / persistent-disk deployments; use `upstashStore()`, or `d1Store(env.DB)` on Cloudflare, for shared multi-node state (`kvStore()` has no locks, so `app.cron({ store })` and `restore()` throw with it).
 
 ```typescript
 import { BareJS, healthcheck } from 'barejs';
@@ -3364,6 +3385,7 @@ const app = new BareJS()
   .onStart(async () => { await jobs.restore(); })
   // The store makes one pod run the job per tick; the workers of one machine do not need it
   .cron('sync-invoices', 60_000, async () => { /* ... */ }, { store, lockTtlMs: 55_000 })
+  .cron('weekly-report', '0 9 * * 1', async () => { /* ... */ }, { store, timezone: 'Asia/Vientiane' })
   // Clean rolling-update exit for long-lived SSE / AI streams
   .get('/events', (ctx) => ctx.sse(async (send) => {
     const combined = AbortSignal.any([ctx.signal, app.shutdownSignal]);

@@ -21,7 +21,7 @@ Do not invent an option: if `llms.txt` does not have it, it does not exist. The 
 <!-- rules:start (from llms.txt, by `bun run docs:sync`) -->
 - **Return the reply.** An object or array becomes JSON, a string becomes text, a generator is streamed. A `Response`, `Blob` or `Uint8Array` is sent as it is.
 - **Order of a route**: `app.post(path, middleware, middleware, { body: schema }, handler)`. Middleware are separate arguments, never an array. The schemas are in one object, directly before the handler.
-- **On `BareJS`, `app.use()` only covers routes that come after it.** Put security first, then the routes, then `mcp()`. On `BareEdge` it covers every route of the app or group, also earlier ones: give `bareAuth()` to a route or a group there.
+- **`app.use()` only covers routes that come after it**, also on `BareEdge` and in a group. Put security first, then the routes, then `mcp()`.
 - **On `BareJS`, `await next()` returns before the handler runs.** Do not time, log or clean up after it. Use `app.onResponse((req, res, durationMs) => …)`, `ctx.defer(fn)` or `tracing()`. On `BareEdge`, `next()` does wait.
 - **Read the body from `ctx.body`** when the route has a `body` schema, else with `await ctx.jsonBody()`, which gives `null` for an empty body or another `Content-Type`, and `400` for wrong JSON.
 - **Unknown fields stay in `ctx.body`** with TypeBox and JSON Schema unless the route has `stripUnknown: true`. Set it before you store `ctx.body`. Zod removes them by itself.
@@ -55,7 +55,7 @@ Do not invent an option: if `llms.txt` does not have it, it does not exist. The 
 | `rateLimit({ max: Number(process.env.MAX) })` | `Number(process.env.MAX ?? 100)`. `NaN` throws. |
 | `return new Response(JSON.stringify(row))` on a route with a `response` schema | `return row` or `ctx.status(201).json(row)`, which remove secret fields |
 | `import { BareJS } from 'barejs'` on Cloudflare Workers | `from 'barejs/edge'` |
-| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `derive()` or `macro()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
+| `import { BareJS } from 'barejs/edge'` and then `Type`, `Z`, `app.listen()`, `app.ws()`, `app.docs()`, `app.cron()`, `app.rpc()`, `derive()` or `macro()` | These are only in `'barejs'`. Schemas on routes work on the edge too: import `z` from `'zod'` or `Type` from `'@sinclair/typebox'`. |
 | `setTimeout(() => log(ctx.ip), 100)` | `const ip = ctx.ip` before you return |
 | `new BareJS({ poolSize })`, `normalizePoolSize()`, `bareTreaty()` | Leave the first two out; use `bareRpc()` |
 | `npm install cors helmet express-rate-limit jsonwebtoken bcrypt multer ws` | `cors()`, `securityHeaders()`, `rateLimit()`, `createToken()`, `Hash`, `ctx.upload()`, `app.ws()` |

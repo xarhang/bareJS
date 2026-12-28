@@ -10,7 +10,7 @@ Take an app from your computer to production: with Docker, on your own server, o
 | No server, close to the users | [Cloudflare Workers](#5-cloudflare-workers) |
 | No server, inside AWS | [AWS Lambda](#6-aws-lambda) |
 
-WebSocket, `app.cron()`, `barejs/queue` and `listenCluster()` need a process that keeps running, so use Docker or a VPS for them.
+WebSocket, `app.cron()`, `barejs/queue` `barejs/grpc` and `listenCluster()` need a process that keeps running, so use Docker or a VPS for them.
 
 The examples continue the app from [Getting Started](start.md): `app.ts` describes the app and `server.ts` starts it.
 
@@ -199,6 +199,28 @@ sudo systemctl restart notes
 
 When a CDN is in front of Caddy, set [`trusted_proxies`](https://caddyserver.com/docs/caddyfile/options#trusted-proxies) in Caddy and add the address ranges of the CDN to `TRUST_PROXY`.
 
+### gRPC next to the app
+
+An app with [`barejs/grpc`](guide.md#grpc) has two ports: one for HTTP, one for gRPC. Caddy can show both as one address. It knows the gRPC calls by the name of the service in the path:
+
+```text
+api.example.com {
+	encode zstd gzip
+	@grpc path /shop.Orders/*
+	reverse_proxy @grpc h2c://127.0.0.1:50051
+	reverse_proxy 127.0.0.1:3000 {
+		lb_try_duration 10s
+	}
+}
+```
+
+`h2c` is HTTP/2 without TLS: Caddy holds the certificate, so `grpc()` needs no `tls`. A client then calls `api.example.com:443` with TLS.
+
+- **With `samePort: true`** there is one port. Keep the `@grpc` lines and write the port of the app in both places. Without them, Caddy sends the calls as HTTP/1.1, and gRPC does not work.
+- **nginx and Kubernetes**: the settings are in the [reference](reference.md#grpc-same-port).
+- **Docker**: with Bun, use `oven/bun:1.5-alpine`, because gRPC needs Bun 1.5. Without a proxy in the same network, open the second port as well: `-p 127.0.0.1:50051:50051`.
+- **A load balancer in front** has to speak HTTP/2 to the app for gRPC. Many speak only HTTP/1.1 unless you switch it on.
+
 ---
 
 ## 4. Docker Compose with Caddy
@@ -370,5 +392,7 @@ sam deploy --guided       # prints the URL at the end
 ## What we tested
 
 With BareJS 0.3.16: both Docker images, the Compose setup and the systemd service behind Caddy, including restarts under traffic without a failed request. The Worker ran in `wrangler dev`, and the Lambda bundle from `sam build` answered test events on Node.js 24.
+
+The Caddy settings for gRPC ran with BareJS 0.90.0 and Caddy 2.10, with one port and with two.
 
 Not tested: the upload to a real Cloudflare or AWS account, and the certificate for a real domain. If a step does not work for you, please [open an issue](https://github.com/xarhang/bareJS/issues).

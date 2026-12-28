@@ -48,7 +48,8 @@ type Case =
       count: number;
     }
   | { kind: 'lifecycle'; mode: LifecycleMode; withTimeout: boolean; mapKey: string; partA: number; partB: number }
-  | { kind: 'raw-h2'; preface: 'valid' | 'bad' | 'short'; ops: RawH2Op[]; cutMid: boolean };
+  | { kind: 'raw-h2'; preface: 'valid' | 'bad' | 'short'; ops: RawH2Op[]; cutMid: boolean }
+  | { kind: 'same-port'; first: 'http' | 'preface' | 'hello' | 'noise'; raw: number[]; bodyLength: number; cuts: number[]; leave: 'stay' | 'end' | 'cut' };
 
 let cachedHasProtoc: boolean | undefined;
 const hasProtoc = (): boolean => {
@@ -1229,10 +1230,71 @@ const runRawH2 = async (c: Extract<Case, { kind: 'raw-h2' }>, t: Target): Promis
   return [`raw-h2:${c.preface}:${c.ops.length}`];
 };
 
+/** HTTP and gRPC on one port: whatever a client starts with, in pieces of any size, and whenever it leaves. */
+const runSamePort = async (c: Extract<Case, { kind: 'same-port' }>, t: Target): Promise<string[]> => {
+  const G = await t.lib('grpc');
+  const { BareJS } = await t.lib('index');
+  const M = G.proto.message({ text: G.proto.string(1) }, 'SameEcho');
+  const app = new BareJS();
+  app.post('/len', async (ctx: any) => ({ n: (await ctx.req.arrayBuffer()).byteLength, ip: ctx.ip }));
+  app.use(G.grpc({
+    samePort: true,
+    drainTimeoutMs: 100,
+    services: [G.defineService('fuzz.Same', { Echo: { request: M, response: M, handler: (x: { text: string }) => x } })]
+  }));
+  const server = await app.listen(0, '127.0.0.1', false, { engine: 'http' });
+  t.cleanup(() => app.stop(true));
+  const { port } = server;
+
+  const noise = Buffer.from(c.raw);
+  const start = {
+    http: Buffer.concat([Buffer.from(`POST /len HTTP/1.1\r\nhost: a\r\ncontent-length: ${c.bodyLength}\r\n\r\n`), Buffer.alloc(c.bodyLength, 80)]),
+    preface: Buffer.concat([Buffer.from('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n'), noise]),
+    hello: Buffer.concat([Buffer.from([22, 3, 1, 0, noise.length]), noise]),
+    noise
+  }[c.first];
+  let text = '';
+  let closed = false;
+  const socket = net.connect(port, '127.0.0.1');
+  t.cleanup(() => socket.destroy());
+  socket.on('error', () => {});
+  socket.on('close', () => { closed = true; });
+  socket.on('data', (d) => { text += d.toString('latin1'); });
+  await new Promise((r) => socket.once('connect', r));
+  socket.setNoDelay(true);
+  let at = 0;
+  for (const n of c.cuts) {
+    if (at >= start.length || closed) break;
+    socket.write(start.subarray(at, at + n));
+    at += n;
+    await sleep(1);
+  }
+  if (c.leave === 'cut') socket.destroy();
+  else if (at < start.length && !closed) socket.write(start.subarray(at));
+  if (c.leave === 'end') socket.end();
+  if (c.first === 'http' && c.leave === 'stay') {
+    const wanted = JSON.stringify({ n: c.bodyLength, ip: '127.0.0.1' });
+    for (let i = 0; i < 400 && !text.includes(wanted); i++) await sleep(5);
+    if (!text.startsWith('HTTP/1.1 200') || !text.includes(wanted)) fail('grpc: wrong HTTP reply on the shared port', { c, text: text.slice(0, 500) });
+  }
+
+  // Both still work for the next clients
+  const res: any = await (await fetch(`http://127.0.0.1:${port}/len`, { method: 'POST', body: 'abc' })).json();
+  if (res.n !== 3 || !LOOPBACK_RE.test(res.ip)) fail('grpc: HTTP on the shared port is broken', { c, res });
+  const call = await callRaw(
+    connectSession(port, t),
+    { ':method': 'POST', ':path': '/fuzz.Same/Echo', 'content-type': 'application/grpc', te: 'trailers' },
+    G.frameGrpcMessage(M.encode({ text: 'alive' })),
+    G.createGrpcFrameDecoder
+  );
+  if (call.status !== G.GrpcStatus.OK || call.frames.length !== 1) fail('grpc: gRPC on the shared port is broken', { c, call });
+  return [`same-port:${c.first}:${c.leave}`];
+};
+
 const area: Area<Case> = {
   id: 18,
   name: 'grpc',
-  title: 'gRPC: Proto3, framing, metadata injection, path confusion, isolation, error exposure, streaming, proxy spoofing, lifecycle, raw-h2',
+  title: 'gRPC: Proto3, framing, metadata injection, path confusion, isolation, error exposure, streaming, proxy spoofing, lifecycle, raw-h2, one port with HTTP',
   engines: ['bun', 'http'],
   free: ['raw', 'cuts', 'body', 'payload', 'text', 'num', 'timeout', 'msg', 'metaKey', 'metaVal', 'binVal', 'mapKey', 'partA', 'partB', 'debug'],
   seeds: [
@@ -1269,11 +1331,13 @@ const area: Area<Case> = {
     { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'headers', sid: 1, endStream: false, mode: 'bad-ct', raw: [] }, { op: 'goaway', lastSid: 0, code: 2, debug: [] }] },
     { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'headers', sid: 1, endStream: false, mode: 'big-hdr', raw: [] }, { op: 'goaway', lastSid: 0, code: 2, debug: [] }] },
     { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'headers', sid: 1, endStream: false, mode: 'garbage', raw: [0xff, 0xfe, 0x01] }, { op: 'data', sid: 1, endStream: true, raw: [0, 0, 0, 0, 9] }, { op: 'rst', sid: 1, code: 8 }, { op: 'goaway', lastSid: 1, code: 2, debug: [65] }] },
+    { kind: 'same-port', first: 'http', raw: [], bodyLength: 70_000, cuts: [1, 1, 1, 1], leave: 'stay' },
+    { kind: 'same-port', first: 'preface', raw: [], bodyLength: 0, cuts: [2], leave: 'end' },
     { kind: 'raw-h2', preface: 'bad', cutMid: true, ops: [{ op: 'raw-frame', type: 9, flags: 255, sid: 3, raw: [1, 2, 3, 4] }] },
     { kind: 'raw-h2', preface: 'valid', cutMid: false, ops: [{ op: 'settings', ack: false, raw: [] }, { op: 'rst-burst', count: 40, withData: true, code: 8 }] }
   ],
   gen(r: Rng): Case {
-    const k = r.int(0, 7);
+    const k = r.int(0, 8);
     if (k === 0) {
       return {
         kind: 'proto',
@@ -1342,6 +1406,16 @@ const area: Area<Case> = {
         partB: r.int(1, 1000)
       };
     }
+    if (k === 6) {
+      return {
+        kind: 'same-port',
+        first: r.pick(['http', 'http', 'preface', 'hello', 'noise']),
+        raw: Array.from({ length: r.int(0, 60) }, () => r.pick([r.int(0, 255), 0x50, 0x52, 0x49, 0x20, 22, 0, 1])),
+        bodyLength: r.pick([0, 1, 100, 70_000, 700_000]),
+        cuts: Array.from({ length: r.int(0, 8) }, () => r.pick([1, 1, 2, 3, 10, 70, 5000])),
+        leave: r.pick(['stay', 'stay', 'end', 'cut'])
+      };
+    }
     const opCount = r.int(1, 6);
     const ops: RawH2Op[] = [];
     for (let i = 0; i < opCount; i++) {
@@ -1369,6 +1443,7 @@ const area: Area<Case> = {
     if (c.kind === 'stream') return runStream(c, t);
     if (c.kind === 'lifecycle') return runLifecycle(c, t);
     if (c.kind === 'raw-h2') return runRawH2(c, t);
+    if (c.kind === 'same-port') return runSamePort(c, t);
     return runServer(c, t);
   }
 };

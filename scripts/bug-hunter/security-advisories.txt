@@ -113,6 +113,73 @@ send xwg4-93c6-3h42
 serve 48gc-5j93-5cfq 5rc4-8qqh-vq7f q2qh-cgc2-qhr3 v588-qcp3-jv46 xg75-3277-gvvj
 validator 9965-vmph-33xx
 
+[grpc]
+# gRPC, protobuf and HTTP/2 in all languages, from OSV (2026-12-28)
+@grackle-ai/server 8g29-8xwr-qmhr
+@grpc/grpc-js 5375-pq7m-f5r2 7v5v-9h63-cj86 99f4-grh7-6pcq f596-whhp-79r4 m9gg-hp2v-232j
+Microsoft.AspNetCore.Grpc.JsonTranscoding r8j6-g85r-97q8
+amphp/http qjfw-cvjf-f4fm
+amphp/http-client w8gf-g2vq-j2f4
+amphp/http-server 8grv-jq2g-cfhw
+bandit 2238-pgfc-w82m 69m6-wcv4-rwcf 7gfj-7gvq-3xqj c3g7-2pg5-qvwh p2qv-vx88-385x pxjf-g536-7r93 q6v9-r226-v65f x3gh-xhj4-3vq8 xj8g-532w-jv94
+beam_mcp 8w6x-6m4v-6mpv
+com.google.protobuf:protobuf-java 4gg5-vx3j-xwc7 g5ww-5jh7-63cx
+connectrpc jx5x-3mcr-qp8r
+cowlib CVE-2026-113431
+github.com/apple/swift-nio-http2 4px2-pw77-vc85 ccw9-q5h2-8c2w pgfx-g6rc-8cjv q36x-r5x4-h4q6 q3g2-m552-3r9c w3f6-pc54-gfw7 xvr7-p2c6-j83w
+github.com/dadrus/heimdall r8x2-fhmf-6mxp
+github.com/gogo/protobuf c3h9-896r-86jm
+github.com/grpc-ecosystem/grpc-gateway 6gx8-r37x-4vw8
+github.com/grpc/grpc-swift 2jx2-qcm4-rf9h 4rhq-vq24-88gw r6ww-5963-7r95 rxmj-hg9v-vp3p
+github.com/mostynb/go-grpc-compression 87m9-rv8p-rgmg
+github.com/nghttp2/nghttp2 vx74-f528-fxqg
+github.com/square/wire 86wm-r4c5-2rc9
+github.com/zalando/skipper 659f-rgp5-w4wf
+go.opentelemetry.io/collector/config/configgrpc c74f-6mfw-mm4v vf52-ppm4-c35w
+go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc 8pgv-569h-w5rw
+golang.org/x/net 39qc-96h7-956f 4374-p667-p6c8 4v7x-pqxf-cx7m 69cg-p879-7622 CVE-2025-58190 CVE-2026-27141 CVE-2026-33814 CVE-2026-78659 CVE-2026-78660 CVE-2026-78663 CVE-2026-78669 CVE-2026-97032 CVE-2026-97044 CVE-2026-97045 CVE-2026-97047 fxg5-wq6x-vr4w h86h-8ppg-mxmh qppj-fm5r-hxr3 vc3p-29h2-gpcp vvgc-356p-c3xw vvpx-j8f3-3w6h xrjj-mj9h-534m
+google-protobuf 735f-pc8j-v9w8 h4h5-3hr4-j3g2 wrvw-hg22-4m67
+google.golang.org/grpc m425-mq94-257g p77j-4mvh-x3m3 vp52-pcj8-j9qc xr7q-jx4m-x55m
+google.golang.org/protobuf 8r3f-844c-mc37 hw7c-3rfg-p46j
+grpc 496j-2rq6-j6cc 6628-q6j9-w8vg 6ccx-9c9f-327w 9hxf-ppjv-w6rq c2h9-f9cc-27xh cfgp-2977-2fmm grp7-v8xh-rj7h mwr4-5g34-j5cq p25m-jpj4-qcrr pp75-xfpw-37g9 q8gf-9rvj-gmgj xc5v-89vq-hv5m xxp9-7hp4-rqwp
+grpc-ts-health-check m86m-5m44-pc93
+grpc_server 736x-r87j-jhcm 7x9q-vvph-rjcr vx6q-cr5q-945g
+grpcio CVE-2017-8359
+gun 36w4-95hv-5vwg
+h2 6hr6-w5qg-qmwg 847f-9342-265h 8r5v-vm4m-4g25 f8vr-r385-rh5r q6cp-qfwq-4gcv q83h-524g-xf6h
+hackney CVE-2026-113440 CVE-2026-141131
+hpack 8v8h-hg4w-mvq2 ffq8-576r-v26g w7hm-hmxv-pvhf
+io.grpc:grpc-netty-shaded prj3-ccx8-p6x4
+io.micrometer:micrometer-core w737-wx49-qj23
+io.micronaut.grpc:micronaut-protobuff-json-support mq5m-fmj8-28hr
+io.netty:netty-codec-http2 563q-j3cm-6jxm 5x3r-wrvg-rp6q 93wv-jw9v-4972 c2gf-v879-257j c69g-56f8-xwqj f256-j965-7f32 f6hv-jmp6-3vwv w9fj-cfpg-grvv wm47-8v5p-wjpj xpw8-rcwv-8f8p
+io.vertx:vertx-grpc-client g76f-gjfx-4rpr
+is-http2 2275-rpf5-xv8h
+loona-hpack 7vm6-qwh5-9x44
+mint 2p26-p43x-fhp8 3c5g-5rm7-34j5 8pf6-g464-h6h9 9x8p-qrf4-jq7g c7px-qp85-wqm6 g586-ccqf-7x4r q95c-ccq6-j5j6 vw3q-mhhx-gfrp
+org.apache.httpcomponents.core5:httpcore5-h2 v3jc-474w-2wm6
+org.apache.tomcat:tomcat r29c-68gh-xp6x
+org.apache.tomcat:tomcat-coyote 25xr-qj8w-c4vf 7w75-32cg-r6g2 f525-44xv-f2qj
+org.eclipse.jetty.http2:http2-common mmxm-8w33-wc4h rggv-cv7r-mw98
+org.eclipse.jetty.http2:http2-hpack wgh7-54f2-x98r
+org.eclipse.jetty.http2:http2-server wgmr-mf83-7x4j
+org.eclipse.jetty.http2:jetty-http2-common 889j-63jv-qhr8
+org.http4s:http4s-ember-core_3 6m4x-pp6q-5jmm 8f3q-3jmv-7prw 9vwc-pc8p-253q cp4q-fqw9-4hf6 gq9p-f254-h286 vmm3-xgcx-67hm
+org.springframework.grpc:spring-grpc 37w2-q6vh-45v6 4g9c-3x4p-mfpp
+php-standard-library/h2 pw9p-jvrm-f7rm
+pingora-core 393w-9x6h-8gc7 7gpj-mj4q-x62x mgg9-6xw2-jfgp mrjm-qq9m-9mjq
+plug_cowboy q8x4-x7mp-5vg2
+praxis-proxy cjcg-cxmh-9wcr
+prost gv73-9mwv-fwgq
+prost-types x4qm-mcjq-v2gf
+protobuf 2gh3-rmm4-6rq5 77rm-9x9h-xj3g 7gcm-g887-7qv7 8gq9-2x98-w8hf 8qvm-5x2c-j2w7 jwvw-v7c5-m82h m497-c2h9-rvw6 mh6h-f25p-98f8 rv48-qqj5-crxg
+protobufjs 2pr8-phx7-x9h3 66ff-xgx4-vchm 685m-2w69-288q 75px-5xx7-5xc7 762f-c2wg-m8c8 85hq-9rm8-3w8q 94rc-8x27-4472 fx83-v9x8-x52w g954-5hwp-pp24 h755-8qp9-cq85 j3f2-48v5-ccww jfj6-75fj-8934 jggg-4jg4-v7c6 jvwf-75h9-cwgg q6x5-8v7m-xcrf v773-3wx6-qc35 vr58-973w-rrxh wcpc-wj8m-hjx6 xq3m-2v4x-88gg
+stdlib CVE-2026-56853 CVE-2026-97053
+tokio-rate-limit r5c9-r265-ccg3
+tonic 4jwc-w2hc-78qv
+twisted 32gv-6cf3-wcmq vpp8-g58w-m8mp
+wasmtime f8mm-ggr3-89wh
+
 [headers]
 @astrojs/node qq67-mvv5-fw3g
 fastify 389g-gv7q-r4x8 9q9j-q6p8-xq58

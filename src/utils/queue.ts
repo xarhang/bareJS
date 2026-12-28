@@ -7,6 +7,7 @@
 import { checkLimits } from '../core/check-limit';
 import { requireAtomicStore } from './store-lock';
 import { clusterLink, mainQueues } from '../core/cluster-link';
+import { timerMs } from '../core/clock';
 
 /** Configuration and type contract for `QueuePersistStore`. */
 export interface QueuePersistStore {
@@ -420,7 +421,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       stored = (await readForeign(store)).jobs;
     } catch (err) {
       // The next try must not find our own lock
-      if (locked) await store.del(lockKey).catch(() => {});
+      try { if (locked) await store.del(lockKey); } catch { /* It ends on its own */ }
       throw err;
     }
     owned = true;
@@ -660,7 +661,7 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
           const idx = drainWaiters.indexOf(waiter);
           if (idx !== -1) drainWaiters.splice(idx, 1);
           finish(false);
-        }, timeoutMs);
+        }, timerMs(timeoutMs));
       });
     },
 
@@ -678,7 +679,11 @@ export const createQueue = <Jobs extends Record<string, any> = {}>(
       await api.drain(5000);
       if (persistStore) {
         await persistSnapshot();
-        if (holdsLock) await persistStore.del(`${storeKey}:restore-lock`).catch(() => {});
+        try {
+          if (holdsLock) await persistStore.del(`${storeKey}:restore-lock`);
+        } catch {
+          // The lock expires on its own
+        }
       }
     }
   };

@@ -39,6 +39,7 @@ import {
   stripProtoKeys,
   validateCryptoKeyForAlg
 } from './jwt-algs';
+import { isWithin } from '../core/clock';
 
 export type { BareAuthOptions, BareJwk, CreateTokenOptions, HmacJwtAlgorithm, JwtAlgorithm };
 
@@ -201,10 +202,10 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
 
   const loadJwks = async (forceRefresh = false): Promise<any[]> => {
     const now = Date.now();
-    if (!forceRefresh && jwksKeys.length > 0 && now - jwksFetchedAt < jwksCacheTtlMs) {
+    if (!forceRefresh && jwksKeys.length > 0 && isWithin(jwksFetchedAt, jwksCacheTtlMs, now)) {
       return jwksKeys;
     }
-    if (forceRefresh && now - lastForceRefreshAt < JWKS_FORCE_COOLDOWN_MS && jwksKeys.length > 0) {
+    if (forceRefresh && isWithin(lastForceRefreshAt, JWKS_FORCE_COOLDOWN_MS, now) && jwksKeys.length > 0) {
       return jwksKeys;
     }
     if (inFlightJwks) return inFlightJwks;
@@ -249,7 +250,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
     if (!jwksUri) return null;
     const cacheId = kid === undefined ? `${alg}\0__none__` : `${alg}\0kid:${kid}`;
     const cached = jwkKeyCache.get(cacheId);
-    if (cached && Date.now() - jwksFetchedAt < jwksCacheTtlMs) return cached;
+    if (cached && isWithin(jwksFetchedAt, jwksCacheTtlMs, Date.now())) return cached;
 
     let keys = await loadJwks(false);
     let matches = matchJwks(keys, kid, alg);
@@ -275,7 +276,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
   const mw = async (ctx: any, next?: any) => {
     let token: string | null = null;
     const authHeader = ctx.req.headers.get('Authorization');
-    if (authHeader?.startsWith('Bearer ')) token = authHeader.slice(7);
+    if (authHeader && /^bearer /i.test(authHeader)) token = authHeader.slice(7);
     else if (cookieName) {
       const c = ctx.cookies;
       if (c && Object.hasOwn(c, cookieName) && c[cookieName]) token = c[cookieName];

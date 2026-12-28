@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import { BareJS, Context, rateLimit } from '../src/index';
-import { BODY_BYTES, isJsonType, TRUSTED_FRAMING } from '../src/core/context';
+import { BODY_BYTES, TRUSTED_FRAMING } from '../src/core/context';
+import { isJsonType } from '../src/core/json-type';
 import { setMainLink } from '../src/core/cluster-link';
 import { trimSpace } from '../src/core/cookie-text';
 import { RateTable } from '../src/security/rate-table';

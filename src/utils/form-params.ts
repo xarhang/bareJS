@@ -5,6 +5,18 @@
 export const formParams = (text: string): URLSearchParams =>
   new URLSearchParams(text.replace(/(^(?:\?|(?!\?))|&)([^&=]+)(?=&|$)/g, '$1$2='));
 
+/** Every value of `key` in the query of `url`. */
+export const queryValues = (url: string | undefined, key: string): string[] => {
+  const qIdx = url ? url.indexOf('?') : -1;
+  if (qIdx === -1) return [];
+  const hashIdx = url!.indexOf('#', qIdx);
+  // With its `?`, because `URLSearchParams` drops the first one and a name can start with another
+  const search = hashIdx === -1 ? url!.slice(qIdx) : url!.slice(qIdx, hashIdx);
+  const out: string[] = [];
+  for (const [k, v] of formParams(search)) if (k === key) out.push(v);
+  return out;
+};
+
 const { versions } = (globalThis as any).process ?? {};
 const ON_NODE = versions?.node !== undefined && versions.bun === undefined && versions.deno === undefined;
 

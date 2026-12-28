@@ -2,6 +2,7 @@
  * Mutual exclusion on top of `BareStore`, shared by `barejs/workflow` and `barejs/memory`.
  */
 import type { BareStore } from './store';
+import { timerMs } from '../core/clock';
 
 /** Throws when `store` cannot hold a lock. Failing here is better than a lock that lets two workers in. */
 export const requireAtomicStore = (store: { readonly atomic?: boolean }, feature: string, optOut = ''): void => {
@@ -54,9 +55,9 @@ export const createStoreLock = (store: BareStore, options: StoreLockOptions) => 
           }
         };
 
-    const deadline = Date.now() + timeoutMs;
+    const deadline = performance.now() + timeoutMs;
     while (!(await acquire())) {
-      if (Date.now() >= deadline) throw new Error(onTimeout(name));
+      if (performance.now() >= deadline) throw new Error(onTimeout(name));
       await new Promise<void>((r) => setTimeout(r, retryMs));
     }
 
@@ -64,7 +65,7 @@ export const createStoreLock = (store: BareStore, options: StoreLockOptions) => 
     let renewing: Promise<unknown> = Promise.resolve();
     const timer = setInterval(() => {
       renewing = renewing.then<unknown>(renew).catch(() => {});
-    }, Math.max(1, Math.floor(ttlMs / 3)));
+    }, Math.max(1, timerMs(Math.floor(ttlMs / 3))));
     (timer as any).unref?.();
 
     try {

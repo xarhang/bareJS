@@ -243,6 +243,19 @@ export const MUTATION_TARGETS: MutationTarget[] = [
   {
     name: 'validators',
     file: 'src/security/validators.ts',
+    minScore: 86,
+    tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/mutation-validators.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts'
+    ]
+  },
+  {
+    name: 'schema-engine',
+    file: 'src/security/schema-engine.ts',
     minScore: 90,
     tests: [
       'tests/mutation-gaps.test.ts',
@@ -325,6 +338,96 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     tests: [
       'tests/mutation-static.test.ts',
       'tests/static-precompressed.test.ts'
+    ]
+  },
+  {
+    name: 'multipart',
+    file: 'src/core/multipart.ts',
+    minScore: 83,
+    tests: [
+      'tests/mutation-body.test.ts',
+      'tests/multipart-many-chunks.test.ts',
+      'tests/limits-not-a-number.test.ts',
+      'tests/form-params.test.ts',
+      'tests/audit-a02.test.ts',
+      'tests/phase14-squad2.test.ts',
+      'tests/security-deep-audit.test.ts',
+      'tests/security-qa-audit-v2.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts',
+      'tests/phase8-final-polish.test.ts',
+      'tests/round4-wave3-4-regressions.test.ts',
+      'tests/enterprise-features.test.ts',
+      'tests/edge-cases.test.ts',
+      'tests/matrix.test.ts',
+    ]
+  },
+  {
+    name: 'read-body',
+    file: 'src/core/read-body.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-body.test.ts',
+      'tests/body-tiny-chunks.test.ts',
+      'tests/multipart-many-chunks.test.ts',
+      'tests/edge-metrics-cache.test.ts',
+      'tests/optional-subpaths.test.ts',
+    ]
+  },
+  {
+    name: 'raw-body',
+    file: 'src/core/raw-body.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-body.test.ts',
+      'tests/matrix.test.ts',
+      'tests/features.test.ts',
+      'tests/dx-parity-features.test.ts',
+      'tests/response-parity.test.ts',
+    ]
+  },
+  {
+    name: 'grpc-framing',
+    file: 'src/grpc/framing.ts',
+    minScore: 76,
+    tests: [
+      'tests/mutation-grpc.test.ts',
+      'tests/grpc.test.ts',
+    ]
+  },
+  {
+    name: 'grpc-status',
+    file: 'src/grpc/status.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-grpc.test.ts',
+      'tests/grpc.test.ts',
+    ]
+  },
+  {
+    name: 'grpc-proto',
+    file: 'src/grpc/proto.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-grpc.test.ts',
+      'tests/grpc.test.ts',
+    ]
+  },
+  {
+    name: 'grpc-server',
+    file: 'src/grpc/server.ts',
+    minScore: 65,
+    tests: [
+      'tests/mutation-grpc-server.test.ts',
+      'tests/grpc.test.ts',
+    ]
+  },
+  {
+    name: 'grpc-plugin',
+    file: 'src/grpc/plugin.ts',
+    minScore: 88,
+    tests: [
+      'tests/mutation-grpc-server.test.ts',
+      'tests/grpc.test.ts',
     ]
   }
 ];

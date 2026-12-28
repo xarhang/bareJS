@@ -4,7 +4,8 @@ import { createWsRelay } from '../core/ws-relay';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { ServeOptions, ServerHandle } from './types';
-import { BODY_BYTES, Context, TRUSTED_FRAMING, isJsonType } from '../core/context';
+import { BODY_BYTES, Context, TRUSTED_FRAMING } from '../core/context';
+import { isJsonType } from '../core/json-type';
 import { parseSafeJson } from '../core/safe-json';
 import { authorizeWsUpgrade } from '../core/ws-adapter';
 import { matchWsRoute, type WebSocketRouteHandler } from '../core/ws-match';
@@ -1721,8 +1722,8 @@ export function serveUws(
     stopping = true;
     closeListenSocket();
     for (const ws of [...openSockets]) closeSocket(ws);
-    const deadline = Date.now() + timeoutMs;
-    while (inFlight > 0 && Date.now() < deadline) {
+    const deadline = performance.now() + timeoutMs;
+    while (inFlight > 0 && performance.now() < deadline) {
       await new Promise((r) => setTimeout(r, 10));
     }
     stopped = routesDropped = true;

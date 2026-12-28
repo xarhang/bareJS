@@ -200,7 +200,7 @@ const runJwt = async (c: Case, t: Target): Promise<string[]> => {
     const headers: Array<[string, string]> = [];
     let got: string | undefined;
     if (q.via === 'cookie') { const v = line(`a=1; tok=${tok}`); headers.push(['cookie', v]); got = cookiesOf(v).tok; }
-    else { const v = line(`${{ lower: 'bearer ', twice: 'Bearer Bearer ', wide: 'Bearer  ', bare: '', basic: 'Basic ' }[q.via as string] ?? 'Bearer '}${tok}`); if (v) headers.push(['authorization', v]); got = v.startsWith('Bearer ') ? v.slice(7) : undefined; }
+    else { const v = line(`${{ lower: 'bearer ', twice: 'Bearer Bearer ', wide: 'Bearer  ', bare: '', basic: 'Basic ' }[q.via as string] ?? 'Bearer '}${tok}`); if (v) headers.push(['authorization', v]); got = /^bearer /i.test(v) ? v.slice(7) : undefined; }
     // The twin is a valid signature of the same text. Only revocation has to know it.
     const twinOf = got === undefined ? null : [...issued.keys()].find((x) => twin(x, by) === got && issued.get(got!) === undefined);
     const want = got === undefined ? false : issued.get(got) ?? (twinOf && issued.get(twinOf) ? '?' : false);

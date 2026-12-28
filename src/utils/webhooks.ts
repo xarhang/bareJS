@@ -8,6 +8,7 @@ import { checkLimits } from '../core/check-limit';
 import { ChunkList } from '../core/read-body';
 import type { Context, Middleware, Next } from '../core/context';
 import { requireSecret } from '../core/web-crypto';
+import { timerMs } from '../core/clock';
 
 /** Configuration and type contract for `VerifyWebhookOptions`. */
 export interface VerifyWebhookOptions {
@@ -545,7 +546,7 @@ export const sendWebhook = async (
       lastStatus = 0;
     }
     if (attempt <= retries) {
-      await new Promise((r) => setTimeout(r, backoffMs * Math.pow(2, attempt - 1)));
+      await new Promise((r) => setTimeout(r, timerMs(backoffMs * Math.pow(2, attempt - 1))));
     }
   }
   return { ok: false, status: lastStatus, attempts: retries + 1 };

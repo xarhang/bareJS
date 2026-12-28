@@ -141,6 +141,58 @@ jobs:
             gh issue create --title "$TITLE" --label bug-hunter --body-file /tmp/issue-body.md
           fi
 
+  guided:
+    name: Fuzzer led by coverage (${{ matrix.targets }})
+    if: github.event_name == 'schedule' && github.repository == 'xarhang/bareJS'
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        targets: ['protobuf,frames,multipart,schema', 'url,cookie,jwt,headers']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: bun install --frozen-lockfile
+      - name: Fuzz
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: bun run test:guided --target="$TARGETS" --seconds=600 | tee /tmp/guided.log
+      - name: Open or update GitHub Issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          TITLE="[Bug-Hunter] Fuzzer led by coverage: ${TARGETS}"
+          {
+            echo "[View GitHub Actions Run](${RUN_URL})"
+            echo ""
+            echo '````text'
+            head -c 20000 /tmp/guided.log | tr -d '`@' || echo "The fuzzer failed before it wrote a report."
+            echo ""
+            echo '````'
+          } > /tmp/issue-body.md
+          gh label create bug-hunter --color d93f0b --description "Automated findings from Autonomous Bug-Hunter" --force || true
+          EXISTING=$(gh issue list --label bug-hunter --state open --search "Fuzzer led by coverage: ${TARGETS} in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body-file /tmp/issue-body.md
+          else
+            gh issue create --title "$TITLE" --label bug-hunter --body-file /tmp/issue-body.md
+          fi
+
   package:
     name: npm package on old and new runtimes
     if: github.event_name == 'schedule' && github.repository == 'xarhang/bareJS'

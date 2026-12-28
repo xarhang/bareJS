@@ -133,6 +133,7 @@
     "test:hunt": "bun run scripts/bug-hunter/index.ts",
     "test:mutate": "bun run scripts/bug-hunter/layer5-mutation.ts",
     "test:fuzz": "bun run scripts/bug-hunter/fuzz/run.ts --seconds=10",
+    "test:guided": "bun run scripts/bug-hunter/guided/run.ts",
     "test:package": "bun run scripts/bug-hunter/package-check.ts",
     "test:coverage-table": "bun run scripts/bug-hunter/coverage.ts",
     "audit:security": "bun run scripts/security-audit.ts",

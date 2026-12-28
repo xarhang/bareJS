@@ -1,6 +1,8 @@
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+const EMPTY_BYTES = new Uint8Array(0);
+
 const MIN_FIELD_NUMBER = 1;
 const MAX_FIELD_NUMBER = 536_870_911; // 2^29 - 1
 const RESERVED_START = 19_000;
@@ -739,6 +741,8 @@ function decodeMessageInternal<F extends ProtoFieldMap>(
           entryReader.skipField(eWire);
         }
       }
+      // Other languages leave out a value that is empty: it is an empty message, not a missing one
+      if (v === undefined) v = decodeWithDepth(valueField.messageCodec!, EMPTY_BYTES, maxDepth, depth + 1);
       const keyStr = String(k);
       if (Object.getPrototypeOf(out[name]) !== null) {
         out[name] = Object.assign(Object.create(null), out[name]);
@@ -897,6 +901,9 @@ export const proto: ProtoBuilder = {
     return { kind: 'message', fieldNumber, messageCodec };
   },
   optional<T>(field: ProtoFieldDef<T>): ProtoFieldDef<T | undefined> {
+    if (field.kind === 'repeated' || field.kind === 'map' || field.kind === 'optional') {
+      throw new Error(`[BareJS gRPC] proto.optional() cannot wrap ${field.kind} fields`);
+    }
     return { kind: 'optional', fieldNumber: field.fieldNumber, inner: field };
   },
   repeated<T>(field: ProtoFieldDef<T>): ProtoFieldDef<Array<Exclude<T, undefined>>> {
@@ -966,7 +973,10 @@ export const proto: ProtoBuilder = {
         const obj = value as Record<string, any>;
         for (let i = 0; i < entries.length; i++) {
           const [propName, field] = entries[i]!;
-          encodeField(writer, field, obj[propName], false);
+          const fieldValue = obj[propName];
+          // A field may be called "constructor" or "toString": when it is not set, the read finds the one of Object
+          if (fieldValue === (Object.prototype as any)[propName] && !Object.prototype.hasOwnProperty.call(obj, propName)) continue;
+          encodeField(writer, field, fieldValue, false);
         }
         return writer.finish();
       },
@@ -985,15 +995,34 @@ export const proto: ProtoBuilder = {
 const PROTO_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PROTO_PKG_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 
+/** Turns any name into a Proto3 identifier. */
+function toProtoIdent(name: string, fallback: string): string {
+  const safe = name.replace(/[^A-Za-z0-9_]/g, '_') || fallback;
+  return /^[0-9]/.test(safe) ? `_${safe}` : safe;
+}
+
+/** The name of a field in JSON. protoc refuses two fields of a message that share one. */
+function jsonFieldName(name: string): string {
+  return name.replace(/_+(.?)/g, (_, next: string) => next.toUpperCase());
+}
+
+/** protoc refuses two values of an enum that differ only in case, "_" and the name of the enum in front. */
+function shortEnumValue(name: string, enumName: string): string {
+  const short = name.replace(/_/g, '').toLowerCase();
+  const prefix = enumName.replace(/_/g, '').toLowerCase();
+  return short.startsWith(prefix) && short.length > prefix.length ? short.slice(prefix.length) : short;
+}
+
 function protoTypeName(
   field: ProtoFieldDef<any>,
   messageNames: Map<ProtoCodec<any>, string>,
   enumNames: Map<object, string>,
-  enumDefs: Map<string, Record<string, number>>
+  enumDefs: Map<string, Record<string, number>>,
+  takenNames: Set<string>
 ): string {
   switch (field.kind) {
     case 'optional':
-      return protoTypeName(field.inner!, messageNames, enumNames, enumDefs);
+      return protoTypeName(field.inner!, messageNames, enumNames, enumDefs, takenNames);
     case 'message':
       return messageNames.get(field.messageCodec!) ?? 'bytes';
     case 'enum': {
@@ -1003,11 +1032,12 @@ function protoTypeName(
       if (existing) return existing;
       let enumName = `Enum_${field.fieldNumber}`;
       let idx = 2;
-      while (enumDefs.has(enumName)) {
+      while (takenNames.has(enumName)) {
         enumName = `Enum_${field.fieldNumber}_${idx++}`;
       }
       enumNames.set(key, enumName);
       enumDefs.set(enumName, values);
+      takenNames.add(enumName);
       return enumName;
     }
     default:
@@ -1076,18 +1106,21 @@ export function toProto(
   const messageOrder: ProtoCodec<any>[] = [];
   const enumNames = new Map<object, string>();
   const enumDefs = new Map<string, Record<string, number>>();
+  // Messages, enums, enum values and services share one set of names in a .proto file
+  const takenNames = new Set<string>(parsedServices.map((s) => s.shortName));
   let autoIndex = 1;
 
   const ensureName = (codec: ProtoCodec<any>, hint?: string): string => {
     const existing = messageNames.get(codec);
     if (existing) return existing;
     const raw = codec.name || hint || `Message${autoIndex++}`;
-    const safe = raw.replace(/[^A-Za-z0-9_]/g, '_') || `Message${autoIndex++}`;
+    const safe = toProtoIdent(raw, 'Message');
     let finalName = safe;
-    while ([...messageNames.values()].includes(finalName)) {
+    while (takenNames.has(finalName)) {
       finalName = `${safe}_${autoIndex++}`;
     }
     messageNames.set(codec, finalName);
+    takenNames.add(finalName);
     messageOrder.push(codec);
     if (codec.fields) {
       for (const field of Object.values(codec.fields)) {
@@ -1104,8 +1137,13 @@ export function toProto(
     return finalName;
   };
 
-  for (const { svc } of parsedServices) {
+  for (const { svcName, svc } of parsedServices) {
     for (const [methodName, spec] of Object.entries(svc)) {
+      if (!PROTO_IDENT_RE.test(methodName)) {
+        throw new Error(
+          `[BareJS gRPC] "${svcName}/${methodName}" cannot be written in a .proto file. Use letters, digits and "_" in the method name.`
+        );
+      }
       ensureName(spec.request, `${methodName}Request`);
       ensureName(spec.response, `${methodName}Reply`);
     }
@@ -1119,17 +1157,23 @@ export function toProto(
     const msgName = messageNames.get(codec)!;
     lines.push(`message ${msgName} {`);
     if (codec.fields) {
-      for (const [propName, field] of Object.entries(codec.fields)) {
+      const usedFieldNames = new Set<string>();
+      for (const [ownName, field] of Object.entries(codec.fields)) {
+        // The name of a field is not sent, only its number, so another spelling still works
+        const baseName = toProtoIdent(ownName, 'field');
+        let propName = baseName;
+        while (usedFieldNames.has(jsonFieldName(propName))) propName += `_${field.fieldNumber}`;
+        usedFieldNames.add(jsonFieldName(propName));
         if (field.kind === 'optional') {
-          lines.push(`  optional ${protoTypeName(field.inner!, messageNames, enumNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
+          lines.push(`  optional ${protoTypeName(field.inner!, messageNames, enumNames, enumDefs, takenNames)} ${propName} = ${field.fieldNumber};`);
         } else if (field.kind === 'repeated') {
-          lines.push(`  repeated ${protoTypeName(field.inner!, messageNames, enumNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
+          lines.push(`  repeated ${protoTypeName(field.inner!, messageNames, enumNames, enumDefs, takenNames)} ${propName} = ${field.fieldNumber};`);
         } else if (field.kind === 'map') {
-          const kType = protoTypeName(field.keyField!, messageNames, enumNames, enumDefs);
-          const vType = protoTypeName(field.valueField!, messageNames, enumNames, enumDefs);
+          const kType = protoTypeName(field.keyField!, messageNames, enumNames, enumDefs, takenNames);
+          const vType = protoTypeName(field.valueField!, messageNames, enumNames, enumDefs, takenNames);
           lines.push(`  map<${kType}, ${vType}> ${propName} = ${field.fieldNumber};`);
         } else {
-          lines.push(`  ${protoTypeName(field, messageNames, enumNames, enumDefs)} ${propName} = ${field.fieldNumber};`);
+          lines.push(`  ${protoTypeName(field, messageNames, enumNames, enumDefs, takenNames)} ${propName} = ${field.fieldNumber};`);
         }
       }
     }
@@ -1137,7 +1181,6 @@ export function toProto(
     lines.push('');
   }
 
-  const usedEnumValueNames = new Set<string>();
   for (const [enumName, rawValues] of enumDefs.entries()) {
     const numEntries = Object.entries(rawValues).filter(([, v]) => typeof v === 'number');
     const seenNums = new Set<number>();
@@ -1149,20 +1192,20 @@ export function toProto(
       }
       seenNums.add(v);
     }
+    const shortValues = new Map<string, number>();
     lines.push(`enum ${enumName} {`);
     if (hasAlias) lines.push('  option allow_alias = true;');
     for (const [k, v] of numEntries) {
-      const baseName = k.replace(/[^A-Za-z0-9_]/g, '_') || 'VALUE';
+      const baseName = toProtoIdent(k, 'VALUE');
+      const prefixed = `${enumName.toUpperCase()}_${baseName}`;
       let emitName = baseName;
-      if (usedEnumValueNames.has(emitName)) {
-        const prefixed = `${enumName.toUpperCase()}_${baseName}`;
-        emitName = prefixed;
-        let suffix = 2;
-        while (usedEnumValueNames.has(emitName)) {
-          emitName = `${prefixed}_${suffix++}`;
-        }
+      let suffix = 1;
+      while (takenNames.has(emitName) || (shortValues.get(shortEnumValue(emitName, enumName)) ?? v) !== v) {
+        emitName = suffix === 1 ? prefixed : `${prefixed}_${suffix}`;
+        suffix++;
       }
-      usedEnumValueNames.add(emitName);
+      takenNames.add(emitName);
+      shortValues.set(shortEnumValue(emitName, enumName), v);
       lines.push(`  ${emitName} = ${v};`);
     }
     lines.push('}');

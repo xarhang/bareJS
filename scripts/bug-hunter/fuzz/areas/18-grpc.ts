@@ -44,7 +44,7 @@ type Case =
   | {
       kind: 'stream';
       mode: 'server-stream' | 'client-stream' | 'bidi-stream';
-      action: 'normal' | 'cancel' | 'truncated' | 'oversized' | 'throw';
+      action: 'normal' | 'cancel' | 'truncated' | 'oversized' | 'throw' | 'kept-open';
       count: number;
     }
   | { kind: 'lifecycle'; mode: LifecycleMode; withTimeout: boolean; mapKey: string; partA: number; partB: number }
@@ -717,6 +717,7 @@ const runStream = async (c: Extract<Case, { kind: 'stream' }>, t: Target): Promi
         for await (const _item of stream) {
           count++;
           if (c.action === 'throw') throw new Error(LEAK);
+          if (c.action === 'kept-open') break;
         }
         return { data: new Uint8Array([count]), seq: count };
       }
@@ -730,6 +731,7 @@ const runStream = async (c: Extract<Case, { kind: 'stream' }>, t: Target): Promi
           if (ctx.signal.aborted) return;
           if (c.action === 'throw') throw new Error(LEAK);
           yield item;
+          if (c.action === 'kept-open') return;
         }
       }
     },
@@ -757,6 +759,22 @@ const runStream = async (c: Extract<Case, { kind: 'stream' }>, t: Target): Promi
     frames = Array.from({ length: n }, (_, i) =>
       G.frameGrpcMessage(Msg.encode({ data: new Uint8Array([i]), seq: i }))
     );
+  }
+
+  // The handler replies while the client keeps its request open: the server must end it, or the
+  // connection has one place less for each such call (GHSA-jx5x-3mcr-qp8r)
+  if (c.action === 'kept-open' && c.mode !== 'server-stream') {
+    const req = session.request({ ':method': 'POST', ':path': method, 'content-type': 'application/grpc', te: 'trailers' });
+    let status: unknown;
+    req.on('trailers', (h) => { status = h['grpc-status']; });
+    req.on('error', () => {});
+    req.resume();
+    const closed = new Promise<boolean>((resolve) => req.once('close', () => resolve(true)));
+    for (const frame of frames) req.write(frame);
+    const ended = await Promise.race([closed, sleep(2500).then(() => false)]);
+    req.close();
+    if (!ended || status !== '0') fail('grpc: a call that is answered stays open', { c, ended, status });
+    return [`stream:${c.mode}:${c.action}:0`];
   }
 
   const res = await callRaw(
@@ -1235,6 +1253,8 @@ const area: Area<Case> = {
     { kind: 'stream', mode: 'client-stream', action: 'oversized', count: 2 },
     { kind: 'stream', mode: 'bidi-stream', action: 'cancel', count: 3 },
     { kind: 'stream', mode: 'bidi-stream', action: 'truncated', count: 1 },
+    { kind: 'stream', mode: 'client-stream', action: 'kept-open', count: 2 },
+    { kind: 'stream', mode: 'bidi-stream', action: 'kept-open', count: 5 },
     { kind: 'lifecycle', mode: 'encode-fail-unary', withTimeout: true, mapKey: 'constructor', partA: 5, partB: 7 },
     { kind: 'lifecycle', mode: 'encode-fail-cstream', withTimeout: false, mapKey: 'constructor', partA: 5, partB: 7 },
     { kind: 'lifecycle', mode: 'long-timeout', withTimeout: true, mapKey: 'constructor', partA: 5, partB: 7 },
@@ -1308,7 +1328,7 @@ const area: Area<Case> = {
       return {
         kind: 'stream',
         mode: r.pick(['server-stream', 'client-stream', 'bidi-stream']),
-        action: r.pick(['normal', 'cancel', 'truncated', 'oversized', 'throw']),
+        action: r.pick(['normal', 'cancel', 'truncated', 'oversized', 'throw', 'kept-open']),
         count: r.int(1, 4)
       };
     }

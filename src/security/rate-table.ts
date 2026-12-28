@@ -30,6 +30,7 @@ export class RateTable {
     const { buckets, slots, windowMs } = this;
     const known = buckets.get(key);
     if (known) {
+      this.checkClock(known, now);
       if (now < known.resetAt) {
         known.count++;
       } else {
@@ -42,6 +43,7 @@ export class RateTable {
     if (slot >= this.maxEntries) {
       slot = this.findDroppable(now);
       if (slot === -1) {
+        this.checkClock(this.overflow, now);
         if (now >= this.overflow.resetAt) this.overflow = { count: 0, resetAt: now + windowMs };
         this.overflow.count++;
         return this.overflow;
@@ -52,6 +54,11 @@ export class RateTable {
     slots[slot] = bucket;
     buckets.set(key, bucket);
     return bucket;
+  }
+
+  /** When the clock is set back, a window ends one window from then, and not when the clock is where it was. */
+  private checkClock(bucket: RateBucket, now: number): void {
+    if (bucket.resetAt - now > this.windowMs) bucket.resetAt = now + this.windowMs;
   }
 
   /**
@@ -66,6 +73,7 @@ export class RateTable {
     for (let looked = 1; looked <= EVICTION_SCAN; looked++) {
       const slot = this.hand < slots.length ? this.hand : 0;
       this.hand = slot + 1;
+      this.checkClock(slots[slot]!, now);
       const { count, resetAt } = slots[slot]!;
       if (now >= resetAt) return slot;
       if (count < lowest) {

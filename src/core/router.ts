@@ -6,50 +6,14 @@ import {
   type Handler
 } from '../core/context';
 import { schemaValidator, type RouteSchemas } from '../security/validators';
+import { rejectHandler, ROUTE_SCHEMA_KEYS } from './route-options';
 
 import type { RouteEndpoint, RouteSchema } from '../client/index';
+import type { ExtractRouteParams, InferResponseError, InferResponseSuccess, InferSchema } from './route-types';
+
+export type { ExtractRouteParams, InferResponseError, InferResponseSuccess, InferSchema };
 
 type HandlersChain = (Middleware | Handler | RouteSchemas)[];
-
-/** Type definition for `InferSchema`. */
-export type InferSchema<S> =
-  S extends { '~standard': { types?: { output: infer T } } } ? T
-  : S extends { static: infer T } ? T
-  : S extends { _output: infer T } ? T
-  : any;
-
-type SuccessStatusKey = 200 | 201 | 202 | 203 | 204 | '200' | '201' | '202' | '203' | '204';
-type ErrorStatusKey =
-  | 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503
-  | '400' | '401' | '403' | '404' | '409' | '413' | '415' | '422' | '429' | '500' | '502' | '503';
-
-type IsSingleSchema<S> =
-  S extends { '~standard': any } ? true
-  : S extends { static: any } ? true
-  : S extends { _output: any } ? true
-  : S extends { type: string } ? true
-  : S extends { properties: Record<string, any> } ? true
-  : false;
-
-/** Type definition for `InferResponseSuccess`. */
-export type InferResponseSuccess<R> =
-  IsSingleSchema<R> extends true
-    ? InferSchema<R>
-    : R extends Record<string | number, any>
-      ? ([Extract<keyof R, SuccessStatusKey>] extends [never]
-          ? InferSchema<R[keyof R]>
-          : InferSchema<R[Extract<keyof R, SuccessStatusKey>]>)
-      : InferSchema<R>;
-
-/** Type definition for `InferResponseError`. */
-export type InferResponseError<R> =
-  IsSingleSchema<R> extends true
-    ? any
-    : R extends Record<string | number, any>
-      ? ([Extract<keyof R, ErrorStatusKey>] extends [never]
-          ? any
-          : InferSchema<R[Extract<keyof R, ErrorStatusKey>]>)
-      : any;
 
 type StripLeadingSlash<S extends string> = S extends `/${infer Rest}` ? StripLeadingSlash<Rest> : S;
 type StripTrailingSlash<S extends string> = S extends `${infer Rest}/` ? StripTrailingSlash<Rest> : S;
@@ -76,23 +40,6 @@ export type PrefixRoutes<P extends string, R extends RouteSchema> = {
         }
       : R[K];
 };
-
-type CleanParam<S extends string> =
-  S extends `${infer Name}{${string}}` ? Name
-  : S extends `${infer Name}?` ? Name
-  : S;
-
-/** Type definition for `ExtractRouteParams`. */
-export type ExtractRouteParams<P extends string> =
-  P extends `${string}:${infer Param}/${infer Rest}`
-    ? (Param extends `${string}?`
-        ? { [K in CleanParam<Param>]?: string }
-        : { [K in CleanParam<Param>]: string }) & ExtractRouteParams<`/${Rest}`>
-    : P extends `${string}:${infer Param}`
-      ? (Param extends `${string}?`
-          ? { [K in CleanParam<Param>]?: string }
-          : { [K in CleanParam<Param>]: string })
-      : Record<string, string>;
 
 type TypedRouterHandler<S extends RouteSchemas, Res, P extends string = string> = (
   ctx: Omit<Context, 'body' | 'query' | 'params' | 'cookies'> & {
@@ -154,13 +101,6 @@ type AddRouterRoute<Routes extends RouteSchema, M extends string> = {
   ): BareRouter<Routes & Record<`${M} ${P}`, { method: M; path: P; response: Awaited<Res>; error: any }>>;
 };
 
-const SCHEMA_KEYS = new Set(['body', 'query', 'params', 'headers', 'cookies', 'response', 'stripUnknown', 'detail', 'maxBodySize']);
-
-/** A middleware that cannot run must stop the app at startup: skipping it would leave the route open. */
-const rejectHandler = (where: string, item: unknown): never => {
-  const got = Array.isArray(item) ? 'an array (spread it: ...middlewares)' : item === null ? 'null' : typeof item;
-  throw new TypeError(`${where}: expected a middleware function, got ${got}`);
-};
 
 type OnFail = (err: any, ctx: Context, own?: (err: any, ctx: Context) => any) => Promise<Response>;
 
@@ -275,7 +215,7 @@ export class RouterCore {
 
   /** @internal Keys accepted in a route options object. */
   protected _isRouteOption(key: string): boolean {
-    return SCHEMA_KEYS.has(key);
+    return ROUTE_SCHEMA_KEYS.has(key);
   }
 
   /** @internal Throws on route arguments that would otherwise be ignored without a word. */

@@ -5,11 +5,12 @@
 import { checkLimits } from '../core/check-limit';
 import { hmacSha256Base64Url, hmacSha256VerifyBase64Url, requireSecret } from '../core/web-crypto';
 import { readLimited } from '../core/read-body';
+import { isJsonType } from '../core/json-type';
 import { parseSafeJson } from '../core/safe-json';
 import { extractPeerIp, isTrustedProxyIp, stripForwardedPort } from '../core/proxy-ip';
-import { encodeText } from '../core/encode';
+import { encodeLocation, encodeText } from '../core/encode';
 import { NOT_IN_COOKIE_DOMAIN, NOT_IN_COOKIE_NAME, NOT_IN_COOKIE_PATH, trimSpace } from '../core/cookie-text';
-import { formParams } from '../utils/form-params';
+import { formParams, queryValues } from '../utils/form-params';
 
 /** BareJS exported `FORBIDDEN_KEYS`. */
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -46,8 +47,12 @@ export class EdgeContext<Env = Record<string, any>> {
   public _headers: Record<string, string> | undefined = undefined;
   public _setCookies: string[] | undefined = undefined;
   public _trustProxy: boolean | string[] = false;
-  private _query: Record<string, string> | null = null;
-  private _cookies: Record<string, string> | null = null;
+  /** @internal */
+  public _query: Record<string, string> | undefined = undefined;
+  /** @internal */
+  public _cookies: Record<string, string> | undefined = undefined;
+  /** @internal The `response` schema of the route, while its handler runs. */
+  public _rFilter: ((data: any, status?: number) => any) | undefined = undefined;
   private _jsonCache: any = undefined;
   private _jsonParsed: boolean = false;
   private _requestId: string | null = null;
@@ -128,14 +133,15 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public get query(): Record<string, string> {
-    if (this._query) return this._query;
+    if (this._query !== undefined) return this._query;
     const out: Record<string, string> = Object.create(null);
     const url = this.req.url;
     const hIdx = url.indexOf('#');
     const searchUrl = hIdx === -1 ? url : url.slice(0, hIdx);
     const qIdx = searchUrl.indexOf('?');
     if (qIdx !== -1) {
-      const sp = formParams(searchUrl.slice(qIdx + 1));
+      // With its `?`, because `URLSearchParams` drops the first one and a name can start with another
+      const sp = formParams(searchUrl.slice(qIdx));
       for (const [k, v] of sp) {
         if (!FORBIDDEN_KEYS.has(k)) out[k] = v;
       }
@@ -144,8 +150,13 @@ export class EdgeContext<Env = Record<string, any>> {
     return out;
   }
 
+  /** Every value of a query parameter that can come more than once. */
+  public queryAll(key: string): string[] {
+    return queryValues(this.req.url, key);
+  }
+
   public get cookies(): Record<string, string> {
-    if (this._cookies) return this._cookies;
+    if (this._cookies !== undefined) return this._cookies;
     const out: Record<string, string> = Object.create(null);
     const header = this.req.headers.get('cookie');
     if (header) {
@@ -288,7 +299,15 @@ export class EdgeContext<Env = Record<string, any>> {
     return this.setCookie(name, '', { maxAge: 0, path: opts.path ?? '/', domain: opts.domain, secure: opts.secure, sameSite: opts.sameSite });
   }
 
+  /** @internal The body for the schemas of a route: `null` when it is empty or its `Content-Type` is not JSON. */
+  public jsonBodySyncOrAsync(maxBytes?: number): any {
+    if (this.body === undefined && !isJsonType(this.req.headers.get('content-type'))) return null;
+    return this.jsonBody(maxBytes);
+  }
+
+  /** The JSON body. After the `body` schema of a route, this is `ctx.body`, so without the fields that the schema removed. */
   public async jsonBody(maxBytes: number = 1024 * 1024): Promise<any> {
+    if (this.body !== undefined) return this.body;
     if (!(maxBytes >= 0)) checkLimits('ctx.jsonBody()', { maxBytes });
     if (this._jsonParsed) return this._jsonCache;
     const clHeader = this.req.headers.get('content-length');
@@ -301,10 +320,15 @@ export class EdgeContext<Env = Record<string, any>> {
       }
     }
     let raw: string;
+    let empty: boolean;
     if (this.req.body) {
-      raw = new TextDecoder().decode(await readLimited(this.req.body, maxBytes));
+      const bytes = await readLimited(this.req.body, maxBytes);
+      raw = new TextDecoder().decode(bytes);
+      // Not `raw === ''`: a byte order mark alone is no JSON
+      empty = bytes.byteLength === 0;
     } else {
       raw = await this.req.text();
+      empty = raw === '';
     }
     if (raw.length > maxBytes || (raw.length * 3 > maxBytes && _edgeEncoder.encode(raw).byteLength > maxBytes)) {
       const err: any = new Error('Payload Too Large');
@@ -312,7 +336,7 @@ export class EdgeContext<Env = Record<string, any>> {
       throw err;
     }
     try {
-      this._jsonCache = raw ? parseSafeJson(raw) : null;
+      this._jsonCache = empty ? null : parseSafeJson(raw);
     } catch {
       const err: any = new Error('Malformed JSON payload');
       err.status = 400;
@@ -345,6 +369,14 @@ export class EdgeContext<Env = Record<string, any>> {
 
   public json(data: any, status?: number): Response {
     const code = status ?? this._status;
+    if (this._rFilter === undefined) return this.writeJson(data, code);
+    const write = (out: any): Response => (out instanceof Response ? out : this.writeJson(out, code));
+    const out = this._rFilter(data, code);
+    // The handler awaits it or returns it
+    return typeof out?.then === 'function' ? out.then(write) : write(out);
+  }
+
+  private writeJson(data: any, code: number): Response {
     if (code === 204 || code === 205 || code === 304) {
       const h = new Headers();
       if (this._headers) {
@@ -408,7 +440,7 @@ export class EdgeContext<Env = Record<string, any>> {
       }
       this._setCookies = undefined;
     }
-    h.set('location', url.replace(/[\r\n]+/g, ''));
+    h.set('location', encodeLocation(url.replace(/[\r\n]+/g, '')));
     return new Response(null, { status, headers: h });
   }
 

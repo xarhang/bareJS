@@ -88,7 +88,7 @@ export const rateLimit = (options: RateLimitOptions = {}): Middleware => {
   const limitInCluster = (link: ClusterLink, ctx: Context, next: any, now: number, key: string) => {
     const until = refused.get(key);
     if (until !== undefined) {
-      if (now < until) return finalizeBucket(ctx, max + 1, until, now, next);
+      if (now < until && until - now <= windowMs) return finalizeBucket(ctx, max + 1, until, now, next);
       refused.delete(key);
     }
     return link.call('rate', [shareId, key, windowMs, max, maxEntries]).then(([count, resetAt, isOwn]) => {

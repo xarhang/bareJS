@@ -353,7 +353,7 @@ export class LazyContext extends Context {
   public _replyTo(value: unknown, status: number): Response | undefined {
     if (this._keepRawJson || this._setCookies) return undefined;
     if (typeof value === 'string') {
-      return LazyReply.make(value, status, this._headers ? 'text/plain;charset=UTF-8' : 'text/plain', this._headers);
+      return LazyReply.make(value, status, 'text/plain; charset=utf-8', this._headers);
     }
     return this._jsonReply(value ?? null, status);
   }

@@ -46,7 +46,18 @@ export const MUTATION_TARGETS: MutationTarget[] = [
   {
     name: 'queue',
     file: 'src/utils/queue.ts',
+    minScore: 90,
     tests: [
+      'tests/mutation-queue.test.ts',
+      'tests/audit-fuzz.test.ts',
+      'tests/audit-fuzz-2.test.ts',
+      'tests/audit-a07.test.ts',
+      'tests/store-locks.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/never-forget.test.ts',
+      'tests/cluster-shared-utils.test.ts',
+      'tests/pre-v04-correctness.test.ts',
+      'tests/security-edge-and-lifecycle.test.ts',
       'tests/arch-hardening.test.ts',
       'tests/enterprise-scale.test.ts',
       'tests/phase14-squad6.test.ts',
@@ -57,7 +68,17 @@ export const MUTATION_TARGETS: MutationTarget[] = [
   {
     name: 'mcp',
     file: 'src/utils/mcp.ts',
+    minScore: 90,
     tests: [
+      'tests/mutation-mcp.test.ts',
+      'tests/limits-not-a-number.test.ts',
+      'tests/audit-a08.test.ts',
+      'tests/audit-a09.test.ts',
+      'tests/audit-surrogate.test.ts',
+      'tests/audit-fuzz-tokens.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/request-origin-and-upgrade.test.ts',
+      'tests/round4-wave3-4-regressions.test.ts',
       'tests/arch-hardening.test.ts',
       'tests/mcp-and-devtools.test.ts',
       'tests/ai-native.test.ts',
@@ -158,6 +179,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     file: 'src/core/context.ts',
     minScore: 90,
     tests: [
+      'tests/mutation-gaps.test.ts',
       'tests/mutation-rate-cookie.test.ts',
       'tests/core.test.ts',
       'tests/security-hardening.test.ts',
@@ -167,6 +189,142 @@ export const MUTATION_TARGETS: MutationTarget[] = [
       'tests/response-parity.test.ts',
       'tests/phase1-core-pool.test.ts',
       'tests/phase14-squad1.test.ts'
+    ]
+  },
+  {
+    name: 'auth',
+    file: 'src/security/auth.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/mutation-auth-jwt.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/phase5-security-coverage.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/enhancements-v2.test.ts',
+      'tests/phase14-squad4.test.ts',
+      'tests/security.test.ts'
+    ]
+  },
+  {
+    name: 'jwt-algs',
+    file: 'src/security/jwt-algs.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/mutation-auth-jwt.test.ts',
+      'tests/phase5-security-coverage.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/enhancements-v2.test.ts',
+      'tests/phase14-squad4.test.ts',
+      'tests/audit-fuzz-tokens.test.ts'
+    ]
+  },
+  {
+    name: 'revoked',
+    file: 'src/security/revoked.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-auth-jwt.test.ts',
+      'tests/phase5-security-coverage.test.ts',
+      'tests/enhancements-v2.test.ts',
+      'tests/security-audit.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/phase14-redteam-followup.test.ts',
+      'tests/round15-hardening.test.ts',
+      'tests/phase14-squad4.test.ts'
+    ]
+  },
+  {
+    name: 'validators',
+    file: 'src/security/validators.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/mutation-validators.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/phase13-core-redteam-audit.test.ts'
+    ]
+  },
+  {
+    name: 'native-schema',
+    file: 'src/security/native-schema.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/audit-a06.test.ts',
+      'tests/mutation-native-schema.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/pre-v04-correctness.test.ts',
+      'tests/phase14-squad5.test.ts',
+      'tests/security-hardening.test.ts'
+    ]
+  },
+  {
+    name: 'response-projector',
+    file: 'src/security/response-projector.ts',
+    // Why it is under 90: MUTATION-EQUIVALENTS.md
+    minScore: 71,
+    tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/audit-a06.test.ts',
+      'tests/mutation-native-schema.test.ts',
+      'tests/full-tables-and-unions.test.ts',
+      'tests/phase3-validation-serialization.test.ts',
+      'tests/standard-schema-libraries.test.ts',
+      'tests/pre-v04-correctness.test.ts',
+      'tests/phase14-squad5.test.ts',
+      'tests/security-hardening.test.ts'
+    ]
+  },
+  {
+    name: 'static',
+    file: 'src/utils/static.ts',
+    // Why it is under 90: MUTATION-EQUIVALENTS.md
+    minScore: 82,
+    tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/mutation-static.test.ts',
+      'tests/static-precompressed.test.ts',
+      'tests/static-symlink-swap.test.ts',
+      'tests/dot-segments.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/security-regression.test.ts',
+      'tests/security-deep-audit.test.ts',
+      'tests/round14-regressions.test.ts',
+      'tests/pre-v04-correctness.test.ts'
+    ]
+  },
+  {
+    name: 'open-inside',
+    file: 'src/utils/open-inside.ts',
+    // Why it is under 90: MUTATION-EQUIVALENTS.md
+    minScore: 86,
+    tests: [
+      'tests/mutation-gaps.test.ts',
+      'tests/mutation-static.test.ts',
+      'tests/static-symlink-swap.test.ts',
+      'tests/static-precompressed.test.ts',
+      'tests/security-hardening.test.ts',
+      'tests/dot-segments.test.ts'
+    ]
+  },
+  {
+    name: 'accept-encoding',
+    file: 'src/utils/accept-encoding.ts',
+    minScore: 90,
+    tests: [
+      'tests/mutation-static.test.ts',
+      'tests/static-precompressed.test.ts'
     ]
   }
 ];
@@ -260,14 +418,26 @@ function collectMutants(target: MutationTarget, sourceText: string): Mutant[] {
   return mutants;
 }
 
-function createSandbox(repoRoot: string): string {
+export function createSandbox(repoRoot: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'barejs-mutate-'));
   cpSync(join(repoRoot, 'src'), join(dir, 'src'), { recursive: true });
   cpSync(join(repoRoot, 'tests'), join(dir, 'tests'), { recursive: true });
-  cpSync(join(repoRoot, 'package.json'), join(dir, 'package.json'));
-  cpSync(join(repoRoot, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+  for (const file of ['package.json', 'tsconfig.json', 'jsr.json']) cpSync(join(repoRoot, file), join(dir, file));
   symlinkSync(join(repoRoot, 'node_modules'), join(dir, 'node_modules'), 'dir');
   return dir;
+}
+
+/**
+ * Throws when the tests of a target do not pass on the unchanged source: every mutant would count as killed, a false 100%.
+ * `dist/` is not in the sandbox, since a test of the built package never sees the changed source.
+ */
+export async function assertCleanBaseline(dir: string, targets: Pick<MutationTarget, 'name' | 'tests'>[]): Promise<void> {
+  for (const { name, tests } of targets) {
+    const outcome = await runTestsInDir(dir, tests);
+    if (outcome !== 'survived') {
+      throw new Error(`The tests of mutation target "${name}" ${outcome === 'timeout' ? 'time out' : 'fail'} without any mutation, so its score would be false`);
+    }
+  }
 }
 
 async function runTestsInDir(dir: string, tests: string[], timeoutMs = 20_000): Promise<'killed' | 'survived' | 'timeout'> {
@@ -280,7 +450,7 @@ async function runTestsInDir(dir: string, tests: string[], timeoutMs = 20_000): 
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    try { proc.kill(); } catch {}
+    try { proc.kill('SIGKILL'); } catch {}
   }, timeoutMs);
 
   const code = await proc.exited;
@@ -386,6 +556,7 @@ export async function runLayer5Mutation(options: MutationOptions = {}): Promise<
   let cursor = 0;
 
   try {
+    await assertCleanBaseline(sandboxes[0]!, targets);
     await Promise.all(
       sandboxes.map(async (sandboxDir) => {
         while (true) {

@@ -1,3 +1,4 @@
+import { checkLimits } from '../core/check-limit';
 import type { Context, Middleware, Next } from '../core/context';
 import * as zlib from 'node:zlib';
 import { runtime } from '../runtime';
@@ -66,6 +67,7 @@ export const compress = (options: CompressOptions = {}): Middleware => {
   const minSize = options.minSize ?? 1024;
   const maxSize = options.maxSize ?? 10 * 1024 * 1024;
   const level = options.level ?? 6;
+  checkLimits('compress()', { minSize, maxSize, level });
   // Code without types can give anything, such as one name
   const wanted: unknown = options.encodings ?? ['zstd', 'br', 'gzip'];
   const encodings = (Array.isArray(wanted) ? wanted : [wanted]).filter((name): name is CompressionEncoding => name === 'zstd' || name === 'br' || name === 'gzip');

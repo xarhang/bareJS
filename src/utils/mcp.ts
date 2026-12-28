@@ -4,12 +4,14 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import { readLimited } from '../core/read-body';
 import { isAllowedOrigin } from '../core/origin';
 import type { Context } from '../core/context';
 import { isRpcId } from '../core/safe-json';
 import { generateOpenAPISpec } from './openapi';
 import { encodeText } from '../core/encode';
+import { EdgeRadixNode, expandOptional } from '../edge/radix';
 
 /** Configuration and type contract for `McpCustomTool`. */
 export interface McpCustomTool {
@@ -154,8 +156,6 @@ interface DiscoveredTool {
   queryKeys?: string[];
   hasBody?: boolean;
   wrappedBody?: boolean;
-  /** Patterns of routes that the router prefers over this tool's route (filled on the first call). */
-  shadowers?: string[];
   customHandler?: (args: Record<string, any>, ctx: Context) => Promise<any> | any;
 }
 
@@ -260,6 +260,7 @@ const sanitizeToolArgs = (raw: unknown, depth = 0): any => {
  * and executes `tools/call` in-memory through `app.fetch()` so all auth, validation, and middleware apply.
  */
 export const mcp = (options: McpOptions = {}): { name: string; seed: string; install(app: any): void } => {
+  checkLimits('mcp()', { maxDepth: options.maxDepth, maxTools: options.maxTools, maxBodyBytes: options.maxBodyBytes });
   const endpoint = ('/' + (options.path ?? '/mcp')).replace(/\/+/g, '/').replace(/\/$/, '') || '/mcp';
   const serverName = options.name ?? 'barejs-mcp';
   const serverVersion = options.version ?? '1.0.0';
@@ -370,64 +371,20 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
       const isExcludedPath = (p: string): boolean =>
         excludedPrefixes.some((ex) => p === ex || p.startsWith(ex + '/'));
 
-      const matchesRoutePattern = (pattern: string, path: string): boolean => {
-        const pNorm = normPrefix(pattern);
-        const cNorm = normPrefix(path);
-        const pSegs = pNorm === '/' ? [] : pNorm.slice(1).split('/');
-        const cSegs = cNorm === '/' ? [] : cNorm.slice(1).split('/');
-        for (let i = 0; i < pSegs.length; i++) {
-          const ps = pSegs[i]!;
-          if (ps === '*') return true;
-          if (ps.startsWith(':')) {
-            const isOpt = ps.endsWith('?');
-            if (i >= cSegs.length) {
-              if (isOpt) continue;
-              return false;
-            }
-            const reMatch = ps.match(/\{([^}]+)\}\??$/);
-            if (reMatch) {
-              try {
-                let decoded = cSegs[i]!;
-                try { decoded = decodeURIComponent(decoded); } catch {}
-                if (!new RegExp(`^(?:${reMatch[1]})$`).test(decoded)) return false;
-              } catch {
-                return false;
-              }
-            }
-            continue;
-          }
-          if (i >= cSegs.length || cSegs[i] !== ps) return false;
-        }
-        return cSegs.length <= pSegs.length;
-      };
+      /** For each method, the routes in the order of the router, with their path as the entry. */
+      let routeTrees = new Map<string, EdgeRadixNode<string>>();
 
-      const routeHasHigherPriority = (otherPattern: string, toolPattern: string): boolean => {
-        const oNorm = normPrefix(otherPattern);
-        const tNorm = normPrefix(toolPattern);
-        if (oNorm === tNorm) return false;
-        const oWild = oNorm.endsWith('/*');
-        const tWild = tNorm.endsWith('/*');
-        if (tWild && !oWild) return true;
-        if (oWild && !tWild) return false;
-        const oSegs = oNorm === '/' ? [] : oNorm.slice(1).split('/');
-        const tSegs = tNorm === '/' ? [] : tNorm.slice(1).split('/');
-        if (oWild && tWild) return oSegs.length > tSegs.length;
-        const len = Math.min(oSegs.length, tSegs.length);
-        for (let i = 0; i < len; i++) {
-          const os = oSegs[i]!;
-          const ts = tSegs[i]!;
-          const oDyn = os.startsWith(':') || os === '*';
-          const tDyn = ts.startsWith(':') || ts === '*';
-          if (!oDyn && tDyn) return true;
-          if (oDyn && !tDyn) return false;
-          if (oDyn && tDyn) {
-            const oConstrained = os.includes('{');
-            const tConstrained = ts.includes('{');
-            if (oConstrained && !tConstrained) return true;
-            if (!oConstrained && tConstrained) return false;
+      /** The path of the route that answers a request. The router itself decides, so that a tool cannot reach another one. */
+      const findRoute = (method: string, path: string): string | undefined => {
+        let tree = routeTrees.get(method);
+        if (!tree) {
+          routeTrees.set(method, tree = new EdgeRadixNode());
+          for (const r of getAppRoutes()) {
+            if (![method, 'ALL'].includes(String(r.method).toUpperCase())) continue;
+            for (const one of expandOptional(normPrefix(r.path))) tree.insert(one, normPrefix(r.path));
           }
         }
-        return false;
+        return tree.search(path)?.entry;
       };
 
       let cachedTools: DiscoveredTool[] | null = null;
@@ -579,6 +536,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           });
         }
 
+        routeTrees = new Map();
         cachedTools = tools;
         cachedRouteCount = routes.length;
         return tools;
@@ -819,17 +777,9 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           if (isExcludedPath(canonicalPath)) {
             return jsonRpcErr(id, -32602, 'Resolved path targets an excluded route');
           }
-          if (!matchesRoutePattern(tool.routePath!, canonicalPath)) {
-            return jsonRpcErr(id, -32602, 'Resolved path does not match tool route pattern');
-          }
-          tool.shadowers ??= getAppRoutes()
-            .filter((r) => [tool.method, 'ALL'].includes(String(r.method).toUpperCase()))
-            .map((r) => normPrefix(r.path))
-            .filter((p) => routeHasHigherPriority(p, tool.routePath!));
-          for (let si = 0; si < tool.shadowers.length; si++) {
-            if (matchesRoutePattern(tool.shadowers[si]!, canonicalPath)) {
-              return jsonRpcErr(id, -32602, 'Resolved path shadows a higher-priority route');
-            }
+          const answering = findRoute(tool.method!, canonicalPath);
+          if (answering !== tool.routePath) {
+            return jsonRpcErr(id, -32602, answering === undefined ? 'Resolved path does not match tool route pattern' : 'Resolved path shadows a higher-priority route');
           }
 
           const qs = new URLSearchParams();

@@ -4,6 +4,7 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import type { Context, Middleware, Next } from '../core/context';
 import { keepTextType, withTextType } from '../core/content-type';
 import { keepFetched } from '../core/fetched';
@@ -104,6 +105,7 @@ export const etag = (options: EtagOptions = {}): Middleware => {
   const weak = options.weak ?? true;
   const retained = options.retainedHeaders ?? DEFAULT_RETAINED;
   const maxSize = options.maxSize ?? 10 * 1024 * 1024;
+  checkLimits('etag()', { maxSize });
 
   const STREAMING_BRAND = Symbol.for('barejs.streaming');
 

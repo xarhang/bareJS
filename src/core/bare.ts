@@ -1,3 +1,4 @@
+import { checkLimits } from './check-limit';
 import { okInit } from './ok-init';
 import { BareRouter, type RouterCore, type InferSchema, type InferResponseSuccess, type InferResponseError, type PrefixRoutes, type ExtractRouteParams } from './router';
 import { RadixNode } from './radix';
@@ -756,6 +757,7 @@ export class BareJS<
     options: { maxBatchSize?: number } = {}
   ): this {
     const maxBatchSize = options.maxBatchSize ?? 100;
+    checkLimits('rpc()', { maxBatchSize });
 
     const execCall = async (reqObj: any, ctx: Context) => {
       const id = reqObj?.id;
@@ -1813,6 +1815,7 @@ export class BareJS<
     }
     if (!this.compiled) this.compile();
     const maxRequestBodySize = options.maxRequestBodySize ?? 10 * 1024 * 1024;
+    checkLimits('listen()', { maxRequestBodySize, idleTimeout: options.idleTimeout, wsMaxPayloadLength: options.wsMaxPayloadLength });
 
     const finalPort = port ?? BARE_CONFIG.port ?? 3000;
     const isProd = isProdEnv();

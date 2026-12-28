@@ -69,6 +69,8 @@ describe('BareStore locks', () => {
   });
   const database = (file: string) => {
     const db = new Database(join(dir, file));
+    // Do not wait for the disk after each write: on Windows that took 20 to 230 ms, for 46 writes in one test
+    db.exec('PRAGMA synchronous = OFF');
     open.push(db);
     return db as any;
   };

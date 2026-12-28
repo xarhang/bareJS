@@ -6,6 +6,7 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import type { Context } from '../core/context';
 import type { McpCustomTool } from './mcp';
 import type { BareStore } from './store';
@@ -145,6 +146,7 @@ export interface MemoryDriverOptions {
 
 /** Bounded in-memory driver (oldest-first eviction per scope). The workers of `listenCluster()` share its records. */
 export const memoryDriver = (options: MemoryDriverOptions = {}): MemoryDriver => {
+  checkLimits('memoryDriver()', { maxRecordsPerScope: options.maxRecordsPerScope });
   const max = Math.max(1, options.maxRecordsPerScope ?? 10_000);
   const local = recordTable(max);
   if (options.perWorker) return local;
@@ -329,6 +331,7 @@ const RRF_K = 60;
 export const createMemory = (options: MemoryOptions = {}): BareMemory => {
   const driver = options.driver ?? memoryDriver();
   const maxLen = options.maxContentLength ?? 16_000;
+  checkLimits('createMemory()', { maxContentLength: maxLen, defaultTtlMs: options.defaultTtlMs });
   const live = (r: MemoryRecord | undefined): MemoryRecord | undefined =>
     r && (!r.expiresAt || r.expiresAt > Date.now()) ? r : undefined;
   const cleanTags = (t: unknown): string[] =>

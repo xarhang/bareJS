@@ -4,6 +4,7 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import { clusterLink, sharedId } from '../core/cluster-link';
 import { isHarmlessHeader } from '../core/known-headers';
 import type { Context } from '../core/context';
@@ -168,6 +169,7 @@ es.onmessage = () => refresh();
 export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: string; install(app: any): void } => {
   const basePath = ('/' + (options.path ?? '/__bare')).replace(/\/+/g, '/').replace(/\/$/, '') || '/__bare';
   const maxEntries = Math.max(10, options.maxEntries ?? 200);
+  checkLimits('devtools()', { maxEntries });
   const shareId = sharedId('devtools', undefined, devtools, [basePath, maxEntries]);
   const allowReplay = options.allowReplay ?? true;
   const show = new Set(options.showHeaders?.map((h) => h.toLowerCase()));

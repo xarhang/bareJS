@@ -4,6 +4,7 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import { memoryStore, type BareStore } from './store';
 import { createStoreLock, requireAtomicStore } from './store-lock';
 import { encodeKey } from '../core/encode';
@@ -113,6 +114,7 @@ export const defineWorkflow = <In = any, Out = any>(
 ): BareWorkflow<In, Out> => {
   const store = options.store ?? memoryStore();
   const ttlMs = options.ttlMs ?? 7 * 24 * 60 * 60 * 1000;
+  checkLimits('defineWorkflow()', { ttlMs, lockTtlMs: options.lockTtlMs, lockRetryMs: options.lockRetryMs, lockTimeoutMs: options.lockTimeoutMs });
   const suspendOnSleep = options.suspendOnSleep === true;
   const lockTtlMs = options.lockTtlMs === undefined ? 30_000 : Math.max(0, Math.floor(options.lockTtlMs));
   const lockRetryMs = Math.max(5, Math.floor(options.lockRetryMs ?? 25));

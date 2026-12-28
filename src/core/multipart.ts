@@ -1,3 +1,4 @@
+import { checkLimits } from './check-limit';
 import type {
   UploadOptions,
   UploadedFile,
@@ -32,6 +33,7 @@ export async function parseMultipartUpload(
 
     const maxFileSize = options.maxFileSize ?? 5 * 1024 * 1024;
     const maxFiles = options.maxFiles ?? 10;
+    checkLimits('ctx.upload()', { maxFileSize, maxFiles });
     const allowed = options.allowedTypes
       ? new Set(options.allowedTypes.map((t) => t.trim().toLowerCase()))
       : null;
@@ -121,6 +123,7 @@ export async function* streamMultipartUpload(
     const maxFileSize = options.maxFileSize ?? 100 * 1024 * 1024;
     const maxFiles = options.maxFiles ?? 10;
     const maxFieldSize = options.maxFieldSize ?? 1024 * 1024;
+    checkLimits('ctx.uploadStream()', { maxFileSize, maxFiles, maxFieldSize });
     const allowed = options.allowedTypes
       ? new Set(options.allowedTypes.map((t) => t.trim().toLowerCase()))
       : null;

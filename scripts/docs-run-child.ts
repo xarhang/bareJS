@@ -3,6 +3,7 @@
  * to each of their routes, and prints a JSON line with the result.
  */
 import { Database } from 'bun:sqlite';
+import dns from 'node:dns/promises';
 import { BareJS, createToken, generateOpenAPISpec } from 'barejs';
 import { BareEdge } from 'barejs/edge';
 import { memoryStore } from 'barejs/store';
@@ -99,6 +100,9 @@ g.fetch = async (url: any, init?: RequestInit) => {
   if (sent.includes('"jsonrpc"')) return Response.json({ jsonrpc: '2.0', id: JSON.parse(sent).id ?? null, result: { tools: [] } });
   return Response.json({});
 };
+
+/** `sendWebhook()` looks up its host itself. The answer of a real name server can take longer than an example may. */
+dns.lookup = (async (host: string) => { throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' }); }) as any;
 
 /** Signed with the secret that `verify-docs-run.ts` puts into every variable. */
 const jwt = await createToken({ id: 1, sub: '1', role: 'admin', tenantId: 't1', jti: 'jti-1' }, 'x'.repeat(64), { expiresIn: 600 });

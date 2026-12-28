@@ -1,3 +1,4 @@
+import { checkLimits } from '../core/check-limit';
 import type { CryptoKey } from '../core/crypto-key';
 import type { Next } from '../core/context';
 import type { RevocationStore } from './store';
@@ -141,6 +142,7 @@ export function revokeToken(tokenOrJti: string, ttlMs?: number): void | Promise<
 export function revokeToken(tokenOrJti: string, ttlMs: number, store: RevocationStore): Promise<void>;
 /** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs: number = getDefaultRevokeTtlMs(tokenOrJti), store?: RevocationStore): void | Promise<void> {
+  checkLimits('revokeToken()', { ttlMs });
   const twin = getEcdsaTwinToken(tokenOrJti);
   if (store) {
     if (twin) {
@@ -224,6 +226,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
   const publicKey = opts.publicKey;
   const jwksUri = opts.jwksUri;
   const jwksCacheTtlMs = opts.jwksCacheTtlMs ?? 300_000;
+  checkLimits('bareAuth()', { jwksCacheTtlMs });
   const inferredAlgs = inferDefaultAlgsFromKey(publicKey);
   const defaultAlgs: JwtAlgorithm[] = inferredAlgs
     ?? (publicKey || jwksUri ? ['RS256', 'ES256'] : ['HS256']);

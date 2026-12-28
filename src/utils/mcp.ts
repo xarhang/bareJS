@@ -4,6 +4,7 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import { readLimited } from '../core/read-body';
 import { isAllowedOrigin } from '../core/origin';
 import type { Context } from '../core/context';
@@ -260,6 +261,7 @@ const sanitizeToolArgs = (raw: unknown, depth = 0): any => {
  * and executes `tools/call` in-memory through `app.fetch()` so all auth, validation, and middleware apply.
  */
 export const mcp = (options: McpOptions = {}): { name: string; seed: string; install(app: any): void } => {
+  checkLimits('mcp()', { maxDepth: options.maxDepth, maxTools: options.maxTools, maxBodyBytes: options.maxBodyBytes });
   const endpoint = ('/' + (options.path ?? '/mcp')).replace(/\/+/g, '/').replace(/\/$/, '') || '/mcp';
   const serverName = options.name ?? 'barejs-mcp';
   const serverVersion = options.version ?? '1.0.0';

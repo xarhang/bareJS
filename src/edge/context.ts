@@ -2,6 +2,7 @@
  * Pure Web-Standard request/response Context for Edge runtimes (`barejs/edge`).
  * Zero `node:*` imports.
  */
+import { checkLimits } from '../core/check-limit';
 import { hmacSha256Base64Url, hmacSha256VerifyBase64Url, requireSecret } from '../core/web-crypto';
 import { readLimited } from '../core/read-body';
 import { parseSafeJson } from '../core/safe-json';
@@ -288,6 +289,7 @@ export class EdgeContext<Env = Record<string, any>> {
   }
 
   public async jsonBody(maxBytes: number = 1024 * 1024): Promise<any> {
+    if (!(maxBytes >= 0)) checkLimits('ctx.jsonBody()', { maxBytes });
     if (this._jsonParsed) return this._jsonCache;
     const clHeader = this.req.headers.get('content-length');
     if (clHeader !== null) {

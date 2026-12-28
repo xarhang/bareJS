@@ -125,6 +125,7 @@ export const verifyWebhook = (options: VerifyWebhookOptions): Middleware => {
   const format = options.format ?? (headerName === 'x-hub-signature-256' ? 'sha256-prefix' : 'timestamped');
   const toleranceSec = options.toleranceSec ?? 300;
   const maxBytes = options.maxBytes ?? 1_048_576;
+  checkLimits('verifyWebhook()', { toleranceSec, maxBytes });
   const parseJson = options.parseJson ?? true;
 
   return async (ctx: Context, next: Next) => {

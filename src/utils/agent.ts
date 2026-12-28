@@ -156,7 +156,7 @@ const serialize = (v: unknown, max: number): string => {
 
 /** Creates an agent. */
 export const createAgent = (options: AgentOptions): BareAgent => {
-  checkLimits('createAgent()', { maxSteps: options.maxSteps });
+  checkLimits('createAgent()', { maxSteps: options.maxSteps, maxToolCallsPerStep: options.maxToolCallsPerStep, maxToolResultChars: options.maxToolResultChars });
   const maxSteps = Math.max(1, options.maxSteps ?? 10);
   const maxToolCallsPerStep = Math.max(1, options.maxToolCallsPerStep ?? 32);
   const maxResult = options.maxToolResultChars ?? 32_000;

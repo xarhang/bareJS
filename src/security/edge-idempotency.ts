@@ -1,6 +1,7 @@
 /**
  * Pure Web Crypto Idempotency middleware for `barejs/edge` — zero `node:*` imports.
  */
+import { checkLimits } from '../core/check-limit';
 import type { CachedIdempotentEntry, IdempotencyStore } from './store';
 import { sha256Hex } from '../core/web-crypto';
 import {
@@ -121,6 +122,7 @@ export const idempotency = (options: EdgeIdempotencyOptions = {}): ((ctx: any, n
   const headerName = (options.headerName || 'idempotency-key').toLowerCase();
   const ttlMs = options.ttlMs ?? 300_000;
   const maxSize = options.maxSize ?? 10 * 1024 * 1024;
+  checkLimits('idempotency()', { ttlMs, maxSize });
   const keyScope = options.keyScope ?? defaultKeyScope(options.scopeCookies);
   const checkCookies = !options.keyScope && !options.scopeCookies;
   const ignored = new Set(options.ignoreHeaders?.map((h) => h.toLowerCase()));

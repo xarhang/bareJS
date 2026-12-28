@@ -1,3 +1,4 @@
+import { checkLimits } from '../core/check-limit';
 import { createHash } from 'node:crypto';
 import type { Context, Middleware, Next } from '../core/context';
 import { isPipelineNext } from '../core/pipeline';
@@ -252,6 +253,7 @@ export const idempotency = (options: IdempotencyOptions = {}): Middleware => {
   const ignored = new Set(options.ignoreHeaders?.map((h) => h.toLowerCase()));
   const limits = idempotencyLimits(options);
   const maxSize = options.maxSize ?? 10 * 1024 * 1024;
+  checkLimits('idempotency()', { ttlMs, maxSize });
   const externalStore = options.store;
 
   if (externalStore) {

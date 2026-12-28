@@ -1,3 +1,4 @@
+import { checkLimits } from '../core/check-limit';
 import type { Context, Middleware, Next } from '../core/context';
 import { isLater, joinPipeline } from '../core/pipeline';
 
@@ -32,6 +33,7 @@ const defaultIsFailure = (res: any, err?: any): boolean => {
 export const circuitBreaker = (options: CircuitBreakerOptions = {}): Middleware => {
   const failureThreshold = options.failureThreshold ?? 5;
   const resetTimeoutMs = options.resetTimeoutMs ?? 30_000;
+  checkLimits('circuitBreaker()', { failureThreshold, resetTimeoutMs });
   const isFailure = options.isFailure ?? defaultIsFailure;
 
   let state: CircuitState = 'CLOSED';

@@ -1,3 +1,4 @@
+import { checkLimits } from './check-limit';
 import { okInit } from './ok-init';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -498,6 +499,7 @@ export class Context {
 
   public jsonBodySyncOrAsync(maxBytes: number = 1048576, throwOnSyntaxError: boolean = true): any {
     if (this.body !== undefined) return this.body;
+    if (!(maxBytes >= 0)) checkLimits('ctx.jsonBody()', { maxBytes });
 
     const headers = this._src.headers;
     if (isJsonType(headers.get("content-type"))) {
@@ -829,6 +831,7 @@ export class Context {
    * Synchronous on the uWebSockets.js Tier-1 fast path; returns a Promise on Web-Standard runtimes.
    */
   public rawBytes(maxBytes: number = 10 * 1024 * 1024): Uint8Array | Promise<Uint8Array> {
+    if (!(maxBytes >= 0)) checkLimits('ctx.rawBytes()', { maxBytes });
     const len = this._trustedLength();
     if (len > maxBytes) return Promise.reject(Object.assign(new Error('Payload Too Large'), { status: 413 }));
     if (this._rawBody !== undefined) {

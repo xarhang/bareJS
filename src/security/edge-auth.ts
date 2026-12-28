@@ -1,6 +1,7 @@
 /**
  * Pure Web Crypto JWT / Basic Auth / RBAC / Revocation for `barejs/edge` — zero `node:*` imports.
  */
+import { checkLimits } from '../core/check-limit';
 import type { CryptoKey } from '../core/crypto-key';
 import type { RevocationStore } from './store';
 import { isMemRevoked, makeRoomForRevoked, revokedTokens, setRevokedEntry } from './revoked';
@@ -110,6 +111,7 @@ export function revokeToken(tokenOrJti: string, ttlMs?: number): void;
 export function revokeToken(tokenOrJti: string, ttlMs: number, store: RevocationStore): Promise<void>;
 /** BareJS `revokeToken` helper function. */
 export function revokeToken(tokenOrJti: string, ttlMs: number = getDefaultRevokeTtlMs(tokenOrJti), store?: RevocationStore): void | Promise<void> {
+  checkLimits('revokeToken()', { ttlMs });
   const twin = getEcdsaTwinToken(tokenOrJti);
   if (store) {
     if (twin) {
@@ -172,6 +174,7 @@ export const bareAuth = (secretOrOpts: string | BareAuthOptions): ((ctx: any, ne
   const publicKey = opts.publicKey;
   const jwksUri = opts.jwksUri;
   const jwksCacheTtlMs = opts.jwksCacheTtlMs ?? 300_000;
+  checkLimits('bareAuth()', { jwksCacheTtlMs });
   const inferredAlgs = inferDefaultAlgsFromKey(publicKey);
   const defaultAlgs: JwtAlgorithm[] = inferredAlgs
     ?? (publicKey || jwksUri ? ['RS256', 'ES256'] : ['HS256']);

@@ -1,3 +1,4 @@
+import { checkLimits } from '../core/check-limit';
 import { readFileSync } from 'node:fs';
 import { createWsRelay } from '../core/ws-relay';
 import { createRequire } from 'node:module';
@@ -569,6 +570,7 @@ class UwsContext {
   }
 
   public rawBytes(maxBytes: number = 10 * 1024 * 1024): Uint8Array {
+    if (!(maxBytes >= 0)) checkLimits('ctx.rawBytes()', { maxBytes });
     const b = this._rawBody ?? EMPTY_U8;
     if (b.byteLength > maxBytes) throw Object.assign(new Error('Payload Too Large'), { status: 413 });
     return b;
@@ -582,6 +584,7 @@ class UwsContext {
 
   /** @internal For the validator of a body schema. The same rules as `Context`, for a body that is in memory already. */
   public jsonBodySyncOrAsync(maxBytes: number): any {
+    if (!(maxBytes >= 0)) checkLimits('ctx.jsonBody()', { maxBytes });
     const bytes = this._rawBody ?? EMPTY_U8;
     if (!isJsonType(this._reqHeadersObj?.['content-type'])) return null;
     if (bytes.byteLength > maxBytes) throw Object.assign(new Error('Payload Too Large'), { status: 413 });

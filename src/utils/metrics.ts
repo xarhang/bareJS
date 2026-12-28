@@ -4,6 +4,7 @@
  * @module
  */
 
+import { checkLimits } from '../core/check-limit';
 import { clusterLink, sharedId } from '../core/cluster-link';
 
 /** What `/metrics` shows. */
@@ -99,6 +100,7 @@ export const metrics = (pathOrOptions: string | MetricsOptions = {}): {
   const prefix = explicitPrefix ?? 'barejs_';
   const buckets = (options.buckets ?? DEFAULT_BUCKETS).slice().sort((a, b) => a - b);
   const maxRoutes = Math.max(10, options.maxRoutes ?? 200);
+  checkLimits('metrics()', { maxRoutes });
 
   const reqCounts = new Map<string, number>();
   const histCounts = new Map<string, { buckets: number[]; sum: number; count: number }>();

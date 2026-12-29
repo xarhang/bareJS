@@ -98,6 +98,8 @@ export abstract class H2Stream {
   public abstract onClose(): void;
   /** Some of the output that was waiting has been sent. */
   public abstract onDrain(): void;
+  /** There may be room again for what `mayHold()` refused. */
+  public abstract onRoom(): void;
 }
 
 const FRAME_HEADER = 9;
@@ -208,6 +210,9 @@ export class H2Connection {
   private heldBytes = 0;
   private overLimit: H2Stream | undefined = undefined;
   private readonly starved = new Set<H2Stream>();
+  /** Streams with a compressed message that had no room. */
+  private readonly refused = new Set<H2Stream>();
+  private roomPlanned = false;
 
   /** The table that the client keeps for us. It is never made larger again. */
   private peerTableSize = 4096;
@@ -600,9 +605,34 @@ export class H2Connection {
     this.heldBytes += bytes - stream.held;
     const less = bytes < stream.held;
     stream.held = bytes;
-    if (!less) return;
-    if (this.overLimit === stream && bytes <= STREAM_WINDOW) this.overLimit = undefined;
+    const freed = this.overLimit === stream && bytes <= STREAM_WINDOW;
+    if (freed) this.overLimit = undefined;
+    if (!less && !freed) return;
     if (this.starved.size > 0) this.feedStarved();
+    if (this.refused.size > 0) this.planRoom();
+  }
+
+  /** Whether a stream may unpack a message whose size nobody knows yet. If not, `onRoom()` follows when it may try again. */
+  public mayHold(stream: H2Stream): boolean {
+    if (this.heldBytes <= this.options.maxBufferedBytes || this.overLimit === stream) return true;
+    if (this.overLimit === undefined) {
+      this.overLimit = stream;
+      return true;
+    }
+    this.refused.add(stream);
+    return false;
+  }
+
+  private planRoom(): void {
+    if (this.roomPlanned || (this.overLimit !== undefined && this.heldBytes > this.options.maxBufferedBytes)) return;
+    this.roomPlanned = true;
+    setImmediate(() => {
+      this.roomPlanned = false;
+      if (this.closed) return;
+      const streams = [...this.refused];
+      this.refused.clear();
+      for (const stream of streams) if (!stream.closed) stream.onRoom();
+    });
   }
 
   public pauseBody(stream: H2Stream): void {
@@ -952,9 +982,9 @@ export class H2Connection {
       this.waiting.delete(stream);
     }
     this.starved.delete(stream);
-    if (this.overLimit === stream) this.overLimit = undefined;
+    this.refused.delete(stream);
     stream.onClose();
-    if (stream.held > 0) this.setHeld(stream, 0);
+    if (stream.held > 0 || this.overLimit === stream) this.setHeld(stream, 0);
     if (this.goawaySent && this.streams.size === 0) this.wake();
   }
 

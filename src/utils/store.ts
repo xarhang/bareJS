@@ -747,6 +747,7 @@ export const postgresStore = (
   }
   const t = schema ? `"${schema}"."${table}"` : `"${table}"`;
   const sql = {
+    exists: `SELECT to_regclass($1) IS NOT NULL AS found`,
     create: `CREATE TABLE IF NOT EXISTS ${t} (k TEXT PRIMARY KEY, v TEXT NOT NULL, expires_at BIGINT NOT NULL DEFAULT 0)`,
     createIndex: `CREATE INDEX IF NOT EXISTS "${table}_expires" ON ${t} (expires_at) WHERE expires_at > 0`,
     get: `SELECT v, expires_at FROM ${t} WHERE k = $1`,
@@ -783,11 +784,23 @@ export const postgresStore = (
   let creating: Promise<void> | undefined;
   let closed = false;
 
+  const tableExists = async (): Promise<boolean> => (await rawExec(sql.exists, [t]))[0]?.found === true;
+
   const ensureReady = async (): Promise<void> => {
     if (ready) return;
     if (!creating) {
       creating = (async () => {
-        await rawExec(sql.create);
+        // Asked first: PostgreSQL wants the right to create tables even when the table is there
+        if (await tableExists()) {
+          ready = true;
+          return;
+        }
+        try {
+          await rawExec(sql.create);
+        } catch (err) {
+          // Fails when another instance makes the table at the same time, in spite of IF NOT EXISTS
+          if (!(await tableExists())) throw err;
+        }
         ready = true;
         try {
           await rawExec(sql.createIndex);
@@ -881,6 +894,9 @@ export const postgresStore = (
 /** Duck-typed Redis/Valkey client accepted by `redisClientStore()` (`Bun.redis`, `ioredis`, `node-redis`). */
 export interface RedisClientLike {
   send?(command: string, args?: Array<string | number>): Promise<any>;
+  /** `ioredis`. Its `sendCommand()` takes a `Command` object, not an array. */
+  call?(command: string, ...args: Array<string | number>): Promise<any>;
+  options?: any;
   sendCommand?(args: Array<string | number>): Promise<any>;
   get?(key: string): Promise<any>;
   set?(key: string, value: string, ...args: any[]): Promise<any>;
@@ -908,7 +924,6 @@ const REDIS_LOCK_LUA =
   "local cur = redis.call('GET', KEYS[1]); if not cur or cur == ARGV[1] then redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]); return 1 end; return 0";
 const REDIS_UNLOCK_LUA =
   "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0";
-const MAX_REDIS_SCAN_ITERS = 1000;
 
 /**
  * Zero-dependency Redis/Valkey `BareStore` adapter for `Bun.redis`, `ioredis`, or `node-redis`.
@@ -919,23 +934,27 @@ export const redisClientStore = (
   options: RedisClientStoreOptions = {}
 ): BareStore => {
   const hasSend = typeof client?.send === 'function';
+  const hasCall = typeof client?.call === 'function';
   const hasSendCommand = typeof client?.sendCommand === 'function';
   const hasMethods =
     typeof client?.get === 'function' &&
     typeof client?.set === 'function' &&
     typeof client?.del === 'function';
-  if (!client || (!hasSend && !hasSendCommand && !hasMethods)) {
+  if (!client || (!hasSend && !hasCall && !hasSendCommand && !hasMethods)) {
     throw new TypeError(
-      '[BareJS Store] redisClientStore() requires a Redis client with send(), sendCommand(), or get()/set()/del()'
+      '[BareJS Store] redisClientStore() requires a Redis client with send(), call(), sendCommand(), or get()/set()/del()'
     );
   }
 
   const prefix = options.prefix ?? 'bare:';
   const k = (key: string) => `${prefix}${key}`;
+  // `ioredis` puts its own prefix before keys, but not before the pattern of SCAN, and leaves it in the result
+  const outer = hasCall && !hasSend && typeof client.options?.keyPrefix === 'string' ? client.options.keyPrefix : '';
   let closed = false;
 
   const call = async (cmd: string, args: Array<string | number>): Promise<any> => {
     if (hasSend) return client.send!(cmd, args);
+    if (hasCall) return client.call!(cmd, ...args);
     if (hasSendCommand) return client.sendCommand!([cmd, ...args]);
     const upper = cmd.toUpperCase();
     switch (upper) {
@@ -952,7 +971,7 @@ export const redisClientStore = (
     }
   };
 
-  const canEval = hasSend || hasSendCommand || typeof client.eval === 'function';
+  const canEval = hasSend || hasCall || hasSendCommand || typeof client.eval === 'function';
 
   return {
     async get<T = any>(key: string): Promise<T | undefined> {
@@ -1014,12 +1033,14 @@ export const redisClientStore = (
       }
     },
     async keys(prefixFilter = ''): Promise<string[]> {
-      const fullPrefix = `${prefix}${prefixFilter}`;
+      const stored = `${outer}${prefix}`;
+      const fullPrefix = `${stored}${prefixFilter}`;
       const pattern = `${fullPrefix.replace(/([*?[\]\\])/g, '\\$1')}*`;
       const found = new Set<string>();
       let cursor = '0';
-      for (let i = 0; i < MAX_REDIS_SCAN_ITERS; i++) {
-        const res = await call('SCAN', [cursor, 'MATCH', pattern, 'COUNT', '200']);
+      // Redis ends every scan with cursor 0, so no limit is needed, and one would leave keys out
+      do {
+        const res = await call('SCAN', [cursor, 'MATCH', pattern, 'COUNT', '1000']);
         let nextCursor = '0';
         let batch: any[] = [];
         if (Array.isArray(res) && res.length >= 2) {
@@ -1030,13 +1051,12 @@ export const redisClientStore = (
           batch = Array.isArray((res as any).keys) ? (res as any).keys : [];
         }
         for (const rk of batch) {
-          if (typeof rk !== 'string' || !rk.startsWith(prefix)) continue;
-          const stripped = rk.slice(prefix.length);
+          if (typeof rk !== 'string' || !rk.startsWith(stored)) continue;
+          const stripped = rk.slice(stored.length);
           if (!prefixFilter || stripped.startsWith(prefixFilter)) found.add(stripped);
         }
         cursor = nextCursor;
-        if (cursor === '0') break;
-      }
+      } while (cursor !== '0');
       return [...found];
     },
     async close(): Promise<void> {

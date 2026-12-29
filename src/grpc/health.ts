@@ -31,7 +31,9 @@ export interface GrpcHealthController extends GrpcService {
   setStatus(service: string, status: GrpcHealthStatusCode): void;
   getStatus(service?: string): GrpcHealthStatusCode | undefined;
   clearStatus(service: string): void;
+  /** Sets all services to `NOT_SERVING` and ignores `setStatus()` until `resume()`. */
   shutdown(): void;
+  /** Gives all services the status back that they had before `shutdown()`. */
   resume(): void;
 }
 
@@ -100,6 +102,7 @@ export function createGrpcHealth(options: GrpcHealthOptions = {}): GrpcHealthCon
 
   const watchers = new Map<string, Set<Watcher>>();
   let shuttingDown = false;
+  let beforeShutdown: Map<string, GrpcHealthStatusCode> | undefined;
 
   const notify = (service: string, status: GrpcHealthStatusCode): void => {
     const set = watchers.get(service);
@@ -139,6 +142,7 @@ export function createGrpcHealth(options: GrpcHealthOptions = {}): GrpcHealthCon
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
+    beforeShutdown = new Map(statuses);
     statuses.set('', GrpcHealthStatus.NOT_SERVING);
     for (const key of statuses.keys()) {
       statuses.set(key, GrpcHealthStatus.NOT_SERVING);
@@ -152,7 +156,12 @@ export function createGrpcHealth(options: GrpcHealthOptions = {}): GrpcHealthCon
   };
 
   const resume = (): void => {
+    if (!shuttingDown) return;
     shuttingDown = false;
+    for (const [service, status] of beforeShutdown!) if (statuses.has(service)) setStatus(service, status);
+    // Services that nobody has set
+    for (const service of watchers.keys()) if (!statuses.has(service)) notify(service, GrpcHealthStatus.SERVICE_UNKNOWN);
+    beforeShutdown = undefined;
   };
 
   const methods: GrpcServiceDefinition = {
@@ -175,10 +184,6 @@ export function createGrpcHealth(options: GrpcHealthOptions = {}): GrpcHealthCon
       async *handler(req: { service?: string }, ctx: GrpcContext) {
         const service = req.service ?? '';
         let lastSent = statuses.get(service) ?? GrpcHealthStatus.SERVICE_UNKNOWN;
-        yield { status: lastSent };
-
-        if (ctx.signal.aborted) return;
-
         const watcher: Watcher = { pending: undefined, closed: false, wake: undefined };
         let set = watchers.get(service);
         if (!set) {
@@ -198,6 +203,8 @@ export function createGrpcHealth(options: GrpcHealthOptions = {}): GrpcHealthCon
         ctx.signal.addEventListener('abort', onAbort, { once: true });
 
         try {
+          // The watcher is registered by now, so a change during this reply is not lost
+          yield { status: lastSent };
           while (!watcher.closed && !ctx.signal.aborted) {
             if (watcher.pending === undefined) {
               await new Promise<void>((resolve) => {

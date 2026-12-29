@@ -27,6 +27,8 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 /** Of the messages that wait for a handler that is slower than its client, so much is decoded at a time. */
 const DECODED_AT_ONCE = 4096;
 const GZIP_MIN_BYTES = 128;
+/** What a stream may hold when its connection is over the limit: as much as its window without compression. */
+const SMALL_BYTES = 65_536;
 
 /** Decompresses gzip payloads while enforcing `maxBytes` to prevent decompression bombs. */
 export function gunzipBounded(payload: Uint8Array, maxBytes: number): Uint8Array {
@@ -295,7 +297,7 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
 const emptyMetadata = (): GrpcMetadata => Object.create(null) as GrpcMetadata;
 
 /** The handler has enough messages to go on with. */
-const isBehind = (slow: Slow): boolean => slow.queue !== undefined && slow.queue.paused;
+const isBehind = (slow: Slow): boolean => slow.queue !== undefined && (slow.queue.paused || slow.noRoom);
 
 function keep(slow: Slow, bytes: Buffer, start: number, end: number): void {
   const length = end - start;
@@ -400,6 +402,10 @@ interface Slow {
   keptEnd: number;
   wakeReader: (() => void) | undefined;
   wakeWriter: (() => void) | undefined;
+  /** A compressed message waits in the decoder until the connection has room for it. */
+  noRoom: boolean;
+  /** That message is known to be larger than what every stream may hold. */
+  large: boolean;
 }
 
 /** The call whose message came with the end of its request, and that message. It is decoded before the next frame is read. */
@@ -423,6 +429,8 @@ export class Call extends H2Stream {
   private readonly context: CallContext;
   private readonly reqEncoding: string | undefined;
   private readonly gzipResponse: boolean;
+  /** `payload` is still compressed. */
+  private packed = false;
   /** The reply is complete, or nobody waits for it any more. */
   private finished = false;
   private aborted = false;
@@ -469,7 +477,9 @@ export class Call extends H2Stream {
       keptStart: 0,
       keptEnd: 0,
       wakeReader: undefined,
-      wakeWriter: undefined
+      wakeWriter: undefined,
+      noRoom: false,
+      large: false
     });
   }
 
@@ -538,7 +548,7 @@ export class Call extends H2Stream {
     }
     if (!slow.reading) return;
     if (slow.queue !== undefined) {
-      if (slow.keptEnd === slow.keptStart) endQueue(slow);
+      this.endWhenRead(slow);
       return;
     }
     // Either nobody waits yet, or this is a unary call that came in pieces
@@ -617,8 +627,55 @@ export class Call extends H2Stream {
 
   // ---------------------------------------------------------------- the body
 
+  public onRoom(): void {
+    const { slow } = this;
+    if (slow === undefined || !slow.noRoom || slow.queue === undefined) return;
+    slow.noRoom = false;
+    this.readMore(slow);
+  }
+
+  /** The handler has room again. */
+  private readMore(slow: Slow): void {
+    this.readKept(slow);
+    this.countHeld();
+    this.endWhenRead(slow);
+    if (isBehind(slow)) this.connection.pauseBody(this);
+    else if (this.paused) this.connection.resumeBody(this);
+  }
+
+  /** Ends the queue once the client has sent all, and all of it is decoded. */
+  private endWhenRead(slow: Slow): void {
+    if (!slow.bodyEnded || slow.keptEnd !== slow.keptStart) return;
+    // Messages that are not unpacked yet come first
+    if (isBehind(slow) && slow.decoder !== undefined && slow.decoder.size() > 0) return;
+    endQueue(slow);
+  }
+
+  /** Unpacks a message for the queue, or returns `undefined` when there is no room for it yet. */
+  private unpack(slow: Slow, payload: Uint8Array): Uint8Array | undefined {
+    const { maxMessageBytes } = this.host;
+    if (this.connection.mayHold(this)) {
+      slow.large = false;
+      return gunzipBounded(payload, maxMessageBytes);
+    }
+    // A small message always has room, as it has without compression
+    if (!slow.large && this.held <= SMALL_BYTES) {
+      try {
+        return gunzipBounded(payload, Math.min(SMALL_BYTES, maxMessageBytes));
+      } catch (err) {
+        if (maxMessageBytes <= SMALL_BYTES || (err as GrpcError).status !== GrpcStatus.RESOURCE_EXHAUSTED) throw err;
+        slow.large = true;
+      }
+    }
+    slow.noRoom = true;
+    return undefined;
+  }
+
   /** Decodes what was kept, as far as the handler has room for it. */
   private readKept(slow: Slow): void {
+    if (slow.decoder !== undefined && slow.bodyError === undefined && slow.decoder.size() > 0 && !isBehind(slow)) {
+      this.decode(slow, undefined);
+    }
     while (slow.kept !== undefined && slow.keptStart < slow.keptEnd && slow.bodyError === undefined && !isBehind(slow)) {
       const start = slow.keptStart;
       const end = Math.min(slow.keptEnd, start + DECODED_AT_ONCE);
@@ -632,7 +689,8 @@ export class Call extends H2Stream {
     }
   }
 
-  private decode(slow: Slow, chunk: Uint8Array): void {
+  /** Without a chunk, it goes on with what the decoder has. */
+  private decode(slow: Slow, chunk: Uint8Array | undefined): void {
     const allowCompressed = this.host.compression === 'gzip';
     slow.decoder ??= createSizedFrameDecoder(
       this.host.maxMessageBytes,
@@ -642,22 +700,33 @@ export class Call extends H2Stream {
           if (this.reqEncoding !== 'gzip') {
             throw new GrpcError(GrpcStatus.INTERNAL, 'Compressed frame without grpc-encoding: gzip');
           }
-          data = gunzipBounded(payload, this.host.maxMessageBytes);
+          if (slow.queue !== undefined) {
+            // The messages of one frame can be far larger than the frame
+            if (isBehind(slow)) return false;
+            const unpacked = this.unpack(slow, payload);
+            if (unpacked === undefined) return false;
+            data = unpacked;
+          }
         }
         if (slow.queue !== undefined) {
           const { byteLength } = data;
+          const before = slow.queue.queuedBytes;
           slow.queue.push(decodeMessage(this.route.def.request, data, 0, byteLength, this.host), byteLength);
+          if (compressed) this.connection.setHeld(this, this.held + slow.queue.queuedBytes - before);
           return;
         }
         if (this.payload !== undefined) {
           throw new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Expected a single request message');
         }
+        // Unpacked when the handler starts
+        this.packed = compressed;
         this.payload = new Uint8Array(data);
       },
       allowCompressed ? { allowCompressed: true } : undefined
     );
     try {
-      slow.decoder.push(chunk);
+      if (chunk === undefined) slow.decoder.resume();
+      else slow.decoder.push(chunk);
     } catch (err) {
       slow.bodyError = err;
       slow.queue?.fail(err);
@@ -676,17 +745,13 @@ export class Call extends H2Stream {
   private openQueue(slow: Slow): MessageQueue<unknown> {
     const queue = new MessageQueue<unknown>(this.host.maxMessageBytes, () => {
       if (this.closed) return;
-      this.readKept(slow);
-      if (slow.bodyEnded && slow.keptEnd === slow.keptStart) endQueue(slow);
-      this.countHeld();
-      if (isBehind(slow)) this.connection.pauseBody(this);
-      else if (this.paused) this.connection.resumeBody(this);
+      this.readMore(slow);
     });
     slow.queue = queue;
     slow.reading = true;
     this.readKept(slow);
     this.countHeld();
-    if (slow.bodyEnded && slow.keptEnd === slow.keptStart) endQueue(slow);
+    this.endWhenRead(slow);
     if (!isBehind(slow)) this.connection.resumeBody(this);
     return queue;
   }
@@ -706,7 +771,8 @@ export class Call extends H2Stream {
     }
     this.payload = undefined;
     if (slow !== undefined) slow.decoder = undefined;
-    return decodeMessage(request, payload, 0, payload.byteLength, this.host);
+    const message = this.packed ? gunzipBounded(payload, this.host.maxMessageBytes) : payload;
+    return decodeMessage(request, message, 0, message.byteLength, this.host);
   }
 
   // ---------------------------------------------------------------- the reply

@@ -25,8 +25,10 @@ export interface GrpcFrameDecoder {
 
 /** For the server, which counts what a connection holds. */
 export interface SizedFrameDecoder extends GrpcFrameDecoder {
-  /** Bytes of messages that are not complete yet. */
+  /** Bytes of messages that are not complete yet, or that were not taken. */
   size(): number;
+  /** Offers the message that `onFrame` did not take again, and those behind it. */
+  resume(): void;
 }
 
 /** Options for gRPC frame decoders. */
@@ -45,13 +47,16 @@ export function createGrpcFrameDecoder(
   onFrame: (payload: Uint8Array, compressed: boolean) => void,
   options?: GrpcFrameDecoderOptions
 ): GrpcFrameDecoder {
-  return createSizedFrameDecoder(maxMessageBytes, onFrame, options);
+  return createSizedFrameDecoder(maxMessageBytes, (payload, compressed) => void onFrame(payload, compressed), options);
 }
 
-/** The same decoder, for the server. */
+/**
+ * The same decoder, for the server and the client. When `onFrame` returns `false` for a compressed message, the message
+ * stays here until `resume()` or the next `push()`. A compressed payload is only valid during the call.
+ */
 export function createSizedFrameDecoder(
   maxMessageBytes: number,
-  onFrame: (payload: Uint8Array, compressed: boolean) => void,
+  onFrame: (payload: Uint8Array, compressed: boolean) => boolean | void,
   options?: GrpcFrameDecoderOptions
 ): SizedFrameDecoder {
   const allowCompressed = options?.allowCompressed === true;
@@ -108,6 +113,31 @@ export function createSizedFrameDecoder(
     readPos = 0;
   };
 
+  const readBuffered = (): void => {
+    while (writePos - readPos >= 5) {
+      const flag = buf[readPos]!;
+      const messageLength =
+        ((buf[readPos + 1]! << 24) |
+          (buf[readPos + 2]! << 16) |
+          (buf[readPos + 3]! << 8) |
+          buf[readPos + 4]!) >>>
+        0;
+      validateHeader(flag, messageLength);
+      if (writePos - readPos - 5 < messageLength) break;
+      const start = readPos + 5;
+      const end = start + messageLength;
+      const payload = flag === 1 ? buf.subarray(start, end) : buf.slice(start, end);
+      if (onFrame(payload, flag === 1) === false) break;
+      readPos = end;
+    }
+
+    if (readPos === writePos) {
+      readPos = 0;
+      writePos = 0;
+      if (buf.byteLength > IDLE_SHRINK_THRESHOLD) buf = EMPTY;
+    }
+  };
+
   return {
     push(chunk: Uint8Array): void {
       if (chunk.byteLength === 0) return;
@@ -128,8 +158,8 @@ export function createSizedFrameDecoder(
           validateHeader(flag, messageLength);
           if (chunk.byteLength - offset - 5 < messageLength) break;
           const payload = chunk.subarray(offset + 5, offset + 5 + messageLength);
+          if (onFrame(payload, flag === 1) === false) break;
           offset += 5 + messageLength;
-          onFrame(payload, flag === 1);
         }
         if (offset >= chunk.byteLength) {
           if (buf.byteLength > IDLE_SHRINK_THRESHOLD) buf = EMPTY;
@@ -146,27 +176,7 @@ export function createSizedFrameDecoder(
       ensureCapacity(chunk.byteLength);
       buf.set(chunk, writePos);
       writePos += chunk.byteLength;
-
-      while (writePos - readPos >= 5) {
-        const flag = buf[readPos]!;
-        const messageLength =
-          ((buf[readPos + 1]! << 24) |
-            (buf[readPos + 2]! << 16) |
-            (buf[readPos + 3]! << 8) |
-            buf[readPos + 4]!) >>>
-          0;
-        validateHeader(flag, messageLength);
-        if (writePos - readPos - 5 < messageLength) break;
-        const payload = buf.slice(readPos + 5, readPos + 5 + messageLength);
-        readPos += 5 + messageLength;
-        onFrame(payload, flag === 1);
-      }
-
-      if (readPos === writePos) {
-        readPos = 0;
-        writePos = 0;
-        if (buf.byteLength > IDLE_SHRINK_THRESHOLD) buf = EMPTY;
-      }
+      readBuffered();
     },
 
     hasIncomplete(): boolean {
@@ -176,6 +186,8 @@ export function createSizedFrameDecoder(
     size(): number {
       return writePos - readPos;
     },
+
+    resume: readBuffered,
 
     reset
   };

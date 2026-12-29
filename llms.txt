@@ -813,7 +813,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 - `barejs/html` (Edge-safe · 0 deps): `` html`...` ``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`.
 - `barejs/cloudflare-pages` (Edge · 0 deps): `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter.
 - `barejs/netlify` (Edge · 0 deps): `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter.
-- `barejs/vercel` (Edge · 0 deps): `vercel(app)` / `handle(app)` — Vercel Functions & Edge Runtime Web Fetch adapter (`GET`/`POST`/... or `{ fetch }`).
+- `barejs/vercel` (Edge · 0 deps): `vercel(app)` / `handle(app)` — Vercel Functions & Edge Runtime Web Fetch adapter (`GET`/`POST`/... or `{ fetch }`). `ctx.ip` is the address that Vercel reports, and `ctx.env` holds `process.env`. Only for Vercel: elsewhere a client could set these headers.
 
 #### `mcp(options)`
 Mount it **after** the routes, so that it sees all of them. A tool is named `detail.operationId`, or `${method}_${path}` with `:id` as `by_id` and `*` as `wildcard`: `DELETE /orders/:id` is `delete_orders_by_id`.
@@ -1016,7 +1016,7 @@ Call kinds in a service definition: `'unary'` (default), `'server-stream'`, `'cl
 
 #### `createGrpcClient(target, service, options)`
 Exported from `barejs/grpc`. Strongly-typed, zero-dependency gRPC client over `node:http2` (Bun 1.5+, Node.js 20+) supporting unary, server-stream, client-stream, and bidi-stream calls. Accepts any `defineService()` value or `{ name, methods: { Method: { kind?, request, response } } }`.
-Each method takes optional per-call `{ timeoutMs?, metadata?, signal? }` (`GrpcCallOptions`). Call `await client.close()` to close the underlying HTTP/2 session.
+Each method takes optional per-call `{ timeoutMs?, metadata?, signal? }` (`GrpcCallOptions`). `await client.close(timeoutMs = 5000)` waits for open calls for up to that time, then cancels them (`CANCELLED`) and closes the HTTP/2 session. A stream takes in no more than 16 messages or `maxMessageBytes` ahead of the app, and leaving its `for await` loop cancels the call.
 - `timeoutMs` (`number`): Default call timeout in milliseconds (sent as `grpc-timeout`).
 - `metadata` (`GrpcMetadata`): Default metadata headers sent with every call.
 - `maxMessageBytes` (`number`, default `4 * 1024 * 1024`): Maximum encoded/decompressed message size in bytes.
@@ -1026,7 +1026,7 @@ Each method takes optional per-call `{ timeoutMs?, metadata?, signal? }` (`GrpcC
 
 #### `createGrpcHealth(options)`
 Exported from `barejs/grpc`. Creates a standard `grpc.health.v1.Health` service (`Check`, `Watch`, `List`) compatible with Kubernetes, Envoy, Cloud Run, and `grpc-go/health`. Pass it to `grpc({ health, services })` or directly in `services: [health]`.
-Methods: `setStatus(service, status)`, `getStatus(service?)`, `clearStatus(service)`, `shutdown()`, `resume()`.
+Methods: `setStatus(service, status)`, `getStatus(service?)`, `clearStatus(service)`, `shutdown()` (all `NOT_SERVING`), `resume()` (gives back the statuses from before `shutdown()`). A server calls `shutdown()` when its last listener stops, and `resume()` when it listens again.
 Status values in `GrpcHealthStatus`: `UNKNOWN` (`0`), `SERVING` (`1`), `NOT_SERVING` (`2`), `SERVICE_UNKNOWN` (`3`).
 - `initialStatus` (`GrpcHealthStatusCode`, default `GrpcHealthStatus.SERVING`): Initial status for the overall server entry `""`.
 - `services` (`Record<string, GrpcHealthStatusCode>`): Optional initial per-service status map.

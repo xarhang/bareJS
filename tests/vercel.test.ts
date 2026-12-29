@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { BareJS } from '../src/core/bare';
 import { BareEdge } from '../src/edge';
+import { rateLimit } from '../src/security/rateLimit';
 import { handle, vercel } from '../src/adapters/vercel';
 
 describe('barejs/vercel adapter', () => {
@@ -76,5 +77,26 @@ describe('barejs/vercel adapter', () => {
     );
     expect(echo.status).toBe(200);
     expect(await echo.json()).toEqual({ data: { n: 42 } });
+  });
+
+  it('gives each visitor their own address, and keeps process.env next to the Vercel context', async () => {
+    for (const App of [BareEdge, BareJS]) {
+      const app: any = new App();
+      app.use(rateLimit({ windowMs: 60_000, max: 1 }));
+      app.get('/', (ctx: any) => ctx.ip);
+      const handler = handle(app);
+      const visit = async (headers: Record<string, string>) => {
+        const res = await handler(new Request('https://example.vercel.app/', { headers }), { waitUntil() {} });
+        return res.status === 200 ? res.text() : res.status;
+      };
+      expect(await visit({ 'x-real-ip': '192.0.2.1', 'x-forwarded-for': '192.0.2.1' })).toBe('192.0.2.1');
+      expect(await visit({ 'x-forwarded-for': '192.0.2.2' })).toBe('192.0.2.2');
+      expect(await visit({ 'x-real-ip': '192.0.2.1' })).toBe(429);
+    }
+    // As it is spelled: on Windows, only process.env itself takes PATH for Path
+    const name = Object.keys(process.env).find((key) => process.env[key])!;
+    const edge = new BareEdge<Record<string, string>>().get('/', (ctx) => ({ value: ctx.env[name] }));
+    const res = await handle(edge)(new Request('https://example.vercel.app/'), { waitUntil() {} });
+    expect((await res.json()).value).toBe(process.env[name]);
   });
 });

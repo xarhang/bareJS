@@ -154,7 +154,8 @@ const EXPECTED_EXPORTS: Record<string, string[]> = {
   'dist/ssg.js': ['toSSG'],
   'dist/aws-lambda.js': ['awsLambda', 'handle'],
   'dist/cloudflare-pages.js': ['cloudflarePages', 'handle'],
-  'dist/netlify.js': ['netlify', 'handle']
+  'dist/netlify.js': ['netlify', 'handle'],
+  'dist/vercel.js': ['vercel', 'handle']
 };
 
 for (const [relDist, syms] of Object.entries(EXPECTED_EXPORTS)) {

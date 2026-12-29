@@ -7,6 +7,7 @@ All notable changes to **BareJS** are documented in this file.
 ### Added
 - **`barejs/grpc` health checking and server reflection**: added standard `grpc.health.v1.Health` (`createGrpcHealth()`, `GrpcHealthStatus`, `Check`/`Watch`/`List` with automatic `NOT_SERVING` on shutdown) and `grpc.reflection.v1` + `v1alpha` Server Reflection (`createGrpcReflection()`) serving encoded `google.protobuf.FileDescriptorProto` descriptors derived from your TypeScript codecs. Both can be enabled directly via `health: true` / `reflection: true` on `grpc()` and `createGrpcServer()`.
 - **`examples/grpc-api.ts`**: runnable example combining HTTP routes, `bareAuth()`, `createGrpcHealth()`, `reflection: true`, and `toProto()`.
+- **`barejs/vercel` adapter**: zero-dependency Web Fetch adapter (`vercel(app)` / `handle(app)`) for Vercel Functions and Edge Runtime, forwarding `waitUntil` to `ctx.executionCtx.waitUntil`.
 
 ## [0.90.1] - 2026-12-29
 

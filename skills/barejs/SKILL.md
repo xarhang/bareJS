@@ -274,6 +274,7 @@ export default app; // Cloudflare Workers, Vercel Edge, Deno Deploy
 | `barejs/aws-lambda` | `awsLambda` |
 | `barejs/cloudflare-pages` | `handle` |
 | `barejs/netlify` | `handle` |
+| `barejs/vercel` | `handle` |
 
 ## Before you say it is done
 

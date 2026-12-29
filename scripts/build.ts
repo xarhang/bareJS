@@ -86,7 +86,8 @@ const optionalBuild = await Bun.build({
     './src/utils/memory.ts',
     './src/adapters/aws-lambda.ts',
     './src/adapters/cloudflare-pages.ts',
-    './src/adapters/netlify.ts'
+    './src/adapters/netlify.ts',
+    './src/adapters/vercel.ts'
   ],
   outdir: './dist',
   target: 'browser',
@@ -99,7 +100,7 @@ if (!optionalBuild.success) {
   console.error("❌ Optional subpath build failed", optionalBuild.logs);
   process.exit(1);
 }
-console.log("✅ Build optional subpaths (html, etag, cache, jsx, ssg, mcp, devtools, queue, webhooks, metrics, ai, otel, store, workflow, agent, memory, aws-lambda, cloudflare-pages, netlify) success!");
+console.log("✅ Build optional subpaths (html, etag, cache, jsx, ssg, mcp, devtools, queue, webhooks, metrics, ai, otel, store, workflow, agent, memory, aws-lambda, cloudflare-pages, netlify, vercel) success!");
 
 const grpcBuild = await Bun.build({
   entrypoints: ['./src/grpc/index.ts'],

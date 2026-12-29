@@ -139,8 +139,12 @@ export const steerHub = () => {
 };
 
 const openLibc = async (): Promise<any> => {
+  // setFilter() writes a 16-byte 64-bit little-endian struct sock_fprog (pointer at offset 8)
+  if (process.arch !== 'x64' && process.arch !== 'arm64') throw new Error('unsupported arch');
   // Not `import()`: a bundler for Node.js would look for it, and our own build puts the name back even from a variable
-  const { dlopen, ptr } = (process as any).getBuiltinModule('bun:ffi');
+  const ffi = (process as any).getBuiltinModule?.('bun:ffi');
+  if (!ffi) throw new Error('no bun:ffi');
+  const { dlopen, ptr } = ffi;
   const call = { args: ['int', 'int', 'int', 'ptr', 'ptr'], returns: 'int' };
   for (const file of ['libc.so.6', `libc.musl-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}.so.1`]) {
     try {

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { lendHub } from '../src/core/lend-socket';
-import { steerHub } from '../src/core/steer';
+import { listenInTurn, steerHub } from '../src/core/steer';
 import { freePort } from './shims/free-port';
 
 const DIST = resolve(import.meta.dirname, '../dist');
@@ -197,5 +197,38 @@ describe('the main process, when workers come and go', () => {
     hub.close();
     ha.receive({ type: 'BARE_WATCH', listen: { host: '127.0.0.1', port: 1 } });
     expect(a.last()).toEqual({ type: 'BARE_WATCH', bound: '127.0.0.1 1' });
+  });
+
+  it('skips BPF steering cleanly on non-64-bit arch and without getBuiltinModule', async () => {
+    const origArch = Object.getOwnPropertyDescriptor(process, 'arch');
+    const origGetBuiltin = Object.getOwnPropertyDescriptor(process, 'getBuiltinModule');
+    const beforeListeners = new Set(process.listeners('message'));
+    let called = 0;
+    try {
+      let calledGetBuiltin = false;
+      Object.defineProperty(process, 'arch', { value: 'arm', configurable: true });
+      Object.defineProperty(process, 'getBuiltinModule', {
+        value: () => {
+          calledGetBuiltin = true;
+          throw new Error('should not be called on 32-bit arch');
+        },
+        configurable: true
+      });
+      await listenInTurn(async () => { called++; });
+      expect(called).toBe(1);
+      expect(calledGetBuiltin).toBe(false);
+
+      if (origArch) Object.defineProperty(process, 'arch', origArch);
+      Object.defineProperty(process, 'getBuiltinModule', { value: undefined, configurable: true });
+      await listenInTurn(async () => { called++; });
+      expect(called).toBe(2);
+    } finally {
+      if (origArch) Object.defineProperty(process, 'arch', origArch);
+      if (origGetBuiltin) Object.defineProperty(process, 'getBuiltinModule', origGetBuiltin);
+      else delete (process as any).getBuiltinModule;
+      for (const listener of process.listeners('message')) {
+        if (!beforeListeners.has(listener)) process.removeListener('message', listener);
+      }
+    }
   });
 });

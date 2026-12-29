@@ -79,11 +79,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      bun_version: ${{ steps.bun.outputs.bun-version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - id: bun
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       - id: plan
@@ -109,7 +111,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ needs.mutation-plan.outputs.bun_version }}
       - run: bun install --frozen-lockfile
       - name: Run Layer 5 AST Mutation Engine (${{ matrix.name }})
         env:
@@ -242,11 +244,13 @@ jobs:
       timeout: ${{ steps.plan.outputs.timeout }}
       max_parallel: ${{ steps.plan.outputs.max_parallel }}
       uws: ${{ steps.plan.outputs.uws }}
+      bun_version: ${{ steps.bun.outputs.bun-version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - id: bun
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       - id: plan
@@ -271,7 +275,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ needs.plan.outputs.bun_version }}
       - uses: actions/setup-node@v7
         with:
           node-version: '24'

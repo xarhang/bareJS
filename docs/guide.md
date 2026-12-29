@@ -756,7 +756,7 @@ A store keeps the state of `rateLimit()`, `idempotency()`, `cache()`, workflows,
 | :--- | :--- |
 | `memoryStore()` | One machine, and state that may be lost at a restart |
 | `sqliteStore(db)` | One machine, and state that survives a restart |
-| `redisStore(client)`, `upstashStore({ url, token })` | Several machines |
+| `redisClientStore(client)`, `upstashStore({ url, token })` | Several machines |
 | `d1Store(env.DB)` | Cloudflare Workers |
 | `kvStore(binding)` | Cloudflare KV, only for `cache()` and rough limits, because it is not exact |
 
@@ -775,6 +775,55 @@ const app = new BareJS()
   .get('/catalog', cache({ cache: toCacheStore(store, 60_000), cacheControl: 'public, max-age=60' }), () => ({ items: [] }))
   .post('/orders', idempotency({ store: toIdempotencyStore(store) }), () => ({ ok: true }));
 ```
+
+**`redisStore()` or `redisClientStore()`?** Both use the Redis or Valkey that you have, and both may use the same one:
+
+| | `redisStore(client)` | `redisClientStore(client)` |
+| :--- | :--- | :--- |
+| Import from | `barejs` | `barejs/store` |
+| For | `rateLimit()`, `idempotency()` and the `revocationStore` of `bareAuth()` | `cache()`, workflows, queues, memory, `app.cron()` and your own data |
+| How to pass it | As it is: `rateLimit({ store: redisStore(client) })` | As it is, but through `toCacheStore()`, `toRateLimitStore()` or `toIdempotencyStore()` for those three |
+| Clients | `Bun.redis`, `ioredis` | `Bun.redis`, `ioredis`, `node-redis` |
+| Start of its keys | `barejs:` | `bare:` |
+
+When you need only the first group, take `redisStore()`. When you need the second group as well, one `redisClientStore()` can do both, except the `revocationStore`.
+
+### Write your own store
+
+A store is an object with a few async methods, so any database can be one. [`examples/postgres-store.ts`](https://github.com/xarhang/bareJS/blob/main/examples/postgres-store.ts) is a complete one for PostgreSQL. Copy it into your app, and use it like the others:
+
+<!-- docs-run: skip needs a PostgreSQL server -->
+```typescript
+import { BareJS, rateLimit } from 'barejs';
+import { toRateLimitStore, type BareStore } from 'barejs/store';
+import { Pool } from 'pg';
+
+declare const postgresStore: (db: Pool) => BareStore; // from your copy: import { postgresStore } from './postgres-store'
+
+const store = postgresStore(new Pool({ connectionString: process.env.DATABASE_URL }));
+
+const app = new BareJS()
+  .use(rateLimit({ max: 100, windowMs: 60_000, store: toRateLimitStore(store) }))
+  .onStop(() => store.close?.());
+```
+
+For MySQL, Oracle or another database, keep the methods and change the SQL:
+
+| Method | What it must do |
+| :--- | :--- |
+| `get(key)` | Give back the value, or `undefined` when there is none or its time is over |
+| `set(key, value, ttlMs?)` | Write the value. Without `ttlMs` it stays |
+| `del(key)` | Delete the key |
+| `incr(key, ttlMs)` | Add 1 and give back `{ count, resetAt }`. The time starts with the first count and later ones do not move it. After its end the count starts at 1 again |
+| `lock(key, token, ttlMs)` | `true` when the lock was free, its time was over, or `token` has it already. Else `false` |
+| `unlock(key, token)` | Delete the lock, but only when `token` has it |
+| `keys(prefix?)` | Optional: the keys that start with `prefix`. BareJS does not call it itself |
+| `close()` | Optional: end the connection |
+
+- **`incr()` and `lock()` must be one step in the database**, such as one statement or a transaction that locks the row. Reading first and writing after lets two machines take the same lock. If your database cannot do it, set `atomic: false` on the store: then features that need a lock refuse it.
+- PostgreSQL does this with `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`. MySQL has `INSERT ... ON DUPLICATE KEY UPDATE` without `RETURNING`, and Oracle has `MERGE`: there, use a transaction with `SELECT ... FOR UPDATE` on a row that exists.
+- Several machines start at the same time, so the statement that makes the table can fail on all but one. The example checks again before it gives up.
+- Delete expired rows from time to time, as the example does with a small part of its writes.
 
 ### Jobs at fixed times
 

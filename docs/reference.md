@@ -391,6 +391,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 | `barejs/html` | Edge-safe · 0 deps | `` html`...` ``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
 | `barejs/cloudflare-pages` | Edge · 0 deps | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
 | `barejs/netlify` | Edge · 0 deps | `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter. |
+| `barejs/vercel` | Edge · 0 deps | `vercel(app)` / `handle(app)` — Vercel Functions & Edge Runtime Web Fetch adapter (`GET`/`POST`/... or `{ fetch }`). |
 
 ### `mcp(options)`
 Mount it **after** the routes, so that it sees all of them. A tool is named `detail.operationId`, or `${method}_${path}` with `:id` as `by_id` and `*` as `wildcard`: `DELETE /orders/:id` is `delete_orders_by_id`.

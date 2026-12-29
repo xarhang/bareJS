@@ -389,6 +389,36 @@ sam deploy --guided       # prints the URL at the end
 
 ---
 
+## 7. Vercel Functions & Edge
+
+`barejs/vercel` adapts any `BareEdge` (or `BareJS`) app to Vercel's Web Fetch handler format (`{ fetch }` or named HTTP method exports). `api/index.ts`:
+
+```typescript
+import { BareEdge } from 'barejs/edge';
+import { handle } from 'barejs/vercel';
+
+const app = new BareEdge();
+
+app.get('/api/hello', () => ({ hello: 'vercel' }));
+app.post('/api/echo', async (ctx) => ctx.json(await ctx.jsonBody()));
+
+export const GET = handle(app);
+export const POST = handle(app);
+```
+
+To route every path through one function, export `{ fetch: handle(app) }` and add a `vercel.json` rewrite:
+
+```json
+{
+  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index" }]
+}
+```
+
+- `context.waitUntil` is forwarded to `ctx.executionCtx.waitUntil` when present.
+- Use `barejs/edge` for Vercel Edge Runtime (zero `node:*` imports).
+
+---
+
 ## What we tested
 
 With BareJS 0.3.16: both Docker images, the Compose setup and the systemd service behind Caddy, including restarts under traffic without a failed request. The Worker ran in `wrangler dev`, and the Lambda bundle from `sam build` answered test events on Node.js 24.

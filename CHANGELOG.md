@@ -4,6 +4,9 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`barejs/vercel` adapter**: zero-dependency Web Fetch adapter (`vercel(app)` / `handle(app)`) for Vercel Functions and Edge Runtime, forwarding `waitUntil` to `ctx.executionCtx.waitUntil`.
+
 ## [0.90.1] - 2026-12-29
 
 ### Fixed

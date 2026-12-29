@@ -93,8 +93,10 @@ describe('barejs/vercel adapter', () => {
       expect(await visit({ 'x-forwarded-for': '192.0.2.2' })).toBe('192.0.2.2');
       expect(await visit({ 'x-real-ip': '192.0.2.1' })).toBe(429);
     }
-    const edge = new BareEdge<{ PATH?: string }>().get('/', (ctx) => ({ path: ctx.env.PATH }));
+    // As it is spelled: on Windows, only process.env itself takes PATH for Path
+    const name = Object.keys(process.env).find((key) => process.env[key])!;
+    const edge = new BareEdge<Record<string, string>>().get('/', (ctx) => ({ value: ctx.env[name] }));
     const res = await handle(edge)(new Request('https://example.vercel.app/'), { waitUntil() {} });
-    expect((await res.json()).path).toBe(process.env.PATH);
+    expect((await res.json()).value).toBe(process.env[name]);
   });
 });

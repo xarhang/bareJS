@@ -119,7 +119,8 @@ const runDown = async (c: Extract<Case, { kind: 'down' }>, t: Target): Promise<s
     else if ((c.leave === 'read' || c.leave === 'pause') && n !== count) fail('grpc client: a stream loses or changes messages', { read: n, count });
   };
   await Promise.all(Array.from({ length: calls }, one));
-  const wasted = c.leave !== 'read' && c.leave !== 'pause' && Math.min(c.reads, count) >= 1 && sent === calls * count && (count - c.reads) * size > 12 * MB;
+  // Packed, all of it can fit into the windows of HTTP/2 before the app leaves
+  const wasted = c.gzip === 'none' && c.leave !== 'read' && c.leave !== 'pause' && Math.min(c.reads, count) >= 1 && sent === calls * count && (count - c.reads) * size > 12 * MB;
   if (wasted || !(await until(() => ended === calls, 2000))) fail('grpc client: the server works on after the app has left', { leave: c.leave, sent, count, ended, calls });
   return [`down:${c.leave}:${c.gzip}`];
 };

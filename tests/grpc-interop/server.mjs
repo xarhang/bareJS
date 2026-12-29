@@ -164,6 +164,8 @@ const SAME_PORT = process.env.GRPC_SAME_PORT === '1';
 const tls = USE_TLS ? { tls: { key: TEST_KEY, cert: TEST_CERT } } : {};
 const plugin = grpc({
   services: [mainSvc, authSvc],
+  health: true,
+  reflection: true,
   ...(SAME_PORT ? { samePort: true } : { port: GRPC_PORT, host: '127.0.0.1', reusePort: USE_REUSE, ...tls })
 });
 app.use(plugin);

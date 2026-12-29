@@ -9,7 +9,7 @@ Looks for bugs with random input, changed code and wrong options. It runs in Git
 | `bun run test:fuzz` | Area fuzzer: areas in `fuzz/areas/` (including Area 21 chunked body parity & linear cost), each on Bun, `node:http`, uWebSockets.js and Deno | every night, and when `src/` changes on `main` |
 | `bun run test:guided` | Fuzzer led by code coverage, for everything that reads data from outside: `--target=jwt,url --seconds=600` | every night, 10 minutes for each target |
 | `bun run test:package` | Installs the npm package on the oldest and newest Bun and Node.js | every night |
-| `bun run test:coverage-table` | One basic check for each export and option. Fails when a new one has no check | as part of `test:package` |
+| `bun run test:coverage-table` | One basic check for each export and option, and a fuzz area that uses it. Fails when a new one has no check, or neither a fuzz area nor a reason | in the CI of every pull request |
 
 ## Area fuzzer
 
@@ -22,6 +22,8 @@ bun scripts/bug-hunter/fuzz/run.ts --areas=22 --engines=bun,http --seconds=120
 bun scripts/bug-hunter/fuzz/run.ts --areas=22 --baseline=/path/to/barejs --seconds=60
 ```
 
+Area 24 (`24-grpc-client.ts`) covers the gRPC client, gzip, health checking and reflection, and measures memory while one side does not read. Area 25 (`25-redis.ts`) runs the Redis stores with several machines at once. It needs a Redis: `FUZZ_REDIS_URL=redis://127.0.0.1:6379`, and is skipped without it. It writes keys that start with `fuzz:`, and fills database 9.
+
 uWebSockets.js and Deno are skipped unless they are there. Give their place with `--uws=<dir>` and `--deno=<path>`. The other options are at the top of `fuzz/run.ts`, and the areas are in `fuzz/areas/`.
 
 A problem is reported only if the same input breaks again in a new process, in at least 2 of 3 tries. The input is made as small as possible first.
@@ -29,6 +31,15 @@ A problem is reported only if the same input breaks again in a new process, in a
 [KNOWN-BUGS.md](./KNOWN-BUGS.md) lists the kinds of bugs that other frameworks and servers had, in any language, and the area that looks for each. Area 23 has the kinds that no other area covers. `--kind=range` runs one of them.
 
 [SECURITY-COVERAGE.md](./SECURITY-COVERAGE.md) says which area or test covers each part of OWASP, CWE and the advisories of other frameworks.
+
+### A new function needs a rule
+
+`test:coverage-table` fails when an export, method or option is used by no area. Then do one of these:
+
+- Write a rule: a new kind of case in the area that fits, or a new file in `fuzz/areas/`. Run it on code with a known bug, or break the code on purpose, to see that it finds something.
+- Or put the name into [fuzz/no-rule.txt](./fuzz/no-rule.txt), below a line with the reason. That is right for a constant, or for a setting that goes to Node.js as it is. It is not right for code that reads data from outside, keeps state, waits, or holds memory.
+
+The check looks for the name in the code of the areas. It cannot tell whether the rule is a good one.
 
 ## Fuzzer led by coverage
 

@@ -5,7 +5,7 @@ import { fail, sleep, text, type Area } from '../core.ts';
 import { exchange, header, headerSafe, rawRequest } from '../net.ts';
 
 interface H { name: string; value: string }
-type How = 'string' | 'ip' | 'deno' | 'bun' | 'none' | 'cf' | 'pages' | 'pages-cf' | 'netlify' | 'net';
+type How = 'string' | 'ip' | 'deno' | 'bun' | 'none' | 'cf' | 'pages' | 'pages-cf' | 'netlify' | 'vercel' | 'net';
 type Where = 'handler' | 'async' | 'mw' | 'routemw' | 'error' | 'notfound' | 'derive' | 'defer';
 type Trust = 'off' | 'all' | 'list';
 interface IpCase { kind: 'ip'; app: 'bare' | 'edge'; how: How; where: Where; trust: Trust; rules: string[]; reqs: Array<{ peer: string; last: number; method: string; headers: H[]; gone: boolean }> }
@@ -112,7 +112,14 @@ const ipRun = async (c: IpCase, t: any): Promise<string[]> => {
       else if (['none', 'cf', 'pages', 'pages-cf'].includes(c.how)) peer = '';
       const src: any = { string: peer, ip: { ip: peer }, deno: { remoteAddr: { hostname: peer } }, bun: { requestIP: () => (peer ? { address: peer } : null) }, none: undefined, cf: {} }[c.how as string];
       if (c.how === 'pages' || c.how === 'pages-cf') await (await t.lib('cloudflare-pages')).handle(app)({ request: req, env: { DB: 1 }, waitUntil() {} } as any);
-      else if (c.how === 'netlify') await (await t.lib('netlify')).handle(app)(req, { ip: peer });
+      else if (c.how === 'vercel') {
+        // Vercel writes these headers itself, so a request without them has no known address
+        hs.set('x-real-ip', peer);
+        hs.set('x-forwarded-for', peer);
+        for (const name of ['x-real-ip', 'x-forwarded-for']) { for (let i = headers.length - 1; i >= 0; i--) if (headers[i]!.name.toLowerCase() === name) headers.splice(i, 1); if (peer) headers.push({ name, value: peer }); }
+        const waited: unknown[] = [];
+        await (await t.lib('vercel')).handle(app)(new Request(`http://localhost/ip?n=${n}`, { method, headers: hs }), { waitUntil: (p: unknown) => waited.push(p) });
+      } else if (c.how === 'netlify') await (await t.lib('netlify')).handle(app)(req, { ip: peer });
       else await app.fetch(req, src);
     }
     // Without any source of an address the documented value is 127.0.0.1. A client that already left may be 0.0.0.0.
@@ -368,7 +375,7 @@ const written = (r: Rng): string => {
     default: return a;
   }
 };
-const HOWS: How[] = ['string', 'ip', 'deno', 'bun', 'none', 'cf', 'pages', 'pages-cf', 'netlify', 'net'];
+const HOWS: How[] = ['string', 'ip', 'deno', 'bun', 'none', 'cf', 'pages', 'pages-cf', 'netlify', 'vercel', 'net'];
 const WHERES: Where[] = ['handler', 'async', 'mw', 'routemw', 'error', 'notfound', 'derive', 'defer'];
 const many = (n: number, from = 0): Array<{ addr: string }> => Array.from({ length: n }, (_, i) => ({ addr: `198.18.${(from + i) >> 8}.${(from + i) & 255}` }));
 

@@ -4,7 +4,8 @@
  *   bun|node scripts/bug-hunter/coverage.ts [--target=dir] [--out=dir] [--report] [--runtime=bun|node] [--only=text]
  *
  * It runs on Bun and on Node.js (the other one in a child process; `--runtime` keeps one). It exits with 1 when a check fails,
- * when a public name or option has no 'basic' check, or when a check names something that does not exist any more.
+ * when a public name or option has no 'basic' check, when it has neither a fuzz area that uses it nor a reason in
+ * `fuzz/no-rule.txt`, or when a check or that list names something that does not exist any more.
  * `--out` writes coverage.md and coverage.json, `--report` prints the whole table.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -92,22 +93,33 @@ const runChecks = async (): Promise<Result[]> => {
   return out;
 };
 
-/** Fuzz areas that use a name. An option counts when its function is in the same file; for edge the file must use the edge build. */
-const mentions = (): ((id: string) => string[]) => {
+/**
+ * Fuzz areas (and `guided`) that use a name: all its words are in the code of the file, and so is the name of its sub-path
+ * in quotes, as in `lib('grpc')`. Comments do not count. It cannot see whether the rule is a good one.
+ */
+const mentions = (): ((id: string, module: string) => string[]) => {
   const dir = join(here, 'fuzz/areas');
-  let files: Array<{ area: string; words: Set<string>; edge: boolean }> = [];
-  try {
-    files = readdirSync(dir).filter((f) => /^\d\d-.*\.ts$/.test(f)).map((f) => {
-      const text = readFileSync(join(dir, f), 'utf8');
-      return { area: f.slice(0, 2), words: new Set(text.match(/[A-Za-z_]\w*/g)), edge: /['"]edge['"]/.test(text) };
-    });
-  } catch {}
-  return (id) => {
+  const files = [...readdirSync(dir).filter((f) => /^\d\d-.*\.ts$/.test(f)).map((f) => ({ area: f.slice(0, 2), path: join(dir, f) })), { area: 'guided', path: join(here, 'guided/targets.ts') }].map(({ area, path }) => {
+    const code = readFileSync(path, 'utf8').replace(/^\s*\/\*[\s\S]*?\*\//gm, '').replace(/(^|\s)\/\/ .*$/gm, '');
+    return { area, words: new Set(code.match(/[A-Za-z_]\w*/g)), modules: new Set([...code.matchAll(/['"`]([\w-]+)['"`]/g)].map((m) => m[1]!)) };
+  });
+  return (id, module) => {
     const words = id.replace(/^[\w-]+\//, '').split(/\W+/).filter((w) => w && !['emit', 'step'].includes(w));
     // Method calls in areas are written on a variable, so the class name of a context does not have to appear
     const wanted = /^(Context|EdgeContext)$/.test(words[0]!) ? words.slice(1) : words;
-    return files.filter((f) => (!id.startsWith('edge/') || f.edge) && wanted.every((w) => f.words.has(w))).map((f) => f.area);
+    return files.filter((f) => (!module || f.modules.has(module)) && wanted.every((w) => f.words.has(w))).map((f) => f.area);
   };
+};
+
+/** Names without a fuzz rule, each with its reason: the line that starts with `##` above it. */
+const readNoRule = (): Map<string, string> => {
+  const out = new Map<string, string>();
+  let why = '';
+  for (const line of readFileSync(join(here, 'fuzz/no-rule.txt'), 'utf8').split('\n')) {
+    if (line.startsWith('##')) why = line.slice(2).trim();
+    else if (!line.startsWith('#')) for (const id of line.split(/\s+/).filter(Boolean)) out.set(id, why);
+  }
+  return out;
 };
 
 const other: Runtime = isBun ? 'node' : 'bun';
@@ -137,14 +149,16 @@ if (process.argv.includes('--child')) {
   const runtimes = (['bun', 'node'] as Runtime[]).filter((r) => results[r]);
   const ids = new Set(surface.items.map((i) => i.id));
   const areasOf = mentions();
+  const noRule = readNoRule();
   const problems = [...surface.problems];
   const rows = surface.items.map((i) => {
     const count = (k: CheckKind) => Object.fromEntries(runtimes.map((r) => [r, results[r]!.filter((x) => x.kind === k && x.status !== 'failed' && x.covers.includes(i.id)).length])) as Record<Runtime, number>;
-    const row = { ...i, basic: count('basic'), 'wrong-input': count('wrong-input'), attack: count('attack'), areas: areasOf(i.id), exempt: undefined as string | undefined };
+    const row = { ...i, basic: count('basic'), 'wrong-input': count('wrong-input'), attack: count('attack'), areas: areasOf(i.id, i.module), exempt: undefined as string | undefined };
     const missing = runtimes.filter((r) => row.basic[r] === 0);
     const reason = EXEMPT.find((e) => e.id.test(i.id) && (!e.runtime || missing.every((r) => r === e.runtime)));
     if (missing.length > 0 && reason) row.exempt = reason.why;
     else if (missing.length > 0 && !arg('only')) problems.push(`no basic check on ${missing.join(' and ')}: ${i.id} [${i.what}]`);
+    if (row.areas.length === 0 && !noRule.get(i.id) && !arg('only')) problems.push(`no fuzz rule: ${i.id} [${i.what}]: use it in an area of scripts/bug-hunter/fuzz/areas, or write the reason in fuzz/no-rule.txt`);
     return row;
   });
   const failed = runtimes.flatMap((r) => results[r]!.filter((x) => x.status === 'failed').map((x) => `${r}: ${x.kind} check failed: ${x.module || 'main'}: ${x.name}\n    ${x.error?.replaceAll('\n', '\n    ')}`));
@@ -152,6 +166,7 @@ if (process.argv.includes('--child')) {
   // The older names of an alias lead to the same item
   const stale = new Set(runtimes.flatMap((r) => results[r]!.flatMap((x) => x.covers)).filter((id) => !ids.has(id) && !(id in surface.aliases)));
   for (const s of stale) problems.push(`a check covers a name that does not exist: ${s}`);
+  for (const id of noRule.keys()) if (!ids.has(id)) problems.push(`fuzz/no-rule.txt has a name that does not exist: ${id}`);
   const fixed = [...new Set(runtimes.flatMap((r) => results[r]!.filter((x) => x.known && x.status === 'ok').map((x) => x.name)))].filter((n) => !runtimes.some((r) => results[r]!.some((x) => x.name === n && x.status === 'known')));
 
   const mark = (n: Record<Runtime, number>) => runtimes.map((r) => (n[r] ? String(n[r]) : '-')).join(' / ');
@@ -175,6 +190,8 @@ if (process.argv.includes('--child')) {
   console.log((process.argv.includes('--report') ? md : head).join('\n'));
   if (known.length) console.log(`\nKnown problems (they do not fail the run):\n  ${known.join('\n  ')}`);
   if (fixed.length) console.log(`\nFixed, remove \`known\`:\n  ${fixed.join('\n  ')}`);
+  const ruled = rows.filter((x) => x.areas.length > 0 && noRule.has(x.id)).map((x) => x.id);
+  if (ruled.length) console.log(`\nIn fuzz/no-rule.txt, but an area uses them now: ${ruled.join(' ')}`);
   if (failed.length) console.log(`\nFailed:\n  ${failed.join('\n  ')}`);
   if (problems.length) console.log(`\nProblems:\n  ${problems.join('\n  ')}`);
   const n = runtimes.map((r) => `${results[r]!.length} on ${r}`).join(', ');

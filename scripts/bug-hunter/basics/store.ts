@@ -18,6 +18,8 @@ const fakeRedis = () => {
     if (name === 'PEXPIRE') { const e = live(a[0]!); if (e) e.end = Date.now() + Number(a[1]); return 1; }
     if (name === 'EXISTS') return live(a[0]!) ? 1 : 0;
     if (name === 'KEYS') return [...data.keys()].filter((k) => k.startsWith(a[0]!.slice(0, -1).replace(/\\(.)/g, '$1')));
+    if (name === 'SCAN') return ['0', run(['KEYS', a[a.indexOf('MATCH') + 1]])];
+    if (name === 'EVAL' && /'INCR'/.test(a[0]!)) { const [, , key, ms] = a as [string, string, string, string]; const n = run(['INCR', key]); if (n === 1) run(['PEXPIRE', key, ms]); return [n, run(['PTTL', key])]; }
     if (name === 'EVAL') {
       const [script, , key, token, ms] = a as [string, string, string, string, string];
       const held = live(key)?.v;
@@ -49,16 +51,19 @@ const upstash = (over: any = {}) => {
   const fetchImpl = async (url: any, init: any) => { asked.push([String(url), new Headers(init.headers).get('authorization')]); return Response.json({ result: fake.run(JSON.parse(init.body)) }); };
   return { fake, asked, options: { url: 'https://redis.test/', token: 'T', fetchImpl, ...over } };
 };
+/** A client like that of `node-redis`. */
+const client = (fake = fakeRedis()) => ({ closed: 0, sendCommand: async (cmd: any[]) => fake.run(cmd), async close() { this.closed++; } });
 const STORES: Record<string, (t: Tools) => Promise<any>> = {
   memoryStore: async (t) => t.lib.memoryStore(),
   sqliteStore: async (t) => t.lib.sqliteStore(await sqlite(t)),
   d1Store: async (t) => t.lib.d1Store(await d1(t)),
   upstashStore: async (t) => t.lib.upstashStore(upstash().options),
+  redisClientStore: async (t) => t.lib.redisClientStore(client()),
   kvStore: async (t) => t.lib.kvStore(kv())
 };
 for (const [name, make] of Object.entries(STORES)) {
   const full = name !== 'kvStore';
-  const closes = name === 'memoryStore' || name === 'sqliteStore';
+  const closes = ['memoryStore', 'sqliteStore', 'redisClientStore'].includes(name);
   check({ covers: [name, `${name}().{get,set,del,incr${full ? ',lock,unlock,keys' : ''}${closes ? ',close' : ''}}()`, ...(full ? [] : [`${name}().atomic`])], kind: 'basic', name: `${name}: values, time to live, counters${full ? ', keys, locks' : ''}` }, async (t) => {
     const s = await make(t);
     for (const v of [LAO, 0, false, ...(full ? [null] : []), { a: [EMOJI] }, '5', 'null']) { await s.set('k', v); eq(await s.get('k'), v); }
@@ -127,13 +132,27 @@ check({ covers: ['{sqliteStore,d1Store}.tableName', '{kvStore,upstashStore}.pref
   await t.lib.upstashStore(u.options).set('a', 1);
   eq([[...u.fake.data.keys()], u.asked], [['q:a'], [['https://redis.test', 'Bearer T']]]);
 });
+check({ covers: ['redisClientStore', 'redisClientStore.prefix', 'redisClientStore().close()'], kind: 'basic', name: 'the prefix is used, and close() closes the client once' }, async (t) => {
+  const fake = fakeRedis();
+  const c = client(fake);
+  const s = t.lib.redisClientStore(c, { prefix: 'mine:' });
+  await s.set('a', 1);
+  await t.lib.redisClientStore(client(fake)).set('a', 2);
+  eq([[...fake.data.keys()], await s.keys()], [['mine:a', 'bare:a'], ['a']]);
+  await s.close(); await s.close();
+  is(c.closed, 1);
+});
+check({ covers: ['redisClientStore'], kind: 'wrong-input', name: 'something that is no client is an error, and so is a client that fails' }, async (t) => {
+  await each([null, undefined, {}, { get() {} }], (c: any) => failsWith(() => t.lib.redisClientStore(c), /Redis client/));
+  await failsWith(() => t.lib.redisClientStore({ sendCommand: async () => { throw new Error('down'); } }).incr('a', 1), /down/);
+});
 check({ covers: ['upstashStore', 'upstashStore.{url,token,prefix,fetchImpl}', 'kvStore.prefix'], kind: 'wrong-input', name: 'an answer that is an error or not JSON is an error, not a value' }, async (t) => {
   for (const fetchImpl of [async () => new Response('no', { status: 500 }), async () => Response.json({ error: 'WRONGTYPE' }), async () => new Response('<html>'), async () => { throw new Error('down'); }]) {
     await failsWith(() => t.lib.upstashStore({ url: 'https://x.test', token: '', fetchImpl }).get('a'), /./);
   }
   await each([undefined, null], (url: any) => failsWith(() => t.lib.upstashStore({ url, token: 't' }), /./));
 });
-check({ covers: ['{memoryStore,sqliteStore,d1Store,upstashStore}().atomic'], kind: 'basic', name: 'only a store without atomic steps says so' }, async (t) => {
+check({ covers: ['{memoryStore,sqliteStore,d1Store,upstashStore,redisClientStore}().atomic'], kind: 'basic', name: 'only a store without atomic steps says so' }, async (t) => {
   for (const [name, make] of Object.entries(STORES)) is((await make(t)).atomic === false, name === 'kvStore');
 });
 check({ covers: ['toRateLimitStore', 'toRateLimitStore().increment()', 'toCacheStore', 'toCacheStore().{match,put}()', 'toIdempotencyStore', 'toIdempotencyStore().{get,set,acquire,acquireToken,release}()'], kind: 'basic', name: 'a store behind each middleware' }, async (t) => {

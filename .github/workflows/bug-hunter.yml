@@ -269,6 +269,11 @@ jobs:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    # For area 25
+    services:
+      redis:
+        image: redis:8
+        ports: ['6379:6379']
     steps:
       - uses: actions/checkout@v7
         with:
@@ -304,6 +309,7 @@ jobs:
         env:
           AREA: ${{ matrix.area }}
           FUZZ_SECONDS: ${{ needs.plan.outputs.seconds }}
+          FUZZ_REDIS_URL: redis://127.0.0.1:6379
         run: |
           set +e
           bun scripts/bug-hunter/fuzz/run.ts --areas="$AREA" --seconds="$FUZZ_SECONDS" --uws="$RUNNER_TEMP/uws" --deno="$RUNNER_TEMP/deno/node_modules/.bin/deno" --out=fuzz-out 2>&1 | tee "$RUNNER_TEMP/fuzz.log"

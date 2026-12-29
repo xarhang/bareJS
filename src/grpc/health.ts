@@ -143,7 +143,6 @@ export function createGrpcHealth(options: GrpcHealthOptions = {}): GrpcHealthCon
     if (shuttingDown) return;
     shuttingDown = true;
     beforeShutdown = new Map(statuses);
-    statuses.set('', GrpcHealthStatus.NOT_SERVING);
     for (const key of statuses.keys()) {
       statuses.set(key, GrpcHealthStatus.NOT_SERVING);
       notify(key, GrpcHealthStatus.NOT_SERVING);

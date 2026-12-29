@@ -198,6 +198,19 @@ describeGrpc('createGrpcClient() streams', () => {
     }
   });
 
+  it('refuses an address of another protocol, and takes one without', async () => {
+    for (const target of ['ftp://127.0.0.1:1', 'dns:///127.0.0.1:1', 'unix:///tmp/x']) expect(() => createGrpcClient(target, svc)).toThrow(/Unsupported client protocol/);
+    const { handle, client } = await start();
+    const plain = createGrpcClient(`127.0.0.1:${handle.port}`, svc);
+    try {
+      expect((await plain.Large({ data: empty, num: 0 })).num).toBe(1);
+    } finally {
+      await plain.close(0);
+      await client.close(0);
+      await handle.stop(0);
+    }
+  });
+
   it('close() waits for open calls only for the given time', async () => {
     const { handle, client } = await start();
     try {
@@ -291,6 +304,15 @@ describeGrpc('gRPC health over the life of a server', () => {
     expect(h.getStatus('up')).toBe(GrpcHealthStatus.NOT_SERVING);
     h.resume();
     expect([h.getStatus(''), h.getStatus('up'), h.getStatus('down'), h.getStatus('gone')]).toEqual([1, 1, 2, undefined]);
+  });
+
+  it('a service that was cleared stays unknown through shutdown() and resume()', () => {
+    const h = createGrpcHealth({ services: { up: 1 } });
+    h.clearStatus('');
+    h.shutdown();
+    expect([h.getStatus(''), h.getStatus('up')]).toEqual([undefined, GrpcHealthStatus.NOT_SERVING]);
+    h.resume();
+    expect([h.getStatus(''), h.getStatus('up')]).toEqual([undefined, GrpcHealthStatus.SERVING]);
   });
 
   it('Watch sends a change that comes during its first reply', async () => {

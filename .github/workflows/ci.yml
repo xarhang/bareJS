@@ -89,6 +89,9 @@ jobs:
             done
           done
       - run: bun run test:docs
+      - name: Every export and option has a check, and a fuzz rule or a reason
+        if: needs.changes.outputs.code == 'true'
+        run: bun run test:coverage-table
       - run: bun run audit:security
         if: needs.changes.outputs.code == 'true'
       - run: bun run test:consumer

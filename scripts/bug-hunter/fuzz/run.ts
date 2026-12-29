@@ -10,6 +10,7 @@
  *   --deno=<path>    the Deno program (default: DENO from the environment, then `deno` on the PATH). Without it, deno is skipped
  *   --out=<dir>      findings.json, report.md and the corpus for the next run (default: .fuzz)
  *   --kind=<name>    only the cases of this `kind`, in areas that have kinds
+ *   FUZZ_REDIS_URL   in the environment: the Redis for area 25, such as redis://127.0.0.1:6379. Without it, that area is skipped
  *   --seed=<n>       repeat the random choices of an earlier run
  *
  * Ends with exit code 1 when a problem was found that breaks again in a new process.
@@ -96,7 +97,7 @@ const start = (area: Area, engine: Engine, mode: string, rest: string[], limitMs
       cwd: engine === 'uws' ? uwsDir : target,
       env: {
         PATH: process.env.PATH, HOME: process.env.HOME, FUZZ_TARGET: target, FUZZ_DEBUG: process.env.FUZZ_DEBUG,
-        FUZZ_CLUSTER_SHARED: process.env.FUZZ_CLUSTER_SHARED, FUZZ_KIND: args.get('kind'),
+        FUZZ_REDIS_URL: process.env.FUZZ_REDIS_URL, FUZZ_CLUSTER_SHARED: process.env.FUZZ_CLUSTER_SHARED, FUZZ_KIND: args.get('kind'),
         ...(activeBaseline ? { FUZZ_BASELINE: activeBaseline } : {}),
         ...(engine === 'deno' ? { DENO_DIR: process.env.DENO_DIR, NO_COLOR: '1', DENO_NO_UPDATE_CHECK: '1' } : {})
       },
@@ -225,6 +226,7 @@ let broken = false;
 console.log(`🔎 BareJS area fuzzer, seed ${seed}, ${seconds}s per area, target ${target}`);
 for (const id of wanted) {
   const area = await areaById(id);
+  if (area.needs === 'redis' && !process.env.FUZZ_REDIS_URL) { console.log(`➖ ${id} ${area.name}: skipped, it needs FUZZ_REDIS_URL`); continue; }
   const r = await fuzzArea(area, seconds * 1000);
   findings.push(...r.findings);
   unconfirmed.push(...r.unconfirmed);

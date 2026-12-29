@@ -41,6 +41,8 @@ export interface Area<C = any> {
   name: string;
   title: string;
   engines: Engine[];
+  /** Without this in FUZZ_REDIS_URL the area is skipped. */
+  needs?: 'redis';
   /** Longest time one case may take before it counts as a hang. */
   timeoutMs?: number;
   /** Keys whose strings and numbers are free text. Other values are only swapped with values of the same key. */

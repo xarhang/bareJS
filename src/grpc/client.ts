@@ -118,7 +118,7 @@ function normalizeTarget(target: string, hasTls: boolean): URL {
   if (!target || typeof target !== 'string') {
     throw new TypeError('[BareJS gRPC] Client target must be a non-empty string');
   }
-  const withScheme = /^https?:\/\//i.test(target) ? target : `${hasTls ? 'https' : 'http'}://${target}`;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(target) ? target : `${hasTls ? 'https' : 'http'}://${target}`;
   const url = new URL(withScheme);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new RangeError(`[BareJS gRPC] Unsupported client protocol "${url.protocol}" (use http:// or https://)`);

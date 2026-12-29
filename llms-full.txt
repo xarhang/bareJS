@@ -1415,8 +1415,8 @@ console.log(plugin.toProto()); // the .proto file for clients in other languages
 - **Middleware that stands before `grpc()` runs for each call**, so logins and rate limits hold there too. The client sends the token as metadata: `authorization: Bearer <token>`. A `401` arrives as `UNAUTHENTICATED`, a `403` as `PERMISSION_DENIED` and a `429` as `RESOURCE_EXHAUSTED`.
 - **In a handler**, the second argument has `ctx.user`, `ctx.metadata` and `ctx.signal`, which ends when the client leaves or its time is over.
 - **One port for both**: `grpc({ samePort: true, services })` answers on the port of `app.listen()`. See [what it costs and when it does not work](reference.md#grpc-same-port).
-- **Health checks and reflection**: set `health: true` (or pass `createGrpcHealth()`) for `grpc.health.v1.Health` (`Check`, `Watch`, `List`; `app.stop()` flips it to `NOT_SERVING`), and `reflection: true` for `grpc.reflection.v1` / `v1alpha` so tools such as `grpcurl` can discover your services without a `.proto` file.
-- **Typed client and compression**: call services from Bun or Node.js with `createGrpcClient('http://127.0.0.1:50051', orders)`, reusing the same `defineService()` and `proto.message()` definitions. Pass `compression: 'gzip'` on server and/or client to opt into gzip framing (decompressed payloads stay bounded by `maxMessageBytes`).
+- **Health checks and reflection**: set `health: true` (or pass `createGrpcHealth()`) for `grpc.health.v1.Health` (`Check`, `Watch`, `List`; `app.stop()` flips it to `NOT_SERVING`), and `reflection: true` for `grpc.reflection.v1` / `v1alpha` so tools such as `grpcurl` can discover your services without a `.proto` file. Middleware before `grpc()` runs for health checks too, and the probes of Kubernetes send no token, so let `/grpc.health.v1.Health/` pass your login, as [this example](https://github.com/xarhang/bareJS/blob/main/examples/grpc-api.ts) does.
+- **Typed client and compression**: call services from Bun or Node.js with `createGrpcClient('http://127.0.0.1:50051', orders)`, reusing the same `defineService()` and `proto.message()` definitions. Pass `compression: 'gzip'` on server and/or client to opt into gzip framing (decompressed payloads stay bounded by `maxMessageBytes`, and those that wait for a handler by `maxSessionMemory`). Leaving a `for await` loop over a stream cancels the call.
 - **`app.stop()`** lets running calls end first, for up to 5 seconds.
 - A browser cannot call gRPC. Use [`bareRpc`](#typed-client-openapi-and-json-rpc) there.
 - To put it behind Caddy or nginx, see [Deploy](deploy.md#grpc-next-to-the-app). All options are in the [reference](reference.md#grpcoptions).
@@ -2357,7 +2357,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 | `barejs/html` | Edge-safe · 0 deps | `` html`...` ``, `raw(str)`, `escapeHtml(str)`, `.toResponse()`. |
 | `barejs/cloudflare-pages` | Edge · 0 deps | `cloudflarePages(app)` / `handle(app)` — Cloudflare Pages Functions `onRequest` adapter. |
 | `barejs/netlify` | Edge · 0 deps | `netlify(app)` / `handle(app)` — Netlify Functions v2 adapter. |
-| `barejs/vercel` | Edge · 0 deps | `vercel(app)` / `handle(app)` — Vercel Functions & Edge Runtime Web Fetch adapter (`GET`/`POST`/... or `{ fetch }`). |
+| `barejs/vercel` | Edge · 0 deps | `vercel(app)` / `handle(app)` — Vercel Functions & Edge Runtime Web Fetch adapter (`GET`/`POST`/... or `{ fetch }`). `ctx.ip` is the address that Vercel reports, and `ctx.env` holds `process.env`. Only for Vercel: elsewhere a client could set these headers. |
 
 ### `mcp(options)`
 Mount it **after** the routes, so that it sees all of them. A tool is named `detail.operationId`, or `${method}_${path}` with `:id` as `by_id` and `*` as `wildcard`: `DELETE /orders/:id` is `delete_orders_by_id`.
@@ -2595,7 +2595,7 @@ Call kinds in a service definition: `'unary'` (default), `'server-stream'`, `'cl
 
 ### `createGrpcClient(target, service, options)`
 Exported from `barejs/grpc`. Strongly-typed, zero-dependency gRPC client over `node:http2` (Bun 1.5+, Node.js 20+) supporting unary, server-stream, client-stream, and bidi-stream calls. Accepts any `defineService()` value or `{ name, methods: { Method: { kind?, request, response } } }`.
-Each method takes optional per-call `{ timeoutMs?, metadata?, signal? }` (`GrpcCallOptions`). Call `await client.close()` to close the underlying HTTP/2 session.
+Each method takes optional per-call `{ timeoutMs?, metadata?, signal? }` (`GrpcCallOptions`). `await client.close(timeoutMs = 5000)` waits for open calls for up to that time, then cancels them (`CANCELLED`) and closes the HTTP/2 session. A stream takes in no more than 16 messages or `maxMessageBytes` ahead of the app, and leaving its `for await` loop cancels the call.
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -2608,7 +2608,7 @@ Each method takes optional per-call `{ timeoutMs?, metadata?, signal? }` (`GrpcC
 
 ### `createGrpcHealth(options)`
 Exported from `barejs/grpc`. Creates a standard `grpc.health.v1.Health` service (`Check`, `Watch`, `List`) compatible with Kubernetes, Envoy, Cloud Run, and `grpc-go/health`. Pass it to `grpc({ health, services })` or directly in `services: [health]`.
-Methods: `setStatus(service, status)`, `getStatus(service?)`, `clearStatus(service)`, `shutdown()`, `resume()`.
+Methods: `setStatus(service, status)`, `getStatus(service?)`, `clearStatus(service)`, `shutdown()` (all `NOT_SERVING`), `resume()` (gives back the statuses from before `shutdown()`). A server calls `shutdown()` when its last listener stops, and `resume()` when it listens again.
 Status values in `GrpcHealthStatus`: `UNKNOWN` (`0`), `SERVING` (`1`), `NOT_SERVING` (`2`), `SERVICE_UNKNOWN` (`3`).
 
 | Option | Type | Default | Description |
@@ -4023,6 +4023,7 @@ To route every path through one function, export `{ fetch: handle(app) }` and ad
 }
 ```
 
+- `ctx.ip` is the address that Vercel reports, so `rateLimit()` needs no `trustProxy`. `ctx.env` holds `process.env`.
 - `context.waitUntil` is forwarded to `ctx.executionCtx.waitUntil` when present.
 - Use `barejs/edge` for Vercel Edge Runtime (zero `node:*` imports).
 
@@ -5131,12 +5132,15 @@ const grpcPlugin = grpc({
   reflection: true
 });
 
+const auth = bareAuth({ secret: SECRET });
+
 export const app = new BareJS()
   .useLog({ format: 'json' })
   .use(securityHeaders())
   .get('/health', () => ({ ok: true, grpc: health.getStatus('shop.Orders') }))
   .get('/proto', (ctx) => ctx.text(grpcPlugin.toProto()))
-  .use(bareAuth({ secret: SECRET }))
+  // The health probes of Kubernetes and Cloud Run send no token
+  .use((ctx, next) => (new URL(ctx.req.url).pathname.startsWith('/grpc.health.v1.Health/') ? next() : auth(ctx, next)))
   .use(grpcPlugin);
 
 if (import.meta.main) {

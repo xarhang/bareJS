@@ -414,6 +414,7 @@ To route every path through one function, export `{ fetch: handle(app) }` and ad
 }
 ```
 
+- `ctx.ip` is the address that Vercel reports, so `rateLimit()` needs no `trustProxy`. `ctx.env` holds `process.env`.
 - `context.waitUntil` is forwarded to `ctx.executionCtx.waitUntil` when present.
 - Use `barejs/edge` for Vercel Edge Runtime (zero `node:*` imports).
 

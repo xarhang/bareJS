@@ -374,7 +374,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller. [Options](#mcpoptions). |
 | `barejs/devtools` | Server · 0 deps | `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production. [Options](#devtoolsoptions). |
 | `barejs/workflow` | Edge-safe · 0 deps | `defineWorkflow(name, async (input, step) => ..., options)` — steps that survive a restart. [Options and methods](#defineworkflowname-run-options). |
-| `barejs/grpc` | Bun 1.5+, Node 20+ · 0 deps | `grpc(options)`, `defineService(name, methods)`, `createGrpcServer(options)`, `createGrpcHealth(options)`, `GrpcHealthStatus`, `createGrpcReflection(services, options)`, `proto`, `toProto`, `GrpcStatus`, `GrpcError` — gRPC server with its own HTTP/2 (own port, or the port of the app with `samePort`; not on Edge). [Options and methods](#grpcoptions). |
+| `barejs/grpc` | Bun 1.5+, Node 20+ · 0 deps | `grpc(options)`, `defineService(name, methods)`, `createGrpcServer(options)`, `createGrpcClient(target, service, options)`, `createGrpcHealth(options)`, `GrpcHealthStatus`, `createGrpcReflection(services, options)`, `proto`, `toProto`, `GrpcStatus`, `GrpcError` — gRPC server & typed client with its own HTTP/2 (own port, or the port of the app with `samePort`; not on Edge). [Options and methods](#grpcoptions). |
 | `barejs/agent` | Edge-safe · 0 deps | `createAgent(options)`, the models `openaiModel` and `anthropicModel`, `toolsFromApp`, `toolsFromMcp`, `tokenBudgetInterceptor`, `toolApprovalInterceptor`. [Options](#createagentoptions). |
 | `barejs/memory` | Edge-safe · 0 deps | `createMemory({ driver?, embed?, maxContentLength?, defaultTtlMs? })` → `save(scope, { content, id?, tags?, metadata?, ttlMs? })`, `get(scope, id)`, `update(scope, id, patch)`, `delete(scope, id)`, `link(scope, fromId, toId)`, `list(scope, opts?)`, `search(scope, query, { limit?, tags?, minScore?, includeLinked? })` (returns `{ record, score }[]`) with `scope = { tenantId, userId, namespace? }`; `memoryDriver({ maxRecordsPerScope?, perWorker?, name? })` (shared by the workers of `listenCluster()`), `storeMemoryDriver(BareStore, { prefix?, lock? })` (writes to one scope are serialized across processes), `toMcpTools(memory, resolveScope)`, `toAgentTools(memory, scope)`, `memoryTools(memory, scope)` (the same tools in a neutral form) |
 | `barejs/store` | Edge-safe · 0 deps | `memoryStore({ maxEntries?, maxKnownKeys?, perWorker?, name? })` (one store for all workers of `listenCluster()`, with JSON values; `perWorker: true` for a store per worker; at `maxEntries` it drops the least recently used entry, but never an unexpired lock or unfinished workflow: when `maxEntries` of those are held, new ones throw. `idempotency()` with it has the same limits as without a store), `sqliteStore(db, { tableName? })` (single-node disk), `postgresStore(db, { tableName?, schema? })` (`pg`, `postgres.js`, `Bun.sql`, Neon; atomic), `redisClientStore(client, { prefix? })` (`Bun.redis`, `ioredis`, `node-redis`; atomic Lua locks & `SCAN`), `upstashStore({ url, token, prefix?: 'bare:', fetchImpl? })` (multi-node/serverless), `d1Store(env.DB, { tableName? })` (Cloudflare Workers; atomic), `kvStore(binding, { prefix? })` (eventually consistent and not atomic: for `cache()` and approximate rate limits; features that need a lock throw) + bridges. Custom stores may add atomic `lock(key, token, ttlMs)` / `unlock(key, token)`. Bridges: `toRateLimitStore()`, `toCacheStore(store, defaultTtlMs = 60_000, maxSize = 10 MB)`, `toIdempotencyStore()`. |
@@ -556,6 +556,7 @@ Exported from `barejs/grpc`. Zero-dependency companion gRPC server plugin with i
 | `maxRstPerSecond` | `number` | `100` | Maximum `RST_STREAM` resets per second per connection before closing (Rapid Reset mitigation). |
 | `defaultTimeoutMs` | `number` | — | Default call timeout in milliseconds when `grpc-timeout` is absent. |
 | `drainTimeoutMs` | `number` | `5000` | Graceful `app.stop()` drain wait in milliseconds before aborting active calls. |
+| `compression` | `'none' \| 'gzip'` | `'none'` | Optional message compression. When `'gzip'`, validates `grpc-encoding` and bounds decompressed payloads by `maxMessageBytes`. |
 | `health` | `boolean \| GrpcHealthController` | — | Enable standard `grpc.health.v1.Health` (`true` for automatic status tracking, or pass `createGrpcHealth()`). Shutdown marks services `NOT_SERVING`. |
 | `reflection` | `boolean` | `false` | Enable standard `grpc.reflection.v1` and `v1alpha` Server Reflection services. |
 | `interceptors` | `GrpcServerInterceptor[]` | — | Optional gRPC-level interceptors executed after BareJS middleware. |
@@ -618,12 +619,26 @@ Call kinds in a service definition: `'unary'` (default), `'server-stream'`, `'cl
 | `maxRstPerSecond` | `number` | `100` | Maximum `RST_STREAM` resets per second per connection before closing. |
 | `defaultTimeoutMs` | `number` | — | Default call timeout in milliseconds when `grpc-timeout` is absent. |
 | `drainTimeoutMs` | `number` | `5000` | Graceful shutdown wait in milliseconds before cutting active calls. |
+| `compression` | `'none' \| 'gzip'` | `'none'` | Optional message compression (`'gzip'` bounds decompressed size by `maxMessageBytes`). |
 | `health` | `boolean \| GrpcHealthController` | — | Enable standard `grpc.health.v1.Health` (`true` or a `createGrpcHealth()` controller). |
 | `reflection` | `boolean` | `false` | Enable standard `grpc.reflection.v1` and `v1alpha` Server Reflection services. |
 | `authorize` | `(req) => GrpcAuthorizeResult` | — | Optional authorization gate run before body decoding or handler execution. |
 | `shutdownSignal` | `() => AbortSignal \| undefined` | — | Optional getter exposing the host app's `shutdownSignal`. |
 
 `listen(port, { host?, reusePort?, tls? })` accepts `host` (default `'0.0.0.0'`), `reusePort` (default `false`), and `tls: { key, cert, ca? }` for HTTP/2 over TLS (`h2` ALPN).
+
+### `createGrpcClient(target, service, options)`
+Exported from `barejs/grpc`. Strongly-typed, zero-dependency gRPC client over `node:http2` (Bun 1.5+, Node.js 20+) supporting unary, server-stream, client-stream, and bidi-stream calls. Accepts any `defineService()` value or `{ name, methods: { Method: { kind?, request, response } } }`.
+Each method takes optional per-call `{ timeoutMs?, metadata?, signal? }` (`GrpcCallOptions`). Call `await client.close()` to close the underlying HTTP/2 session.
+
+| Option | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `timeoutMs` | `number` | — | Default call timeout in milliseconds (sent as `grpc-timeout`). |
+| `metadata` | `GrpcMetadata` | — | Default metadata headers sent with every call. |
+| `maxMessageBytes` | `number` | `4 * 1024 * 1024` | Maximum encoded/decompressed message size in bytes. |
+| `maxDepth` | `number` | `32` | Maximum nesting depth when decoding Proto3 messages. |
+| `compression` | `'none' \| 'gzip'` | `'none'` | Optional request compression (`'gzip'` compresses payloads >= 128 bytes when smaller). |
+| `tls` | `GrpcClientTlsOptions` | — | Optional TLS settings `{ ca?, key?, cert?, rejectUnauthorized?, servername? }` for `https://` targets. |
 
 ### `createGrpcHealth(options)`
 Exported from `barejs/grpc`. Creates a standard `grpc.health.v1.Health` service (`Check`, `Watch`, `List`) compatible with Kubernetes, Envoy, Cloud Run, and `grpc-go/health`. Pass it to `grpc({ health, services })` or directly in `services: [health]`.
@@ -643,7 +658,7 @@ Exported from `barejs/grpc`. Creates a standard `grpc.reflection.v1.ServerReflec
 | :--- | :--- | :--- | :--- |
 | `version` | `'v1' \| 'v1alpha'` | `'v1'` | Reflection service version to expose. |
 
-Helpers exported from `barejs/grpc`: `defineService(name, methods)`, `assertGrpcRuntime()`, `httpStatusToGrpcStatus(status)`, `GrpcStatus` (all 17 status codes `0..16`), `GrpcHealthStatus`, `GrpcError`, `proto` (`int32`, `int64`, `uint32`, `uint64`, `sint32`, `sint64`, `fixed32`, `fixed64`, `sfixed32`, `sfixed64`, `float`, `double`, `bool`, `string`, `bytes`, `enum`, `nested`, `optional`, `repeated`, `map`, `message`; explicit field numbers `1..536870911`, excluding `19000..19999`; `codec.decode(bytes, { maxDepth? })`), `toProto(services, packageName?)`, `DEFAULT_MAX_MESSAGE_BYTES`, `DEFAULT_MAX_PROTO_DEPTH`, `frameGrpcMessage(payload)`, `createGrpcFrameDecoder(maxMessageBytes, onFrame)`, `parseGrpcTimeout(header)`, `formatGrpcTimeout(ms)`, `encodeGrpcMessage(message)`, and `decodeGrpcMessage(value)`.
+Helpers exported from `barejs/grpc`: `defineService(name, methods)`, `assertGrpcRuntime()`, `httpStatusToGrpcStatus(status)`, `GrpcStatus` (all 17 status codes `0..16`), `GrpcHealthStatus`, `GrpcError`, `proto` (`int32`, `int64`, `uint32`, `uint64`, `sint32`, `sint64`, `fixed32`, `fixed64`, `sfixed32`, `sfixed64`, `float`, `double`, `bool`, `string`, `bytes`, `enum`, `nested`, `optional`, `repeated`, `map`, `message`; explicit field numbers `1..536870911`, excluding `19000..19999`; `codec.decode(bytes, { maxDepth? })`), `toProto(services, packageName?)`, `DEFAULT_MAX_MESSAGE_BYTES`, `DEFAULT_MAX_PROTO_DEPTH`, `frameGrpcMessage(payload, compressed?)`, `createGrpcFrameDecoder(maxMessageBytes, onFrame, { allowCompressed? })`, `parseGrpcTimeout(header)`, `formatGrpcTimeout(ms)`, `encodeGrpcMessage(message)`, and `decodeGrpcMessage(value)`.
 
 ---
 

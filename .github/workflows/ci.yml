@@ -5,13 +5,47 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Before a release: every job on the final code, and macOS, which runs only here
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run. Runs on main and runs started by hand always finish.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      # The merge commit of the pull request and its parents
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # examples/ counts as code, because the tests import it
+      - id: files
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            echo "$files"
+            if [ -n "$files" ] && ! grep -qvE '^(docs/|skills/|plans/|[^/]+\.md$|llms\.txt$|context7\.json$)' <<< "$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test-and-build:
     name: Bun (Tests & Build)
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -26,8 +60,14 @@ jobs:
       - run: bunx playwright-core install chromium
       - run: bun run build
       - run: bun run typecheck
+        if: needs.changes.outputs.code == 'true'
       - run: bun test
+        if: needs.changes.outputs.code == 'true'
+      - name: Website tests
+        if: needs.changes.outputs.code != 'true'
+        run: bun test tests/playwright.test.ts
       - name: listenCluster() follows a CPU limit
+        if: needs.changes.outputs.code == 'true'
         timeout-minutes: 5
         run: |
           for app in bun node; do
@@ -37,14 +77,19 @@ jobs:
           done
       - run: bun run test:docs
       - run: bun run audit:security
+        if: needs.changes.outputs.code == 'true'
       - run: bun run test:consumer
+        if: needs.changes.outputs.code == 'true'
       - name: Validation tests on Zod 3 (oldest supported major)
+        if: needs.changes.outputs.code == 'true'
         run: |
           bun add -d --no-save zod@3.25.76
           bun test $(grep -liE 'zod' tests/*.test.ts | grep -v playwright)
 
   test-node:
     name: Node.js (${{ matrix.node }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -71,6 +116,8 @@ jobs:
 
   test-deno:
     name: Deno (2.x)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -89,6 +136,8 @@ jobs:
 
   test-workerd:
     name: Cloudflare Workers (workerd)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -103,12 +152,15 @@ jobs:
 
   test-platforms:
     name: ${{ matrix.os }} (Bun & Node.js)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # GitHub often has no free macOS machine, so macOS runs only before a release
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest", "windows-latest"]' || '["windows-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -131,6 +183,8 @@ jobs:
 
   test-grpc:
     name: gRPC Interop (grpc-go & protoc)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

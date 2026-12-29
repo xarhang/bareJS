@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import type { IncomingHttpHeaders } from 'node:http2';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { createSizedFrameDecoder, type SizedFrameDecoder } from './framing';
 import { H2Stream, type H2Connection } from './h2';
 import { encodeLiteral, type HeaderBlock } from './hpack';
@@ -25,6 +26,40 @@ const MAX_QUEUED_ITEMS = 16;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 /** Of the messages that wait for a handler that is slower than its client, so much is decoded at a time. */
 const DECODED_AT_ONCE = 4096;
+const GZIP_MIN_BYTES = 128;
+
+/** Decompresses gzip payloads while enforcing `maxBytes` to prevent decompression bombs. */
+export function gunzipBounded(payload: Uint8Array, maxBytes: number): Uint8Array {
+  try {
+    return gunzipSync(payload, { maxOutputLength: maxBytes });
+  } catch (err: any) {
+    if (err?.code === 'ERR_BUFFER_TOO_LARGE' || /larger than/i.test(String(err?.message ?? ''))) {
+      throw new GrpcError(
+        GrpcStatus.RESOURCE_EXHAUSTED,
+        `Decompressed gRPC message exceeds limit ${maxBytes}`
+      );
+    }
+    throw new GrpcError(GrpcStatus.INTERNAL, 'Invalid gzip-compressed gRPC message');
+  }
+}
+
+function getHeader(block: HeaderBlock, target: string): string | undefined {
+  for (const { name, value } of block.fields) {
+    if (name === target) return value;
+  }
+  return undefined;
+}
+
+function acceptsGzip(block: HeaderBlock): boolean {
+  for (const { name, value } of block.fields) {
+    if (name !== 'grpc-accept-encoding') continue;
+    const parts = value.split(',');
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i]!.trim().toLowerCase() === 'gzip') return true;
+    }
+  }
+  return false;
+}
 
 export interface GrpcRoute {
   readonly path: string;
@@ -41,6 +76,7 @@ export interface CallHost {
   readonly scheme: 'http' | 'https';
   readonly maxMessageBytes: number;
   readonly maxDepth: number;
+  readonly compression: 'none' | 'gzip';
   readonly interceptors: readonly GrpcServerInterceptor[];
   readonly authorize: Authorize | undefined;
   readonly shutdownSignal: (() => AbortSignal | undefined) | undefined;
@@ -385,6 +421,8 @@ export class Call extends H2Stream {
   public state: Record<string, unknown> | undefined = undefined;
 
   private readonly context: CallContext;
+  private readonly reqEncoding: string | undefined;
+  private readonly gzipResponse: boolean;
   /** The reply is complete, or nobody waits for it any more. */
   private finished = false;
   private aborted = false;
@@ -411,6 +449,13 @@ export class Call extends H2Stream {
     this.route = route;
     this.endsAt = endsAt;
     this.context = new CallContext(this);
+    if (host.compression === 'gzip') {
+      this.reqEncoding = getHeader(headers, 'grpc-encoding')?.trim().toLowerCase();
+      this.gzipResponse = acceptsGzip(headers);
+    } else {
+      this.reqEncoding = undefined;
+      this.gzipResponse = false;
+    }
   }
 
   private goSlow(reading: boolean): Slow {
@@ -431,6 +476,10 @@ export class Call extends H2Stream {
   // ---------------------------------------------------------------- called by the connection
 
   public onOpen(): void {
+    if (this.reqEncoding !== undefined && this.reqEncoding !== 'identity' && this.reqEncoding !== 'gzip') {
+      this.sendStatus(GrpcStatus.UNIMPLEMENTED, `Unsupported grpc-encoding: ${this.reqEncoding.slice(0, 64)}`, undefined);
+      return;
+    }
     const { authorize, interceptors } = this.host;
     if (this.route.kind === 'unary' && authorize === undefined && interceptors.length === 0) return;
     this.goSlow(false);
@@ -584,17 +633,29 @@ export class Call extends H2Stream {
   }
 
   private decode(slow: Slow, chunk: Uint8Array): void {
-    slow.decoder ??= createSizedFrameDecoder(this.host.maxMessageBytes, (payload) => {
-      if (slow.queue !== undefined) {
-        const { byteLength } = payload;
-        slow.queue.push(decodeMessage(this.route.def.request, payload, 0, byteLength, this.host), byteLength);
-        return;
-      }
-      if (this.payload !== undefined) {
-        throw new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Expected a single request message');
-      }
-      this.payload = new Uint8Array(payload);
-    });
+    const allowCompressed = this.host.compression === 'gzip';
+    slow.decoder ??= createSizedFrameDecoder(
+      this.host.maxMessageBytes,
+      (payload, compressed) => {
+        let data = payload;
+        if (compressed) {
+          if (this.reqEncoding !== 'gzip') {
+            throw new GrpcError(GrpcStatus.INTERNAL, 'Compressed frame without grpc-encoding: gzip');
+          }
+          data = gunzipBounded(payload, this.host.maxMessageBytes);
+        }
+        if (slow.queue !== undefined) {
+          const { byteLength } = data;
+          slow.queue.push(decodeMessage(this.route.def.request, data, 0, byteLength, this.host), byteLength);
+          return;
+        }
+        if (this.payload !== undefined) {
+          throw new GrpcError(GrpcStatus.INVALID_ARGUMENT, 'Expected a single request message');
+        }
+        this.payload = new Uint8Array(data);
+      },
+      allowCompressed ? { allowCompressed: true } : undefined
+    );
     try {
       slow.decoder.push(chunk);
     } catch (err) {
@@ -660,10 +721,24 @@ export class Call extends H2Stream {
 
   private sendHeaders(): void {
     if (this.headersSent || this.isOver()) return;
-    this.connection.sendHeaders(
-      this,
-      this.responseMetadata === undefined ? undefined : encodeMetadata(this.responseMetadata)
-    );
+    const meta = this.responseMetadata === undefined ? undefined : encodeMetadata(this.responseMetadata);
+    if (!this.gzipResponse) {
+      this.connection.sendHeaders(this, meta);
+      return;
+    }
+    const enc = encodeLiteral('grpc-encoding', 'gzip');
+    this.connection.sendHeaders(this, meta === undefined ? enc : Buffer.concat([enc, meta]));
+  }
+
+  private maybeCompress(bytes: Uint8Array, length: number): { data: Uint8Array; len: number; compressed: boolean } {
+    if (!this.gzipResponse || length < GZIP_MIN_BYTES) {
+      return { data: bytes, len: length, compressed: false };
+    }
+    const zipped = gzipSync(bytes.subarray(0, length));
+    if (zipped.byteLength < length) {
+      return { data: zipped, len: zipped.byteLength, compressed: true };
+    }
+    return { data: bytes, len: length, compressed: false };
   }
 
   /** Sends one message of many. False, now or later, when there is nobody to send more to. */
@@ -672,7 +747,8 @@ export class Call extends H2Stream {
     encodeInto(this.route.def.response, reply, (bytes, length) => {
       this.checkSize(length);
       this.sendHeaders();
-      this.connection.sendMessage(this, bytes, length);
+      const out = this.maybeCompress(bytes, length);
+      this.connection.sendMessage(this, out.data, out.len, out.compressed);
     });
     if (!this.connection.isFull(this)) return true;
     return new Promise<boolean>((resolve) => {
@@ -698,7 +774,7 @@ export class Call extends H2Stream {
     if (this.isOver()) return;
     if (bytes !== undefined) {
       this.checkSize(length);
-      if (this.responseMetadata === undefined && this.trailers === undefined && !this.headersSent) {
+      if (!this.gzipResponse && this.responseMetadata === undefined && this.trailers === undefined && !this.headersSent) {
         this.finish();
         this.connection.sendUnary(this, bytes, length);
         return;
@@ -706,7 +782,10 @@ export class Call extends H2Stream {
     }
     this.sendHeaders();
     this.finish();
-    if (bytes !== undefined) this.connection.sendMessage(this, bytes, length);
+    if (bytes !== undefined) {
+      const out = this.maybeCompress(bytes, length);
+      this.connection.sendMessage(this, out.data, out.len, out.compressed);
+    }
     const metadata = this.trailers === undefined ? undefined : encodeMetadata(this.trailers);
     this.connection.sendTrailers(
       this,

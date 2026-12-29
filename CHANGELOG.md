@@ -4,6 +4,10 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`createGrpcClient()` in `barejs/grpc`**: zero-dependency, strongly-typed gRPC client over `node:http2` supporting unary, server-stream, client-stream, and bidi-stream calls, default/per-call metadata, deadlines, `AbortSignal`, TLS, and handler-less client definitions. `defineService()` now preserves exact method types for end-to-end inference.
+- **Opt-in `grpc-encoding: gzip` in `barejs/grpc`**: pass `compression: 'gzip'` on `grpc()`, `createGrpcServer()`, or `createGrpcClient()` to compress payloads ≥ 128 bytes when smaller and validate incoming gzip frames with strict `maxMessageBytes` decompression-bomb limits. Default remains `'none'` (compressed frames rejected with `UNIMPLEMENTED`).
+
 ## [0.90.1] - 2026-12-29
 
 ### Fixed

@@ -51,6 +51,16 @@ export {
 } from './server';
 
 export {
+  createGrpcClient,
+  type GrpcCallOptions,
+  type GrpcClient,
+  type GrpcClientMethodDef,
+  type GrpcClientOptions,
+  type GrpcClientService,
+  type GrpcClientTlsOptions
+} from './client';
+
+export {
   defineService,
   grpc,
   type GrpcPlugin,

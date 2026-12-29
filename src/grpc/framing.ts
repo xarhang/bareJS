@@ -6,10 +6,10 @@ export const DEFAULT_MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 const EMPTY = new Uint8Array(0);
 const IDLE_SHRINK_THRESHOLD = 65_536;
 
-/** Prepends the 5-byte gRPC uncompressed length-prefixed header to `payload`. */
-export function frameGrpcMessage(payload: Uint8Array): Uint8Array {
+/** Prepends the 5-byte gRPC length-prefixed header to `payload`. */
+export function frameGrpcMessage(payload: Uint8Array, compressed = false): Uint8Array {
   const frame = new Uint8Array(5 + payload.byteLength);
-  frame[0] = 0;
+  frame[0] = compressed ? 1 : 0;
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   view.setUint32(1, payload.byteLength, false);
   frame.set(payload, 5);
@@ -29,6 +29,12 @@ export interface SizedFrameDecoder extends GrpcFrameDecoder {
   size(): number;
 }
 
+/** Options for gRPC frame decoders. */
+export interface GrpcFrameDecoderOptions {
+  /** Allow frames with compression flag `1` (default: `false`). */
+  allowCompressed?: boolean;
+}
+
 /**
  * Creates a streaming gRPC frame decoder backed by a single geometrically growing buffer
  * (capped at `5 + maxMessageBytes` and never preallocated from the 5-byte header).
@@ -36,16 +42,19 @@ export interface SizedFrameDecoder extends GrpcFrameDecoder {
  */
 export function createGrpcFrameDecoder(
   maxMessageBytes: number,
-  onFrame: (payload: Uint8Array) => void
+  onFrame: (payload: Uint8Array, compressed: boolean) => void,
+  options?: GrpcFrameDecoderOptions
 ): GrpcFrameDecoder {
-  return createSizedFrameDecoder(maxMessageBytes, onFrame);
+  return createSizedFrameDecoder(maxMessageBytes, onFrame, options);
 }
 
 /** The same decoder, for the server. */
 export function createSizedFrameDecoder(
   maxMessageBytes: number,
-  onFrame: (payload: Uint8Array) => void
+  onFrame: (payload: Uint8Array, compressed: boolean) => void,
+  options?: GrpcFrameDecoderOptions
 ): SizedFrameDecoder {
+  const allowCompressed = options?.allowCompressed === true;
   let buf: Uint8Array = EMPTY;
   let readPos = 0;
   let writePos = 0;
@@ -58,11 +67,11 @@ export function createSizedFrameDecoder(
   };
 
   const validateHeader = (flag: number, messageLength: number): void => {
-    if (flag === 1) {
+    if (flag === 1 && !allowCompressed) {
       reset();
       throw new GrpcError(GrpcStatus.UNIMPLEMENTED, 'gRPC message compression is not supported');
     }
-    if (flag !== 0) {
+    if (flag !== 0 && flag !== 1) {
       reset();
       throw new GrpcError(GrpcStatus.INTERNAL, 'Invalid gRPC compression flag');
     }
@@ -120,7 +129,7 @@ export function createSizedFrameDecoder(
           if (chunk.byteLength - offset - 5 < messageLength) break;
           const payload = chunk.subarray(offset + 5, offset + 5 + messageLength);
           offset += 5 + messageLength;
-          onFrame(payload);
+          onFrame(payload, flag === 1);
         }
         if (offset >= chunk.byteLength) {
           if (buf.byteLength > IDLE_SHRINK_THRESHOLD) buf = EMPTY;
@@ -150,7 +159,7 @@ export function createSizedFrameDecoder(
         if (writePos - readPos - 5 < messageLength) break;
         const payload = buf.slice(readPos + 5, readPos + 5 + messageLength);
         readPos += 5 + messageLength;
-        onFrame(payload);
+        onFrame(payload, flag === 1);
       }
 
       if (readPos === writePos) {

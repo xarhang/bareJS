@@ -682,17 +682,17 @@ export class H2Connection {
   }
 
   /** Sends a message, or keeps it until the client has room for it. */
-  public sendMessage(stream: H2Stream, message: Uint8Array, messageLength: number): void {
+  public sendMessage(stream: H2Stream, message: Uint8Array, messageLength: number, compressed = false): void {
     if (stream.closed || stream.localEnded) return;
     const length = messageLength + 5;
     if (length <= this.peerFrameSize && length <= stream.sendWindow && length <= this.sendWindow && !this.stalled && stream.queuedBytes === 0) {
       this.frame(length, DATA, 0, stream.id);
-      this.message(message, messageLength);
+      this.message(message, messageLength, compressed);
       stream.sendWindow -= length;
       this.sendWindow -= length;
     } else {
       const bytes = Buffer.allocUnsafe(length);
-      bytes[0] = 0;
+      bytes[0] = compressed ? 1 : 0;
       bytes.writeUInt32BE(messageLength, 1);
       bytes.set(message.length === messageLength ? message : message.subarray(0, messageLength), 5);
       (stream.waiting ??= { messages: [], at: 0, trailers: undefined }).messages.push(bytes);
@@ -829,11 +829,11 @@ export class H2Connection {
     this.outLength = at;
   }
 
-  private message(payload: Uint8Array, length: number): void {
+  private message(payload: Uint8Array, length: number, compressed = false): void {
     this.room(length + 5);
     const out = this.out;
     let at = this.outLength;
-    out[at++] = 0;
+    out[at++] = compressed ? 1 : 0;
     out[at++] = length >>> 24;
     out[at++] = length >>> 16;
     out[at++] = length >>> 8;

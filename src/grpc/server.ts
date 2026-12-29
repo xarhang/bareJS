@@ -86,6 +86,8 @@ export interface GrpcServerOptions {
   defaultTimeoutMs?: number;
   /** Graceful shutdown drain timeout in milliseconds before forcing active calls closed (default: `5000`). */
   drainTimeoutMs?: number;
+  /** Optional message compression algorithm (default: `'none'`). When `'gzip'`, validates `grpc-encoding` and bounds decompressed size by `maxMessageBytes`. */
+  compression?: 'none' | 'gzip';
   /** Enable standard `grpc.health.v1.Health` (`true` or a `createGrpcHealth()` controller). */
   health?: boolean | GrpcHealthController;
   /** Enable standard `grpc.reflection.v1` and `v1alpha` Server Reflection services. */
@@ -264,6 +266,10 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
     DEFAULT_MAX_RST_PER_SECOND
   );
   const drainTimeoutMs = assertNonNegativeInt('drainTimeoutMs', options.drainTimeoutMs, DEFAULT_DRAIN_TIMEOUT_MS);
+  const compression: 'none' | 'gzip' = options.compression ?? 'none';
+  if (compression !== 'none' && compression !== 'gzip') {
+    throw new RangeError(`[BareJS gRPC] compression must be 'none' or 'gzip' (got ${String(options.compression)})`);
+  }
   const defaultTimeoutMs = options.defaultTimeoutMs;
   if (defaultTimeoutMs !== undefined && (!Number.isFinite(defaultTimeoutMs) || defaultTimeoutMs <= 0)) {
     throw new RangeError(`[BareJS gRPC] defaultTimeoutMs must be a positive finite number (got ${defaultTimeoutMs})`);
@@ -335,6 +341,7 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
       scheme,
       maxMessageBytes,
       maxDepth,
+      compression,
       interceptors,
       get authorize() {
         return options.authorize !== undefined && hasGate() ? options.authorize : undefined;

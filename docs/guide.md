@@ -537,6 +537,7 @@ console.log(plugin.toProto()); // the .proto file for clients in other languages
 - **In a handler**, the second argument has `ctx.user`, `ctx.metadata` and `ctx.signal`, which ends when the client leaves or its time is over.
 - **One port for both**: `grpc({ samePort: true, services })` answers on the port of `app.listen()`. See [what it costs and when it does not work](reference.md#grpc-same-port).
 - **Health checks and reflection**: set `health: true` (or pass `createGrpcHealth()`) for `grpc.health.v1.Health` (`Check`, `Watch`, `List`; `app.stop()` flips it to `NOT_SERVING`), and `reflection: true` for `grpc.reflection.v1` / `v1alpha` so tools such as `grpcurl` can discover your services without a `.proto` file.
+- **Typed client and compression**: call services from Bun or Node.js with `createGrpcClient('http://127.0.0.1:50051', orders)`, reusing the same `defineService()` and `proto.message()` definitions. Pass `compression: 'gzip'` on server and/or client to opt into gzip framing (decompressed payloads stay bounded by `maxMessageBytes`).
 - **`app.stop()`** lets running calls end first, for up to 5 seconds.
 - A browser cannot call gRPC. Use [`bareRpc`](#typed-client-openapi-and-json-rpc) there.
 - To put it behind Caddy or nginx, see [Deploy](deploy.md#grpc-next-to-the-app). All options are in the [reference](reference.md#grpcoptions).

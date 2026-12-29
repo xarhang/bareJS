@@ -18,13 +18,13 @@ import {
 import type { TransportTls } from './transport';
 
 /** A named gRPC service definition created by `defineService()`. */
-export interface GrpcService {
+export interface GrpcService<M extends GrpcServiceDefinition = GrpcServiceDefinition> {
   readonly name: string;
-  readonly methods: GrpcServiceDefinition;
+  readonly methods: M;
 }
 
-/** Declares a named gRPC service definition for `grpc({ services: [...] })`. */
-export function defineService(name: string, methods: GrpcServiceDefinition): GrpcService {
+/** Declares a named gRPC service definition for `grpc({ services: [...] })` or `createGrpcClient()`. */
+export function defineService<const M extends GrpcServiceDefinition>(name: string, methods: M): GrpcService<M> {
   if (!name || typeof name !== 'string') {
     throw new TypeError('[BareJS gRPC] Service name must be a non-empty string');
   }
@@ -176,6 +176,7 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       maxRstPerSecond: options.maxRstPerSecond,
       defaultTimeoutMs: options.defaultTimeoutMs,
       drainTimeoutMs,
+      compression: options.compression,
       ...(app ? { health: options.health, reflection: options.reflection } : {}),
       ...(app ? { shutdownSignal: () => app.shutdownSignal } : {}),
       ...(app && gate

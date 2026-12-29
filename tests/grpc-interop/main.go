@@ -20,18 +20,31 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/encoding"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
+	reflectv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
+	reflectv1alpha "google.golang.org/grpc/reflection/grpc_reflection_v1alpha"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // rawCodec passes already-encoded protobuf bytes through google.golang.org/grpc without codegen.
 type rawCodec struct{}
 
-func (rawCodec) Marshal(v any) ([]byte, error) { return v.([]byte), nil }
+func (rawCodec) Marshal(v any) ([]byte, error) {
+	if b, ok := v.([]byte); ok {
+		return b, nil
+	}
+	return proto.Marshal(v.(proto.Message))
+}
 func (rawCodec) Unmarshal(data []byte, v any) error {
-	dst := v.(*[]byte)
-	*dst = append((*dst)[:0], data...)
-	return nil
+	if dst, ok := v.(*[]byte); ok {
+		*dst = append((*dst)[:0], data...)
+		return nil
+	}
+	return proto.Unmarshal(data, v.(proto.Message))
 }
 func (rawCodec) Name() string { return "proto" }
 
@@ -427,8 +440,95 @@ func main() {
 		must(fmt.Errorf("excessive heap growth: before=%d after=%d", before.HeapUsed, after.HeapUsed), "backpressure memory")
 	}
 
+	// 12. Health checking (grpc.health.v1.Health) and Server Reflection (v1 + v1alpha + protodesc)
+	typedConn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(creds))
+	must(err, "typed dial")
+	defer typedConn.Close()
+
+	hc := healthpb.NewHealthClient(typedConn)
+	hCheck, err := hc.Check(context.Background(), &healthpb.HealthCheckRequest{Service: ""})
+	must(err, "health check overall")
+	if hCheck.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		must(fmt.Errorf("unexpected overall health %v", hCheck.GetStatus()), "health overall status")
+	}
+	hSvc, err := hc.Check(context.Background(), &healthpb.HealthCheckRequest{Service: "interop.Test"})
+	must(err, "health check interop.Test")
+	if hSvc.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		must(fmt.Errorf("unexpected service health %v", hSvc.GetStatus()), "health service status")
+	}
+	_, err = hc.Check(context.Background(), &healthpb.HealthCheckRequest{Service: "interop.Unknown"})
+	if status.Code(err) != codes.NotFound {
+		must(fmt.Errorf("unknown health got %v want NotFound", err), "health unknown")
+	}
+	hList, err := hc.List(context.Background(), &healthpb.HealthListRequest{})
+	must(err, "health list")
+	if hList.GetStatuses()["interop.Test"].GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		must(fmt.Errorf("health list missing interop.Test: %+v", hList.GetStatuses()), "health list")
+	}
+	wCtx, wCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	wStream, err := hc.Watch(wCtx, &healthpb.HealthCheckRequest{Service: "interop.Test"})
+	must(err, "health watch open")
+	wMsg, err := wStream.Recv()
+	must(err, "health watch recv")
+	if wMsg.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		must(fmt.Errorf("health watch got %v", wMsg.GetStatus()), "health watch status")
+	}
+	wCancel()
+
+	// Reflection v1
+	rc1 := reflectv1.NewServerReflectionClient(typedConn)
+	rs1, err := rc1.ServerReflectionInfo(context.Background())
+	must(err, "reflection v1 open")
+	must(rs1.Send(&reflectv1.ServerReflectionRequest{MessageRequest: &reflectv1.ServerReflectionRequest_ListServices{ListServices: ""}}), "reflection v1 list send")
+	rList1, err := rs1.Recv()
+	must(err, "reflection v1 list recv")
+	seenSvcs := make(map[string]bool)
+	for _, s := range rList1.GetListServicesResponse().GetService() {
+		seenSvcs[s.GetName()] = true
+	}
+	for _, want := range []string{"interop.Test", "interop.Auth", "grpc.health.v1.Health", "grpc.reflection.v1.ServerReflection"} {
+		if !seenSvcs[want] {
+			must(fmt.Errorf("reflection v1 missing service %s (got %v)", want, seenSvcs), "reflection v1 list")
+		}
+	}
+	must(rs1.Send(&reflectv1.ServerReflectionRequest{MessageRequest: &reflectv1.ServerReflectionRequest_FileContainingSymbol{FileContainingSymbol: "interop.Test"}}), "reflection v1 symbol send")
+	rSym1, err := rs1.Recv()
+	must(err, "reflection v1 symbol recv")
+	rawFds := rSym1.GetFileDescriptorResponse().GetFileDescriptorProto()
+	if len(rawFds) != 1 {
+		must(fmt.Errorf("reflection v1 got %d descriptors", len(rawFds)), "reflection v1 descriptor count")
+	}
+	var fdp descriptorpb.FileDescriptorProto
+	must(proto.Unmarshal(rawFds[0], &fdp), "reflection v1 unmarshal FileDescriptorProto")
+	files, err := protodesc.NewFiles(&descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{&fdp}})
+	must(err, "protodesc.NewFiles validation")
+	if _, err := files.FindDescriptorByName("interop.Test"); err != nil {
+		must(err, "protodesc FindDescriptorByName interop.Test")
+	}
+	must(rs1.CloseSend(), "reflection v1 closeSend")
+
+	// Reflection v1alpha
+	rcA := reflectv1alpha.NewServerReflectionClient(typedConn)
+	rsA, err := rcA.ServerReflectionInfo(context.Background())
+	must(err, "reflection v1alpha open")
+	must(rsA.Send(&reflectv1alpha.ServerReflectionRequest{MessageRequest: &reflectv1alpha.ServerReflectionRequest_ListServices{ListServices: ""}}), "reflection v1alpha list send")
+	rListA, err := rsA.Recv()
+	must(err, "reflection v1alpha list recv")
+	if len(rListA.GetListServicesResponse().GetService()) < 4 {
+		must(fmt.Errorf("reflection v1alpha too few services: %v", rListA.GetListServicesResponse().GetService()), "reflection v1alpha list")
+	}
+	must(rsA.Send(&reflectv1alpha.ServerReflectionRequest{MessageRequest: &reflectv1alpha.ServerReflectionRequest_FileContainingSymbol{FileContainingSymbol: "grpc.health.v1.Health"}}), "reflection v1alpha health sym send")
+	rHealthSym, err := rsA.Recv()
+	must(err, "reflection v1alpha health sym recv")
+	var healthFdp descriptorpb.FileDescriptorProto
+	must(proto.Unmarshal(rHealthSym.GetFileDescriptorResponse().GetFileDescriptorProto()[0], &healthFdp), "unmarshal health fdp")
+	if _, err := protodesc.NewFiles(&descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{&healthFdp}}); err != nil {
+		must(err, "protodesc health fdp")
+	}
+	must(rsA.CloseSend(), "reflection v1alpha closeSend")
+
 	// Server still healthy after all adversarial calls
 	must(conn.Invoke(context.Background(), "/interop.Test/Add", encodeSumReq(2, 3), &out), "post-check Add")
-	fmt.Printf("PASS full: unary/unimplemented/3-streams/deadline/cancel/auth/limits/backpressure (heap delta %.2f MB)\n",
+	fmt.Printf("PASS full: unary/unimplemented/3-streams/deadline/cancel/auth/limits/backpressure/health/reflection (heap delta %.2f MB)\n",
 		float64(after.HeapUsed-before.HeapUsed)/(1024*1024))
 }

@@ -69,12 +69,15 @@ const grpcPlugin = grpc({
   reflection: true
 });
 
+const auth = bareAuth({ secret: SECRET });
+
 export const app = new BareJS()
   .useLog({ format: 'json' })
   .use(securityHeaders())
   .get('/health', () => ({ ok: true, grpc: health.getStatus('shop.Orders') }))
   .get('/proto', (ctx) => ctx.text(grpcPlugin.toProto()))
-  .use(bareAuth({ secret: SECRET }))
+  // The health probes of Kubernetes and Cloud Run send no token
+  .use((ctx, next) => (new URL(ctx.req.url).pathname.startsWith('/grpc.health.v1.Health/') ? next() : auth(ctx, next)))
   .use(grpcPlugin);
 
 if (import.meta.main) {

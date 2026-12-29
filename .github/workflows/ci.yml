@@ -47,6 +47,19 @@ jobs:
     name: Bun (Tests & Build)
     needs: changes
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8
+        ports: ['6379:6379']
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+      TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -91,6 +104,19 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8
+        ports: ['6379:6379']
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+      TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres
     strategy:
       fail-fast: false
       matrix:

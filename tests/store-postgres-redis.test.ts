@@ -17,6 +17,7 @@ function createMockPg(mode: 'query' | 'unsafe' = 'query') {
 
   const handle = async (sql: string, params: any[] = []): Promise<any[]> => {
     statements.push(sql);
+    if (sql.startsWith('SELECT to_regclass')) return [{ found: statements.some((x) => x.startsWith('CREATE TABLE')) }];
     if (sql.startsWith('CREATE TABLE') || sql.startsWith('CREATE INDEX')) return [];
 
     if (sql.startsWith('SELECT v, expires_at FROM')) {

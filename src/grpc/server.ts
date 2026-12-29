@@ -224,6 +224,7 @@ class Refusal extends H2Stream {
   public onEnd(): void {}
   public onClose(): void {}
   public onDrain(): void {}
+  public onRoom(): void {}
 }
 
 /**
@@ -282,6 +283,9 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
   const userServices: Record<string, GrpcServiceDefinition> = Object.create(null) as Record<string, GrpcServiceDefinition>;
   const activeHandles = new Set<{ stop(timeoutMs?: number): Promise<void> }>();
   const autoHealth = options.health === true;
+  /** Listeners that are not stopping. */
+  let serving = 0;
+  let healthStopped = false;
   const healthController: GrpcHealthController | undefined =
     options.health === true
       ? createGrpcHealth()
@@ -417,7 +421,10 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
 
       const close = async (timeoutMs: number): Promise<void> => {
         draining = true;
-        healthController?.shutdown();
+        if (--serving === 0 && healthController !== undefined) {
+          healthStopped = true;
+          healthController.shutdown();
+        }
         const closePromise = transport.close();
         for (const connection of [...connections]) connection.drain();
 
@@ -448,6 +455,11 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
       };
 
       activeHandles.add(handle);
+      serving++;
+      if (healthStopped) {
+        healthStopped = false;
+        healthController!.resume();
+      }
       return handle;
     };
 

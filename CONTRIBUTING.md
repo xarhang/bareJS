@@ -50,4 +50,5 @@ bun run bench
 1. Set the version in `package.json`, and date its section in `CHANGELOG.md`.
 2. Run `bun run build` and `bun run docs:sync`, which writes the version to `jsr.json` and the website.
 3. Merge to `main`.
-4. Start the workflow [`publish.yml`](./.github/workflows/publish.yml) on `main`. It runs the tests, publishes to npm and JSR, and creates the tag and the release page. The page gets the text of the input `notes`, or the section of `CHANGELOG.md`.
+4. Start the workflow [`ci.yml`](./.github/workflows/ci.yml) on `main` and wait until it passes. Only a run started by hand includes macOS.
+5. Start the workflow [`publish.yml`](./.github/workflows/publish.yml) on `main`. It runs the tests, publishes to npm and JSR, and creates the tag and the release page. The page gets the text of the input `notes`, or the section of `CHANGELOG.md`.

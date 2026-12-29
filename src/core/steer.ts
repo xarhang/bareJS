@@ -139,8 +139,8 @@ export const steerHub = () => {
 };
 
 const openLibc = async (): Promise<any> => {
-  const name = 'bun:ffi';
-  const { dlopen, ptr } = await import(name);
+  // Not `import()`: a bundler for Node.js would look for it, and our own build puts the name back even from a variable
+  const { dlopen, ptr } = (process as any).getBuiltinModule('bun:ffi');
   const call = { args: ['int', 'int', 'int', 'ptr', 'ptr'], returns: 'int' };
   for (const file of ['libc.so.6', `libc.musl-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}.so.1`]) {
     try {

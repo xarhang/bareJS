@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { build } from 'esbuild';
 
 const repoRoot = process.cwd();
 const workDir = mkdtempSync(join(tmpdir(), 'barejs-consumer-e2e-'));
@@ -472,6 +473,19 @@ if (failed.length) {
   console.log('🚀 Running live consumer E2E app...');
   const runtimeOut = run(['bun', 'run', 'consumer.tsx'], workDir);
   console.log(runtimeOut);
+
+  // Many apps go to AWS Lambda or into a container as one file, and Workers are always bundled
+  const exported: Record<string, unknown> = JSON.parse(readFileSync(join(workDir, 'node_modules/barejs/package.json'), 'utf8')).exports;
+  for (const [platform, names] of [
+    ['node', Object.keys(exported).filter((name) => name !== './package.json')],
+    ['browser', ['./edge', './client']]
+  ] as const) {
+    await build({
+      stdin: { contents: names.map((name, i) => `export * as m${i} from '${name.replace('.', 'barejs')}';`).join('\n'), resolveDir: workDir },
+      bundle: true, platform, format: 'esm', write: false, logLevel: 'error'
+    });
+    console.log(`✅ esbuild bundles ${names.length} imports for ${platform}`);
+  }
 } finally {
   rmSync(workDir, { recursive: true, force: true });
   if (tgzPath && existsSync(tgzPath)) rmSync(tgzPath, { force: true });

@@ -28,7 +28,8 @@
     "./grpc": "./src/grpc/index.ts",
     "./aws-lambda": "./src/adapters/aws-lambda.ts",
     "./cloudflare-pages": "./src/adapters/cloudflare-pages.ts",
-    "./netlify": "./src/adapters/netlify.ts"
+    "./netlify": "./src/adapters/netlify.ts",
+    "./vercel": "./src/adapters/vercel.ts"
   },
   "publish": {
     "include": [

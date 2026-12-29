@@ -136,7 +136,7 @@ const EXPECTED_EXPORTS: Record<string, string[]> = {
     'tracing', 'serverTiming', 'html', 'raw', 'escapeHtml', 'etag', 'bareClient', 'bareTreaty', 'bareTransformer'
   ],
   'dist/client.js': ['bareRpc', 'bareClient', 'bareTreaty', 'bareTransformer'],
-  'dist/store.js': ['memoryStore', 'sqliteStore', 'upstashStore', 'd1Store', 'kvStore', 'toRateLimitStore', 'toCacheStore', 'toIdempotencyStore'],
+  'dist/store.js': ['memoryStore', 'sqliteStore', 'postgresStore', 'redisClientStore', 'upstashStore', 'd1Store', 'kvStore', 'toRateLimitStore', 'toCacheStore', 'toIdempotencyStore'],
   'dist/workflow.js': ['defineWorkflow'],
   'dist/webhooks.js': ['verifyWebhook', 'signWebhookPayload', 'sendWebhook'],
   'dist/otel.js': ['otel', 'createOtlpExporter'],
@@ -154,7 +154,8 @@ const EXPECTED_EXPORTS: Record<string, string[]> = {
   'dist/ssg.js': ['toSSG'],
   'dist/aws-lambda.js': ['awsLambda', 'handle'],
   'dist/cloudflare-pages.js': ['cloudflarePages', 'handle'],
-  'dist/netlify.js': ['netlify', 'handle']
+  'dist/netlify.js': ['netlify', 'handle'],
+  'dist/vercel.js': ['vercel', 'handle']
 };
 
 for (const [relDist, syms] of Object.entries(EXPECTED_EXPORTS)) {

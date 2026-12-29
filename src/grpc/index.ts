@@ -51,6 +51,19 @@ export {
 } from './server';
 
 export {
+  GrpcHealthStatus,
+  createGrpcHealth,
+  type GrpcHealthController,
+  type GrpcHealthOptions,
+  type GrpcHealthStatusCode
+} from './health';
+
+export {
+  createGrpcReflection,
+  type GrpcReflectionOptions
+} from './reflection';
+
+export {
   createGrpcClient,
   type GrpcCallOptions,
   type GrpcClient,

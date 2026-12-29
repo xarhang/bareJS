@@ -2,8 +2,10 @@ import type { IncomingHttpHeaders } from 'node:http2';
 import { Call, type Authorize, type CallHost, type GrpcRoute } from './call';
 import { DEFAULT_MAX_MESSAGE_BYTES } from './framing';
 import { H2Stream, type H2Connection, type H2Handler } from './h2';
+import { createGrpcHealth, GrpcHealthStatus, type GrpcHealthController } from './health';
 import { encodeLiteral, type HeaderBlock } from './hpack';
 import { DEFAULT_MAX_PROTO_DEPTH, toProto, type ProtoCodec, type ProtoServiceLike } from './proto';
+import { createGrpcReflection } from './reflection';
 import { GrpcError, GrpcStatus, encodeGrpcMessage, parseGrpcTimeout, type GrpcMetadata, type GrpcStatusCode } from './status';
 import { sharePort, type SharedHost } from './share';
 import { listenHttp2, type ConnectionOptions, type Transport } from './transport';
@@ -86,6 +88,10 @@ export interface GrpcServerOptions {
   drainTimeoutMs?: number;
   /** Optional message compression algorithm (default: `'none'`). When `'gzip'`, validates `grpc-encoding` and bounds decompressed size by `maxMessageBytes`. */
   compression?: 'none' | 'gzip';
+  /** Enable standard `grpc.health.v1.Health` (`true` or a `createGrpcHealth()` controller). */
+  health?: boolean | GrpcHealthController;
+  /** Enable standard `grpc.reflection.v1` and `v1alpha` Server Reflection services. */
+  reflection?: boolean;
   /** Optional authorization gate invoked before body decoding or handler execution. */
   authorize?: (req: GrpcAuthorizeRequest) => GrpcAuthorizeResult | Promise<GrpcAuthorizeResult>;
   /** Optional getter returning the host application's `shutdownSignal`. */
@@ -273,7 +279,15 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
   const routes = new Map<string, GrpcRoute>();
   let routesVersion = 0;
   const services: Record<string, GrpcServiceDefinition> = Object.create(null) as Record<string, GrpcServiceDefinition>;
+  const userServices: Record<string, GrpcServiceDefinition> = Object.create(null) as Record<string, GrpcServiceDefinition>;
   const activeHandles = new Set<{ stop(timeoutMs?: number): Promise<void> }>();
+  const autoHealth = options.health === true;
+  const healthController: GrpcHealthController | undefined =
+    options.health === true
+      ? createGrpcHealth()
+      : options.health && typeof options.health === 'object'
+        ? options.health
+        : undefined;
 
   const refuse = (status: GrpcStatusCode, message: string): Verdict => ({
     route: undefined,
@@ -403,6 +417,7 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
 
       const close = async (timeoutMs: number): Promise<void> => {
         draining = true;
+        healthController?.shutdown();
         const closePromise = transport.close();
         for (const connection of [...connections]) connection.drain();
 
@@ -439,6 +454,12 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
     return { options: connectionOptions, manage };
   };
 
+  const BUILTIN_SERVICES = new Set([
+    'grpc.health.v1.Health',
+    'grpc.reflection.v1.ServerReflection',
+    'grpc.reflection.v1alpha.ServerReflection'
+  ]);
+
   const serverApi: PluginGrpcServer = {
     use(interceptor: GrpcServerInterceptor): GrpcServer {
       if (typeof interceptor !== 'function') {
@@ -453,6 +474,12 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
         throw new TypeError(`[BareJS gRPC] Invalid service name "${String(name)}"`);
       }
       services[name] = definition;
+      if (!BUILTIN_SERVICES.has(name)) {
+        userServices[name] = definition;
+        if (autoHealth && healthController) {
+          healthController.setStatus(name, GrpcHealthStatus.SERVING);
+        }
+      }
       for (const [methodName, def] of Object.entries(definition)) {
         if (!methodName || !/^[A-Za-z0-9_-]+$/.test(methodName) || !def || typeof def.handler !== 'function') {
           throw new TypeError(`[BareJS gRPC] Invalid method definition "${name}/${methodName}"`);
@@ -465,7 +492,8 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
     },
 
     toProto(packageName?: string): string {
-      return toProto(services as Record<string, ProtoServiceLike>, packageName);
+      const target = Object.keys(userServices).length > 0 ? userServices : services;
+      return toProto(target as Record<string, ProtoServiceLike>, packageName);
     },
 
     async listen(port: number, listenOpts: GrpcListenOptions = {}): Promise<GrpcListeningServer> {
@@ -484,6 +512,17 @@ export function createServer(options: PluginServerOptions, hasGate: () => boolea
       await Promise.all([...activeHandles].map((h) => h.stop(timeoutMs)));
     }
   };
+
+  if (healthController) {
+    serverApi.service(healthController.name, healthController.methods);
+  }
+  if (options.reflection === true) {
+    const provider = () => ({ services, version: routesVersion });
+    const v1 = createGrpcReflection(provider, { version: 'v1' });
+    const v1alpha = createGrpcReflection(provider, { version: 'v1alpha' });
+    serverApi.service(v1.name, v1.methods);
+    serverApi.service(v1alpha.name, v1alpha.methods);
+  }
 
   return serverApi;
 }

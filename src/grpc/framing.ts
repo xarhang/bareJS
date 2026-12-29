@@ -9,7 +9,7 @@ const IDLE_SHRINK_THRESHOLD = 65_536;
 /** Prepends the 5-byte gRPC length-prefixed header to `payload`. */
 export function frameGrpcMessage(payload: Uint8Array, compressed = false): Uint8Array {
   const frame = new Uint8Array(5 + payload.byteLength);
-  frame[0] = compressed ? 1 : 0;
+  frame[0] = compressed === true ? 1 : 0;
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   view.setUint32(1, payload.byteLength, false);
   frame.set(payload, 5);

@@ -177,6 +177,7 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       defaultTimeoutMs: options.defaultTimeoutMs,
       drainTimeoutMs,
       compression: options.compression,
+      ...(app ? { health: options.health, reflection: options.reflection } : {}),
       ...(app ? { shutdownSignal: () => app.shutdownSignal } : {}),
       ...(app && gate
         ? {

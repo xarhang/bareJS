@@ -113,6 +113,10 @@
     "./netlify": {
       "types": "./dist/types/adapters/netlify.d.ts",
       "import": "./dist/netlify.js"
+    },
+    "./vercel": {
+      "types": "./dist/types/adapters/vercel.d.ts",
+      "import": "./dist/vercel.js"
     }
   },
   "engines": {

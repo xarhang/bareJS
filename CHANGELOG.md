@@ -4,6 +4,11 @@ All notable changes to **BareJS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **`barejs/store` PostgreSQL and Redis/Valkey adapters**: added `postgresStore(db, { tableName?, schema? })` (works with `pg`, `@neondatabase/serverless`, `postgres.js`, `Bun.sql`; atomic counters and locks) and `redisClientStore(client, { prefix? })` (works with `Bun.redis`, `ioredis`, `node-redis`; atomic Lua counters/locks and cursor-based `SCAN`).
+- **`examples/cron-and-edge-schema.ts`**: runnable example combining zero-dependency `barejs/edge` route schemas (`native()`) with response secret stripping and timezone-aware `app.cron()`.
+- **`docs/deploy.md`**: added Cloud Run (`--use-http2` + `samePort` gRPC) and Fly.io (`fly.toml`) deployment recipes.
+
 ## [0.90.1] - 2026-12-29
 
 ### Fixed

@@ -1,7 +1,8 @@
 // The stores on a real Redis and a real PostgreSQL, with the clients that the documentation names.
 // Needs TEST_REDIS_URL and TEST_POSTGRES_URL, which CI sets. Without them it is skipped.
 import { afterAll, describe, expect, it } from 'bun:test';
-import { postgresStore, redisClientStore, type BareStore } from '../src/utils/store';
+import { postgresStore } from '../examples/postgres-store';
+import { redisClientStore, type BareStore } from '../src/utils/store';
 
 const redisUrl = process.env.TEST_REDIS_URL;
 const pgUrl = process.env.TEST_POSTGRES_URL;
@@ -68,7 +69,7 @@ describe.skipIf(!redisUrl)('redisClientStore() on a real Redis', () => {
   }, 30_000);
 });
 
-describe.skipIf(!pgUrl)('postgresStore() on a real PostgreSQL', () => {
+describe.skipIf(!pgUrl)('postgresStore() of examples/ on a real PostgreSQL', () => {
   const table = (name: string) => `t_${run}_${name}`;
   const pool = async (options: object = {}) => new (await load('pg')).default.Pool({ connectionString: pgUrl, ...options });
 

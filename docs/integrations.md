@@ -420,7 +420,7 @@ const app = new BareJS()
 
 - **SQLite (`bun:sqlite`):** `const db = new Database('app.db'); db.run('PRAGMA journal_mode = WAL');` (see [`examples/sqlite-rest-api.ts`](../examples/sqlite-rest-api.ts)).
 - **MongoDB (`mongodb`):** `const client = new MongoClient(process.env.MONGO_URL!); await client.connect(); app.onStop(() => client.close());`
-- **Redis (`Bun.redis` / `ioredis`):** BareJS includes `redisStore(client, { prefix })` out of the box for distributed `rateLimit()`, `idempotency()`, and `bareAuth()` token revocation.
+- **Redis (`Bun.redis` / `ioredis`):** BareJS includes `redisStore(client, { prefix })` out of the box for distributed `rateLimit()`, `idempotency()`, and `bareAuth()` token revocation, and `redisClientStore(client, { prefix })` from `barejs/store` (also with `node-redis`) for `cache()`, workflows, queues and your own data. [Which one to choose](guide.md#choose-a-store).
 
 ---
 

@@ -461,7 +461,7 @@ primary_region = "sin"
   timeout = "2s"
 ```
 
-- **Shared state across instances**: pass `postgresStore(pool)`, `redisClientStore(redis)`, or `upstashStore(...)` from `barejs/store` to `rateLimit()`, `idempotency()`, `app.cron()`, and `defineWorkflow()`.
+- **Shared state across instances**: use `redisClientStore(redis)` or `upstashStore(...)` from `barejs/store` for `cache()`, `app.cron()` and `defineWorkflow()`, and `redisStore(redis)` from `barejs` for `rateLimit()` and `idempotency()`. [Which one to choose](guide.md#choose-a-store).
 - **Multi-vCPU containers**: use `listenCluster()`, which follows the container CPU quota automatically.
 
 ---

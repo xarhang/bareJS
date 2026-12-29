@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'bun:test';
+import { postgresStore, type PostgresClientLike } from '../examples/postgres-store';
 import {
-  postgresStore,
   redisClientStore,
   toCacheStore,
   toIdempotencyStore,
   toRateLimitStore,
-  type PostgresClientLike,
   type RedisClientLike
 } from '../src/utils/store';
 import { defineWorkflow } from '../src/utils/workflow';
@@ -279,7 +278,7 @@ function createMockRedis(mode: 'send' | 'ioredis' = 'send') {
   return { client, data, getClosedCount: () => closedCount };
 }
 
-describe('postgresStore', () => {
+describe('postgresStore() of examples/', () => {
   it('validates client, tableName, and schema against invalid inputs / SQL injection', () => {
     expect(() => postgresStore({} as any)).toThrow(TypeError);
     const { client } = createMockPg();

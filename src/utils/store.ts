@@ -708,6 +708,347 @@ export const d1Store = (db: D1DatabaseLike, options: { tableName?: string } = {}
   };
 };
 
+/** Duck-typed PostgreSQL client accepted by `postgresStore()` (`pg`, `postgres.js`, `Bun.sql`, Neon). */
+export interface PostgresClientLike {
+  query?(sql: string, params?: any[]): Promise<{ rows?: any[] } | any[]>;
+  unsafe?(sql: string, params?: any[]): Promise<any[]>;
+  end?(): Promise<void> | void;
+  close?(): Promise<void> | void;
+}
+
+/** Options for `postgresStore()`. */
+export interface PostgresStoreOptions {
+  /** Table name (default: `'bare_store'`). Must match `/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/`. */
+  tableName?: string;
+  /** Optional PostgreSQL schema name (e.g. `'public'`). */
+  schema?: string;
+}
+
+const PG_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/;
+
+/**
+ * Zero-dependency PostgreSQL `BareStore` adapter (`postgresStore(pool)`).
+ * Works with `pg`, `@neondatabase/serverless`, `postgres.js`, and `Bun.sql`.
+ */
+export const postgresStore = (
+  db: PostgresClientLike,
+  options: PostgresStoreOptions = {}
+): BareStore => {
+  if (!db || (typeof db.query !== 'function' && typeof db.unsafe !== 'function')) {
+    throw new TypeError('[BareJS Store] postgresStore() requires a client with query() or unsafe()');
+  }
+  const table = options.tableName ?? 'bare_store';
+  if (!PG_IDENT_RE.test(table)) {
+    throw new Error('[BareJS Store] Invalid PostgreSQL tableName');
+  }
+  const schema = options.schema;
+  if (schema !== undefined && !PG_IDENT_RE.test(schema)) {
+    throw new Error('[BareJS Store] Invalid PostgreSQL schema');
+  }
+  const t = schema ? `"${schema}"."${table}"` : `"${table}"`;
+  const sql = {
+    create: `CREATE TABLE IF NOT EXISTS ${t} (k TEXT PRIMARY KEY, v TEXT NOT NULL, expires_at BIGINT NOT NULL DEFAULT 0)`,
+    createIndex: `CREATE INDEX IF NOT EXISTS "${table}_expires" ON ${t} (expires_at) WHERE expires_at > 0`,
+    get: `SELECT v, expires_at FROM ${t} WHERE k = $1`,
+    set: `INSERT INTO ${t} (k, v, expires_at) VALUES ($1, $2, $3) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, expires_at = EXCLUDED.expires_at`,
+    del: `DELETE FROM ${t} WHERE k = $1`,
+    prune: `DELETE FROM ${t} WHERE k = $1 AND ${t}.expires_at > 0 AND ${t}.expires_at <= $2`,
+    sweep: `DELETE FROM ${t} WHERE k IN (SELECT k FROM ${t} WHERE expires_at > 0 AND expires_at <= $1 ORDER BY expires_at LIMIT $2)`,
+    incr:
+      `INSERT INTO ${t} (k, v, expires_at) VALUES ($1, '1', $2) ` +
+      `ON CONFLICT (k) DO UPDATE SET ` +
+      `v = CASE WHEN ${t}.expires_at > 0 AND ${t}.expires_at <= $3 THEN '1' ELSE ((${t}.v)::BIGINT + 1)::TEXT END, ` +
+      `expires_at = CASE WHEN ${t}.expires_at > $3 THEN ${t}.expires_at ELSE EXCLUDED.expires_at END ` +
+      `RETURNING v, expires_at`,
+    lock:
+      `INSERT INTO ${t} (k, v, expires_at) VALUES ($1, $2, $3) ` +
+      `ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, expires_at = EXCLUDED.expires_at ` +
+      `WHERE ${t}.v = EXCLUDED.v OR (${t}.expires_at > 0 AND ${t}.expires_at <= $4) ` +
+      `RETURNING k`,
+    unlock: `DELETE FROM ${t} WHERE k = $1 AND v = $2`,
+    keys: `SELECT k, expires_at FROM ${t} WHERE ($1 = '' OR k LIKE $2 ESCAPE '\\')`
+  };
+
+  const rawExec = async (statement: string, params: any[] = []): Promise<any[]> => {
+    const res =
+      typeof db.query === 'function'
+        ? await db.query(statement, params)
+        : await db.unsafe!(statement, params);
+    if (Array.isArray(res)) return res;
+    if (res && Array.isArray((res as any).rows)) return (res as any).rows;
+    return [];
+  };
+
+  let ready = false;
+  let creating: Promise<void> | undefined;
+  let closed = false;
+
+  const ensureReady = async (): Promise<void> => {
+    if (ready) return;
+    if (!creating) {
+      creating = (async () => {
+        await rawExec(sql.create);
+        ready = true;
+        try {
+          await rawExec(sql.createIndex);
+        } catch {
+          // Optional index; ignore on read-only or restricted roles
+        }
+      })().catch((err) => {
+        creating = undefined;
+        throw err;
+      });
+    }
+    await creating;
+  };
+
+  const exec = async (statement: string, params: any[] = []): Promise<any[]> => {
+    await ensureReady();
+    return rawExec(statement, params);
+  };
+
+  const sweep = async (): Promise<void> => {
+    if (!isSweepDue()) return;
+    try {
+      await exec(sql.sweep, [Date.now(), SWEEP_LIMIT]);
+    } catch {
+      // Sweep is best-effort
+    }
+  };
+
+  return {
+    async get<T = any>(key: string): Promise<T | undefined> {
+      const rows = await exec(sql.get, [key]);
+      const row = rows[0];
+      if (!row) return undefined;
+      const expiresAt = Number(row.expires_at);
+      const now = Date.now();
+      if (expiresAt > 0 && now >= expiresAt) {
+        await exec(sql.prune, [key, now]);
+        return undefined;
+      }
+      return parseSqlValue(row.v);
+    },
+    async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
+      const expiresAt = ttlMs && ttlMs > 0 ? Date.now() + Math.ceil(ttlMs) : 0;
+      const serialized = JSON.stringify(value);
+      await exec(sql.set, [key, serialized === undefined ? 'null' : serialized, expiresAt]);
+      await sweep();
+    },
+    async del(key: string): Promise<void> {
+      await exec(sql.del, [key]);
+    },
+    async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
+      const now = Date.now();
+      const rows = await exec(sql.incr, [key, now + Math.ceil(ttlMs), now]);
+      await sweep();
+      const row = rows[0];
+      return { count: Number(row?.v ?? 1), resetAt: Number(row?.expires_at ?? now + Math.ceil(ttlMs)) };
+    },
+    async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
+      const now = Date.now();
+      const rows = await exec(sql.lock, [key, JSON.stringify(token), now + Math.ceil(ttlMs), now]);
+      return rows.length > 0;
+    },
+    async unlock(key: string, token: string): Promise<void> {
+      await exec(sql.unlock, [key, JSON.stringify(token)]);
+    },
+    async keys(prefix = ''): Promise<string[]> {
+      const escaped = `${prefix.replace(/[\\%_]/g, '\\$&')}%`;
+      const rows = await exec(sql.keys, [prefix, escaped]);
+      const now = Date.now();
+      const out: string[] = [];
+      for (const row of rows) {
+        const expiresAt = Number(row.expires_at);
+        if (expiresAt > 0 && now >= expiresAt) {
+          await exec(sql.prune, [row.k, now]);
+          continue;
+        }
+        if (prefix && !String(row.k).startsWith(prefix)) continue;
+        out.push(String(row.k));
+      }
+      return out;
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      if (typeof db.end === 'function') await db.end();
+      else if (typeof db.close === 'function') await db.close();
+    }
+  };
+};
+
+/** Duck-typed Redis/Valkey client accepted by `redisClientStore()` (`Bun.redis`, `ioredis`, `node-redis`). */
+export interface RedisClientLike {
+  send?(command: string, args?: Array<string | number>): Promise<any>;
+  sendCommand?(args: Array<string | number>): Promise<any>;
+  get?(key: string): Promise<any>;
+  set?(key: string, value: string, ...args: any[]): Promise<any>;
+  del?(key: string): Promise<any>;
+  incr?(key: string): Promise<any>;
+  pexpire?(key: string, ms: number): Promise<any>;
+  pttl?(key: string): Promise<any>;
+  eval?(script: string, numKeys: number, ...args: any[]): Promise<any>;
+  scan?(cursor: string | number, ...args: any[]): Promise<any>;
+  quit?(): Promise<any> | any;
+  disconnect?(): Promise<any> | any;
+  close?(): Promise<any> | any;
+}
+
+/** Options for `redisClientStore()`. */
+export interface RedisClientStoreOptions {
+  /** Key prefix for all stored entries (default: `'bare:'`). */
+  prefix?: string;
+}
+
+const REDIS_INCR_LUA =
+  "local c = redis.call('INCR', KEYS[1]); if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; " +
+  "local t = redis.call('PTTL', KEYS[1]); if t < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); t = tonumber(ARGV[1]) end; return {c, t}";
+const REDIS_LOCK_LUA =
+  "local cur = redis.call('GET', KEYS[1]); if not cur or cur == ARGV[1] then redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]); return 1 end; return 0";
+const REDIS_UNLOCK_LUA =
+  "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0";
+const MAX_REDIS_SCAN_ITERS = 1000;
+
+/**
+ * Zero-dependency Redis/Valkey `BareStore` adapter for `Bun.redis`, `ioredis`, or `node-redis`.
+ * Supports atomic counters, owner-checked locks, and cursor-based `SCAN` key listing.
+ */
+export const redisClientStore = (
+  client: RedisClientLike,
+  options: RedisClientStoreOptions = {}
+): BareStore => {
+  const hasSend = typeof client?.send === 'function';
+  const hasSendCommand = typeof client?.sendCommand === 'function';
+  const hasMethods =
+    typeof client?.get === 'function' &&
+    typeof client?.set === 'function' &&
+    typeof client?.del === 'function';
+  if (!client || (!hasSend && !hasSendCommand && !hasMethods)) {
+    throw new TypeError(
+      '[BareJS Store] redisClientStore() requires a Redis client with send(), sendCommand(), or get()/set()/del()'
+    );
+  }
+
+  const prefix = options.prefix ?? 'bare:';
+  const k = (key: string) => `${prefix}${key}`;
+  let closed = false;
+
+  const call = async (cmd: string, args: Array<string | number>): Promise<any> => {
+    if (hasSend) return client.send!(cmd, args);
+    if (hasSendCommand) return client.sendCommand!([cmd, ...args]);
+    const upper = cmd.toUpperCase();
+    switch (upper) {
+      case 'GET': return client.get!(String(args[0]));
+      case 'SET': return client.set!(String(args[0]), String(args[1]), ...args.slice(2));
+      case 'DEL': return client.del!(String(args[0]));
+      case 'INCR': return client.incr!(String(args[0]));
+      case 'PEXPIRE': return client.pexpire!(String(args[0]), Number(args[1]));
+      case 'PTTL': return client.pttl!(String(args[0]));
+      case 'EVAL': return client.eval!(String(args[0]), Number(args[1]), ...args.slice(2));
+      case 'SCAN': return client.scan!(args[0]!, ...args.slice(1));
+      default:
+        throw new Error(`[BareJS Store] Redis client does not support command ${upper}`);
+    }
+  };
+
+  const canEval = hasSend || hasSendCommand || typeof client.eval === 'function';
+
+  return {
+    async get<T = any>(key: string): Promise<T | undefined> {
+      const raw = await call('GET', [k(key)]);
+      if (raw === null || raw === undefined) return undefined;
+      return typeof raw === 'string' ? parseSqlValue(raw) : (raw as T);
+    },
+    async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
+      const serialized = JSON.stringify(value) ?? 'null';
+      if (ttlMs && ttlMs > 0) {
+        await call('SET', [k(key), serialized, 'PX', String(Math.ceil(ttlMs))]);
+      } else {
+        await call('SET', [k(key), serialized]);
+      }
+    },
+    async del(key: string): Promise<void> {
+      await call('DEL', [k(key)]);
+    },
+    async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
+      const fullKey = k(key);
+      const ms = Math.ceil(ttlMs);
+      if (canEval) {
+        const res = await call('EVAL', [REDIS_INCR_LUA, '1', fullKey, String(ms)]);
+        if (Array.isArray(res) && res.length >= 2) {
+          return { count: Number(res[0]), resetAt: Date.now() + Math.max(0, Number(res[1])) };
+        }
+      }
+      const count = Number(await call('INCR', [fullKey]));
+      let pttl = Number(await call('PTTL', [fullKey]));
+      if (count === 1 || pttl < 0) {
+        await call('PEXPIRE', [fullKey, String(ms)]);
+        pttl = ms;
+      }
+      return { count, resetAt: Date.now() + Math.max(0, pttl) };
+    },
+    async lock(key: string, token: string, ttlMs: number): Promise<boolean> {
+      const fullKey = k(key);
+      const ms = String(Math.ceil(ttlMs));
+      if (canEval) {
+        return Number(await call('EVAL', [REDIS_LOCK_LUA, '1', fullKey, token, ms])) === 1;
+      }
+      const res = await call('SET', [fullKey, token, 'NX', 'PX', ms]);
+      if (res === 'OK') return true;
+      const current = await call('GET', [fullKey]);
+      if (current === token) {
+        await call('PEXPIRE', [fullKey, ms]);
+        return true;
+      }
+      return false;
+    },
+    async unlock(key: string, token: string): Promise<void> {
+      const fullKey = k(key);
+      if (canEval) {
+        await call('EVAL', [REDIS_UNLOCK_LUA, '1', fullKey, token]);
+        return;
+      }
+      if ((await call('GET', [fullKey])) === token) {
+        await call('DEL', [fullKey]);
+      }
+    },
+    async keys(prefixFilter = ''): Promise<string[]> {
+      const fullPrefix = `${prefix}${prefixFilter}`;
+      const pattern = `${fullPrefix.replace(/([*?[\]\\])/g, '\\$1')}*`;
+      const found = new Set<string>();
+      let cursor = '0';
+      for (let i = 0; i < MAX_REDIS_SCAN_ITERS; i++) {
+        const res = await call('SCAN', [cursor, 'MATCH', pattern, 'COUNT', '200']);
+        let nextCursor = '0';
+        let batch: any[] = [];
+        if (Array.isArray(res) && res.length >= 2) {
+          nextCursor = String(res[0]);
+          batch = Array.isArray(res[1]) ? res[1] : [];
+        } else if (res && typeof res === 'object') {
+          nextCursor = String((res as any).cursor ?? '0');
+          batch = Array.isArray((res as any).keys) ? (res as any).keys : [];
+        }
+        for (const rk of batch) {
+          if (typeof rk !== 'string' || !rk.startsWith(prefix)) continue;
+          const stripped = rk.slice(prefix.length);
+          if (!prefixFilter || stripped.startsWith(prefixFilter)) found.add(stripped);
+        }
+        cursor = nextCursor;
+        if (cursor === '0') break;
+      }
+      return [...found];
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      if (typeof client.quit === 'function') await client.quit();
+      else if (typeof client.disconnect === 'function') await client.disconnect();
+      else if (typeof client.close === 'function') await client.close();
+    }
+  };
+};
+
 const bytesToBase64 = (bytes: Uint8Array): string => {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {

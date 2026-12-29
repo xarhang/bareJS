@@ -419,6 +419,52 @@ To route every path through one function, export `{ fetch: handle(app) }` and ad
 
 ---
 
+## 8. Cloud Run & Fly.io
+
+Both platforms run the Docker images from [Docker](#2-docker) and pass the listening port through `PORT`.
+
+### Google Cloud Run (HTTP + optional gRPC on one port)
+
+Deploy the container with `--use-http2` when serving HTTP and gRPC together via `grpc({ samePort: true, services })`:
+
+```bash
+gcloud run deploy my-api \
+  --source . \
+  --region asia-southeast1 \
+  --port 8080 \
+  --use-http2 \
+  --set-env-vars NODE_ENV=production
+```
+
+### Fly.io
+
+`fly.toml`:
+
+```toml
+app = "my-barejs-api"
+primary_region = "sin"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "3000"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+
+[[http_service.checks]]
+  path = "/health"
+  interval = "15s"
+  timeout = "2s"
+```
+
+- **Shared state across instances**: pass `postgresStore(pool)`, `redisClientStore(redis)`, or `upstashStore(...)` from `barejs/store` to `rateLimit()`, `idempotency()`, `app.cron()`, and `defineWorkflow()`.
+- **Multi-vCPU containers**: use `listenCluster()`, which follows the container CPU quota automatically.
+
+---
+
 ## What we tested
 
 With BareJS 0.3.16: both Docker images, the Compose setup and the systemd service behind Caddy, including restarts under traffic without a failed request. The Worker ran in `wrangler dev`, and the Lambda bundle from `sam build` answered test events on Node.js 24.

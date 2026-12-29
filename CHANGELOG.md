@@ -5,6 +5,9 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **`barejs/grpc` health checking and server reflection**: added standard `grpc.health.v1.Health` (`createGrpcHealth()`, `GrpcHealthStatus`, `Check`/`Watch`/`List` with automatic `NOT_SERVING` on shutdown) and `grpc.reflection.v1` + `v1alpha` Server Reflection (`createGrpcReflection()`) serving encoded `google.protobuf.FileDescriptorProto` descriptors derived from your TypeScript codecs. Both can be enabled directly via `health: true` / `reflection: true` on `grpc()` and `createGrpcServer()`.
+- **`examples/grpc-api.ts`**: runnable example combining HTTP routes, `bareAuth()`, `createGrpcHealth()`, `reflection: true`, and `toProto()`.
+- **`barejs/vercel` adapter**: zero-dependency Web Fetch adapter (`vercel(app)` / `handle(app)`) for Vercel Functions and Edge Runtime, forwarding `waitUntil` to `ctx.executionCtx.waitUntil`.
 - **`barejs/store` PostgreSQL and Redis/Valkey adapters**: added `postgresStore(db, { tableName?, schema? })` (works with `pg`, `@neondatabase/serverless`, `postgres.js`, `Bun.sql`; atomic counters and locks) and `redisClientStore(client, { prefix? })` (works with `Bun.redis`, `ioredis`, `node-redis`; atomic Lua counters/locks and cursor-based `SCAN`).
 - **`examples/cron-and-edge-schema.ts`**: runnable example combining zero-dependency `barejs/edge` route schemas (`native()`) with response secret stripping and timezone-aware `app.cron()`.
 - **`docs/deploy.md`**: added Cloud Run (`--use-http2` + `samePort` gRPC) and Fly.io (`fly.toml`) deployment recipes.

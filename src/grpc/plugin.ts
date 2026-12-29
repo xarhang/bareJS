@@ -176,6 +176,7 @@ export function grpc(options: GrpcPluginOptions): GrpcPlugin {
       maxRstPerSecond: options.maxRstPerSecond,
       defaultTimeoutMs: options.defaultTimeoutMs,
       drainTimeoutMs,
+      ...(app ? { health: options.health, reflection: options.reflection } : {}),
       ...(app ? { shutdownSignal: () => app.shutdownSignal } : {}),
       ...(app && gate
         ? {

@@ -13,10 +13,22 @@ type App = { routes: any[]; request(path: string, init?: RequestInit): any };
 const apps = new Set<App>();
 let listening = 0;
 
+let inInternalGate = 0;
+const createGrpcGate = (BareJS.prototype as any)._createGrpcGate;
+if (typeof createGrpcGate === 'function') {
+  (BareJS.prototype as any)._createGrpcGate = function (this: any, ...args: any[]) {
+    inInternalGate++;
+    try {
+      return createGrpcGate.apply(this, args);
+    } finally {
+      inInternalGate--;
+    }
+  };
+}
 for (const Class of [BareJS, BareEdge] as any[]) {
   const add = Class.prototype._add;
   Class.prototype._add = function (this: any, ...args: any[]) {
-    if (this instanceof BareJS || this instanceof BareEdge) apps.add(this as any);
+    if (!inInternalGate && (this instanceof BareJS || this instanceof BareEdge)) apps.add(this as any);
     return add.apply(this, args);
   };
 }

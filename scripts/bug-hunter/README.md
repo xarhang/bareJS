@@ -24,6 +24,8 @@ bun scripts/bug-hunter/fuzz/run.ts --areas=22 --baseline=/path/to/barejs --secon
 
 Area 24 (`24-grpc-client.ts`) covers the gRPC client, gzip, health checking and reflection, and measures memory while one side does not read. Area 25 (`25-redis.ts`) runs the Redis stores with several machines at once. It needs a Redis: `FUZZ_REDIS_URL=redis://127.0.0.1:6379`, and is skipped without it. It writes keys that start with `fuzz:`, and fills database 9.
 
+Areas 26 to 31 cover what had no rule before: agents, their models and tools (26), memory, stores and `circuitBreaker()` (27), the options of the built-in middleware on BareJS and the edge (28), routers, clients, docs and schemas (29), the smaller modules such as `mcp()`, `otel()`, `createQueue()` and `toSSG()` (30), and `listen()`, `listenCluster()`, TLS and gRPC (31). `fuzz/no-rule.txt` lists the names without a rule, each with its reason.
+
 uWebSockets.js and Deno are skipped unless they are there. Give their place with `--uws=<dir>` and `--deno=<path>`. The other options are at the top of `fuzz/run.ts`, and the areas are in `fuzz/areas/`.
 
 A problem is reported only if the same input breaks again in a new process, in at least 2 of 3 tries. The input is made as small as possible first.

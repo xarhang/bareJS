@@ -262,8 +262,16 @@ class AsyncQueue<T> implements AsyncIterable<T> {
 }
 
 /** A call that has started. */
+interface Connection {
+  readonly session: ClientHttp2Session;
+  /** The first call went out. Those after it wait until the server says how many streams it takes. */
+  used: boolean;
+  /** Calls that wait for the settings of the server; undefined once they came, or the connection is lost. */
+  waiting: Array<() => void> | undefined;
+  error?: string;
+}
+
 interface OpenCall {
-  readonly req: ClientHttp2Stream;
   /** Reads on after `isFull` was true. */
   resume(): void;
   cancel(err: GrpcError): void;
@@ -315,16 +323,18 @@ export function createGrpcClient<S extends GrpcClientService>(
   }
 
   const url = normalizeTarget(target, options.tls !== undefined);
-  let session: ClientHttp2Session | undefined;
+  let connection: Connection | undefined;
   let closed = false;
   const openCalls = new Set<OpenCall>();
+  /** Set by `close()`: what to do after the last call. */
+  let afterLastCall: (() => void) | undefined;
 
-  const getSession = (): ClientHttp2Session => {
+  const getConnection = (): Connection => {
     if (closed) {
       throw new GrpcError(GrpcStatus.CANCELLED, 'gRPC client has been closed');
     }
-    if (session && !session.closed && !session.destroyed) {
-      return session;
+    if (connection && !connection.session.closed && !connection.session.destroyed) {
+      return connection;
     }
     const toPem = (v: string | Uint8Array): string | Buffer =>
       typeof v === 'string' ? v : Buffer.from(v);
@@ -342,14 +352,21 @@ export function createGrpcClient<S extends GrpcClientService>(
             ...(options.tls?.servername !== undefined ? { servername: options.tls.servername } : {})
           }
         : undefined;
-    const next = http2.connect(url.origin, connectOpts);
-    next.on('error', () => {
-      if (session === next) session = undefined;
-    });
-    next.on('close', () => {
-      if (session === next) session = undefined;
-    });
-    session = next;
+    const next: Connection = { session: http2.connect(url.origin, connectOpts), used: false, waiting: [] };
+    const release = (): void => {
+      const calls = next.waiting;
+      next.waiting = undefined;
+      for (const open of calls ?? []) open();
+    };
+    const lost = (err?: Error): void => {
+      if (connection === next) connection = undefined;
+      next.error ??= err?.message;
+      release();
+    };
+    next.session.once('remoteSettings', release);
+    next.session.on('error', lost);
+    next.session.on('close', () => lost());
+    connection = next;
     return next;
   };
 
@@ -394,6 +411,7 @@ export function createGrpcClient<S extends GrpcClientService>(
     methodName: string,
     def: GrpcClientMethodDef<any, any>,
     callOpts: GrpcCallOptions | undefined,
+    start: (req: ClientHttp2Stream) => void,
     onMessage: (msg: any, bytes: number) => void,
     onDone: (err?: GrpcError) => void,
     isFull: () => boolean = () => false
@@ -406,8 +424,10 @@ export function createGrpcClient<S extends GrpcClientService>(
       throw new GrpcError(GrpcStatus.CANCELLED, 'Call aborted');
     }
 
-    const s = getSession();
-    const req = s.request(buildHeaders(methodName, callOpts));
+    const headers = buildHeaders(methodName, callOpts);
+    const link = getConnection();
+    const s = link.session;
+    let req: ClientHttp2Stream | undefined;
     let settled = false;
     let resEncoding: string | undefined;
     let finalStatus: { status: GrpcStatusCode; message: string } | undefined;
@@ -422,12 +442,13 @@ export function createGrpcClient<S extends GrpcClientService>(
       callOpts?.signal?.removeEventListener('abort', onAbort);
       openCalls.delete(call);
       onDone(err);
+      if (openCalls.size === 0) afterLastCall?.();
     };
 
     const failStream = (err: GrpcError): void => {
       if (settled) return;
       try {
-        if (!req.closed && !req.destroyed) req.close(http2.constants.NGHTTP2_CANCEL);
+        if (req && !req.closed && !req.destroyed) req.close(http2.constants.NGHTTP2_CANCEL);
       } catch {}
       finish(err);
     };
@@ -461,25 +482,6 @@ export function createGrpcClient<S extends GrpcClientService>(
       { allowCompressed: true }
     );
 
-    req.on('response', (headers) => {
-      const enc = headers['grpc-encoding'];
-      if (enc !== undefined) {
-        resEncoding = String(Array.isArray(enc) ? enc[0] : enc).trim().toLowerCase();
-        if (resEncoding !== 'identity' && resEncoding !== 'gzip') {
-          failStream(new GrpcError(GrpcStatus.UNIMPLEMENTED, `Unsupported response grpc-encoding: ${resEncoding}`));
-          return;
-        }
-      }
-      const st = statusFromHeaders(headers);
-      if (st !== undefined) finalStatus = st;
-      httpStatus = Number(headers[':status']);
-    });
-
-    req.on('trailers', (trailers) => {
-      const st = statusFromHeaders(trailers);
-      if (st !== undefined) finalStatus = st;
-    });
-
     const read = (work: () => void): void => {
       try {
         work();
@@ -490,7 +492,7 @@ export function createGrpcClient<S extends GrpcClientService>(
             : new GrpcError(GrpcStatus.INTERNAL, err instanceof Error ? err.message : 'Decode error')
         );
       }
-      if (!settled && isFull()) req.pause();
+      if (!settled && isFull()) req?.pause();
     };
 
     /** Once the server has sent all, and the app has room for the rest of it. */
@@ -499,7 +501,7 @@ export function createGrpcClient<S extends GrpcClientService>(
       if (finalStatus === undefined) {
         if (httpStatus !== undefined && httpStatus !== 200) {
           finish(new GrpcError(statusFromHttp(httpStatus), `The server answered with HTTP status ${httpStatus}`));
-        } else if (s.closed || s.destroyed || req.rstCode !== http2.constants.NGHTTP2_NO_ERROR) {
+        } else if (s.closed || s.destroyed || req?.rstCode !== http2.constants.NGHTTP2_NO_ERROR) {
           finish(new GrpcError(GrpcStatus.UNAVAILABLE, 'The connection was lost before the call ended'));
         } else finish(new GrpcError(GrpcStatus.UNKNOWN, 'Missing grpc-status trailer'));
       } else if (finalStatus.status !== GrpcStatus.OK) {
@@ -509,41 +511,82 @@ export function createGrpcClient<S extends GrpcClientService>(
       } else finish();
     };
 
-    req.on('data', (chunk: Buffer) => {
-      // The page of a proxy is no gRPC message
-      if (settled || (httpStatus !== 200 && httpStatus !== undefined)) return;
-      read(() => decoder.push(chunk));
-    });
+    const listen = (stream: ClientHttp2Stream): void => {
+      stream.on('response', (reply) => {
+        const enc = reply['grpc-encoding'];
+        if (enc !== undefined) {
+          resEncoding = String(Array.isArray(enc) ? enc[0] : enc).trim().toLowerCase();
+          if (resEncoding !== 'identity' && resEncoding !== 'gzip') {
+            failStream(new GrpcError(GrpcStatus.UNIMPLEMENTED, `Unsupported response grpc-encoding: ${resEncoding}`));
+            return;
+          }
+        }
+        const st = statusFromHeaders(reply);
+        if (st !== undefined) finalStatus = st;
+        httpStatus = Number(reply[':status']);
+      });
 
-    req.on('end', () => {
-      ended = true;
-      // A connection that was lost looks like an end first
-      if (finalStatus === undefined) setImmediate(settle);
-      else settle();
-    });
+      stream.on('trailers', (trailers) => {
+        const st = statusFromHeaders(trailers);
+        if (st !== undefined) finalStatus = st;
+      });
 
-    req.on('error', (err) => {
-      if (settled) return;
-      finish(new GrpcError(GrpcStatus.UNAVAILABLE, err?.message || 'gRPC transport error'));
-    });
+      stream.on('data', (chunk: Buffer) => {
+        // The page of a proxy is no gRPC message
+        if (settled || (httpStatus !== 200 && httpStatus !== undefined)) return;
+        read(() => decoder.push(chunk));
+      });
 
-    req.on('close', () => {
-      if (settled || ended) return;
-      finish(new GrpcError(GrpcStatus.UNAVAILABLE, 'The connection was lost before the call ended'));
-    });
+      stream.on('end', () => {
+        ended = true;
+        // A connection that was lost looks like an end first
+        if (finalStatus === undefined) setImmediate(settle);
+        else settle();
+      });
+
+      stream.on('error', (err) => {
+        if (settled) return;
+        finish(new GrpcError(GrpcStatus.UNAVAILABLE, err?.message || 'gRPC transport error'));
+      });
+
+      stream.on('close', () => {
+        if (settled || ended) return;
+        finish(new GrpcError(GrpcStatus.UNAVAILABLE, 'The connection was lost before the call ended'));
+      });
+    };
 
     const call: OpenCall = {
-      req,
       resume(): void {
         if (settled) return;
         if (decoder.size() > 0) read(() => decoder.resume());
         if (settled || isFull()) return;
         settle();
-        if (!settled && !ended) req.resume();
+        if (!settled && !ended) req?.resume();
       },
       cancel: failStream
     };
     openCalls.add(call);
+
+    const open = (): void => {
+      if (settled) return;
+      if (s.closed || s.destroyed) {
+        finish(new GrpcError(GrpcStatus.UNAVAILABLE, link.error || 'The connection was lost before the call ended'));
+        return;
+      }
+      try {
+        req = s.request(headers);
+        listen(req);
+        start(req);
+      } catch (err) {
+        finish(err as GrpcError);
+      }
+    };
+    // A server refuses the streams over its limit, and the client learns this limit only from its first frame
+    if (link.used && link.waiting) link.waiting.push(open);
+    else {
+      link.used = true;
+      open();
+    }
     return call;
   };
 
@@ -581,9 +624,10 @@ export function createGrpcClient<S extends GrpcClientService>(
   const client: Record<string, any> = {
     async close(timeoutMs: number = DEFAULT_CLOSE_TIMEOUT_MS): Promise<void> {
       closed = true;
-      const current = session;
-      session = undefined;
-      if (!current || current.closed || current.destroyed) return;
+      const link = connection;
+      connection = undefined;
+      if (!link || link.session.closed || link.session.destroyed) return;
+      const current = link.session;
       await new Promise<void>((resolve) => {
         const cut = (): void => {
           for (const call of [...openCalls]) call.cancel(new GrpcError(GrpcStatus.CANCELLED, 'gRPC client has been closed'));
@@ -595,7 +639,9 @@ export function createGrpcClient<S extends GrpcClientService>(
           clearTimeout(timer);
           resolve();
         });
-        current.close();
+        // A session that closes sends no new streams, and some calls may still wait for their turn
+        if (openCalls.size > 0) afterLastCall = () => current.close();
+        else current.close();
         if (timer === undefined) cut();
       });
     }
@@ -615,12 +661,12 @@ export function createGrpcClient<S extends GrpcClientService>(
           }
           let reply: any;
           let gotReply = false;
-          let call: OpenCall;
           try {
-            call = openStream(
+            openStream(
               methodName,
               def,
               callOpts,
+              (req) => req.end(frame),
               (decoded) => {
                 reply = decoded;
                 gotReply = true;
@@ -633,9 +679,7 @@ export function createGrpcClient<S extends GrpcClientService>(
             );
           } catch (err) {
             reject(err);
-            return;
           }
-          call.req.end(frame);
         });
     } else if (kind === 'server-stream') {
       client[methodName] = (msg: any, callOpts?: GrpcCallOptions) => {
@@ -648,15 +692,15 @@ export function createGrpcClient<S extends GrpcClientService>(
           return queue;
         }
         try {
-          const call = (queue.call = openStream(
+          queue.call = openStream(
             methodName,
             def,
             callOpts,
+            (req) => req.end(frame),
             (decoded, bytes) => queue.push(decoded, bytes),
             (err) => (err ? queue.fail(err) : queue.end()),
             () => queue.isFull()
-          ));
-          call.req.end(frame);
+          );
         } catch (err) {
           queue.fail(err);
         }
@@ -667,12 +711,12 @@ export function createGrpcClient<S extends GrpcClientService>(
         new Promise<any>((resolve, reject) => {
           let reply: any;
           let gotReply = false;
-          let call: OpenCall;
           try {
-            call = openStream(
+            openStream(
               methodName,
               def,
               callOpts,
+              (req) => void pumpRequests(req, def, input).catch(reject),
               (decoded) => {
                 reply = decoded;
                 gotReply = true;
@@ -685,23 +729,21 @@ export function createGrpcClient<S extends GrpcClientService>(
             );
           } catch (err) {
             reject(err);
-            return;
           }
-          pumpRequests(call.req, def, input).catch(reject);
         });
     } else {
       client[methodName] = (input: AsyncIterable<any> | Iterable<any>, callOpts?: GrpcCallOptions) => {
         const queue = new AsyncQueue<any>(maxMessageBytes);
         try {
-          const call = (queue.call = openStream(
+          queue.call = openStream(
             methodName,
             def,
             callOpts,
+            (req) => void pumpRequests(req, def, input).catch((err) => queue.fail(err)),
             (decoded, bytes) => queue.push(decoded, bytes),
             (err) => (err ? queue.fail(err) : queue.end()),
             () => queue.isFull()
-          ));
-          pumpRequests(call.req, def, input).catch((err) => queue.fail(err));
+          );
         } catch (err) {
           queue.fail(err);
         }

@@ -12,7 +12,8 @@ import { isRpcId } from '../core/safe-json';
 import { generateOpenAPISpec } from './openapi';
 import { followRef, standAlone } from './schema-refs';
 import { encodeText } from '../core/encode';
-import { EdgeRadixNode, expandOptional } from '../edge/radix';
+import { EdgeRadixNode } from '../edge/radix';
+import { expandOptional } from '../core/route-path';
 
 /** Configuration and type contract for `McpCustomTool`. */
 export interface McpCustomTool {

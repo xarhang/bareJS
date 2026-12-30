@@ -11,16 +11,6 @@ export interface EdgeRouteEntry<Env> {
   handler: EdgeHandler<Env>;
 }
 
-/** The paths of a route with optional `:param?` segments, e.g. `/:lang?/docs` gives `/docs` and `/:lang/docs`. */
-export const expandOptional = (path: string): string[] => {
-  const segs = path.split('/').filter(Boolean);
-  const optIdx = segs.findIndex((s) => s.startsWith(':') && s.endsWith('?'));
-  if (optIdx === -1) return [path];
-  const without = '/' + segs.filter((_, i) => i !== optIdx).join('/');
-  const withParam = '/' + segs.map((s, i) => (i === optIdx ? s.slice(0, -1) : s)).join('/');
-  return [...expandOptional(without), ...expandOptional(withParam)];
-};
-
 /** A router tree for one method. `Entry` is what `search()` gives for a route. */
 export class EdgeRadixNode<Entry> {
   children: Record<string, EdgeRadixNode<Entry>> = Object.create(null);

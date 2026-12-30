@@ -99,6 +99,7 @@ export const bunDriver: RuntimeDriver = {
             },
             websocket: {
               ...adapter,
+              ...(opts.wsMaxPayloadLength != null ? { maxPayloadLength: Math.max(1, Number(opts.wsMaxPayloadLength)) } : {}),
               open(ws: any) {
                 // The upgrade was still being checked when stop() was called
                 if (stopping) return closeSocket(ws);

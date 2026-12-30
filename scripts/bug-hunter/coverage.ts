@@ -100,7 +100,9 @@ const runChecks = async (): Promise<Result[]> => {
 const mentions = (): ((id: string, module: string) => string[]) => {
   const dir = join(here, 'fuzz/areas');
   const files = [...readdirSync(dir).filter((f) => /^\d\d-.*\.ts$/.test(f)).map((f) => ({ area: f.slice(0, 2), path: join(dir, f) })), { area: 'guided', path: join(here, 'guided/targets.ts') }].map(({ area, path }) => {
-    const code = readFileSync(path, 'utf8').replace(/^\s*\/\*[\s\S]*?\*\//gm, '').replace(/(^|\s)\/\/ .*$/gm, '');
+    const own = readFileSync(path, 'utf8');
+    // The stores that several areas share
+    const code = (own.includes("'../stores.ts'") ? `${readFileSync(join(here, 'fuzz/stores.ts'), 'utf8')}\n${own}` : own).replace(/^\s*\/\*[\s\S]*?\*\//gm, '').replace(/(^|\s)\/\/ .*$/gm, '');
     return { area, words: new Set(code.match(/[A-Za-z_]\w*/g)), modules: new Set([...code.matchAll(/['"`]([\w-]+)['"`]/g)].map((m) => m[1]!)) };
   });
   return (id, module) => {

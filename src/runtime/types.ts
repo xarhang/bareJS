@@ -37,7 +37,7 @@ export interface ServeOptions {
   http3?: boolean;
   /** Idle connection timeout in seconds (forwarded to runtime server when supported) */
   idleTimeout?: number;
-  /** Maximum WebSocket message payload length in bytes (uWebSockets.js; default 16 MiB) */
+  /** Longest WebSocket message in bytes (default: 16 MiB) */
   wsMaxPayloadLength?: number;
   uwsRoutes?: any[];
   ws?: {

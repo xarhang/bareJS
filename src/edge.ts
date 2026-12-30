@@ -13,7 +13,7 @@ import { timeout } from './security/timeout';
 import { findRouteIssues, suggestRoute } from './core/route-diagnostics';
 import { isDevEnv } from './core/env';
 import { openHeadRequest } from './core/head-request';
-import { fixRequestUrl, encodeRoutePath } from './core/route-path';
+import { fixRequestUrl, encodeRoutePath, expandOptional } from './core/route-path';
 import { finishFetchedOnEdge, withHeaders } from './core/fetched';
 import { isRawBody, rawBodyResponse, unshareResponse } from './core/raw-body';
 import { isPolicy } from './utils/cache-check';
@@ -51,7 +51,7 @@ import {
 import { filterReplies, resolveHandlers } from './edge/route-schemas';
 import type { RouteSchemas } from './security/schema-engine';
 import type { ExtractRouteParams, InferSchema, MacroOptions, MacroResolved } from './core/route-types';
-import { expandOptional, EdgeRadixNode, type EdgeRouteEntry } from './edge/radix';
+import { EdgeRadixNode, type EdgeRouteEntry } from './edge/radix';
 
 export { EdgeContext, type EdgeCompatMiddleware, type EdgeHandler, type EdgeMiddleware, type EdgeNext };
 export type { BareJwk, JsonRpcOptions, OpenAPIOptions, RouteSchemas };
@@ -282,16 +282,16 @@ export class BareEdge<Env = Record<string, any>, Derived extends Record<string, 
 
   /** Returns every registered route as `{ method, path }` (read-only snapshot, for inspection/debugging). */
   public listRoutes(): { method: string; path: string }[] {
-    return this.registeredRoutes.map((r) => ({ method: r.method, path: r.path || '/' }));
+    return this.registeredRoutes.flatMap((r) => expandOptional(r.path).map((path) => ({ method: r.method, path: path || '/' })));
   }
 
   /** The routes with their middleware and schemas, for `generateOpenAPISpec(app.routes)`. */
   public get routes(): { method: string; path: string; handlers: Array<EdgeMiddleware<Env>> }[] {
-    return this.registeredRoutes.map((r) => ({
+    return this.registeredRoutes.flatMap((r) => expandOptional(r.path).map((path) => ({
       method: r.method,
-      path: r.path || '/',
+      path: path || '/',
       handlers: [...this.middlewares.slice(0, r.covered), ...r.middlewares, r.handler as EdgeMiddleware<Env>]
-    }));
+    })));
   }
 
   /** Reports duplicate routes and conflicting sibling param names. */
@@ -314,7 +314,8 @@ export class BareEdge<Env = Record<string, any>, Derived extends Record<string, 
     this.registeredRoutes.push({ method, path: cleanPath, middlewares, handler, covered });
     const entry: EdgeRouteEntry<Env> = { middlewares, handler, covered };
 
-    for (const expandedPath of expandOptional(cleanPath)) {
+    for (const one of expandOptional(cleanPath)) {
+      const expandedPath = one || '/';
       if (!expandedPath.includes(':') && !expandedPath.includes('*')) {
         this.staticRoutes.set(`${method}:${expandedPath}`, entry);
       } else {

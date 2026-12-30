@@ -360,7 +360,7 @@ export const upstashStore = (options: UpstashStoreOptions): BareStore => {
       return raw as T;
     },
     async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
-      const serialized = JSON.stringify(value);
+      const serialized = JSON.stringify(value) ?? 'null';
       if (ttlMs && ttlMs > 0) {
         await exec(['SET', k(key), serialized, 'PX', Math.ceil(ttlMs)]);
       } else {
@@ -433,15 +433,17 @@ export const kvStore = (kv: KvNamespaceLike, options: { prefix?: string } = {}):
     },
     async set<T = any>(key: string, value: T, ttlMs?: number): Promise<void> {
       const opts = ttlMs && ttlMs > 0 ? { expirationTtl: Math.max(60, Math.ceil(ttlMs / 1000)) } : undefined;
-      await kv.put(k(key), JSON.stringify(value), opts);
+      await kv.put(k(key), JSON.stringify(value) ?? 'null', opts);
     },
     async del(key: string): Promise<void> {
       await kv.delete(k(key));
     },
     async incr(key: string, ttlMs: number): Promise<{ count: number; resetAt: number }> {
       const now = Date.now();
-      const existing = await this.get<{ count: number; resetAt: number }>(key);
-      if (!existing || now >= existing.resetAt) {
+      const stored = await this.get<{ count: number; resetAt: number } | number>(key);
+      // `set()` can have stored a plain number, from which the other stores go on
+      const existing = typeof stored === 'number' ? { count: stored, resetAt: now + ttlMs } : stored;
+      if (!existing || !Number.isFinite(existing.count) || now >= existing.resetAt) {
         const next = { count: 1, resetAt: now + ttlMs };
         await this.set(key, next, ttlMs);
         return next;

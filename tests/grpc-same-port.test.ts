@@ -4,6 +4,9 @@ import https from 'node:https';
 import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { BareJS } from '../src/core/bare';
 import { rateLimit } from '../src/security/rateLimit';
 import { defineService, frameGrpcMessage, grpc, proto } from '../src/grpc';
@@ -357,6 +360,24 @@ describeGrpc('grpc({ samePort: true })', () => {
     expect(() => app.listen(0, '127.0.0.1', false, { engine: 'uws' })).toThrow('cannot share its port');
     expect(() => app.listen(0, '127.0.0.1', false, { http3: true })).toThrow('http3');
     expect(() => app.use(grpc({ samePort: true, services: { T: services[0]!.methods } }))).toThrow('Only one grpc()');
+  });
+
+  it('says that Deno cannot share a port', () => {
+    (globalThis as any).Deno = {};
+    try { expect(() => grpc({ samePort: true, services })).toThrow('`samePort` needs Node.js or Bun'); } finally { delete (globalThis as any).Deno; }
+  });
+
+  it('takes a certificate as text, as bytes, and as the path of a file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bare-same-port-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const [key, cert] = [join(dir, 'a.key'), join(dir, 'a.crt')];
+    writeFileSync(key, TEST_KEY);
+    writeFileSync(cert, TEST_CERT);
+    for (const files of [{ key, cert }, { keyFileName: key, certFileName: cert }, { key: Buffer.from(TEST_KEY), cert: Buffer.from(TEST_CERT) }]) {
+      const { port } = await start(undefined, { tls: files });
+      expect((await request(port, '/ip', true)).status).toBe(200);
+      expect((await call(port, 'Go', { n: 1 }, true)).m).toEqual({ n: 2, s: '127.0.0.1' });
+    }
   });
 
   it('says that the port is in use', async () => {

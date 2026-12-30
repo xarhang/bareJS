@@ -11,6 +11,7 @@ import {
   proto,
   toProto
 } from '../src/grpc';
+import { decodeAt, encodeInto } from '../src/grpc/proto';
 
 /** Each case here fails when one check in barejs/grpc is taken out or turned around. */
 
@@ -237,6 +238,7 @@ describe('protobuf', () => {
       const O = proto.message({ v: proto.optional(P[kind](1)) });
       expect((O.decode(O.encode({ v: zero } as any)) as any).v).toEqual(zero);
       expect((O.decode(new Uint8Array(0)) as any).v).toBeUndefined();
+      for (const none of [null, undefined]) expect([kind, O.encode({ v: none } as any).length]).toEqual([kind, 0]);
       const L = proto.message({ v: proto.repeated(P[kind](1)) });
       expect((L.decode(L.encode({ v: [zero, zero] } as any)) as any).v).toEqual([zero, zero]);
     }
@@ -289,6 +291,54 @@ describe('protobuf', () => {
     expect(() => M.decode(bin('1201ff'))).toThrow();
     expect(() => M.decode(bin('12ffffffffffffffffff01'))).toThrow('Truncated length-delimited');
     expect(() => M.decode(bin('7affffffffffffffffff01'))).toThrow('Truncated length-delimited');
+  });
+
+  it('takes short text for ASCII only when each byte is below 128', () => {
+    const M = proto.message({ s: proto.string(1) });
+    // The first character after ASCII, alone and among others
+    expect(hex(M.encode({ s: '\u0080' }))).toBe('0a02c280');
+    expect(hex(M.encode({ s: 'a\u0080' }))).toBe('0a0361c280');
+    expect(() => M.decode(bin('0a0180'))).toThrow();
+    for (const n of [63, 64, 65, 127, 128]) for (const c of ['a', '\u007f', 'ກ']) {
+      const s = c.repeat(n);
+      expect((M.decode(M.encode({ s })) as any).s === s).toBe(true);
+    }
+  });
+
+  it('refuses numbers, tags and lengths that are too large', () => {
+    const M = proto.message({ v: proto.int32(1), end: proto.int32(14) });
+    // The tenth byte of a varint holds one bit
+    expect((M.decode(bin('08' + 'ff'.repeat(9) + '01')) as any).v).toBe(-1);
+    expect(() => M.decode(bin('08' + 'ff'.repeat(9) + '02'))).toThrow('varint overflow');
+    // The largest tag has a wire type that does not exist, the one after it is no tag
+    expect(() => M.decode(bin('ffffffff0f'))).toThrow('Unsupported protobuf wire type 7');
+    expect(() => M.decode(bin('8080808010'))).toThrow('Invalid protobuf tag');
+    // Lengths of 4 GB and 2 GB, which are negative as 32 bits with a sign
+    for (const length of ['ffffffff0f', '8080808008']) expect(() => M.decode(bin('7a' + length))).toThrow('Truncated length-delimited');
+  });
+
+  it('skips an unknown field that is the last one', () => {
+    const M = proto.message({ v: proto.int32(1) });
+    for (const u of ['7801', '79' + '00'.repeat(8), '7a00', '7a02ffff', '7d' + '00'.repeat(4)]) expect([u, M.decode(bin('0805' + u))]).toEqual([u, { v: 5 }]);
+  });
+
+  it('keeps the keys of a map exact beyond 2^53', () => {
+    for (const kind of ['int64', 'uint64', 'sint64', 'fixed64', 'sfixed64']) {
+      const M = proto.message({ m: proto.map(1, P[kind](1), proto.int32(2)) });
+      expect([kind, Object.keys((M.decode(M.encode({ m: { '9007199254740993': 1 } } as any)) as any).m)]).toEqual([kind, ['9007199254740993']]);
+    }
+  });
+
+  it('takes a codec of the app wherever a message can be', () => {
+    const own: any = { encode: (v: any) => new TextEncoder().encode(v.text), decode: (b: Uint8Array) => ({ text: new TextDecoder().decode(b) }) };
+    expect(decodeAt<any>(own, bin('616263'), 1, 3, { maxDepth: 5 })).toEqual({ text: 'bc' });
+    const got: string[] = [];
+    encodeInto<any>(own, { text: 'abc' }, (bytes, length) => got.push(hex(bytes.subarray(0, length))));
+    expect(got).toEqual(['616263']);
+    // As deep as maxDepth is still allowed
+    const M = proto.message({ v: proto.nested(1, own) });
+    expect(M.decode(M.encode({ v: { text: 'x' } } as any), { maxDepth: 1 }) as any).toEqual({ v: { text: 'x' } });
+    expect(proto.message({ n: proto.int32(1) }).decode(bin('0801'), { maxDepth: 1 })).toEqual({ n: 1 });
   });
 
   it('reads and writes maps', () => {
@@ -483,6 +533,17 @@ service S {
     expect(text.match(/ (\S+) = \d/g)).toEqual([' e = 1', ' f = 2', ' A = 0', ' ENUM_1_a_2 = 1', ' x_y = 2', ' ENUM_1_x_y_2 = 3', ' VALUE = 4', ' ENUM_1_B = 5', ' ENUM_1_B_2 = 6', ' ENUM_1_M = 7', ' ENUM_2_A = 0', ' C = 1']);
     expect(idl({ e: proto.enum(1, { A: 0 }), f: proto.repeated(proto.enum(1 + 1, { A: 0 })) }, 'Enum_1')).toContain('Enum_1_2 e = 1');
     expect(text).not.toContain('allow_alias');
+  });
+
+  it('compares the values of an enum as protoc does', () => {
+    // protoc leaves out the name of the enum in front, but not one that stands elsewhere, or that is the whole name
+    const text = idl({ color: proto.enum(1, { ABCDEFGHIJK_X: 0, LMNOPQRSTUV_X: 1, ENUM_1: 2, _: 3 }) });
+    expect(text.match(/ (\S+) = \d/g)).toEqual([' color = 1', ' ABCDEFGHIJK_X = 0', ' LMNOPQRSTUV_X = 1', ' ENUM_1 = 2', ' _ = 3']);
+  });
+
+  it('prints a message that only a map or a list holds', () => {
+    const text = idl({ a: proto.map(1, proto.string(1), proto.nested(2, proto.message({ x: proto.int32(1) }, 'InMap'))), b: proto.repeated(proto.nested(2, proto.message({ y: proto.int32(1) }, 'InList'))), c: proto.map(3, proto.string(1), proto.int32(2)) });
+    for (const part of ['message InMap {', 'message InList {', 'map<string, InMap> a = 1;', 'repeated InList b = 2;', 'map<string, int32> c = 3;']) expect(text).toContain(part);
   });
 
   it('refuses what one file cannot say', () => {

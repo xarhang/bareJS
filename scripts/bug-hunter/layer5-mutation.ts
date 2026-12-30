@@ -432,6 +432,7 @@ export const MUTATION_TARGETS: MutationTarget[] = [
     tests: [
       'tests/mutation-grpc-server.test.ts',
       'tests/grpc.test.ts',
+      'tests/grpc-same-port.test.ts',
     ]
   }
 ];

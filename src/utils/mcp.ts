@@ -435,8 +435,10 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           let toolName = op?.operationId || routeToToolName(method, normPath);
           if (usedNames.has(toolName)) {
             let n = 2;
-            while (usedNames.has(`${toolName}_${n}`)) n++;
-            toolName = `${toolName}_${n}`;
+            // Clients refuse a tool with a name of more than 64 characters
+            const numbered = (): string => `${toolName.slice(0, 63 - String(n).length)}_${n}`;
+            while (usedNames.has(numbered())) n++;
+            toolName = numbered();
           }
           usedNames.add(toolName);
 

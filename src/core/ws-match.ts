@@ -64,12 +64,26 @@ const safeDecodeWs = (s: string): string => {
 const isSentAs = (part: string, sent: string): boolean =>
   part === sent || (/[^\x21-\x7e]|["<>`{}^]/.test(part) && part.replace(/[^\x21-\x7e]+|["<>`{}^]/g, (text) => encodeText(text)) === sent);
 
+const paramSegments = new Map<string, { name: string; regex?: RegExp }>();
+/** The name and the pattern of `:id` or `:id{[0-9]+}`, as the routes of HTTP read them. Throws when the pattern is wrong. */
+export const readParamSegment = (part: string): { name: string; regex?: RegExp } => {
+  let known = paramSegments.get(part);
+  if (!known) {
+    const brace = part.indexOf('{');
+    known = brace !== -1 && part.endsWith('}')
+      ? { name: part.slice(1, brace), regex: new RegExp(`^(?:${part.slice(brace + 1, -1)})$`) }
+      : { name: part.slice(1) };
+    paramSegments.set(part, known);
+  }
+  return known;
+};
+
 /** A segment that a url parser takes out: `.` or `..`, also as `%2e`. */
 const DOT_SEGMENT_RE = /\/(?:\.|%2e){1,2}(?:\/|$)/i;
 
 /**
  * Matches a request URL (or path) against registered WebSocket route patterns
- * supporting exact paths, `:param` segments, and `*` catch-all wildcards.
+ * supporting exact paths, `:param` and `:param{regex}` segments, and `*` catch-all wildcards.
  */
 export function matchWsRoute(
   wsRoutes: Map<string, WebSocketRouteHandler>,
@@ -124,8 +138,10 @@ export function matchWsRoute(
       }
       if (i >= reqParts.length) { ok = false; break; }
       if (pp.startsWith(':')) {
-        const key = pp.slice(1);
-        if (!WS_FORBIDDEN_KEYS.has(key)) matched[key] = safeDecodeWs(reqParts[i]!);
+        const { name, regex } = readParamSegment(pp);
+        const value = safeDecodeWs(reqParts[i]!);
+        if (regex && !regex.test(value)) { ok = false; break; }
+        if (!WS_FORBIDDEN_KEYS.has(name)) matched[name] = value;
       } else if (!isSentAs(pp, reqParts[i]!)) {
         ok = false; break;
       }

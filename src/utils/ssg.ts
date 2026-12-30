@@ -173,7 +173,7 @@ export const toSSG = async (app: FetchableApp, options: ToSSGOptions = {}): Prom
       const r = discovered[i]!;
       if (r.method !== 'GET') continue;
       const p = r.path || '/';
-      if (p.includes(':') || p.includes('*')) continue;
+      if (p.split('/').some((part) => part.startsWith(':') || part === '*')) continue;
       targets.add(p.startsWith('/') ? p : '/' + p);
     }
     if (options.routes) {

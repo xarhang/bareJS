@@ -20,7 +20,8 @@ import type { RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
-import { runWsHook, type WebSocketRouteHandler, type WsMatchResult, type WsUpgradeResult } from "./ws-match";
+import { expandOptional } from "./route-path";
+import { readParamSegment, runWsHook, type WebSocketRouteHandler, type WsMatchResult, type WsUpgradeResult } from "./ws-match";
 import { requireAtomicStore } from "../utils/store-lock";
 import { responseFilterOf, isAppMiddleware, pipelineNext } from "./pipeline";
 import { generatorToResponse, isRawBody, rawBodyResponse, unshareResponse, type RawBody } from "./raw-body";
@@ -751,10 +752,14 @@ export class BareJS<
       throw new TypeError(`ws("${path}") takes one object with the handlers. Put middleware in app.use() or group() ahead of it.`);
     }
     const normalized = (this.prefix + '/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-    this.wsRoutes.set(normalized, {
+    const route = {
       ...wrapWsHandlerWithValidation(handler as WebSocketRouteHandler),
       __middleware: [...this.groupMiddleware]
-    });
+    };
+    for (const each of expandOptional(normalized)) {
+      for (const part of each.split('/')) if (part.startsWith(':')) readParamSegment(part);
+      this.wsRoutes.set(each, route);
+    }
     return this as any;
   }
 
@@ -893,7 +898,8 @@ export class BareJS<
     if (!childWs || childWs.size === 0) return;
     for (const [wsPath, handler] of childWs) {
       const full = (prefix ? `${prefix}/${wsPath}` : wsPath).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-      this.wsRoutes.set(full, { ...handler, __middleware: [...middleware, ...(handler.__middleware ?? [])] });
+      const route = { ...handler, __middleware: [...middleware, ...(handler.__middleware ?? [])] };
+      for (const each of expandOptional(full)) this.wsRoutes.set(each, route);
     }
   }
 

@@ -54,6 +54,19 @@ describe('names of path parameters', () => {
     }
   });
 
+  it('give each tool of mcp() its own name of at most 64 characters', async () => {
+    const app = new BareJS();
+    const long = `/${'organisations/'.repeat(6)}`;
+    for (let i = 0; i < 12; i++) app.get(`${long}${i}`, (ctx) => ctx.json(i));
+    app.use(mcp());
+    const names = (await callTool(app, '', {})).tools.map((t: any) => t.name);
+    expect(new Set(names).size).toBe(12);
+    for (const [i, name] of names.entries()) {
+      expect(name.length).toBeLessThanOrEqual(64);
+      expect((await callTool(app, name, {})).content[0].text).toBe(String(i));
+    }
+  });
+
   it('are filled in by bareClient()', async () => {
     const app = new BareJS();
     for (const [path] of PATHS) app.get(path, (ctx) => ctx.json(ctx.params));
@@ -66,4 +79,60 @@ describe('names of path parameters', () => {
     expect(await client.get('/opt/:the-lang?')).toEqual({ lang: 'none' });
     expect(await client.get('/opt/:the-lang?', { params: { 'the-lang': 'lo' } })).toEqual({ lang: 'lo' });
   });
+});
+
+describe('the path of app.ws()', () => {
+  const open = (app: any, url: string) => new Promise<any>((resolve) => {
+    (bareClient(app) as any).ws(url).onClose((_: number, reason: string) => resolve(reason));
+  });
+  const wsApp = () => {
+    const app = new BareJS();
+    const show = { open: (ws: any) => ws.close(1000, JSON.stringify(ws.data.params)), message() {} };
+    app.ws('/rooms/:room-id{[0-9]+}', show);
+    app.ws('/chat/:lang?', show);
+    app.group('/v1/:team{[a-z]+}', (g: any) => g.ws('/:user?', show));
+    return app;
+  };
+
+  it('uses the pattern of a parameter', async () => {
+    const app = wsApp();
+    expect(await open(app, '/rooms/42')).toBe('{"room-id":"42"}');
+    expect(await open(app, '/rooms/admin')).toBe('WS_NOT_FOUND');
+    // What the handler gets is checked, not what was sent
+    expect(await open(app, '/rooms/%34%32')).toBe('{"room-id":"42"}');
+    expect(await open(app, '/v1/red/7')).toBe('{"team":"red","user":"7"}');
+    expect(await open(app, '/v1/9/7')).toBe('WS_NOT_FOUND');
+  });
+
+  it('can leave out an optional parameter', async () => {
+    const app = wsApp();
+    expect(await open(app, '/chat/lo')).toBe('{"lang":"lo"}');
+    expect(await open(app, '/chat')).toMatch(/^(\{\}|undefined)?$/);
+    expect(await open(app, '/v1/red')).toBe('{"team":"red"}');
+    const outer = new BareJS().route('/:tenant?', app);
+    expect(await open(outer, '/chat/lo')).toBe('{"lang":"lo"}');
+    expect(await open(outer, '/acme/chat/lo')).toBe('{"tenant":"acme","lang":"lo"}');
+  });
+
+  it('refuses a pattern that is no regular expression', () => {
+    expect(() => new BareJS().ws('/x/:id{[}', { message() {} })).toThrow();
+  });
+});
+
+it('toSSG() writes a page whose path has a colon inside a segment', async () => {
+  const { mkdtempSync, readdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { toSSG } = await import('../src/utils/ssg');
+  if (process.platform === 'win32') return;
+  const dir = mkdtempSync(`${tmpdir()}/bare-ssg-`);
+  try {
+    const app = new BareJS();
+    app.get('/docs:old', (ctx) => ctx.html('<p>old</p>'));
+    app.get('/users/:id', (ctx) => ctx.html('<p>user</p>'));
+    await (toSSG as any)(app, { dir });
+    expect(readdirSync(dir).join()).toContain('docs:old');
+    expect(readdirSync(dir).join()).not.toContain('users');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

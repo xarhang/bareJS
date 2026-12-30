@@ -9,6 +9,7 @@ interface Node { how: 'group' | 'route' | 'use'; under: string; pre: string; mws
 type Rich = null | boolean | number | string | Rich[] | { [k: string]: any };
 type Case =
   | { kind: 'tree'; side: Side; base: string; globals: number; tree: Node }
+  | { kind: 'names'; side: Side; pars: Array<{ par: string; like: number; fixed: string }>; last: '' | '?' | 'none'; wrong: boolean }
   | { kind: 'client'; via: 'main' | 'edge' | 'client'; way: 'plain' | 'safe' | 'rpc' | 'treaty' | 'bareRpc'; call: 'get' | 'post' | 'put' | 'patch' | 'delete'; id: string; name: string; query: Array<[string, any]>; head: string; preset: string; send: Rich; transform: boolean; ownFetch: boolean; abort: 'no' | 'before' | 'while' | 'after'; code: number }
   | { kind: 'docs'; side: Side; from: 'app' | 'spec'; title: string; version: string; description: string; servers: Array<{ url: string; description: string }>; tags: Array<{ name: string; description: string }>; schemes: string[]; docAt: string; mount: string; docRts: Array<{ docVerb: string; path: string; summary: string; about: string; tag: string }>; hide: number[]; page: string }
   | { kind: 'health'; side: Side; path: string; readyPath: string; version: string; checks: Array<{ name: string; does: 'ok' | 'false' | 'throw' | 'reject' | 'late' | 'none' }>; timing: string }
@@ -426,7 +427,60 @@ const runRpc = async (c: Extract<Case, { kind: 'rpc' }>, t: Target): Promise<str
   return [`rpc:${c.side}:${answered.length}`];
 };
 
-const RUN: Record<Case['kind'], (c: any, t: Target) => Promise<string[]>> = { tree: runTree, client: runClient, docs: runDocs, health: runHealth, schema: runSchema, wscheck: runWscheck, rpc: runRpc };
+// ---- names of parameters ------------------------------------------------------------------------------------------------
+/** A pattern, values that fit, and one that does not. */
+const LIKE: Array<[string, string, string]> = [['', '7', ''], ['[0-9]{4}', '2024', 'x'], ['[^.]+', 'ab', 'a.b'], ['a{1,2}', 'aa', 'aaa'], ['\\d+', '12', 'x']];
+/** All that reads the path of a route has to find the same parameters in it: the router, the docs, mcp(), the client and WebSockets. */
+const runNames = async (c: Extract<Case, { kind: 'names' }>, t: Target): Promise<string[]> => {
+  const { App } = await appOf(t, c.side);
+  const { mcp } = await t.lib('mcp');
+  const { bareClient } = await t.lib('client');
+  const pars = c.pars.map((p) => ({ name: clean(p.par).replace(/[\s/{}?*\\%\u0000-\u001f\u007f-\u009f]/g, ''), like: LIKE[Math.abs(Math.floor(p.like)) % LIKE.length]!, fixed: p.fixed.replace(/[^\w:.-]/g, '').replace(/^[:.]+/, '') || 'f' }))
+    .filter((p, i, l) => p.name !== '' && !UNSAFE.has(p.name) && l.findIndex((x) => x.name === p.name) === i);
+  if (pars.length === 0) return ['names:none'];
+  const mark = (i: number) => (i === pars.length - 1 && c.last === '?' ? '?' : '');
+  const path = pars.map((p, i) => `/${p.fixed}/:${p.name}${p.like[0] && `{${p.like[0]}}`}${mark(i)}`).join('');
+  const url = pars.map((p) => `/${p.fixed}/${p.like[1]}`).join('');
+  const want = Object.fromEntries(pars.map((p) => [p.name, p.like[1]]));
+  const app = new App();
+  app.get(path, (ctx: any) => ctx.json({ ...ctx.params }));
+  let opened: any;
+  if (c.side === 'main') app.ws(path, { open: (ws: any) => { opened = { ...ws.data.params }; ws.close(1000, 'ok'); }, message() {} });
+  if (c.side === 'main') app.use(mcp());
+  const check = (who: string, got: any, wanted: any = want): void => { if (!same(got, wanted)) fail(`names: ${who} has other parameters than the route`, { path, got, want: wanted }); };
+  const viaWs = async (at: string): Promise<any> => {
+    opened = undefined;
+    await new Promise<void>((done) => { bareClient(app).ws(at).onClose(() => done()); });
+    return opened;
+  };
+  check('the handler', await (await ask(app, url)).json());
+  const { paths } = (await t.lib()).generateOpenAPISpec(app.routes);
+  const shown = `${pars.map((p) => `/${p.fixed}/{${p.name}}`).join('')}`;
+  check('the page of the docs', (paths[shown]?.get?.parameters ?? []).map((p: any) => p.name), pars.map((p) => p.name));
+  if (c.side === 'main') {
+    const rpc = async (method: string, params: any): Promise<any> => (await (await ask(app, '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json()).result;
+    const tool = (await rpc('tools/list', {})).tools.find((x: any) => pars.every((p) => Object.hasOwn(x.inputSchema.properties ?? {}, p.name)));
+    if (!tool || !/^[\w-]{1,64}$/.test(tool.name)) fail('names: mcp() has no good tool for the route', { path, tool });
+    check('the tool of mcp()', JSON.parse((await rpc('tools/call', { name: tool.name, arguments: want })).content[0].text));
+    check('the WebSocket', await viaWs(url));
+  }
+  check('bareClient()', await bareClient(app).get(path, { params: want }));
+  const end = pars[pars.length - 1]!;
+  const short = url.slice(0, -end.like[1].length - 1);
+  const less = Object.fromEntries(Object.entries(want).filter(([k]) => k !== end.name));
+  if (c.last === '?') {
+    check('the handler without the last part', await (await ask(app, short)).json(), less);
+    if (c.side === 'main') check('the WebSocket without the last part', await viaWs(short), less);
+  }
+  if (c.wrong && end.like[2]) {
+    const at = `${short}/${end.like[2]}`;
+    if ((await ask(app, at)).status !== 404) fail('names: a pattern lets a wrong value through', { path, at });
+    if (c.side === 'main' && (await viaWs(at)) !== undefined) fail('names: a pattern of a WebSocket route lets a wrong value through', { path, at });
+  }
+  return [`names:${c.side}:${pars.length}:${end.like[0]}:${c.last}`];
+};
+
+const RUN: Record<Case['kind'], (c: any, t: Target) => Promise<string[]>> = { tree: runTree, names: runNames, client: runClient, docs: runDocs, health: runHealth, schema: runSchema, wscheck: runWscheck, rpc: runRpc };
 const SIDES = ['main', 'edge'] as const;
 const SEGS = ['/', '/a', '/b', '/a/b', '/:id', '/:id/b', 'x', '//a/', '/a/:id?', '/:id?'];
 const TEXTS = ['', 'API', '<script>x</script>', '"\'&<>', 'ລາວ', '</title>', '1.2'];
@@ -442,6 +496,7 @@ const node = (r: Rng, depth: number): Node => ({
 
 const gens: Record<Case['kind'], (r: Rng, side: Side) => Case> = {
   tree: (r, side) => ({ kind: 'tree', side, base: r.pick(['', '', '/api', '/api/v1/']), globals: r.int(0, 2), tree: node(r, 0) }),
+  names: (r, side) => ({ kind: 'names', side, pars: listOf(r, 1, 3, () => ({ par: r.pick(['id', 'user-id', 'name.json', 'ລະຫັດ', 'a$b', 'a+', 'x_1', 'a-:b', 'a(b)', '$1', '$&', '-', 'id2', text(r)]), like: r.int(0, 4), fixed: r.pick(['f', 'a', 'x:run', 'v1.2']) })), last: r.pick(['', '?', 'none'] as const), wrong: r.bool() }),
   client: (r) => ({ kind: 'client', via: r.pick(['main', 'edge', 'client'] as const), way: r.pick(['plain', 'safe', 'rpc', 'treaty', 'bareRpc'] as const), call: r.pick(['get', 'post', 'put', 'patch', 'delete'] as const), id: r.bool(0.4) ? r.pick(['1', '', '..', '.', 'a/b', '%2e%2e', '?x=1', 'ລາວ', ':name', 'get']) : text(r) || '7', name: r.bool() ? 'n' : text(r) || 'n', query: listOf(r, 0, 3, () => [r.pick(['q', 'a b', 'x&y', 'ລາວ', 'q']), r.bool() ? text(r) : r.pick([1, true, 0, false, -1.5])]), head: r.pick(['', 'v', 'a, b']), preset: r.pick(['', 'p']), send: rich(r), transform: r.bool(), ownFetch: r.bool(0.3), abort: r.pick(['no', 'no', 'no', 'before', 'while', 'after'] as const), code: r.pick([200, 200, 201, 400, 404, 500]) }),
   docs: (r, side) => ({ kind: 'docs', side, from: r.pick(['app', 'app', 'spec'] as const), title: r.pick(TEXTS), version: r.pick(['', '1.2.3', '"']), description: r.pick(TEXTS), servers: listOf(r, 0, 2, () => ({ url: r.pick(['https://a.test', '/v1', '"']), description: r.pick(TEXTS) })), tags: listOf(r, 0, 2, () => ({ name: r.pick(TEXTS), description: r.pick(TEXTS) })), schemes: listOf(r, 0, 2, () => r.pick(['key', 'oauth'])), docAt: r.pick(['/docs', '/docs', '/api-docs', 'd/']), mount: r.pick(['/', '/', '/v1', '/a/b']), docRts: listOf(r, 0, 5, () => ({ docVerb: r.pick(['GET', 'POST', 'DELETE']), path: r.pick(['/', '/a', '/a/:id', '/b/:id/c', '/docs2']), summary: r.pick(TEXTS), about: r.pick(TEXTS), tag: r.pick(['', 'T', 'ລາວ']) })), hide: listOf(r, 0, 2, () => r.int(0, 4)), page: r.bool() ? '/docs/json' : text(r) }),
   health: (r, side) => ({ kind: 'health', side, path: r.pick(['', '/live', 'live']), readyPath: r.pick(['', '/ready', '/live', '/health']), version: r.pick(['', '1.0', 'ລາວ']), checks: listOf(r, 0, 4, () => ({ name: r.pick(['db', 'redis', 'a b', 'toString', '1']), does: r.pick(['ok', 'ok', 'false', 'throw', 'reject', 'late', 'none'] as const) })), timing: r.pick(['', 'app', 'db']) }),
@@ -455,7 +510,7 @@ const steady = (n: number): Rng => { let s = n * 7919 + 1; const next = () => { 
 
 const area: Area<Case> = {
   id: 29, name: 'routes', title: 'Trees of routers, the typed client, the docs and route schemas', engines: ['bun', 'http'], timeoutMs: 15_000,
-  free: ['under', 'pre', 'base', 'at', 'id', 'name', 'query', 'head', 'preset', 'v', 'title', 'version', 'description', 'url', 'summary', 'about', 'tag', 'page', 'path', 'readyPath', 'a', 'b', 'wsMsgs', 'm', 'p', 'maxBatchSize', 'maxBodySize', 'pad', 'hide', 'mws', 'own'],
+  free: ['par', 'fixed', 'like', 'under', 'pre', 'base', 'at', 'id', 'name', 'query', 'head', 'preset', 'v', 'title', 'version', 'description', 'url', 'summary', 'about', 'tag', 'page', 'path', 'readyPath', 'a', 'b', 'wsMsgs', 'm', 'p', 'maxBatchSize', 'maxBodySize', 'pad', 'hide', 'mws', 'own'],
   seeds: KINDS.flatMap((kind, i) => SIDES.flatMap((side, k) => [0, 1, 2].map((n) => gens[kind](steady(i * 31 + k * 7 + n + 1), side)))),
   gen: (r: Rng): Case => gens[r.pick(KINDS.concat('tree', 'client', 'schema'))](r, r.pick(SIDES)),
   async run(c, t) {

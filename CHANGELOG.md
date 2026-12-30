@@ -19,6 +19,9 @@ All notable changes to **BareJS** are documented in this file.
 - **`otel().flush()` and `stop()`** wait for the exports that are already running, and give `false` when one of them failed. The last spans could be lost when the process ended.
 - **`kvStore()`**: `incr()` goes on from a number that `set()` stored; it gave `NaN`. `set(key, undefined)` stores `null`, also in `upstashStore()`.
 - **Parameters such as `/users/:user-id`**, with other characters than `a` to `z`, digits and `_`, are shown in the docs, are arguments of the tools of `mcp()`, and are filled in by `bareClient()`. The routes worked, but these three did not know the name. Patterns with braces inside, such as `/:year{[0-9]{4}}`, had the same fault in the docs and `mcp()`.
+- **`app.ws()`** reads its path as the other routes do. `/rooms/:id{[0-9]+}` took any text and gave it as `ws.data.params['id{[0-9]+}']`, and `/chat/:lang?` did not open without the last part.
+- **`mcp()`**: when two tools have the same long name, the second one stays within 64 characters. Some clients refuse a longer name.
+- **`toSSG()`** writes pages whose path has a colon inside a part, such as `/docs:old`. They were left out. Their type no longer has a parameter either.
 - **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
 
 ## [0.90.1] - 2026-12-29

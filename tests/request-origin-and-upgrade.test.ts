@@ -398,6 +398,7 @@ describe('sendWebhook() private hosts', () => {
         if (req.url === '/moved') return { status: 307, location: 'http://second.test/final' };
         if (req.url === '/get') return { status: 303, location: '/final' };
         if (req.url === '/inside') return { status: 307, location: 'http://inside.test/' };
+        if (req.url === '/ftp') return { status: 307, location: 'ftp://second.test/' };
         if (req.url === '/literal') return { status: 302, location: 'http://169.254.169.254/' };
         return { status: 200 };
       }
@@ -412,7 +413,8 @@ describe('sendWebhook() private hosts', () => {
     const before = connections.length;
     await expect(sendWebhook('http://hooks.test/inside', {}, options)).rejects.toThrow(/private/);
     await expect(sendWebhook('http://hooks.test/literal', {}, options)).rejects.toThrow(/private/);
-    expect(connections.length).toBe(before + 2);
+    await expect(sendWebhook('http://hooks.test/ftp', {}, options)).rejects.toThrow(/Blocked/);
+    expect(connections.length).toBe(before + 3);
     expect(await sendWebhook('http://hooks.test/moved', {}, { secret: 's' })).toMatchObject({ ok: false, status: 307 });
   });
 

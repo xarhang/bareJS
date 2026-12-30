@@ -560,3 +560,22 @@ describeGrpc('gRPC against clients that attack', () => {
     expect(() => decode(value(0x18))).toThrow('padding'); // Not all of them 1
   });
 });
+
+describeGrpc('the name of the host', () => {
+  const plain = (extra: Array<[string, string]>) => Buffer.concat(([
+    [':method', 'POST'], [':scheme', 'http'], [':path', '/S/Go'], ...extra.filter(([k]) => k[0] === ':'),
+    ['content-type', 'application/grpc'], ['te', 'trailers'], ...extra.filter(([k]) => k[0] !== ':')
+  ] as Array<[string, string]>).map(([k, v]) => encodeLiteral(k, v)));
+
+  it('may be missing, and cannot be given twice', async () => {
+    const { client } = await start(echo());
+    const good: Array<Array<[string, string]>> = [[], [['host', 'b.test']], [[':authority', 'a.test']], [[':authority', 'a.test'], ['host', 'evil.test']]];
+    for (const [i, extra] of good.entries()) {
+      client.send(...call(i * 2 + 1, msg(1), plain(extra)));
+      expect([extra, await client.reply(i * 2 + 1)]).toEqual([extra, { status: 0, out: [{ n: 2, s: '' }] }]);
+    }
+    client.send(...call(9, msg(1), plain([[':authority', 'a.test'], [':authority', 'b.test']])));
+    expect(await client.reset(9)).toBe(1);
+    expect(client.of(9, DATA)).toEqual([]);
+  });
+});

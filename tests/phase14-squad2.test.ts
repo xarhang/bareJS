@@ -606,6 +606,22 @@ describe('Phase 14 Squad 2: Exhaustive Audit Fixes (28 Findings)', () => {
       expect(received).toEqual(['first']);
     });
 
+    it('refuses a ping, pong or close with over 125 bytes, and a frame over the limit, before its payload is there', async () => {
+      for (const [opcode, length, limit] of [[0x9, 126, undefined], [0xa, 60_000, undefined], [0x8, 126, undefined], [0x1, 1001, 1000], [0x0, 1001, 1000]] as Array<[number, number, number | undefined]>) {
+        const server = new EventEmitter() as any;
+        const routes = new Map<string, any>([['/ws', { message() {} }]]);
+        attachNodeWebSocket(server, { routes, adapter: { open() {}, message() {}, close() {} } } as any, new Set(), true, undefined, limit);
+        const sock = makeSock();
+        server.emit('upgrade', { method: 'GET', url: '/ws', headers: { upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': VALID_KEY } }, sock, Buffer.alloc(0));
+        await new Promise((r) => setTimeout(r, 10));
+        expect(sock.destroyed).toBe(false);
+        // Only the header: 16 bits of length, and the mask
+        sock.emit('data', Buffer.from([0x80 | opcode, 0x80 | 126, length >> 8, length & 255, 1, 2, 3, 4]));
+        const last: Buffer = sock.written.at(-1);
+        expect([opcode, sock.destroyed, last.readUInt16BE(2)]).toEqual([opcode, true, opcode < 8 ? 1009 : 1002]);
+      }
+    });
+
     it('[HIGH] handles socket error during async __validateUpgrade without crashing and bails out when destroyed', async () => {
       const server = new EventEmitter() as any;
       let openCalled = false;

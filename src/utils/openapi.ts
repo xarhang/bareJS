@@ -1,3 +1,4 @@
+import { PATH_PARAMS } from '../core/route-path';
 import { SharedSchemas } from './schema-refs';
 import { objectSchemaProps, unwrapZod, zodArrayElement, zodTypeName } from '../security/zod-compat';
 
@@ -164,7 +165,7 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
 
     const normRoutePath = ('/' + route.path).replace(/\/+/g, '/');
     const openApiPath = normRoutePath
-      .replace(/(^|\/):([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??(?=\/|$)/g, '$1{$2}')
+      .replace(PATH_PARAMS, '$1{$2}')
       .replace(/\/\*$/, '/{wildcard}');
 
     if (!paths[openApiPath]) paths[openApiPath] = {};
@@ -229,9 +230,8 @@ export const generateOpenAPISpec = (routes: any[], options: OpenAPIOptions = {})
     }
 
     const pathParams: any[] = [];
-    const paramMatches = normRoutePath.matchAll(/(?:^|\/):([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??(?=\/|$)/g);
-    for (const m of paramMatches) {
-      const pName = m[1]!;
+    for (const m of normRoutePath.matchAll(PATH_PARAMS)) {
+      const pName = m[2]!;
       const pProp = paramSchemaObj?.properties?.[pName] || { type: 'string' };
       pathParams.push({
         name: pName,

@@ -440,7 +440,7 @@ const runPages = async (c: Extract<Case, { kind: 'pages' }>, t: Target): Promise
   const [body, env] = [clean(c.body), clean(c.env)];
   const r: Response = await cloudflarePages(app)({ request: new Request('http://localhost/x', { method: 'POST', body: Buffer.from(body) }), env: { NAME: env }, params: {}, data: {}, next: async () => new Response('next'), waitUntil: (p: Promise<any>) => { waited.push(p); } });
   const got: any = await r.json();
-  if (got.body !== body.replace(/^\uFEFF/, '') || got.env !== env) fail('modules: cloudflarePages() gives the app another body or env', { got, body, env });
+  if (got.body !== await new Request('http://localhost/x', { method: 'POST', body: Buffer.from(body) }).text() || got.env !== env) fail('modules: cloudflarePages() gives the app another body or env', { got, body, env });
   if (!same(await Promise.all(waited), Array.from({ length: waits }, (_, i) => i))) fail('modules: cloudflarePages() loses waitUntil()', { waited: waited.length, waits });
   return [`pages:${waits}`];
 };

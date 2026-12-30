@@ -40,6 +40,9 @@ export const fixRequestUrl = (req: Request): string | undefined => {
   return origin;
 };
 
+/** Each `:name`, `:name?`, `:name{regex}` and `:name{regex}?` of a route. A name can hold any letter, as `:user-id` does. */
+export const PATH_PARAMS = /(^|\/):([^/{?]+)(?:\{[^/]*\})?(\?)?(?=\/|$)/g;
+
 /** The paths of a route with optional `:param?` parts: `/:lang?/docs` gives `/docs` and `/:lang/docs`. */
 export const expandOptional = (fullPath: string): string[] => {
   if (!fullPath.includes('?')) return [fullPath];

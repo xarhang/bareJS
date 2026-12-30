@@ -39,6 +39,8 @@ const answer = (ends: string, own: Record<string, string> = {}) => (ctx: any): a
   return new Response('hi', { status: 200 });
 };
 const statusOf = (ends: string): number => ({ json: 200, response: 200, own: 200, shared: 201, null: 204, throw: 418, missing: 404 })[ends as Ends];
+/** The text with a BOM at its start, which `text()` leaves out, but not on Deno. */
+const exact = async (r: Response): Promise<string> => new TextDecoder('utf-8', { ignoreBOM: true }).decode(await r.arrayBuffer());
 const ask = (app: any, path = '/x', init: RequestInit = {}): Promise<Response> => Promise.resolve(app.fetch(new Request(`http://localhost${path}`, init)));
 
 const runSecure = async (c: Extract<Case, { kind: 'secure' }>, t: Target): Promise<string[]> => {
@@ -103,14 +105,15 @@ const runCsrf = async (c: Extract<Case, { kind: 'csrf' }>, t: Target): Promise<s
     const method = q.method === 'HEAD' ? 'GET' : q.method;
     const [a, b] = [q.cookieTok, q.headTok].map((x) => byteSafe(x).replace(/[;,"\\ %]/g, '')) as [string, string];
     const right = q.name === 'right';
-    const headers: Record<string, string> = { origin: 'http://localhost', host: 'localhost' };
-    if (a) headers.cookie = `other=1; ${right ? cookieName ?? 'csrf_token' : 'csrf_token'}=${a}`;
-    if (b) headers[right ? headerName ?? 'x-csrf-token' : 'x-csrf-token'] = b;
+    // Not a plain object: a header can be called __proto__
+    const headers = new Map([['origin', 'http://localhost'], ['host', 'localhost']]);
+    if (a) headers.set('cookie', `other=1; ${right ? cookieName ?? 'csrf_token' : 'csrf_token'}=${a}`);
+    if (b) headers.set(right ? headerName ?? 'x-csrf-token' : 'x-csrf-token', b);
     const named = right || (!cookieName && !headerName);
     if (!named && (cookieName === 'csrf_token' || !cookieName || !headerName || headerName.toLowerCase() === 'x-csrf-token')) continue;
     const good = ignored.includes(method) || !c.need || (named && a !== '' && a === b);
     ran = 0;
-    const r = await ask(app, '/x', { method, headers });
+    const r = await ask(app, '/x', { method, headers: new Headers([...headers]) });
     if ((ran === 1) !== good || r.status !== (good ? 200 : 403)) fail(ran ? 'options: csrf() lets a request without the right token in' : 'options: csrf() refuses a good request', { method, a, b, right, status: r.status, body: await r.text() });
     seen.push(`csrf:${c.side}:${good}:${c.need}`);
   }
@@ -420,7 +423,7 @@ const runEdge = async (c: Extract<Case, { kind: 'edge' }>, t: Target): Promise<s
   if (gone !== (c.what === 'signal' || c.what === 'late' ? 1 : 0)) fail('options: onAbort() runs another number of times', { gone, what: c.what });
   if (r.status !== 200) fail('options: a handler with appendHeader() fails', { status: r.status, body: await r.text() });
   const body: any = await r.json();
-  if (c.what === 'env' && body.text !== clean(c.body).replace(/^\uFEFF/, '')) fail('options: textBody() reads another text', { got: body.text, sent: c.body });
+  if (c.what === 'env' && body.text !== await new Request('http://x.test/x', { method: 'POST', body: clean(c.body) }).text()) fail('options: textBody() reads another text', { got: body.text, sent: c.body });
   if (vals.length > 0 && !['content-type', 'vary', 'content-length'].includes(name.toLowerCase())) {
     const sent = vals.map((v) => v.replace(/[^\x20-\x7e\r\n]/g, '').replace(/[\r\n\0]+/g, '').trim());
     const got = name.toLowerCase() === 'set-cookie' ? r.headers.getSetCookie() : r.headers.get(name);
@@ -445,11 +448,10 @@ const runHtml = async (c: Extract<Case, { kind: 'html' }>, t: Target): Promise<s
     const { html, raw } = await t.lib(c.from === 'html' ? 'html' : c.from === 'edge' ? 'edge' : undefined);
     r = html`<p title="${val}">${[val, raw('<b>1</b>')]}</p>`.toResponse(status, headers);
     want = `<p title="${esc(val)}">${esc(val)}<b>1</b></p>`;
-    if ((await raw(val).toResponse().text()) !== val.replace(/^\uFEFF/, '')) fail('options: raw() changes its text', val);
+    if (await exact(raw(val).toResponse()) !== val) fail('options: raw() changes its text', val);
   }
-  const got = (await r.text()).replace(/^\ufeff/, '').replace(/&#0*39;|&#x27;|&apos;/gi, "'");
-  // Some runtimes drop a mark at the start
-  if (got !== want.replace(/^\ufeff/, '')) fail('options: a page has other text than it was given', { from: c.from, got, want });
+  const got = (await exact(r)).replace(/&#0*39;|&#x27;|&apos;/gi, "'");
+  if (got !== want) fail('options: a page has other text than it was given', { from: c.from, got, want });
   if (r.status !== status || (type ? r.headers.get('content-type') !== type : !/^text\/html; ?charset=utf-8$/i.test(r.headers.get('content-type') ?? '')) || (r.headers.get('x-mine') ?? '') !== headers['X-Mine']) fail('options: a page has another status or other headers', { from: c.from, status: r.status, headers: [...r.headers] });
   return [`html:${c.from}`];
 };

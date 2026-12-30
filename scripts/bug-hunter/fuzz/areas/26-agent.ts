@@ -260,9 +260,11 @@ const runBridge = async (c: Bridge, t: Target): Promise<string[]> => {
   }
   if (new Set(got).size !== got.length || got.some((n) => c.drop.includes(n) || (c.keep && !n.includes(c.keep))) || (c.most >= 0 && got.length > c.most)) fail('agent: the options of toolsFromMcp() pick other tools', { got, drop: c.drop, keep: c.keep, most: c.most });
   const answers = await Promise.all(tools.map((x) => x.execute(c.via === 'fake' ? { v: arg } : { body: { v: arg }, v: arg }, { context: {} })));
+  // A TextDecoder of Deno loses a BOM at the start of any piece of a stream
+  const plain = (x: string): string => (typeof (globalThis as any).Deno === 'undefined' ? x : x.replaceAll('\uFEFF', ''));
   for (const [i, a] of answers.entries()) {
-    const v = JSON.parse(a);
-    if (c.via === 'fake' ? !same(v, [got[i], arg]) : v.v !== arg || v.auth !== c.auth) fail('agent: a tool gives the answer of another call', { tool: got[i], got: v, arg });
+    const v = JSON.parse(plain(a));
+    if (c.via === 'fake' ? !same(v, [plain(got[i]!), plain(arg)]) : v.v !== plain(arg) || v.auth !== c.auth) fail('agent: a tool gives the answer of another call', { tool: got[i], got: v, arg });
   }
   if (c.via === 'app' && new Set(answers.map((a) => JSON.parse(a).at)).size !== answers.length) fail('agent: a tool gives the answer of another call', answers);
   if (c.stop === 'during' && c.via !== 'app' && tools.length > 0) {

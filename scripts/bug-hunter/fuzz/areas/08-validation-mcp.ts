@@ -265,6 +265,14 @@ const first = <X>(list: X[], fn: (x: X, i: number) => string | null): string | n
   return why;
 };
 
+/** Does an intersection that refuses the object `v` accept it without the fields that no member declares, as when `dependentRequired` asks about one of them? */
+const fitsWithout = (s: S, v: any, c: Ref): boolean => {
+  const x = s.t === 'ref' ? c.defs[s.ref!]! : s;
+  if (x.t !== 'inter' || !isObj(v)) return false;
+  const objs = x.list!.filter((m) => m.t === 'obj' || m.t === 'rec' || m.t === 'pats');
+  const keys = Object.keys(v).filter((k) => fieldsOf(objs, k).length > 0);
+  return objs.length > 0 && keys.length < Object.keys(v).length && bad(x, Object.fromEntries(keys.map((k) => [k, v[k]])), c) === null;
+};
 /** The schemas that apply to `v` at the same time. `open`: one of them allows any field. */
 const shapes = (list: S[], v: any, c: Ref): { objs: S[]; arrs: S[]; open: boolean; mixed: boolean } => {
   const relaxed: Ref = (c.loose ??= { engine: c.engine, defs: c.defs, relax: true });
@@ -276,6 +284,7 @@ const shapes = (list: S[], v: any, c: Ref): { objs: S[]; arrs: S[]; open: boolea
       const fits = s.list!.filter((x) => bad(x, v, c) === null);
       const loose = s.list!.filter((x) => bad(x, v, relaxed) === null);
       if (fits.length !== loose.length || fits.some((x) => !loose.includes(x)) || (s.one && loose.length !== 1)) out.mixed = true;
+      if (s.list!.some((x) => !loose.includes(x) && fitsWithout(x, v, relaxed))) out.mixed = true;
       return (c.engine === 'zod' ? fits.slice(0, 1) : loose).forEach((x) => add(x, true));
     }
     if (s.t === 'obj' || s.t === 'rec' || s.t === 'pats') out.objs.push(s);

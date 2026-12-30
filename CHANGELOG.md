@@ -33,6 +33,7 @@ All notable changes to **BareJS** are documented in this file.
 - **Zod 3**: a wrong field named `toString` or `valueOf` gets `400`. It got `500`.
 - **`listenCluster()` on Bun and Linux**: a worker that was busy for a moment gets new connections again. Sometimes it got none until another worker was busy, so with two workers one did all the work.
 - **`listenCluster()` on Bun**: workers that are still starting when the main process is killed end too. They started a cluster of their own, which kept the port and went on serving the old version of the app.
+- **`bareTransformer`** refuses more regular expressions from the other side that can take long on a short text, such as `a{0,99}aa*ba*$`: two open repeats together with a wide `{0,99}`.
 - **Request bodies**: a `Content-Type` such as `text/plain, application/x+json`, which is not one valid type, is no longer read as JSON.
 - **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
 

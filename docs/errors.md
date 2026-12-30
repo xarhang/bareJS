@@ -186,7 +186,7 @@ if (!res.ok) {
 }
 ```
 
-**What to do:** Correct the handler or the schema. A database that gives an ID as text is a common reason. In production, the reply has only `"message": "Internal Server Error"`, so reproduce it with `NODE_ENV` unset.
+**What to do:** Correct the handler or the schema. A database that gives an ID as text is a common reason. In production, the reply has only `"message": "Internal Server Error"`, so reproduce it with `NODE_ENV` unset. In `ctx.sse()` and generators, the status is already sent, so the stream ends with an error in place of this reply.
 
 ## Protection
 

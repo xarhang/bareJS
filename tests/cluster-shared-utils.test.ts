@@ -47,7 +47,7 @@ describe.skipIf(!ON_BUN || process.platform !== 'linux')('state shared by the wo
   let main: ChildProcess | undefined;
 
   const get = async (path: string): Promise<string> =>
-    (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { connection: 'close' }, keepalive: false } as RequestInit)).text();
+    (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { connection: 'close' }, keepalive: false, signal: AbortSignal.timeout(8000) } as RequestInit)).text();
   const lines = () => readFileSync(log, 'utf8').split('\n').filter(Boolean);
   /** Asks for `path` until both workers have answered. */
   const onBoth = async (path: string): Promise<void> => {

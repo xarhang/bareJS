@@ -519,7 +519,9 @@ const runStrip = async (c: Case, t: Target): Promise<string[]> => {
   const get = (ctx: any) => values[Number(ctx.query.i)];
   const handlers: Record<string, any> = {
     object: (ctx: any) => get(ctx), json: (ctx: any) => ctx.json(get(ctx)), async: async (ctx: any) => { await sleep(0); return get(ctx); },
-    asyncjson: async (ctx: any) => { await sleep(0); return ctx.json(get(ctx)); }, status: (ctx: any) => get(ctx)
+    asyncjson: async (ctx: any) => { await sleep(0); return ctx.json(get(ctx)); }, status: (ctx: any) => get(ctx),
+    sse: (ctx: any) => ctx.sse((async function* () { yield { data: get(ctx) }; })()), send: (ctx: any) => ctx.sse((push: any, close: any) => { push(get(ctx), 'e', '1'); close(); }),
+    generator: async function* (ctx: any) { yield get(ctx); }
   };
   try {
     if (c.how === 'body') app.post('/x', { body: schema, stripUnknown: true }, (ctx: any) => Response.json(ctx.body));
@@ -529,7 +531,13 @@ const runStrip = async (c: Case, t: Target): Promise<string[]> => {
   const seen: string[] = [];
   for (let i = 0; i < values.length; i++) {
     const v = values[i];
-    const res = c.how === 'body' ? await send('/x', 'POST', JSON_TYPE, JSON.stringify(v)) : await send(`/x?i=${i}`);
+    const streams = ['sse', 'send', 'generator'].includes(c.how);
+    // A value that does not match cuts the stream off, which is the 500 of a reply that has begun
+    const res = c.how === 'body' ? await send('/x', 'POST', JSON_TYPE, JSON.stringify(v)) : await send(`/x?i=${i}`).catch((e) => { if (!streams) throw e; return { status: 500, body: '{}' }; });
+    if (streams && res.status === 200) {
+      res.body = res.body.split('\n').filter((line) => line && !/^(?:id|event): /.test(line)).map((line) => line.replace(/^data: /, '')).join('');
+      if (res.body === '') Object.assign(res, { status: 500, body: '{}' });
+    }
     const about = { engine, how: c.how, value: JSON.stringify(v).slice(0, 400), schema: JSON.stringify(toJson(s)).slice(0, 500), status: res.status, answer: res.body.slice(0, 300) };
     const place = c.how === 'body' ? 'stripUnknown' : 'response';
     seen.push(`strip:${c.how}:${engine}:${res.status}:${Math.min(3, depthOf(v) >> 4)}`);
@@ -552,6 +560,8 @@ const runStrip = async (c: Case, t: Target): Promise<string[]> => {
     if ('p' in want && canon(JSON.parse(res.body)) !== canon(clear) && ![JSON.parse(res.body), ...(mayKeep(s, v, ref) ? [unplant(JSON.parse(res.body))] : [])].some((x) => canon(x) === canon(want.p) || canon(x) === canon(unplant(want.p)))) fail(`validation: ${place} drops or changes a declared field (${engine})`, { ...about, want: canon(want.p).slice(0, 300) });
     // An answer that fits after unknown fields were removed is right too
     if ('no' in want && c.how !== 'body' && res.status === 200 && sure(() => bad(s, JSON.parse(res.body), ref)) === null) continue;
+    // An event that fits as the whole event is cleaned as one
+    if ('no' in want && (c.how === 'sse' || c.how === 'send') && res.status === 200) continue;
     if ('no' in want && res.status !== want.no) fail(`validation: ${place} lets a wrong value through (${engine})`, about);
   }
   return seen;
@@ -1032,7 +1042,7 @@ const area: Area<Case> = {
       if (endless(tidied)) defs.length = 0;
       const far = defs.length > 0 && r.bool(0.5) ? r.int(5, 80) : 0;
       const docs = Array.from({ length: r.int(1, 5) }, () => ({ json: JSON.stringify(genValue(r, tidyRoot(schema, engine, defs.length), defs.length ? tidied : [], far)) ?? 'null' })).filter((d) => d.json.length < 6000);
-      return { kind, engine, wait: r.bool(0.2), how: r.pick(kind === 'check' ? ['route', 'route', 'direct', 'auto', 'strip'] : ['object', 'json', 'async', 'asyncjson', 'status', 'body', 'body']), ...(kind === 'strip' ? { env } : {}), defs, schema, docs };
+      return { kind, engine, wait: r.bool(0.2), how: r.pick(kind === 'check' ? ['route', 'route', 'direct', 'auto', 'strip'] : ['object', 'json', 'async', 'asyncjson', 'status', 'body', 'body', 'sse', 'send', 'generator']), ...(kind === 'strip' ? { env } : {}), defs, schema, docs };
     }
     const scalar = (): S => r.pick<() => S>([() => ({ t: 'string', ...(r.bool() ? { max: r.int(0, 4) } : {}) }), () => ({ t: 'number', ...(r.bool() ? { min: 0, max: r.int(1, 50) } : {}) }), () => ({ t: 'int' }), () => ({ t: 'bool' }), () => ({ t: 'any' }), () => ({ t: 'union', list: [scalar(), scalar()] }), () => ({ t: 'arr', s: scalar() })])();
     if (kind === 'parts') {

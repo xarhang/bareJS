@@ -136,6 +136,32 @@ export interface RouteSchemas {
 }
 
 export type CheckResult = { ok: boolean; data?: any; error?: any };
+/** Checks a reply, and leaves out what its schema does not name. `_chunk` does it for a part of a stream, and throws when it does not fit. */
+interface ResponseFilter {
+  (val: any, status?: number): any;
+  _chunk?: (val: any, status: number, event?: Record<string, unknown>) => any;
+}
+
+/** Whether a part of a stream can have fields. Text, numbers, dates and bytes are sent as they are. */
+const hasFields = (val: unknown): boolean =>
+  val !== null && typeof val === 'object' && !(val instanceof Date || val instanceof URL || val instanceof ArrayBuffer || val instanceof Blob || ArrayBuffer.isView(val));
+
+/** The iterator that a handler returned, with every part of it through `filter`. */
+const filteredParts = (parts: any, filter: (val: any) => any): any => ({
+  async next() {
+    const step = await parts.next();
+    if (step.done) return step;
+    try {
+      return { done: false, value: await filter(step.value) };
+    } catch (e) {
+      await parts.return?.();
+      throw e;
+    }
+  },
+  return: (val: any) => Promise.resolve(parts.return?.(val)).then(() => ({ done: true, value: val })),
+  [Symbol.asyncIterator]() { return this; }
+});
+
 export type SchemaChecker = (val: any) => CheckResult | Promise<CheckResult>;
 
 /** BareJS exported `unwrapSchema`. */
@@ -343,21 +369,26 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
     });
   };
 
-  const createResponseFilter = (rawSchema: any): ((val: any, status?: number) => any) => {
+  const createResponseFilter = (rawSchema: any): ResponseFilter => {
     const schema = unwrapSchema(rawSchema);
     if (isStatusResponseMap(schema)) {
-      const byStatus = new Map<number, (val: any, status?: number) => any>();
+      const byStatus = new Map<number, ResponseFilter>();
       for (const [codeStr, subSchema] of Object.entries(schema)) {
         const code = Number(codeStr);
         if (Number.isInteger(code) && code >= 100 && code <= 599) {
           byStatus.set(code, createResponseFilter(subSchema));
         }
       }
-      return (val: any, status?: number) => {
+      const pick: ResponseFilter = (val: any, status?: number) => {
         const code = status ?? (val instanceof Response ? val.status : 200);
         const filter = byStatus.get(code);
         return filter ? filter(val, code) : val;
       };
+      pick._chunk = (val, status, event) => {
+        const filter = byStatus.get(status);
+        return filter ? filter._chunk!(val, status, event) : val;
+      };
+      return pick;
     }
 
     const check = compileSingleSchema(schema);
@@ -375,23 +406,45 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
       return r.data;
     };
 
-    return (val: any) => {
-      if (val instanceof Response) return val;
+    const stripped = (val: any): CheckResult | Promise<CheckResult> => {
       let filtered = val;
       if (project) {
         try {
           filtered = project(val);
         } catch (e) {
-          if (e instanceof RangeError) return finalize({ ok: false, error: { message: 'Value is nested too deeply' } });
+          if (e instanceof RangeError) return { ok: false, error: { message: 'Value is nested too deeply' } };
           throw e;
         }
       }
-      const r = check(filtered);
-      if (r && typeof (r as any).then === 'function') {
-        return (r as Promise<CheckResult>).then(finalize);
-      }
-      return finalize(r as CheckResult);
+      return check(filtered);
     };
+    const isLater = (r: any): r is Promise<CheckResult> => typeof r?.then === 'function';
+
+    const chunk = (val: any, _status: number, event?: Record<string, unknown>): any => {
+      if (!hasFields(val)) return val;
+      const refuse = (r: CheckResult): never => {
+        throw new Error(`A part of a streamed reply does not match the response schema: ${JSON.stringify(r.error)}`);
+      };
+      const first = stripped(val);
+      // The schema names the data of an event, or the whole event: `{ data }`
+      const asEvent = (r: CheckResult): any => {
+        if (r.ok) return r.data;
+        if (!event) return refuse(r);
+        const whole = stripped({ ...event, data: val });
+        const pick = (w: CheckResult): any => (w.ok && w.data?.data !== undefined ? w.data.data : refuse(r));
+        return isLater(whole) ? whole.then(pick) : pick(whole);
+      };
+      return isLater(first) ? first.then(asEvent) : asEvent(first);
+    };
+
+    const filter: ResponseFilter = (val: any) => {
+      if (val instanceof Response) return val;
+      if (val !== null && typeof val === 'object' && typeof val.next === 'function') return filteredParts(val, (part) => chunk(part, 200));
+      const r = stripped(val);
+      return isLater(r) ? r.then(finalize) : finalize(r);
+    };
+    filter._chunk = chunk;
+    return filter;
   };
 
   const schemaValidator = (schemas: RouteSchemas): Middleware => {

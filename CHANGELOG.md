@@ -27,7 +27,8 @@ All notable changes to **BareJS** are documented in this file.
 - **`mcp()`**: without `auth`, `GET /mcp` lists the tools, resources and prompts only when it is opened on `localhost`, an IP address or a host in `allowedOrigins`. A website could read them from a server on your machine through DNS rebinding. `POST` already refused such pages.
 - **`devtools()`** answers `403` when it is opened under a host name other than `localhost`, unless the name is in the new option `allowedHosts`. IP addresses work as before. A website could read the requests of an app on your machine, and send them again, through DNS rebinding.
 - **Validation errors** of Zod, Valibot, ArkType and other Standard Schema libraries: an answer lists at most 1,000 errors, and about 100,000 characters. A body of 22 KB could get an answer of 20 MB.
-- **Zod**: a wrong field named `toString` or `valueOf` gets `400`. It got `500`.
+- **Zod 3**: a wrong field named `toString` or `valueOf` gets `400`. It got `500`.
+- **`ctx.sse()` and generators** follow the `response` schema of the route, as `ctx.json()` does: a field that the schema does not name is not sent. The schema describes the data of an event, or the whole event as `{ data }`. An event that does not match ends the stream. `ctx.sse()` sent every field before, and a generator with a schema answered `500`.
 - **Request bodies**: a `Content-Type` such as `text/plain, application/x+json`, which is not one valid type, is no longer read as JSON.
 - **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
 

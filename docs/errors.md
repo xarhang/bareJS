@@ -531,6 +531,9 @@ app.post('/login', loginLimit, () => ({ ok: true }));
 ### Why did `barejs/devtools` return `404` in production?
 `devtools()` automatically disables itself when `NODE_ENV=production` for security. Pass `devtools({ enabled: true })` only if you explicitly protect `/__bare` behind auth/VPN.
 
+### Why does `barejs/devtools` return `403`?
+You opened it under a name, such as that of a tunnel or `myapp.local`. Add the name: `devtools({ allowedHosts: ['myapp.local'] })`. Without this check, a website could point its own name at your machine and read your requests (DNS rebinding). `localhost` and IP addresses always work.
+
 ### Why did `barejs/edge` fail to import `node:fs`?
 `barejs/edge` is intentionally zero-Node (zero `node:*` imports) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.
 

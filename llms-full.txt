@@ -2450,6 +2450,7 @@ Mount it **after** the routes, so that it sees all of them. A tool is named `det
 | `redactHeaders` | `string[]` | — | More headers whose value is hidden. Headers that DevTools does not know are always hidden. |
 | `showHeaders` | `string[]` | — | Unknown headers whose value is shown. |
 | `allowReplay` | `boolean` | `true` | Offer a button that sends a request again inside the app. |
+| `allowedHosts` | `string[]` | — | Names under which it may be opened, besides `localhost` and IP addresses, e.g. `['myapp.local']`. `'.example.dev'` also allows the names below it, `'*'` any. |
 
 ### `defineWorkflow(name, run, options)`
 Inside `run(input, step)`: `step.run(id, fn)`, `step.sleep(id, ms)`, `step.waitForEvent(id, eventName)`. On the workflow: `start()`, `resume()`, `resumeDue()`, `sendEvent(runId, event, payload, { bufferIfNotFound? })`, and `status(runId)`, which returns `{ runId, name, status, input, output, error, waitingFor, wakeAt }` (the result is in `output`).
@@ -3234,6 +3235,9 @@ app.post('/login', loginLimit, () => ({ ok: true }));
 
 ### Why did `barejs/devtools` return `404` in production?
 `devtools()` automatically disables itself when `NODE_ENV=production` for security. Pass `devtools({ enabled: true })` only if you explicitly protect `/__bare` behind auth/VPN.
+
+### Why does `barejs/devtools` return `403`?
+You opened it under a name, such as that of a tunnel or `myapp.local`. Add the name: `devtools({ allowedHosts: ['myapp.local'] })`. Without this check, a website could point its own name at your machine and read your requests (DNS rebinding). `localhost` and IP addresses always work.
 
 ### Why did `barejs/edge` fail to import `node:fs`?
 `barejs/edge` is intentionally zero-Node (zero `node:*` imports) for Cloudflare Workers / Vercel Edge / Deno Deploy. Use `barejs` (or `barejs/node`) for Node/Bun server APIs like `file()` or `staticFile()`.

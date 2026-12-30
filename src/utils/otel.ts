@@ -31,7 +31,7 @@ export interface OtlpExporterOptions {
 export interface OtlpExporter {
   /** Push a BareJS `TracingSpan` into the OTLP batch buffer. */
   record(span: TracingSpan): void;
-  /** Flush all buffered spans immediately to the OTLP endpoint. */
+  /** Sends all buffered spans to the OTLP endpoint, and waits for the exports that run already. `false` when one failed. */
   flush(): Promise<boolean>;
   /** Stop the periodic flush timer and flush remaining spans. */
   stop(): Promise<void>;
@@ -118,7 +118,8 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
   const maxBuffered = Math.max(MAX_BUFFERED, batchSize);
 
   let buffer: BufferedSpan[] = [];
-  let active = 0;
+  /** Exports that have not ended yet. */
+  const running = new Set<Promise<boolean>>();
   let dropped = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -130,11 +131,7 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
     } catch {}
   };
 
-  const flush = async (): Promise<boolean> => {
-    if (buffer.length === 0) return true;
-    const batch = buffer;
-    buffer = [];
-    active++;
+  const send = async (batch: BufferedSpan[]): Promise<boolean> => {
     if (dropped > 0) {
       report(new Error(`[BareJS OTLP] Dropped ${dropped} spans: the collector is too slow or down`));
       dropped = 0;
@@ -156,19 +153,32 @@ export const createOtlpExporter = (options: OtlpExporterOptions): OtlpExporter =
     } catch (err) {
       report(err);
       return false;
-    } finally {
-      active--;
-      flushFullBatch();
     }
   };
 
+  const startExport = (): void => {
+    const batch = buffer;
+    buffer = [];
+    const done: Promise<boolean> = send(batch).finally(() => {
+      running.delete(done);
+      flushFullBatch();
+    });
+    running.add(done);
+  };
+
   const flushFullBatch = (): void => {
-    if (buffer.length >= batchSize && active < MAX_EXPORTS) void flush();
+    if (buffer.length >= batchSize && running.size < MAX_EXPORTS) startExport();
+  };
+
+  /** Also waits for the exports that run already: the process may end right after it. */
+  const flush = async (): Promise<boolean> => {
+    if (buffer.length > 0) startExport();
+    return (await Promise.all(running)).every(Boolean);
   };
 
   if (flushIntervalMs > 0) {
     timer = setInterval(() => {
-      if (buffer.length > 0 && active < MAX_EXPORTS) void flush();
+      if (buffer.length > 0 && running.size < MAX_EXPORTS) startExport();
     }, timerMs(flushIntervalMs));
     if (typeof (timer as any).unref === 'function') (timer as any).unref();
   }

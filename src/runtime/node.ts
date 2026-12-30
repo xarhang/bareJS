@@ -670,7 +670,8 @@ export const nodeDriver: RuntimeDriver = {
     }
 
     if (opts.ws) {
-      attachNodeWebSocket(server, opts.ws, activeWsSockets, false, (deliver) => createWsRelay(opts, deliver));
+      attachNodeWebSocket(server, opts.ws, activeWsSockets, false, (deliver) => createWsRelay(opts, deliver),
+        opts.wsMaxPayloadLength != null ? Math.max(1, Number(opts.wsMaxPayloadLength)) : undefined);
     }
 
     const listenOpts: any = { port: opts.port, host: opts.hostname };

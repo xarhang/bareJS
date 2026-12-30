@@ -1,4 +1,4 @@
-import { encodeRoutePath } from './route-path';
+import { encodeRoutePath, expandOptional } from './route-path';
 import { findRouteIssues } from "./route-diagnostics";
 import {
   type Context,
@@ -159,43 +159,6 @@ export class RouterCore {
     public groupMiddleware: any[] = []
   ) { }
 
-  private static expandOptionalPaths(fullPath: string): string[] {
-    if (!fullPath.includes('?')) return [fullPath];
-    const parts = fullPath.split('/').filter(Boolean);
-    const hasOptParam = parts.some((p) => p.startsWith(':') && p.endsWith('?'));
-    if (!hasOptParam) return [fullPath];
-
-    let paths: string[] = [''];
-    let i = 0;
-    while (i < parts.length) {
-      const part = parts[i]!;
-      if (part.startsWith(':') && part.endsWith('?')) {
-        let j = i;
-        while (j < parts.length && parts[j]!.startsWith(':') && parts[j]!.endsWith('?')) j++;
-        const prefixes: string[] = [''];
-        let acc = '';
-        for (let k = i; k < j; k++) {
-          acc += '/' + parts[k]!.slice(0, -1);
-          prefixes.push(acc);
-        }
-        const next: string[] = [];
-        for (let p = 0; p < paths.length; p++) {
-          for (let q = 0; q < prefixes.length; q++) {
-            next.push(paths[p]! + prefixes[q]!);
-          }
-        }
-        paths = next;
-        i = j;
-      } else {
-        for (let p = 0; p < paths.length; p++) {
-          paths[p] = paths[p]! + '/' + part;
-        }
-        i++;
-      }
-    }
-    return Array.from(new Set(paths));
-  }
-
   private httpRoutes(): { method: string; path: string }[] {
     return this.routes.map((r) => ({ method: r.method, path: r.path || "/" }));
   }
@@ -251,7 +214,7 @@ export class RouterCore {
       }
     }
 
-    const expanded = RouterCore.expandOptionalPaths(fullPath || "");
+    const expanded = expandOptional(fullPath || "");
     const upperMethod = method.toUpperCase();
     for (let i = 0; i < expanded.length; i++) {
       this.routes.push({

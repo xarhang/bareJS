@@ -93,7 +93,8 @@ export function attachNodeWebSocket(
   wsCfg: NonNullable<ServeOptions['ws']>,
   activeWsSockets: Set<any>,
   forceNative = false,
-  createRelay?: (deliver: (topic: string, data: any) => void) => WsRelay | undefined
+  createRelay?: (deliver: (topic: string, data: any) => void) => WsRelay | undefined,
+  maxPayload = MAX_WS_FRAME
 ): void {
   let wssPromise: Promise<any> | null = null;
   const getWss = () => {
@@ -101,7 +102,7 @@ export function attachNodeWebSocket(
     if (!wssPromise) {
       const wsPkg = 'ws';
       wssPromise = import(wsPkg).then(
-        (m: any) => new m.WebSocketServer({ noServer: true, maxPayload: MAX_WS_FRAME }),
+        (m: any) => new m.WebSocketServer({ noServer: true, maxPayload }),
         () => null
       );
     }
@@ -186,7 +187,7 @@ export function attachNodeWebSocket(
       const total = used + chunk.length;
       let start = store ? buf.byteOffset - store.byteOffset : 0;
       if (!store || start + total > store.length) {
-        store = Buffer.allocUnsafe(Math.max(total, Math.min(total * 2, MAX_WS_FRAME + 14)));
+        store = Buffer.allocUnsafe(Math.max(total, Math.min(total * 2, maxPayload + 14)));
         start = 0;
         buf.copy(store, 0);
       }
@@ -285,7 +286,7 @@ export function attachNodeWebSocket(
         } else if (payloadLen === 127) {
           if (buf.length < 10) return;
           const bigLen = buf.readBigUInt64BE(2);
-          if (bigLen > BigInt(MAX_WS_FRAME)) {
+          if (Number(bigLen) > maxPayload) {
             wsWrapper.close(1009, 'Message too big');
             socket.destroy();
             return;
@@ -294,7 +295,8 @@ export function attachNodeWebSocket(
           offset = 10;
         }
 
-        if (payloadLen > MAX_WS_FRAME) {
+        // A ping is no message, and has up to 125 bytes
+        if (payloadLen > (opcode < 8 ? maxPayload : 125)) {
           wsWrapper.close(1009, 'Message too big');
           socket.destroy();
           return;
@@ -383,7 +385,7 @@ export function attachNodeWebSocket(
             return;
           }
           fragTotal += payload.length;
-          if (fragTotal > MAX_WS_FRAME || fragChunks.length >= MAX_WS_FRAGMENTS) {
+          if (fragTotal > maxPayload || fragChunks.length >= MAX_WS_FRAGMENTS) {
             wsWrapper.close(1009, 'Message too big');
             socket.destroy();
             return;

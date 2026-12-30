@@ -2,125 +2,13 @@
 # has neither a rule in fuzz/areas nor a line here. Write a rule when the code reads data from outside, keeps state, waits, or
 # holds memory. A reason is a line that starts with "##", for all names below it.
 
-## A constant, or a check of the runtime at the start
-html/RAW_BRAND jsx/JSX_BRAND grpc/DEFAULT_MAX_MESSAGE_BYTES grpc/DEFAULT_MAX_PROTO_DEPTH grpc/assertGrpcRuntime
+## A constant without behaviour of its own
+html/RAW_BRAND jsx/JSX_BRAND grpc/DEFAULT_MAX_MESSAGE_BYTES
 
-## A part of route schemas: areas 8, 20 and 22 run it through routes
-createResponseFilter isStatusResponseMap schemaValidator schemaValidator.body schemaValidator.query schemaValidator.params
-schemaValidator.headers schemaValidator.cookies schemaValidator.response schemaValidator.stripUnknown schemaValidator.detail
-schemaValidator.detail.summary schemaValidator.detail.description schemaValidator.detail.tags schemaValidator.detail.mcp
-schemaValidator.maxBodySize
-
-## Gives what the app or the server has set, without data of a client
-BareJS.docs.servers BareJS.docs.servers.url BareJS.docs.servers.description BareJS.docs.securitySchemes
-BareJS.docs.excludePaths generateOpenAPISpec.servers generateOpenAPISpec.servers.url generateOpenAPISpec.servers.description
-generateOpenAPISpec.securitySchemes generateOpenAPISpec.excludePaths healthcheck healthcheck.path healthcheck.readyPath
-healthcheck.version healthcheck.checks serverTiming edge/BareEdge.docs.version edge/BareEdge.docs.description
-edge/BareEdge.docs.servers edge/BareEdge.docs.servers.url edge/BareEdge.docs.servers.description edge/BareEdge.docs.tags
-edge/BareEdge.docs.tags.name edge/BareEdge.docs.tags.description edge/BareEdge.docs.securitySchemes
-edge/BareEdge.docs.security edge/BareEdge.docs.excludePaths edge/generateOpenAPISpec edge/generateOpenAPISpec.title
-edge/generateOpenAPISpec.version edge/generateOpenAPISpec.description edge/generateOpenAPISpec.servers
-edge/generateOpenAPISpec.servers.url edge/generateOpenAPISpec.servers.description edge/generateOpenAPISpec.tags
-edge/generateOpenAPISpec.tags.name edge/generateOpenAPISpec.tags.description edge/generateOpenAPISpec.securitySchemes
-edge/generateOpenAPISpec.security edge/generateOpenAPISpec.excludePaths edge/healthcheck edge/healthcheck.path
-edge/healthcheck.readyPath edge/healthcheck.version edge/healthcheck.checks edge/renderDocsHTML edge/serverTiming
-mcp/getMcpAuth
-
-## Given to Node.js or Bun as it is
-BareJS.listen.tls.cert BareJS.listen.tls.keyFileName BareJS.listen.tls.certFileName BareJS.listen.tls.passphrase
-BareJS.listen.tls.ca BareJS.listenCluster.tls BareJS.listenCluster.tls.key BareJS.listenCluster.tls.cert
-BareJS.listenCluster.tls.keyFileName BareJS.listenCluster.tls.certFileName BareJS.listenCluster.tls.passphrase
-BareJS.listenCluster.tls.ca grpc/createGrpcClient.tls grpc/createGrpcClient.tls.ca grpc/createGrpcClient.tls.key
-grpc/createGrpcClient.tls.cert grpc/createGrpcClient.tls.rejectUnauthorized grpc/createGrpcClient.tls.servername
-grpc/createGrpcServer().listen.reusePort grpc/createGrpcServer().listen.tls grpc/createGrpcServer().listen.tls.key
-grpc/createGrpcServer().listen.tls.cert grpc/createGrpcServer().listen.tls.ca grpc/grpc.reusePort grpc/grpc.tls
-grpc/grpc.tls.key grpc/grpc.tls.cert grpc/grpc.tls.ca
-
-## The same options are used on the calls in area 24; this is the name of their type
-grpc/GrpcCallOptions.timeoutMs grpc/GrpcCallOptions.metadata grpc/GrpcCallOptions.signal
-
-## A number or start value of the new gRPC functions; the basic checks try it
-grpc/createGrpcClient.maxDepth grpc/createGrpcFrameDecoder.allowCompressed grpc/createGrpcHealth.initialStatus
-grpc/createGrpcHealth.maxListServices grpc/createGrpcHealth().getStatus() grpc/httpStatusToGrpcStatus
-
-## Says that a store has no atomic steps; the basic checks compare it for every store
-store/d1Store().atomic store/kvStore().atomic store/memoryStore().atomic store/redisClientStore().atomic
-store/sqliteStore().atomic store/upstashStore().atomic
-
-## Older than this check (December 2026) and still without a rule: functions
-createSingleflight edge/bareRpc edge/circuitBreaker edge/createSingleflight jsx/htmlResponse jsx/streamResponse
-store/kvStore agent/anthropicModel agent/openaiModel agent/tokenBudgetInterceptor agent/toolApprovalInterceptor
-agent/toolsFromApp memory/memoryDriver memory/memoryTools memory/toAgentTools memory/toMcpTools
-cloudflare-pages/cloudflarePages
-
-## Older than this check (December 2026) and still without a rule: methods and options
-BareJS.cron.store.atomic BareJS.cron.perWorker BareJS.basePath() BareJS.listRoutes() BareJS.suggestRoute()
-BareJS.ws.onValidationError BareJS.listen.http3 BareJS.listen.idleTimeout BareJS.listen.wsMaxPayloadLength
-BareJS.listenCluster() BareJS.listenCluster.maxRequestBodySize BareJS.listenCluster.trustProxy BareJS.listenCluster.engine
-BareJS.listenCluster.drainTimeoutMs BareJS.groupMiddleware BareJS.findRouteIssues() BareJS.pluginName BareJS.pluginSeed
-BareRouter.put() BareRouter.patch() BareRouter.options() BareRouter.head() BareRouter.all() BareRouter.prefix
-BareRouter.groupMiddleware BareRouter.listRoutes() BareRouter.findRouteIssues() BareRouter.group() BareRouter.pluginName
-BareRouter.pluginSeed Context.deleteCookie() Context.jsonBodySyncOrAsync() Context.detach() Context.problem.instance
-Context.upload.allowedTypes Context.uploadStream.maxFields Context.uploadStream.allowedTypes bareAuth.jwksCacheTtlMs
-bareClient().treaty bareRpc.transformer circuitBreaker.resetTimeoutMs circuitBreaker.isFailure circuitBreaker.onStateChange
-cors.allowedHeaders cors.exposedHeaders createSingleflight().do() createSingleflight().size() csrf.ignoreMethods
-csrf.cookieName csrf.headerName etag.retainedHeaders html().toResponse() idempotency.headerName idempotency.maxKnownKeys
-idempotency.ignoreHeaders logger.requestId logger.skip rateLimit.perWorker raw().toResponse() redisStore().revoke()
-redisStore().isRevoked() securityHeaders.hsts securityHeaders.referrerPolicy securityHeaders.noSniff
-securityHeaders.permissionsPolicy securityHeaders.crossOriginOpenerPolicy securityHeaders.crossOriginResourcePolicy
-staticFile.maxAge staticFile.cacheMetadata.ttlMs staticFile.spaFallback tracing.serverTiming tracing.exposeTraceparent
+## The name of a type; areas 24, 29 and 31 use its options on calls
 ClientRequestOptions.params ClientRequestOptions.query ClientRequestOptions.body ClientRequestOptions.headers
-ClientRequestOptions.signal edge/BareEdge.basePath() edge/BareEdge.docs() edge/BareEdge.docs.title
-edge/BareEdge.rpc.maxBatchSize edge/BareEdge.listRoutes() edge/BareEdge.findRouteIssues() edge/BareEdge.suggestRoute()
-edge/EdgeContext.executionCtx edge/EdgeContext.appendHeader() edge/EdgeContext.deleteCookie() edge/EdgeContext.textBody()
-edge/EdgeContext.signal edge/EdgeContext.onAbort() edge/bareAuth.jwksCacheTtlMs edge/bareClient().treaty
-edge/bareRpc.headers edge/bareRpc.fetch edge/bareRpc.transformer edge/circuitBreaker.failureThreshold
-edge/circuitBreaker.resetTimeoutMs edge/circuitBreaker.isFailure edge/circuitBreaker.onStateChange edge/cors.methods
-edge/cors.allowedHeaders edge/cors.exposedHeaders edge/createSingleflight().do() edge/createSingleflight().size()
-edge/csrf.ignoreMethods edge/csrf.cookieName edge/csrf.headerName edge/etag.weak edge/etag.retainedHeaders edge/etag.maxSize
-edge/html().toResponse() edge/idempotency.headerName edge/idempotency.ttlMs edge/idempotency.maxKnownKeys
-edge/idempotency.maxBytes edge/idempotency.maxSize edge/idempotency.ignoreHeaders edge/logger.requestId edge/logger.skip
-edge/rateLimit.perWorker edge/raw().toResponse() edge/redisStore().increment() edge/redisStore().acquireToken()
-edge/redisStore().revoke() edge/redisStore().isRevoked() edge/securityHeaders.frameOptions edge/securityHeaders.hsts
-edge/securityHeaders.referrerPolicy edge/securityHeaders.noSniff edge/securityHeaders.permissionsPolicy
-edge/securityHeaders.crossOriginOpenerPolicy edge/securityHeaders.crossOriginResourcePolicy edge/tracing.serverTiming
-edge/tracing.exposeTraceparent edge/tracing.onSpan client/bareClient().treaty client/bareRpc.transformer
-html/html().toResponse() html/raw().toResponse() etag/etag.retainedHeaders cache/cache.cacheName cache/cache.ignoreHeaders
-cache/cache.ignoreValues jsx/raw().toResponse() ssg/toSSG.origin mcp/mcp.auth.scopesSupported
-mcp/mcp.auth.resourceDocumentation mcp/mcp.include mcp/mcp.forwardHeaders mcp/mcp.resources.mimeType mcp/mcp.maxBodyBytes
-mcp/mcp.maxDepth mcp/mcp.maxTools devtools/devtools.showHeaders devtools/devtools.allowReplay queue/createQueue.storeKey
-queue/createQueue().retryDeadLetter() metrics/metrics.buckets ai/aiDataStream(emit).signal ai/aiDataStream(emit).toolCall()
-ai/aiDataStream(emit).toolResult() ai/aiDataStream(emit).finish() ai/aiStream(emit).toolCall()
-ai/aiStream(emit).toolResult() ai/aiStream(emit).usage() otel/createOtlpExporter.serviceName
-otel/createOtlpExporter.serviceVersion otel/createOtlpExporter().flush() otel/otel.setResponseHeader otel/otel.serviceName
-otel/otel.serviceVersion otel/otel().flush() store/d1Store.tableName store/kvStore.prefix store/kvStore().get()
-store/kvStore().set() store/kvStore().del() store/kvStore().incr() store/kvStore().lock() store/kvStore().unlock()
-store/kvStore().keys() store/kvStore().close() store/memoryStore.maxKnownKeys store/memoryStore.perWorker
-store/sqliteStore.tableName store/toIdempotencyStore().acquireToken() store/toRateLimitStore().increment()
-agent/anthropicModel.apiKey agent/anthropicModel.model agent/anthropicModel.baseUrl agent/anthropicModel.headers
-agent/anthropicModel.fetchImpl agent/anthropicModel.maxTokens agent/anthropicModel().generate() agent/createAgent.system
-agent/createAgent.interceptors agent/createAgent.maxSteps agent/createAgent.maxToolCallsPerStep
-agent/createAgent.maxToolResultChars agent/createAgent().run.signal agent/createAgent().run.context
-agent/createAgent().run.history agent/createAgent().run.onEvent agent/createAgent().stream.signal
-agent/createAgent().stream.context agent/createAgent().stream.history agent/createAgent().stream.onEvent
-agent/createAgent().asWorkflow() agent/createAgent().asWorkflow.store agent/createAgent().asWorkflow.ttlMs
-agent/createAgent().asWorkflow.suspendOnSleep agent/createAgent().asWorkflow.lockTtlMs
-agent/createAgent().asWorkflow.lockRetryMs agent/createAgent().asWorkflow.lockTimeoutMs agent/openaiModel.apiKey
-agent/openaiModel.model agent/openaiModel.baseUrl agent/openaiModel.headers agent/openaiModel.fetchImpl
-agent/openaiModel.temperature agent/openaiModel().generate() agent/tokenBudgetInterceptor.maxTotalTokens
-agent/tokenBudgetInterceptor().name agent/tokenBudgetInterceptor().beforeModel() agent/tokenBudgetInterceptor().afterModel()
-agent/tokenBudgetInterceptor().beforeTool() agent/tokenBudgetInterceptor().afterTool()
-agent/toolApprovalInterceptor.requireApprovalFor agent/toolApprovalInterceptor.approve agent/toolApprovalInterceptor().name
-agent/toolApprovalInterceptor().beforeModel() agent/toolApprovalInterceptor().afterModel()
-agent/toolApprovalInterceptor().beforeTool() agent/toolApprovalInterceptor().afterTool() agent/toolsFromApp.path
-agent/toolsFromApp.headers agent/toolsFromApp.filter agent/toolsFromApp.exclude agent/toolsFromApp.maxTools
-agent/toolsFromMcp.signal agent/toolsFromMcp.maxTools memory/createMemory.embed memory/createMemory.maxContentLength
-memory/createMemory.defaultTtlMs memory/createMemory().save.metadata memory/createMemory().save.ttlMs
-memory/createMemory().search.minScore memory/memoryDriver.maxRecordsPerScope memory/memoryDriver.perWorker
-memory/memoryDriver.name memory/memoryDriver().put() memory/memoryDriver().get() memory/memoryDriver().delete()
-memory/memoryDriver().list() memory/memoryDriver().exclusive() memory/storeMemoryDriver().exclusive()
-workflow/defineWorkflow.ttlMs grpc/createGrpcFrameDecoder().reset() grpc/createGrpcServer.maxConcurrentStreams
-grpc/createGrpcServer.maxHeaderListPairs grpc/createGrpcServer.authorize grpc/createGrpcServer.shutdownSignal
-grpc/grpc.interceptors grpc/grpc.maxConcurrentStreams grpc/grpc.maxHeaderListPairs grpc/proto.uint64() grpc/proto.sint32()
-grpc/proto.sint64() grpc/proto.fixed32() grpc/proto.fixed64() grpc/proto.sfixed32() grpc/proto.sfixed64() grpc/proto.float()
-grpc/proto.double() grpc/proto.optional() grpc/ProtoDecodeOptions.maxDepth
+ClientRequestOptions.signal grpc/GrpcCallOptions.timeoutMs grpc/GrpcCallOptions.metadata grpc/GrpcCallOptions.signal
+grpc/ProtoDecodeOptions.maxDepth
+
+## An optional member that this object does not have
+agent/tokenBudgetInterceptor().afterTool() agent/toolApprovalInterceptor().afterTool() store/redisClientStore().atomic

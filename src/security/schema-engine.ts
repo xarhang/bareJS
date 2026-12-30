@@ -148,7 +148,7 @@ const HEADER_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 export const buildHeaderObject = (
   src: Headers | Record<string, string> | undefined,
   rawSchema?: any
-): Record<string, string> => {
+): Record<string, any> => {
   const hdrObj: Record<string, string> = {};
   if (src) {
     if (typeof (src as Headers).forEach === 'function') {
@@ -178,7 +178,8 @@ export const buildHeaderObject = (
       delete hdrObj[toDelete[i]!];
     }
   }
-  return hdrObj;
+  // Headers are text, as the query is: `X-Count: 5` fits a number
+  return coerceFields(hdrObj, rawSchema);
 };
 
 const NUMERIC_RE = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;

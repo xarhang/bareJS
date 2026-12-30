@@ -15,6 +15,14 @@ All notable changes to **BareJS** are documented in this file.
 - **`examples/cron-and-edge-schema.ts`**: runnable example combining zero-dependency `barejs/edge` route schemas (`native()`) with response secret stripping and timezone-aware `app.cron()`.
 - **`docs/deploy.md`**: added Cloud Run (`--use-http2` + `samePort` gRPC) and Fly.io (`fly.toml`) deployment recipes.
 
+### Fixed
+- **`wsMaxPayloadLength`** of `app.listen()` works on Bun and on Node.js with `node:http`. Only uWebSockets.js used it; the others kept their own limit of 16 MB.
+- **A `headers` schema with numbers or booleans** accepts the text of the header, as `query`, `params` and `cookies` do. Every request got `400 HEADERS_INVALID`. This also holds for WebSocket upgrades.
+- **`tracing()` and `serverTiming()`** add one `Server-Timing` to an empty response that the app returns for every request. Each request added one more.
+- **`otel().flush()` and `stop()`** wait for the exports that are already running, and give `false` when one of them failed. The last spans could be lost when the process ended.
+- **`kvStore()`**: `incr()` goes on from a number that `set()` stored; it gave `NaN`. `set(key, undefined)` stores `null`, also in `upstashStore()`.
+- **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
+
 ## [0.90.1] - 2026-12-29
 
 ### Fixed

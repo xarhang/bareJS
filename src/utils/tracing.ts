@@ -1,6 +1,7 @@
 import type { Context, Middleware, Next } from '../core/context';
 import { withHeaders } from '../core/fetched';
 import { isLater, joinPipeline } from '../core/pipeline';
+import { unshareResponse } from '../core/raw-body';
 
 /** Configuration and type contract for `TracingSpan`. */
 export interface TracingSpan {
@@ -99,6 +100,8 @@ export const tracing = (options: TracingOptions = {}): Middleware => {
     if (!didThrow && metricName) {
       const timingVal = `${metricName};dur=${durationMs.toFixed(2)}`;
       if (res instanceof Response) {
+        // An app can return the same empty response for every request: this one must not get the times of all of them
+        res = unshareResponse(res, ctx.req);
         try {
           res.headers.append('Server-Timing', timingVal);
         } catch {

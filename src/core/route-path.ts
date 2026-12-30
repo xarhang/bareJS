@@ -39,3 +39,41 @@ export const fixRequestUrl = (req: Request): string | undefined => {
   }
   return origin;
 };
+
+/** The paths of a route with optional `:param?` parts: `/:lang?/docs` gives `/docs` and `/:lang/docs`. */
+export const expandOptional = (fullPath: string): string[] => {
+  if (!fullPath.includes('?')) return [fullPath];
+  const parts = fullPath.split('/').filter(Boolean);
+  const hasOptParam = parts.some((p) => p.startsWith(':') && p.endsWith('?'));
+  if (!hasOptParam) return [fullPath];
+
+  let paths: string[] = [''];
+  let i = 0;
+  while (i < parts.length) {
+    const part = parts[i]!;
+    if (part.startsWith(':') && part.endsWith('?')) {
+      let j = i;
+      while (j < parts.length && parts[j]!.startsWith(':') && parts[j]!.endsWith('?')) j++;
+      const prefixes: string[] = [''];
+      let acc = '';
+      for (let k = i; k < j; k++) {
+        acc += '/' + parts[k]!.slice(0, -1);
+        prefixes.push(acc);
+      }
+      const next: string[] = [];
+      for (let p = 0; p < paths.length; p++) {
+        for (let q = 0; q < prefixes.length; q++) {
+          next.push(paths[p]! + prefixes[q]!);
+        }
+      }
+      paths = next;
+      i = j;
+    } else {
+      for (let p = 0; p < paths.length; p++) {
+        paths[p] = paths[p]! + '/' + part;
+      }
+      i++;
+    }
+  }
+  return Array.from(new Set(paths));
+};

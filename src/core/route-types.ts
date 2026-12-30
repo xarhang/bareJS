@@ -47,11 +47,13 @@ type CleanParam<S extends string> =
 
 /** Type definition for `ExtractRouteParams`. */
 export type ExtractRouteParams<P extends string> =
-  P extends `${string}:${infer Param}/${infer Rest}`
+  P extends `:${string}` ? ExtractRouteParams<`/${P}`>
+  // Only at the start of a segment: `/things:archive` has no parameter
+  : P extends `${string}/:${infer Param}/${infer Rest}`
     ? (Param extends `${string}?`
         ? { [K in CleanParam<Param>]?: string }
         : { [K in CleanParam<Param>]: string }) & ExtractRouteParams<`/${Rest}`>
-    : P extends `${string}:${infer Param}`
+    : P extends `${string}/:${infer Param}`
       ? (Param extends `${string}?`
           ? { [K in CleanParam<Param>]?: string }
           : { [K in CleanParam<Param>]: string })

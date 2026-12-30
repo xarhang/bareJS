@@ -5,8 +5,8 @@ We only provide security updates for the latest stable version of BareJS.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.90.x  | ✅ Supported       |
-| < 0.90.0 | ❌ Not Supported  |
+| 0.91.x  | ✅ Supported       |
+| < 0.91.0 | ❌ Not Supported  |
 
 ## 🐛 Reporting a Vulnerability
 We take the security of BareJS seriously. If you find a vulnerability, please do not open a public issue. Instead, follow this process:

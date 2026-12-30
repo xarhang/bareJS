@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.91.0] - 2026-12-31
 
 ### Added
 - **`createGrpcClient()`** in `barejs/grpc`: `createGrpcClient('http://127.0.0.1:50051', orders)` calls a gRPC server from Bun or Node.js, with the same `defineService()` that the server uses, so requests and replies are typed. All four kinds of calls, metadata, deadlines, `AbortSignal` and TLS work. Leaving a `for await` loop over a stream cancels the call.

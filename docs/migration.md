@@ -119,11 +119,11 @@ const app = new BareJS()
 
 ## 4. Stability Status, Known Caveats, Breaking Changes & Deprecations
 
-### Pre-1.0 Stability Status (`0.90.x`)
+### Pre-1.0 Stability Status (`0.91.x`)
 
-BareJS is currently in **active pre-1.0 (`0.90.x`)** development (production-capable core, evolving public surface):
+BareJS is currently in **active pre-1.0 (`0.91.x`)** development (production-capable core, evolving public surface):
 
-- **Patch releases (`0.90.x`):** Bug fixes, security hardening, and performance improvements. A fix can change behaviour before `v1.0.0`; such changes are listed under "Breaking Changes" or "Security" in `CHANGELOG.md`. `0.3.12` is one of these: see [Upgrading to 0.3.12](#upgrading-to-0312).
+- **Patch releases (`0.91.x`):** Bug fixes, security hardening, and performance improvements. A fix can change behaviour before `v1.0.0`; such changes are listed under "Breaking Changes" or "Security" in `CHANGELOG.md`. `0.3.12` is one of these: see [Upgrading to 0.3.12](#upgrading-to-0312).
 - **Minor releases (`0.x.0`):** May introduce breaking changes or remove previously `@deprecated` aliases, always documented with migration steps in `CHANGELOG.md` and this guide.
 - **Full SemVer stability guarantee:** Begins at `v1.0.0`.
 - **Verification baseline:** Every release is tested on **Bun**, **Node.js 22 & 24**, and **Deno 2.x**.
@@ -147,7 +147,7 @@ These apps need a change:
 
 ### Upgrading from 0.3.17
 
-The version after 0.3.17 is 0.90.0, because npm still blocks 0.4.0 to 0.12.0, which an earlier owner of the package name used. `^0.3.17` does not reach it: write `^0.90.0` in `package.json`.
+The version after 0.3.17 is 0.90.0, because npm still blocks 0.4.0 to 0.12.0, which an earlier owner of the package name used. `^0.3.17` does not reach it: write `^0.91.0` in `package.json`.
 
 These apps need a change:
 

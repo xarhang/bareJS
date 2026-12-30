@@ -37,7 +37,7 @@ Every route handler and middleware receives its own `Context` (or `EdgeContext` 
 | `ctx.rawBytes(maxBytes?)` | `Uint8Array \| Promise<Uint8Array>` | Reads raw request body bytes with a size limit (default `10 MiB`, throws `413`); synchronous on uWS Tier-1 with owned-buffer copy (0 UAF). |
 | `ctx.rawText(maxBytes?)` | `string \| Promise<string>` | Reads raw request body as UTF-8 with a size limit (default `10 MiB`, throws `413`); synchronous on uWS Tier-1. Can be called again in the same request. |
 | `ctx.redirect(url, status?)` | `Response` | Returns HTTP redirect response (default `302`). |
-| `ctx.sse<T>(source)` | `SseResponse<T>` | Streams Server-Sent Events (`text/event-stream`); typed as `AsyncIterable<T>` in `bareRpc`. |
+| `ctx.sse<T>(source)` | `SseResponse<T>` | Streams Server-Sent Events (`text/event-stream`); typed as `AsyncIterable<T>` in `bareRpc`. A yielded object that has only the keys `data`, `event`, `id` and `retry` is read as the event itself, so yield `{ data: value }` for an object that comes from a user. |
 | `ctx.set(k, v)` / `ctx.get(k)` | `void` / `any` | Per-request key-value storage (belongs to one request). |
 
 Only on `EdgeContext` (`barejs/edge`):
@@ -84,7 +84,7 @@ Options of a route, between the path and the handler. They are the same for `sch
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `body`, `query`, `params`, `headers`, `cookies` | a schema | — | Checks that part of the request. A wrong one gets `400` ([codes](errors.md#request-data)). Numbers and booleans in the path, the query and cookies are converted. |
-| `response` | a schema, or one per status: `{ 200: …, 404: … }` | — | Checks the reply and removes the fields that it does not name. |
+| `response` | a schema, or one per status: `{ 200: …, 404: … }` | — | Checks the reply and removes the fields that it does not name, also from each event of `ctx.sse()` and each part of a generator. A `Response` that the handler makes itself is not checked. |
 | `stripUnknown` | `boolean` | `false` | Removes fields from `ctx.body` that the schema does not name. Zod does this without it. |
 | `maxBodySize` | `number` | 1 MB | Largest JSON body in bytes. A larger one gets `413`. |
 | `detail` | `{ summary?, description?, tags?, operationId?, mcp? }` | — | Texts for `app.docs()`. `operationId` is the tool name for `barejs/mcp`, and `mcp: false` hides the route there. |
@@ -369,7 +369,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->53.7 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->54.2 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (<!-- AUTO:CLIENT_SIZE -->6.3 KB gz<!-- /AUTO:CLIENT_SIZE -->) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller. [Options](#mcpoptions). |
 | `barejs/devtools` | Server · 0 deps | `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production. [Options](#devtoolsoptions). |

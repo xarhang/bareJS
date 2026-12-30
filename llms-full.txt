@@ -992,7 +992,7 @@ app.post('/orders/:orderId', {
 
 - **A wrong request** gets `400` with a [code](errors.md#request-data) such as `VALIDATION_FAILED` and the place of the mistake.
 - **Unknown fields in the body** stay in `ctx.body` with TypeBox and JSON Schema unless you set `stripUnknown: true`. Set it before you write `ctx.body` to a database, or a client can send `role: 'admin'`.
-- **`response`** removes the fields that it does not name, such as a password hash. It can also hold one schema for each status: `{ 200: User, 404: NotFound }`.
+- **`response`** removes the fields that it does not name, such as a password hash. It can also hold one schema for each status: `{ 200: User, 404: NotFound }`. With `ctx.sse()` or a generator, it holds for each part that is sent.
 
 Every kind of schema works in these places: TypeBox (`Type`, comes with BareJS), Zod (`Z`, comes with BareJS), plain JSON Schema, and each library with Standard Schema, such as Valibot and ArkType:
 
@@ -1299,6 +1299,7 @@ app.get('/events', (ctx) => ctx.sse(async (send) => {
 }));
 ```
 
+- A `response` schema on a route with `ctx.sse()` describes the data of each event, and fields that it does not name are not sent. It can also describe the whole event: `Type.Object({ data: Order })`. An event that does not match ends the stream, because its status is already sent. Text is sent as it is.
 - `publish()` reaches the subscribers on Bun, Node.js and Deno, also in other [workers](#what-the-workers-share). It does not reach the sender.
 - Earlier middleware also runs when a socket is opened. Browsers cannot send an `Authorization` header there, so use a cookie or a value in the query string.
 - `ctx.onAbort(() => …)` and `ctx.signal` tell a handler that the client has left. Pass `ctx.signal` to `fetch()` to stop work that nobody waits for.
@@ -2052,7 +2053,7 @@ Every route handler and middleware receives its own `Context` (or `EdgeContext` 
 | `ctx.rawBytes(maxBytes?)` | `Uint8Array \| Promise<Uint8Array>` | Reads raw request body bytes with a size limit (default `10 MiB`, throws `413`); synchronous on uWS Tier-1 with owned-buffer copy (0 UAF). |
 | `ctx.rawText(maxBytes?)` | `string \| Promise<string>` | Reads raw request body as UTF-8 with a size limit (default `10 MiB`, throws `413`); synchronous on uWS Tier-1. Can be called again in the same request. |
 | `ctx.redirect(url, status?)` | `Response` | Returns HTTP redirect response (default `302`). |
-| `ctx.sse<T>(source)` | `SseResponse<T>` | Streams Server-Sent Events (`text/event-stream`); typed as `AsyncIterable<T>` in `bareRpc`. |
+| `ctx.sse<T>(source)` | `SseResponse<T>` | Streams Server-Sent Events (`text/event-stream`); typed as `AsyncIterable<T>` in `bareRpc`. A yielded object that has only the keys `data`, `event`, `id` and `retry` is read as the event itself, so yield `{ data: value }` for an object that comes from a user. |
 | `ctx.set(k, v)` / `ctx.get(k)` | `void` / `any` | Per-request key-value storage (belongs to one request). |
 
 Only on `EdgeContext` (`barejs/edge`):
@@ -2099,7 +2100,7 @@ Options of a route, between the path and the handler. They are the same for `sch
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `body`, `query`, `params`, `headers`, `cookies` | a schema | — | Checks that part of the request. A wrong one gets `400` ([codes](errors.md#request-data)). Numbers and booleans in the path, the query and cookies are converted. |
-| `response` | a schema, or one per status: `{ 200: …, 404: … }` | — | Checks the reply and removes the fields that it does not name. |
+| `response` | a schema, or one per status: `{ 200: …, 404: … }` | — | Checks the reply and removes the fields that it does not name, also from each event of `ctx.sse()` and each part of a generator. A `Response` that the handler makes itself is not checked. |
 | `stripUnknown` | `boolean` | `false` | Removes fields from `ctx.body` that the schema does not name. Zod does this without it. |
 | `maxBodySize` | `number` | 1 MB | Largest JSON body in bytes. A larger one gets `413`. |
 | `detail` | `{ summary?, description?, tags?, operationId?, mcp? }` | — | Texts for `app.docs()`. `operationId` is the tool name for `barejs/mcp`, and `mcp: false` hides the route there. |
@@ -2384,7 +2385,7 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->53.7 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->54.2 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
 | `barejs/client` | Browser (<!-- AUTO:CLIENT_SIZE -->6.3 KB gz<!-- /AUTO:CLIENT_SIZE -->) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller. [Options](#mcpoptions). |
 | `barejs/devtools` | Server · 0 deps | `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production. [Options](#devtoolsoptions). |
@@ -2771,7 +2772,7 @@ if (!res.ok) {
 }
 ```
 
-**What to do:** Send the field that `error.path` names in the right type. In a browser form, check that numbers are not sent as text. The shape of `error` depends on the schema library: TypeBox and JSON Schema give `{ message, path }`, Zod gives `{ formErrors, fieldErrors }`, and Valibot, ArkType and other Standard Schema libraries give a list of `{ message, path }`. The older middleware `typebox()` and `standard()` put `message` and `path`, or `errors`, next to `code`.
+**What to do:** Send the field that `error.path` names in the right type. In a browser form, check that numbers are not sent as text. The shape of `error` depends on the schema library: TypeBox and JSON Schema give `{ message, path }`, Zod gives `{ formErrors, fieldErrors }`, and Valibot, ArkType and other Standard Schema libraries give a list of `{ message, path }`. The answer names at most 1,000 errors, or fewer when they are long. The older middleware `typebox()` and `standard()` put `message` and `path`, or `errors`, next to `code`.
 
 ### `ADDITIONAL_PROPERTIES`
 **Status:** 400. Inside `error` of `VALIDATION_FAILED`: the body has a field that a JSON Schema with `additionalProperties: false` does not list.
@@ -2891,7 +2892,7 @@ if (!res.ok) {
 }
 ```
 
-**What to do:** Correct the handler or the schema. A database that gives an ID as text is a common reason. In production, the reply has only `"message": "Internal Server Error"`, so reproduce it with `NODE_ENV` unset.
+**What to do:** Correct the handler or the schema. A database that gives an ID as text is a common reason. In production, the reply has only `"message": "Internal Server Error"`, so reproduce it with `NODE_ENV` unset. In `ctx.sse()` and generators, the status is already sent, so the stream ends with an error in place of this reply.
 
 ## Protection
 

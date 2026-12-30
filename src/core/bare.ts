@@ -20,7 +20,7 @@ import type { RouteSchemas } from "../security/validators";
 import type { RouteSchema } from "../client/index";
 import { runtime, type ServerHandle } from "../runtime";
 import type { ServeTlsOptions } from "../runtime/types";
-import { expandOptional } from "./route-path";
+import { cleanRoutePath, expandOptional } from "./route-path";
 import { readParamSegment, runWsHook, type WebSocketRouteHandler, type WsMatchResult, type WsUpgradeResult } from "./ws-match";
 import { requireAtomicStore } from "../utils/store-lock";
 import { responseFilterOf, isAppMiddleware, pipelineNext } from "./pipeline";
@@ -641,7 +641,7 @@ export class BareJS<
   constructor(options?: number | BareJSOptions) {
     const opts: BareJSOptions = typeof options === 'object' && options !== null ? options : {};
     const normalizedPrefix = opts.prefix
-      ? ('/' + opts.prefix).replace(/\/+/g, '/').replace(/\/$/, '')
+      ? cleanRoutePath('/' + opts.prefix).replace(/\/$/, '')
       : '';
     super(normalizedPrefix);
     this.pluginName = opts.name;
@@ -668,9 +668,9 @@ export class BareJS<
    * (e.g. `new BareJS().basePath('/api')` for Next.js / Astro / SvelteKit).
    */
   public basePath(path: string): this {
-    const clean = ('/' + path).replace(/\/+/g, '/').replace(/\/$/, '');
+    const clean = cleanRoutePath('/' + path).replace(/\/$/, '');
     if (clean) {
-      this.prefix = (this.prefix + clean).replace(/\/+/g, '/').replace(/\/$/, '');
+      this.prefix = cleanRoutePath(this.prefix + clean).replace(/\/$/, '');
       this._onRouteMutate();
     }
     return this;
@@ -751,7 +751,7 @@ export class BareJS<
       // Middleware here would be skipped, which leaves the socket open to everyone
       throw new TypeError(`ws("${path}") takes one object with the handlers. Put middleware in app.use() or group() ahead of it.`);
     }
-    const normalized = (this.prefix + '/' + path).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+    const normalized = cleanRoutePath(this.prefix + '/' + path).replace(/\/$/, '') || '/';
     const route = {
       ...wrapWsHandlerWithValidation(handler as WebSocketRouteHandler),
       __middleware: [...this.groupMiddleware]
@@ -897,7 +897,7 @@ export class BareJS<
     const childWs: Map<string, WebSocketRouteHandler> | undefined = (router as any).wsRoutes;
     if (!childWs || childWs.size === 0) return;
     for (const [wsPath, handler] of childWs) {
-      const full = (prefix ? `${prefix}/${wsPath}` : wsPath).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+      const full = cleanRoutePath(prefix ? `${prefix}/${wsPath}` : wsPath).replace(/\/$/, '') || '/';
       const route = { ...handler, __middleware: [...middleware, ...(handler.__middleware ?? [])] };
       for (const each of expandOptional(full)) this.wsRoutes.set(each, route);
     }

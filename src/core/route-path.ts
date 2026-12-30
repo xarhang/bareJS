@@ -1,7 +1,43 @@
-/** Requests arrive percent-encoded, so `/ລາວ/:id` has to be. Parameter names and `{regex}` parts stay as written. */
+/** Where the `{regex}` that opens at `open` ends: at the `}` that closes it, or -1. */
+const patternEnd = (path: string, open: number): number => {
+  let depth = 0;
+  let inClass = false;
+  for (let i = open; i < path.length; i++) {
+    const c = path[i];
+    if (c === '\\') i++;
+    else if (inClass) inClass = c !== ']';
+    else if (c === '[') inClass = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return i;
+  }
+  return -1;
+};
+
+/**
+ * Writes a `/` in a pattern, as in `/:id{[^/]+}`, as `\x2f`, which is the same for a regular expression. So everything
+ * that reads the path of a route can split it at `/`. `rest` gets the parts of the path outside the patterns.
+ */
+export const escapePatterns = (path: string, rest = (part: string): string => part): string => {
+  let out = '';
+  let from = 0;
+  for (const m of path.matchAll(/(?:^|\/):[^/{?]+\{/g)) {
+    if (m.index < from) continue;
+    const open = m.index + m[0].length - 1;
+    const end = patternEnd(path, open);
+    if (end === -1) break;
+    out += rest(path.slice(from, open)) + path.slice(open, end + 1).replace(/\\[^]|\//g, (c) => (c === '/' || c === '\\/' ? '\\x2f' : c));
+    from = end + 1;
+  }
+  return out + rest(path.slice(from));
+};
+
+/** The path of a route with one `/` between its parts, and none in a pattern. */
+export const cleanRoutePath = (path: string): string => escapePatterns(path, (part) => part.replace(/\/+/g, '/'));
+
+/** Requests arrive percent-encoded, so `/ລາວ/:id` has to be. Parameters stay as written, with their `{regex}`. */
 export const encodeRoutePath = (path: string): string =>
   /[^\x00-\x7F]/.test(path)
-    ? path.replace(/\{[^}]*\}|:[^/{?]+|[^\x00-\x7F]+/g, (part) => (part[0] === '{' || part[0] === ':' ? part : encodeURIComponent(part)))
+    ? path.split('/').map((part) => (part[0] === ':' ? part : part.replace(/[^\x00-\x7F]+/g, encodeURIComponent))).join('/')
     : path;
 
 export const isValidUrl = (url: string): boolean => {

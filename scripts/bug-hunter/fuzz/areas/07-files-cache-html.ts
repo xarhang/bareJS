@@ -14,10 +14,10 @@ interface CacheCase {
   kind: 'cache'; store: 'map' | 'memory' | 'small' | 'down' | 'putdown' | 'slow'; at: 'app' | 'route'; userAt: 'before' | 'after'; vary: string[]; key: 'none' | 'url' | 'plain'; wait: boolean
   answer: 'json' | 'text' | 'cookie' | 'private' | 'nostore' | 'vary' | 'error' | 'ctxheader'; calls: Array<{ method: string; path: string; who: Who; user: number; lang: string }>; flood: number
 }
-interface Attr { name: string; value: string; type: 'string' | 'true' | 'false' | 'null' | 'number' | 'style' }
+interface Attr { name: string; value: string; type: 'string' | 'true' | 'false' | 'null' | 'function' | 'number' | 'style' }
 type Node = { kind: 'text'; value: string } | { kind: 'number'; n: number } | { kind: 'skip'; what: string } | { kind: 'el'; tag: string; attrs: Attr[]; kids: Node[] } | { kind: 'group'; type: string; kids: Node[]; fallback: Node[]; ms: number };
 interface JsxCase { kind: 'jsx'; tree: Node[] }
-interface HtmlCase { kind: 'html'; parts: Array<{ slot: 'text' | 'attr' | 'list' | 'nested'; value: string; type: 'string' | 'number' | 'null' | 'false' }> }
+interface HtmlCase { kind: 'html'; parts: Array<{ slot: 'text' | 'attr' | 'list' | 'nested'; value: string; type: 'string' | 'number' | 'null' | 'function' | 'false' }> }
 interface SsgCase { kind: 'ssg'; dirIndex: boolean; type: string; routes: string[] }
 type Case = StaticCase | FileCase | CacheCase | JsxCase | HtmlCase | SsgCase;
 
@@ -427,7 +427,7 @@ const BOOLS = ['disabled', 'checked', 'hidden', 'required'];
 const isScriptUrl = (v: string): boolean => /^javascript:/i.test(v.replace(/^[\0-\x20]+/, '').replace(/[\t\n\r]/g, ''));
 
 /** Style values that could end their declaration are the subject of area 17. */
-const attrValue = (a: Attr): any => (a.type === 'true' ? true : a.type === 'false' ? false : a.type === 'null' ? null : a.type === 'number' ? a.value.length : a.type === 'style' ? { color: a.value.replace(/[^\w #%.,+-]/g, ''), backgroundColor: 'red' } : a.value);
+const attrValue = (a: Attr): any => (a.type === 'true' ? true : a.type === 'false' ? false : a.type === 'null' ? null : a.type === 'function' ? () => 'source' : a.type === 'number' ? a.value.length : a.type === 'style' ? { color: a.value.replace(/[^\w #%.,+-]/g, ''), backgroundColor: 'red' } : a.value);
 /** Two spellings of one name would be one prop, so the last one counts, as in an object literal. */
 const propsOf = (attrs: Attr[]): Map<string, any> => {
   const m = new Map<string, any>();
@@ -439,7 +439,7 @@ const expectedAttrs = (attrs: Attr[]): Array<[string, string]> => {
   const classes: string[] = [];
   for (const [raw, v] of propsOf(attrs)) {
     const name = raw === 'className' ? 'class' : raw === 'htmlFor' ? 'for' : raw;
-    if (v === null || !/^[a-zA-Z_:][\w.:-]*$/.test(name)) continue;
+    if (v === null || typeof v === 'function' || !/^[a-zA-Z_:][\w.:-]*$/.test(name)) continue;
     if (name === 'class' && v !== false) { if (String(v).trim()) classes.push(String(v).trim()); continue; }
     const bool = BOOLS.includes(name.toLowerCase());
     if (v === false) { if (!bool) out.push([name.toLowerCase(), 'false']); continue; }
@@ -468,7 +468,7 @@ const expected = (nodes: Node[], out: Tok[] = []): Tok[] => {
   }
   return out;
 };
-const SKIPS: Record<string, any> = { true: true, false: false, null: null, undefined: undefined };
+const SKIPS: Record<string, any> = { true: true, false: false, null: null, undefined: undefined, function: () => 'source' };
 
 const buildTree = (nodes: Node[], J: any): any[] => nodes.map((n) => {
   if (n.kind === 'text') return n.value;
@@ -546,8 +546,8 @@ const htmlRun = async (c: HtmlCase, t: any): Promise<string[]> => {
   const strings: string[] = [''];
   const values: any[] = [];
   for (const p of c.parts) {
-    const v = p.type === 'number' ? p.value.length : p.type === 'null' ? null : p.type === 'false' ? false : p.value;
-    const s = v === null || v === false ? '' : String(v);
+    const v = p.type === 'number' ? p.value.length : p.type === 'null' ? null : p.type === 'false' ? false : p.type === 'function' ? () => 'source' : p.value;
+    const s = v === null || v === false || typeof v === 'function' ? '' : String(v);
     const str = (x: string): Tok[] => (x ? [{ t: `text ${x}` }] : []);
     if (p.slot === 'attr') { strings[strings.length - 1] += '<i title="'; strings.push('" id=\'x\'></i>'); values.push(v); want.push({ t: 'i', attrs: [['title', s], ['id', 'x']] }, { t: '/i' }); }
     else if (p.slot === 'list') { strings[strings.length - 1] += '<b>'; strings.push('</b>'); values.push([v, '<', [v]]); want.push({ t: 'b', attrs: [] }, { t: `text ${s}<${s}` }, { t: '/b' }); }
@@ -616,7 +616,7 @@ const genNode = (r: Rng, depth: number): Node => {
   if (k <= 3) {
     const attrs = Array.from({ length: r.int(0, 3) }, (): Attr => {
       const name = r.pick(['href', 'src', 'title', 'class', 'className', 'id', 'action', 'formAction', 'xlink:href', 'HREF', 'data', 'data-x', 'aria-label', 'htmlFor', 'disabled', 'checked', 'style', 'value', 'a b', 'x"y', 'on>x', '1a', '__proto__', '']);
-      return { name, value: value(), type: name === 'style' ? r.pick(['style', 'string'] as const) : r.bool(0.8) ? 'string' : r.pick(['true', 'false', 'null', 'number'] as const) };
+      return { name, value: value(), type: name === 'style' ? r.pick(['style', 'string'] as const) : r.bool(0.8) ? 'string' : r.pick(['true', 'false', 'null', 'number', 'function'] as const) };
     });
     return { kind: 'el', tag: r.pick(['a', 'p', 'div', 'span', 'button', 'img', 'br', 'input', 'form', 'my-el']), attrs, kids: kids() };
   }
@@ -671,7 +671,7 @@ const area: Area<Case> = {
       };
     }
     if (k <= 9) return { kind: 'jsx', tree: Array.from({ length: r.int(1, 3) }, () => genNode(r, 4)) };
-    if (k === 10) return { kind: 'html', parts: Array.from({ length: r.int(1, 5) }, () => ({ slot: r.pick(['text', 'attr', 'list', 'nested'] as const), value: r.bool(0.7) ? r.pick(HOSTILE) : text(r), type: r.bool(0.8) ? 'string' as const : r.pick(['number', 'null', 'false'] as const) })) };
+    if (k === 10) return { kind: 'html', parts: Array.from({ length: r.int(1, 5) }, () => ({ slot: r.pick(['text', 'attr', 'list', 'nested'] as const), value: r.bool(0.7) ? r.pick(HOSTILE) : text(r), type: r.bool(0.8) ? 'string' as const : r.pick(['number', 'null', 'false', 'function'] as const) })) };
     return { kind: 'ssg', dirIndex: r.bool(), type: r.pick(['text/html', 'application/json', 'text/plain', 'image/png']), routes: Array.from({ length: r.int(1, 5) }, () => encode(r, r.pick(['about', 'a/b', 'ln/x', 'ln/keep', 'x.txt', '../outside/x', '..%2foutside%2fkeep', 'ລາວ']))) };
   },
   run: (c, t) => {

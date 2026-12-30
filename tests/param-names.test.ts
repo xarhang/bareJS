@@ -11,6 +11,10 @@ const PATHS: Array<[string, string, string[]]> = [
   ['/ids/:ລະຫັດ', '/ids/{ລະຫັດ}', ['ລະຫັດ']],
   ['/years/:the-year{[0-9]{4}}', '/years/{the-year}', ['the-year']],
   ['/a/:id/b/:id-2', '/a/{id}/b/{id-2}', ['id', 'id-2']],
+  // A `/` in the pattern does not end the segment, and a pattern keeps its letters
+  ['/slash/:id{[^/]+}', '/slash/{id}', ['id']],
+  ['/escaped/:id{[^\\/]{4}}/b/:n{\\d+|a/b}', '/escaped/{id}/b/{n}', ['id', 'n']],
+  ['/lao/:id{(20{1,2}2\\d|ລາວ)}', '/lao/{id}', ['id']],
   ['/plain/:id', '/plain/{id}', ['id']]
 ];
 
@@ -24,6 +28,29 @@ for (const App of [BareJS, BareEdge] as any[]) {
         expect(Object.keys(paths)).toEqual([shown]);
         expect(paths[shown].get.parameters.map((p: any) => [p.name, p.in, p.required])).toEqual(names.map((n) => [n, 'path', true]));
       }
+    });
+
+    it('can have a pattern with a slash, also in a prefix', async () => {
+      const app = new App({ prefix: '//v1//:org{[^/]+}' });
+      app.get('/a//:id{[^\\/]+}', (ctx: any) => ctx.params);
+      app.get('/n/:x{(a{2}|ລາວ)}', (ctx: any) => ctx.params);
+      app.get('/o/:x{[a/]{1,2}}?', (ctx: any) => ({ x: ctx.params.x ?? 'none' }));
+      app.group('/g/:t{[^/]+}', (g: any) => g.get('/:u{[}/]?b}', (ctx: any) => ctx.params));
+      app.route('/r/:t{[^/]+}', new App().get('/:u{[^/]+}/end', (ctx: any) => ctx.params));
+      const get = async (path: string) => {
+        const res = await app.fetch(new Request(`http://localhost${path}`));
+        return res.status === 200 ? await res.json() : res.status;
+      };
+      expect(await get('/v1/o1/a/7')).toEqual({ org: 'o1', id: '7' });
+      expect(await get('/v1/o1/a/7/8')).toBe(404);
+      expect(await get('/v1/o1/a/7%2F8')).toBe(404);
+      expect(await get(`/v1/o1/n/${encodeURIComponent('ລາວ')}`)).toEqual({ org: 'o1', x: 'ລາວ' });
+      expect(await get('/v1/o1/n/aaa')).toBe(404);
+      expect(await get('/v1/o1/o/a%2F')).toEqual({ x: 'a/' });
+      expect(await get('/v1/o1/o')).toEqual({ x: 'none' });
+      expect(await get('/v1/o1/g/t1/b')).toEqual({ org: 'o1', t: 't1', u: 'b' });
+      expect(await get('/v1/o1/g/t1/%7Db')).toEqual({ org: 'o1', t: 't1', u: '}b' });
+      expect(await get('/v1/o1/r/t1/u1/end')).toEqual({ org: 'o1', t: 't1', u: 'u1' });
     });
   });
 }
@@ -76,6 +103,11 @@ describe('names of path parameters', () => {
       const params = Object.fromEntries(names.map((n, i) => [n, `202${i}`]));
       expect(await client.get(path, { params })).toEqual(params);
     }
+    // The query of the caller stays as it is
+    let sent = '';
+    await (bareClient('http://localhost', { fetch: async (url: any) => { sent = String(url); return Response.json(1); } } as any) as any)
+      .get('/slash/:id{[^/]+}?to=http://a//b', { params: { id: '1' } });
+    expect(sent).toBe('http://localhost/slash/1?to=http://a//b');
     expect(await client.get('/opt/:the-lang?')).toEqual({ lang: 'none' });
     expect(await client.get('/opt/:the-lang?', { params: { 'the-lang': 'lo' } })).toEqual({ lang: 'lo' });
   });
@@ -90,6 +122,7 @@ describe('the path of app.ws()', () => {
     const show = { open: (ws: any) => ws.close(1000, JSON.stringify(ws.data.params)), message() {} };
     app.ws('/rooms/:room-id{[0-9]+}', show);
     app.ws('/chat/:lang?', show);
+    app.ws('/files/:name{[^/]+}', show);
     app.group('/v1/:team{[a-z]+}', (g: any) => g.ws('/:user?', show));
     return app;
   };
@@ -98,6 +131,8 @@ describe('the path of app.ws()', () => {
     const app = wsApp();
     expect(await open(app, '/rooms/42')).toBe('{"room-id":"42"}');
     expect(await open(app, '/rooms/admin')).toBe('WS_NOT_FOUND');
+    expect(await open(app, '/files/a.txt')).toBe('{"name":"a.txt"}');
+    expect(await open(app, '/files/a%2Fb')).toBe('WS_NOT_FOUND');
     // What the handler gets is checked, not what was sent
     expect(await open(app, '/rooms/%34%32')).toBe('{"room-id":"42"}');
     expect(await open(app, '/v1/red/7')).toBe('{"team":"red","user":"7"}');

@@ -6,7 +6,7 @@
 
 import { checkLimits } from '../core/check-limit';
 import { readLimited } from '../core/read-body';
-import { isAllowedOrigin } from '../core/origin';
+import { isAllowedOrigin, mayBeRebound } from '../core/origin';
 import type { Context } from '../core/context';
 import { isRpcId } from '../core/safe-json';
 import { generateOpenAPISpec } from './openapi';
@@ -582,11 +582,14 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           const denied = await authenticate(ctx);
           if (denied) return denied;
         }
+        const about = { protocol: 'mcp', protocolVersion: '2025-03-26', serverInfo: { name: serverName, version: serverVersion } };
+        // A browser sends no `Origin` with GET, so a page that points its own name at this server could read the lists
+        if (!auth && mayBeRebound(ctx.req, options.allowedOrigins)) {
+          return Response.json({ ...about, hint: 'Add the origin of this address to `allowedOrigins` to list the tools here.' });
+        }
         const tools = buildTools();
         return Response.json({
-          protocol: 'mcp',
-          protocolVersion: '2025-03-26',
-          serverInfo: { name: serverName, version: serverVersion },
+          ...about,
           toolCount: tools.length,
           tools: tools.map((t) => ({ name: t.name, description: t.description })),
           resourceCount: resourceList.length,

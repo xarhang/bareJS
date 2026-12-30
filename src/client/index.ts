@@ -22,6 +22,7 @@ import type {
 } from './types';
 import { createInMemoryWsClient, createNetworkWsClient } from './ws';
 import { encodeText } from '../core/encode';
+import { escapePatterns } from '../core/route-path';
 
 export { bareTransformer, type BareTransformer };
 export type {
@@ -105,7 +106,7 @@ const buildUrl = (baseUrl: string, path: string, options?: ClientRequestOptions)
     const qIdx = findQueryStart(finalPath);
     const pathPart = qIdx === -1 ? finalPath : finalPath.slice(0, qIdx);
     const qsPart = qIdx === -1 ? '' : finalPath.slice(qIdx);
-    const parts = pathPart.split('/');
+    const parts = escapePatterns(pathPart).split('/');
     const outParts: string[] = [];
     for (let i = 0; i < parts.length; i++) {
       const seg = parts[i]!;

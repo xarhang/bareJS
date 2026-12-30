@@ -13,7 +13,7 @@ import { timeout } from './security/timeout';
 import { findRouteIssues, suggestRoute } from './core/route-diagnostics';
 import { isDevEnv } from './core/env';
 import { openHeadRequest } from './core/head-request';
-import { fixRequestUrl, encodeRoutePath, expandOptional } from './core/route-path';
+import { cleanRoutePath, fixRequestUrl, encodeRoutePath, expandOptional } from './core/route-path';
 import { finishFetchedOnEdge, withHeaders } from './core/fetched';
 import { isRawBody, rawBodyResponse, unshareResponse } from './core/raw-body';
 import { isPolicy } from './utils/cache-check';
@@ -120,7 +120,7 @@ export class BareEdge<Env = Record<string, any>, Derived extends Record<string, 
 
   constructor(options?: BareEdgeOptions) {
     if (options?.prefix) {
-      this.prefix = ('/' + options.prefix).replace(/\/+/g, '/').replace(/\/$/, '');
+      this.prefix = cleanRoutePath('/' + options.prefix).replace(/\/$/, '');
     }
     if (options?.trustProxy !== undefined) {
       this._trustProxy = options.trustProxy;
@@ -141,9 +141,9 @@ export class BareEdge<Env = Record<string, any>, Derived extends Record<string, 
    * (e.g. `new BareEdge().basePath('/api')` for Next.js Edge / Astro / SvelteKit).
    */
   public basePath(path: string): this {
-    const clean = ('/' + path).replace(/\/+/g, '/').replace(/\/$/, '');
+    const clean = cleanRoutePath('/' + path).replace(/\/$/, '');
     if (clean) {
-      this.prefix = (this.prefix + clean).replace(/\/+/g, '/').replace(/\/$/, '');
+      this.prefix = cleanRoutePath(this.prefix + clean).replace(/\/$/, '');
     }
     return this;
   }
@@ -234,7 +234,7 @@ export class BareEdge<Env = Record<string, any>, Derived extends Record<string, 
 
   /** Mounts a sub-BareEdge router under `prefix`, inheriting its routes, middlewares, request/response hooks and `onError()`. */
   public route(prefix: string, subApp: BareEdge<Env, any, any>): this {
-    const cleanPrefix = ('/' + prefix).replace(/\/+/g, '/').replace(/\/$/, '');
+    const cleanPrefix = cleanRoutePath('/' + prefix).replace(/\/$/, '');
     const { requestHooks, responseHooks, errorHandler } = subApp;
     const hooks: EdgeMiddleware<Env>[] = [];
     if (requestHooks.length > 0 || responseHooks.length > 0 || errorHandler) {
@@ -254,7 +254,7 @@ export class BareEdge<Env = Record<string, any>, Derived extends Record<string, 
     }
     for (let i = 0; i < subApp.registeredRoutes.length; i++) {
       const r = subApp.registeredRoutes[i]!;
-      const joined = (cleanPrefix + '/' + r.path).replace(/\/+/g, '/');
+      const joined = cleanRoutePath(cleanPrefix + '/' + r.path);
       this.add(r.method, joined, ...hooks, ...subApp.middlewares.slice(0, r.covered), ...r.middlewares, mountedHandler(r.handler, this.prefix + cleanPrefix, this.middlewares.slice()) as any);
     }
     return this;
@@ -305,7 +305,7 @@ export class BareEdge<Env = Record<string, any>, Derived extends Record<string, 
   }
 
   private add(method: string, path: string, ...fns: Array<EdgeMiddleware<Env> | EdgeCompatMiddleware | RouteSchemas>): this {
-    const joined = encodeRoutePath((this.prefix + '/' + path).replace(/\/+/g, '/'));
+    const joined = encodeRoutePath(cleanRoutePath(this.prefix + '/' + path));
     const cleanPath = joined.length > 1 && joined.endsWith('/') ? joined.slice(0, -1) : (joined || '/');
     const middlewares = resolveHandlers<Env>(`${method} ${cleanPath}`, fns, this.macros);
     const handler = filterReplies(middlewares.pop() as EdgeHandler<Env>, middlewares);

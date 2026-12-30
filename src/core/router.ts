@@ -1,4 +1,4 @@
-import { encodeRoutePath, expandOptional } from './route-path';
+import { cleanRoutePath, encodeRoutePath, expandOptional } from './route-path';
 import { findRouteIssues } from "./route-diagnostics";
 import {
   type Context,
@@ -196,7 +196,7 @@ export class RouterCore {
   }
 
   protected _add(method: string, path: string, handlers: HandlersChain): this {
-    let fullPath = encodeRoutePath((this.prefix + "/" + path).replace(/\/+/g, "/"));
+    let fullPath = encodeRoutePath(cleanRoutePath(this.prefix + "/" + path));
 
     if (fullPath.endsWith("/")) fullPath = fullPath.slice(0, -1);
 
@@ -254,7 +254,7 @@ export class RouterCore {
     const middleware = args.filter((mw) => mw !== false);
     for (const mw of middleware) if (typeof mw !== 'function') rejectHandler(`group("${path}")`, mw);
 
-    const newPrefix = (this.prefix + "/" + path).replace(/\/+/g, "/");
+    const newPrefix = cleanRoutePath(this.prefix + "/" + path);
     const subRouter = this._createGroupRouter(newPrefix, [...this.groupMiddleware, ...middleware]);
 
     callback(subRouter);
@@ -272,9 +272,9 @@ export class RouterCore {
   private _mountRouter(prefix: string, router: BareRouter<any>, prefixMws: any[] = []) {
     const own = [...this.groupMiddleware, ...prefixMws];
     const middleware = [...own, ...subAppHooks(router)];
-    const base = encodeRoutePath((this.prefix + "/" + prefix).replace(/\/+/g, "/").replace(/\/$/, ""));
+    const base = encodeRoutePath(cleanRoutePath(this.prefix + "/" + prefix).replace(/\/$/, ""));
     for (const r of router.routes) {
-      let fullPath = (base + "/" + r.path).replace(/\/+/g, "/");
+      let fullPath = cleanRoutePath(base + "/" + r.path);
       if (fullPath.endsWith("/")) fullPath = fullPath.slice(0, -1);
       this.routes.push({
         method: r.method,

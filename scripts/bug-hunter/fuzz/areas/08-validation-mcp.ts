@@ -712,6 +712,11 @@ const runMcp = async (c: Case, t: Target): Promise<string[]> => {
     return (await res.json() as any)?.result?.tools ?? fail('mcp: tools/list does not work', { status: res.status });
   })();
   if (new Set(list.map((x) => x.name)).size !== list.length) fail('mcp: two tools have the same name', list.map((x) => x.name));
+  if (c.auth === 'off') {
+    const get = async (host: string): Promise<any> => (await app.fetch(new Request('http://localhost/mcp', { headers: { host } }), '10.0.0.1')).json();
+    if ((await get('rebound.test:3000')).tools) fail('mcp: a page that points its name at the server can list the tools', {});
+    if ((await get('127.0.0.1:3000')).tools?.length !== list.length) fail('mcp: GET does not list the tools', {});
+  }
   const toolOf = (r: any) => list.find((x) => x.description === `R${r.i}.`)?.name;
   const hidden = (r: any) => r.mark === 'hide' || (c.expose === 'annotated' && r.mark !== 'show') || (r.base === 'ex' && c.routes.some((x: any) => x.mark === 'ex'));
   for (const r of routes) if (hidden(r) && toolOf(r)) fail('mcp: a hidden route is listed as a tool', { route: r, list: list.map((x) => x.name) });

@@ -11,6 +11,7 @@ import {
   type BareStore, type D1DatabaseLike
 } from '../src/utils/store';
 import { defineWorkflow } from '../src/utils/workflow';
+import { createStoreLock } from '../src/utils/store-lock';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -166,4 +167,22 @@ describe('BareStore locks', () => {
     expect((await memory.list({ tenantId: 't', userId: 'u' })).length).toBe(1);
     expect(await createQueue({ store: kv }).restore({ claimLockMs: 0 })).toBe(0);
   });
+});
+
+it('a holder whose lock ran out does not release or renew the lock of the next one, in a store without lock()', async () => {
+  const { lock: _lock, unlock: _unlock, ...store } = memoryStore() as any;
+  const run = () => createStoreLock(store, { ttlMs: 60_000, retryMs: 1, timeoutMs: 50, onTimeout: () => 'busy' });
+  await run()('a', 'count', 'owner', async () => {
+    // As if the first lock ran out and another process took it
+    await store.set('owner', 'other', 60_000);
+  });
+  expect(await store.get('owner')).toBe('other');
+  await expect(run()('a', 'count', 'owner', async () => {})).rejects.toThrow('busy');
+});
+
+it('a key with the signs of a Redis pattern lists only itself', async () => {
+  const sent: string[] = [];
+  const store = upstashStore({ url: 'https://redis.test', token: 't', prefix: 'p:', fetchImpl: (async (_: any, init: any) => { sent.push(JSON.parse(init.body)[1]); return Response.json({ result: [] }); }) as any });
+  await store.keys!('a*b?[c]\\');
+  expect(sent).toEqual(['p:a\\*b\\?\\[c\\]\\\\*']);
 });

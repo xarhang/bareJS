@@ -6,6 +6,7 @@ import { mayBeRebound } from '../src/core/origin';
 import { html } from '../src/utils/html';
 import { jsx, renderToReadableStream, renderToString } from '../src/utils/jsx';
 import { mcp } from '../src/utils/mcp';
+import { BareEdge } from '../src/edge';
 
 const secret = (() => 'KEY-123') as any;
 
@@ -65,3 +66,41 @@ it('only one valid type counts as JSON', () => {
   for (const type of ['application/json', 'Application/JSON ; charset=utf-8', 'application/problem+json', 'application/vnd.api+json;v=1', 'x/y+z+json']) expect([type, isJsonType(type)]).toEqual([type, true]);
   for (const type of ['text/plain, application/x+json', 'text/plain x/y+json', 'x y/z+json', 'multipart/form-data x/+json', 'a/b/c+json', 'application/+json', '/x+json', '+json', 'text/plain', '', null]) expect([type, isJsonType(type as any)]).toEqual([type, false]);
 });
+
+for (const App of [BareJS, BareEdge] as any[]) {
+  it(`${App.name} keeps the text of an error to itself in production, wherever it is thrown`, async () => {
+    const before = process.env.NODE_ENV;
+    const log = console.error;
+    process.env.NODE_ENV = 'production';
+    console.error = () => {};
+    try {
+      const boom = (): never => { throw Object.assign(new Error('KEY-123'), { path: '/srv/KEY-123' }); };
+      const late = async () => { await 1; boom(); };
+      const after = async (_: any, next: any) => { await next(); boom(); };
+      const make = (set: (app: any) => void) => { const app = new App(); set(app); return app; };
+      const child = (own: boolean) => make((app) => { app.get('/x', boom); app.get('/y', after, () => 'y'); if (own) app.onError(boom); });
+      const apps: Record<string, any> = {
+        handler: make((app) => { app.get('/x', boom); app.get('/y', late); }),
+        middleware: make((app) => { app.get('/x', boom, () => 'x'); app.get('/y', late, () => 'y'); }),
+        after: make((app) => { app.use(after); app.get('/x', () => 'x'); app.get('/y', async () => 'y'); }),
+        onError: make((app) => { app.onError(boom); app.get('/x', boom); app.get('/y', late); }),
+        lateOnError: make((app) => { app.onError(late); app.get('/x', boom); app.get('/y', late); }),
+        notFound: make((app) => { app.setNotFound(boom); }),
+        onRequest: make((app) => { app.onRequest(boom); app.get('/x', () => 'x'); }),
+        derive: make((app) => { app.derive(boom); app.get('/x', () => 'x'); app.get('/y', async () => 'y'); }),
+        child: make((app) => app.route('/', child(false))),
+        childOnError: make((app) => app.route('/', child(true))),
+        reply: make((app) => { app.get('/x', () => ({ toJSON: boom })); app.get('/y', (ctx: any) => ctx.json({ get a() { return boom(); } })); })
+      };
+      for (const [name, app] of Object.entries(apps)) {
+        for (const path of ['/x', '/y']) {
+          const res = await app.fetch(new Request(`http://localhost${path}`));
+          expect([name, path, res.status, (await res.text() + JSON.stringify([...res.headers])).includes('KEY-123')]).toEqual([name, path, res.status, false]);
+        }
+      }
+    } finally {
+      console.error = log;
+      if (before === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = before;
+    }
+  });
+}

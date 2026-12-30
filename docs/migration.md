@@ -137,6 +137,14 @@ BareJS is currently in **active pre-1.0 (`0.90.x`)** development (production-cap
 - **Edge & Serverless (`barejs/edge`):** Ships zero `node:*` imports. Node-only features (`Hash` Argon2id/scrypt, `file()`, `staticFile()`, native `tls`, WebSocket server) are unavailable on Edge runtimes. On `EdgeContext`, `ctx.setCookie(name, value, { secret })` returns a `Promise` when signing via Web Crypto — always `await ctx.setCookie(...)` in Edge/cross-runtime code.
 - **Synthetic `app.fetch(new Request(...))` vs Live HTTP Framing:** When calling `app.fetch(new Request(...))` directly (tests, micro-benchmarks, Edge), BareJS enforces streaming byte-limit checking via `readBodyWithLimit()` to guard against forged `Content-Length` OOM DoS. Over real HTTP drivers (`Bun.serve`, `nodeDriver`, `uWebSockets.js`), BareJS enables its internal `TRUSTED_FRAMING` fast-path for `Content-Length <= maxBodySize` without `Transfer-Encoding`.
 
+### Upgrading from 0.90
+
+These apps need a change:
+
+- **`ctx.sse()` and generators on a route with a `response` schema** send only the fields that the schema names, and an event that does not match ends the stream. Add the missing fields to the schema, or leave the schema out.
+- **`devtools()` under a host name** other than `localhost` answers `403`. Name the host: `devtools({ allowedHosts: ['dev.example.com'] })`. IP addresses work as before.
+- **`mcp()` without `auth`**: `GET /mcp` under a host name other than `localhost` no longer lists the tools. Add the origin to `allowedOrigins`. IP addresses work as before.
+
 ### Upgrading from 0.3.17
 
 The version after 0.3.17 is 0.90.0, because npm still blocks 0.4.0 to 0.12.0, which an earlier owner of the package name used. `^0.3.17` does not reach it: write `^0.90.0` in `package.json`.

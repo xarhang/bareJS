@@ -1604,7 +1604,7 @@ const durable = agent.asWorkflow('support-agent', { store }); // every model/too
 ```
 - **Scope safety:** memory tools take the scope from your resolver / fixed scope — **never from model-supplied arguments** — so a prompt-injected model cannot read another tenant's data.
 - `createMemory().search()` is multilingual Unicode BM25 powered by `Intl.Segmenter` (proper dictionary word segmentation for English, Chinese, Japanese, Thai, Lao, Vietnamese, and all Unicode scripts) with optional vector + Reciprocal Rank Fusion when you pass `embed`.
-- `mcp()` accepts `application/json` only and refuses browser pages from other hosts; list web clients in `allowedOrigins`. Non-browser clients send no `Origin` and are not affected.
+- `mcp()` accepts `application/json` only and refuses browser pages from other hosts; list web clients in `allowedOrigins`. Non-browser clients send no `Origin` and are not affected. Without `auth`, a `GET` to a host name other than `localhost` shows the lists only if the name is in `allowedOrigins`; `POST` with `tools/list` works as before.
 - `toolsFromApp(app)` requires `mcp()` on the app; calls run through `app.fetch()` so validation, auth and middleware still apply. Use `toolsFromMcp(url, { headers })` for remote MCP servers.
 - Provider adapters are non-streaming; `agent.stream()` streams loop events (text per turn, tool calls/results, usage).
 
@@ -2384,8 +2384,8 @@ const api = bareRpc<typeof app>('https://api.example.com', {
 
 | Subpath | Runtime / Scope | Exports & Key Options |
 | :--- | :---: | :--- |
-| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->53.5 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
-| `barejs/client` | Browser (<!-- AUTO:CLIENT_SIZE -->6.1 KB gz<!-- /AUTO:CLIENT_SIZE -->) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
+| `barejs/edge` | Edge (<!-- AUTO:EDGE_SIZE -->54.1 KB gz<!-- /AUTO:EDGE_SIZE -->) | `BareEdge` (`BareJS`), `EdgeContext` (with Web Crypto signed cookies), `bareAuth`, `createToken`, `basicAuth`, `hasRole`, `revokeToken`, `isTokenRevoked`, `bareClient`, `bareRpc`, `bareTransformer`, `cors`, `csrf`, `securityHeaders`, `rateLimit`, `timeout`, `idempotency`, `circuitBreaker`, `createSingleflight`, `redisStore`, `type SecurityStore`, `healthcheck`, `logger`, `tracing`, `serverTiming`, `html`, `etag` (use `barejs/cache` for `cache()`). Zero `node:*` imports. |
+| `barejs/client` | Browser (<!-- AUTO:CLIENT_SIZE -->6.4 KB gz<!-- /AUTO:CLIENT_SIZE -->) | Browser-only typed RPC client (`bareRpc`, `bareClient`, `bareTransformer`) — zero `node:*`, zero server code; supports HTTP-method path segments (`rpc.api.post.comments.get()`, `rpc.api.post('42').get()`, `rpc.api.$('post')({ id: 42 }).get()`). Also published on JSR (`@xarhang/barejs`). |
 | `barejs/mcp` | Edge-safe · 0 deps | `mcp(options)` turns the routes into MCP `2025-03-26` tools, with optional resources, prompts and OAuth; `getMcpAuth(ctx)` gives the caller. [Options](#mcpoptions). |
 | `barejs/devtools` | Server · 0 deps | `devtools(options)` — dark-mode request inspector, SSE waterfall, p50/p95/p99 latency, replay. Off in production. [Options](#devtoolsoptions). |
 | `barejs/workflow` | Edge-safe · 0 deps | `defineWorkflow(name, async (input, step) => ..., options)` — steps that survive a restart. [Options and methods](#defineworkflowname-run-options). |
@@ -2421,7 +2421,7 @@ Mount it **after** the routes, so that it sees all of them. A tool is named `det
 | `exclude` | `string[]` | the MCP path, `/docs`, `/__bare`, `/health` | More path prefixes to hide. |
 | `maxTools` | `number` | — | Largest number of routes that become tools. Your own `tools` do not count. |
 | `forwardHeaders` | `string[]` | — | Request headers that tool calls pass to the route, e.g. `['authorization']`. |
-| `allowedOrigins` | `string[]` | — | Browser origins that may call the endpoint (`'*'` for any). Clients without an `Origin` header are always allowed. |
+| `allowedOrigins` | `string[]` | — | Browser origins that may call the endpoint (`'*'` for any). Clients without an `Origin` header are always allowed. Without `auth`, `GET` lists the tools, resources and prompts only for `localhost`, an IP address or a host in this list. |
 | `tools` | `McpCustomTool[]` | — | Tools that are not routes. |
 | `resources` | `McpResource[]` | — | Resources for `resources/list` and `resources/read`. |
 | `prompts` | `McpPrompt[]` | — | Prompts for `prompts/list` and `prompts/get`. |

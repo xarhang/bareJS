@@ -825,7 +825,7 @@ Mount it **after** the routes, so that it sees all of them. A tool is named `det
 - `exclude` (`string[]`, default the MCP path, `/docs`, `/__bare`, `/health`): More path prefixes to hide.
 - `maxTools` (`number`): Largest number of routes that become tools. Your own `tools` do not count.
 - `forwardHeaders` (`string[]`): Request headers that tool calls pass to the route, e.g. `['authorization']`.
-- `allowedOrigins` (`string[]`): Browser origins that may call the endpoint (`'*'` for any). Clients without an `Origin` header are always allowed.
+- `allowedOrigins` (`string[]`): Browser origins that may call the endpoint (`'*'` for any). Clients without an `Origin` header are always allowed. Without `auth`, `GET` lists the tools, resources and prompts only for `localhost`, an IP address or a host in this list.
 - `tools` (`McpCustomTool[]`): Tools that are not routes.
 - `resources` (`McpResource[]`): Resources for `resources/list` and `resources/read`.
 - `prompts` (`McpPrompt[]`): Prompts for `prompts/list` and `prompts/get`.

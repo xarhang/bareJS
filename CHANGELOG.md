@@ -5,15 +5,12 @@ All notable changes to **BareJS** are documented in this file.
 ## [Unreleased]
 
 ### Added
-- **`barejs/grpc` health checking and server reflection**: added standard `grpc.health.v1.Health` (`createGrpcHealth()`, `GrpcHealthStatus`, `Check`/`Watch`/`List` with automatic `NOT_SERVING` on shutdown) and `grpc.reflection.v1` + `v1alpha` Server Reflection (`createGrpcReflection()`) serving encoded `google.protobuf.FileDescriptorProto` descriptors derived from your TypeScript codecs. Both can be enabled directly via `health: true` / `reflection: true` on `grpc()` and `createGrpcServer()`.
-- **`examples/grpc-api.ts`**: runnable example combining HTTP routes, `bareAuth()`, `createGrpcHealth()`, `reflection: true`, and `toProto()`.
-- **`createGrpcClient()` in `barejs/grpc`**: zero-dependency, strongly-typed gRPC client over `node:http2` supporting unary, server-stream, client-stream, and bidi-stream calls, default/per-call metadata, deadlines, `AbortSignal`, TLS, and handler-less client definitions. `defineService()` now preserves exact method types for end-to-end inference.
-- **Opt-in `grpc-encoding: gzip` in `barejs/grpc`**: pass `compression: 'gzip'` on `grpc()`, `createGrpcServer()`, or `createGrpcClient()` to compress payloads ≥ 128 bytes when smaller and validate incoming gzip frames with strict `maxMessageBytes` decompression-bomb limits. Default remains `'none'` (compressed frames rejected with `UNIMPLEMENTED`).
-- **`barejs/vercel` adapter**: zero-dependency Web Fetch adapter (`vercel(app)` / `handle(app)`) for Vercel Functions and Edge Runtime, forwarding `waitUntil` to `ctx.executionCtx.waitUntil`.
-- **`redisClientStore(client, { prefix? })` in `barejs/store`**: a store for `cache()`, workflows, queues and your own data in Redis or Valkey, with `Bun.redis`, `ioredis` or `node-redis`. Counters and locks are atomic.
-- **`examples/postgres-store.ts`**: a complete store in PostgreSQL to copy into your app. The guide has a new part, [Write your own store](docs/guide.md#write-your-own-store).
-- **`examples/cron-and-edge-schema.ts`**: runnable example combining zero-dependency `barejs/edge` route schemas (`native()`) with response secret stripping and timezone-aware `app.cron()`.
-- **`docs/deploy.md`**: added Cloud Run (`--use-http2` + `samePort` gRPC) and Fly.io (`fly.toml`) deployment recipes.
+- **`createGrpcClient()`** in `barejs/grpc`: `createGrpcClient('http://127.0.0.1:50051', orders)` calls a gRPC server from Bun or Node.js, with the same `defineService()` that the server uses, so requests and replies are typed. All four kinds of calls, metadata, deadlines, `AbortSignal` and TLS work. Leaving a `for await` loop over a stream cancels the call.
+- **Health checks and reflection** in `barejs/grpc`: `health: true` answers `grpc.health.v1.Health`, as the gRPC probes of Kubernetes ask for it, and says `NOT_SERVING` once `app.stop()` begins. `reflection: true` lets tools such as `grpcurl` list and call your services without a `.proto` file. Middleware before `grpc()` runs for both.
+- **`compression: 'gzip'`** for the gRPC server and client. It is off unless you set it. `maxMessageBytes` counts the size after decompression.
+- **`barejs/vercel`**: `handle(app)` runs an app on Vercel Functions and the Edge Runtime. See [Deploy](docs/deploy.md#7-vercel-functions--edge).
+- **`redisClientStore(client, { prefix })`** in `barejs/store`: a store for `cache()`, workflows, queues and your own data in Redis or Valkey, with `Bun.redis`, `ioredis` or `node-redis`. Counters and locks are atomic.
+- **Examples and guides**: a [store of your own](docs/guide.md#write-your-own-store), with a complete one for PostgreSQL in `examples/postgres-store.ts`, `examples/grpc-api.ts`, `examples/cron-and-edge-schema.ts`, and how to deploy to Cloud Run and Fly.io.
 
 ### Fixed
 - **`wsMaxPayloadLength`** of `app.listen()` works on Bun and on Node.js with `node:http`. Only uWebSockets.js used it; the others kept their own limit of 16 MB.

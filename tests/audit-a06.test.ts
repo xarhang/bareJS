@@ -148,5 +148,8 @@ describe('native JSON Schema checks', () => {
 test('bareTransformer refuses a RegExp whose bounded quantifiers backtrack too much', () => {
   const revive = (source: string) => bareTransformer.deserialize({ $bare: 'regexp', v: [source, ''] });
   expect(revive('^a{0,99}aa{0,99}aa{0,99}aa{0,99}aa{0,99}b$')).not.toBeInstanceOf(RegExp);
+  // Two open repeats leave less room for others, in any order
+  for (const source of ['[a]{0,99}aa?(a)*aa?(a)*$', 'a*ba{0,24}ba*$', 'a*ba*ba{0,99}$']) expect([source, revive(source) instanceof RegExp]).toEqual([source, false]);
+  for (const source of ['^https?://[^/]+/.*\\.[a-z]{2,8}$', '^a{0,99}ba*$', '^[a-z]+@[a-z]+\\.[a-z]{2,10}$']) expect([source, revive(source) instanceof RegExp]).toEqual([source, true]);
   expect(revive('^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$')).toBeInstanceOf(RegExp);
 });

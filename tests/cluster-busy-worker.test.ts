@@ -232,3 +232,76 @@ describe('the main process, when workers come and go', () => {
     }
   });
 });
+
+describe.skipIf(!process.versions.bun || process.platform !== 'linux')('the filter of listenCluster() on Bun', () => {
+  const type = 'BARE_WATCH';
+
+  /** Two workers that take their messages when the test says so, and the filter that they set and remove. */
+  const twoWorkers = async (run: (a: any, b: any, filter: () => unknown) => Promise<void>) => {
+    const servers = [Bun.serve({ port: 0, reusePort: true, fetch: () => new Response() })];
+    servers.push(Bun.serve({ port: servers[0]!.port, reusePort: true, fetch: () => new Response() }));
+    const hub = steerHub();
+    let filter: { to: number[] } | undefined;
+    const worker = () => {
+      const queue: any[] = [];
+      let removal: { to: number[] } | undefined;
+      const me = {
+        answers: true,
+        waiting: () => queue.filter((m) => !m.turn).length,
+        take: () => {
+          for (const m of queue.splice(0)) {
+            if (m.forget) removal = undefined;
+            else if (m.to) filter = removal = m.to.length > 0 ? { to: m.to } : undefined;
+          }
+        },
+        /** The timer that removes a filter which is not confirmed */
+        expire: () => { if (removal) filter = removal = undefined; },
+        free: () => side.receive({ type, free: true }),
+        leave: () => side.leave()
+      };
+      const side = hub.join((message: any) => {
+        if (!message.ask) queue.push(message);
+        else if (me.answers) queueMicrotask(me.free);
+      });
+      side.receive({ type, listens: [servers[0]!.port] });
+      return me;
+    };
+    try {
+      await run(worker(), worker(), () => filter);
+    } finally {
+      hub.close();
+      for (const s of servers) await s.stop(true);
+    }
+  };
+  const until = async (done: () => boolean) => {
+    for (const end = Date.now() + 3000; !done() && Date.now() < end; ) await wait(1);
+    expect(done()).toBe(true);
+  };
+
+  it('does not stay when the worker that sets it is slower than the one that removes it', () => twoWorkers(async (a, b, filter) => {
+    a.answers = false;
+    await until(() => b.waiting() > 0);
+    // B has not read its message when A is free again
+    a.answers = true;
+    a.free();
+    a.take();
+    b.take();
+    a.expire();
+    b.expire();
+    expect(filter()).toBeUndefined();
+  }));
+
+  it('does not stay when the worker that has set it ends before it reads that it must go', () => twoWorkers(async (a, b, filter) => {
+    a.answers = false;
+    await until(() => b.waiting() > 0);
+    a.answers = true;
+    a.free();
+    a.take();
+    const late = b.waiting();
+    expect(late).toBeGreaterThan(0);
+    b.take();
+    b.leave();
+    a.take();
+    expect(filter()).toBeUndefined();
+  }));
+});

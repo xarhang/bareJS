@@ -55,11 +55,16 @@ export const steerHub = () => {
   let isOff = false;
   /** The worker that has set the filter, while there is one. */
   let steering: Member | undefined;
+  /** All that were asked to set one since it was last removed. A slow worker can do so after the others have removed theirs. */
+  const setters = new Set<Member>();
+  /** Whether a filter can be there. */
+  let isDirty = false;
   let triedAt = 0;
 
   const off = () => {
     isOff = true;
     watch.stop();
+    steer();
   };
   /** Whether all sockets on our ports are ours. With an app of its own there, we would not know the places. */
   const isAlone = () => {
@@ -73,14 +78,24 @@ export const steerHub = () => {
   const steer = () => {
     const free = order.filter((m) => !m.isBusy);
     if (free.length === 0) return;
-    const isNeeded = free.length < order.length && isAlone();
+    const isNeeded = !isOff && free.length < order.length && isAlone();
     triedAt = performance.now();
-    if (!isNeeded && !steering) return;
     const by = free[0]!;
+    if (!isNeeded) {
+      if (!isDirty) return;
+      // A worker takes its messages in order, so each removes also a filter that it has not set yet
+      for (const m of new Set([by, ...setters])) m.post({ type, to: [] });
+      setters.clear();
+      steering = undefined;
+      isDirty = false;
+      return;
+    }
     // Or the worker before would remove the new filter, when it hears no more of its own
     if (steering && steering !== by) steering.post({ type, forget: true });
-    by.post({ type, to: isNeeded ? free.map((m) => order.indexOf(m)) : [] });
-    steering = isNeeded ? by : undefined;
+    by.post({ type, to: free.map((m) => order.indexOf(m)) });
+    steering = by;
+    setters.add(by);
+    isDirty = true;
   };
   const watch = watchWorkers<Member>(steer, () => {
     if (performance.now() - triedAt > CONFIRM_MS && order.some((m) => m.isBusy)) steer();
@@ -126,8 +141,11 @@ export const steerHub = () => {
           if (place === -1) return;
           const last = order.pop()!;
           if (last !== me) order[place] = last;
-          // Also when it was the one with the filter: that outlives it
-          if (steering || order.some((m) => m.isBusy)) steer();
+          // The filter outlives the worker that has set it
+          setters.delete(me);
+          if (steering === me) steering = undefined;
+          isDirty = true;
+          steer();
         }
       };
     },
@@ -176,7 +194,8 @@ const program = (to: number[]): Uint8Array => {
 const setFilter = (libc: any, sockets: number[], to: number[]): boolean => {
   if (to.length === 0) {
     const none = new Uint8Array(4);
-    return sockets.every((fd) => libc.setsockopt(fd, SOL_SOCKET, SO_DETACH_REUSEPORT_BPF, libc.ptr(none), 4) === 0);
+    // On all ports, also when another worker has already removed the one of the first
+    return sockets.filter((fd) => libc.setsockopt(fd, SOL_SOCKET, SO_DETACH_REUSEPORT_BPF, libc.ptr(none), 4) !== 0).length === 0;
   }
   const code = program(to);
   // struct sock_fprog: the number of steps, and where they are

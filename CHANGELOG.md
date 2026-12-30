@@ -2,7 +2,7 @@
 
 All notable changes to **BareJS** are documented in this file.
 
-## [Unreleased]
+## [0.91.0] - 2026-12-31
 
 ### Added
 - **`createGrpcClient()`** in `barejs/grpc`: `createGrpcClient('http://127.0.0.1:50051', orders)` calls a gRPC server from Bun or Node.js, with the same `defineService()` that the server uses, so requests and replies are typed. All four kinds of calls, metadata, deadlines, `AbortSignal` and TLS work. Leaving a `for await` loop over a stream cancels the call.
@@ -11,6 +11,11 @@ All notable changes to **BareJS** are documented in this file.
 - **`barejs/vercel`**: `handle(app)` runs an app on Vercel Functions and the Edge Runtime. See [Deploy](docs/deploy.md#7-vercel-functions--edge).
 - **`redisClientStore(client, { prefix })`** in `barejs/store`: a store for `cache()`, workflows, queues and your own data in Redis or Valkey, with `Bun.redis`, `ioredis` or `node-redis`. Counters and locks are atomic.
 - **Examples and guides**: a [store of your own](docs/guide.md#write-your-own-store), with a complete one for PostgreSQL in `examples/postgres-store.ts`, `examples/grpc-api.ts`, `examples/cron-and-edge-schema.ts`, and how to deploy to Cloud Run and Fly.io.
+
+### Changed
+- **`ctx.sse()` and generators** follow the `response` schema of the route, as `ctx.json()` does: a field that the schema does not name is not sent. The schema describes the data of an event, or the whole event as `{ data }`. An event that does not match ends the stream. `ctx.sse()` sent every field before, and a generator with a schema answered `500`.
+- **`mcp()`**: without `auth`, `GET /mcp` lists the tools, resources and prompts only when it is opened on `localhost`, an IP address or a host in `allowedOrigins`. A website could read them from a server on your machine through DNS rebinding. `POST` already refused such pages.
+- **`devtools()`** answers `403` when it is opened under a host name other than `localhost`, unless the name is in the new option `allowedHosts`. IP addresses work as before. A website could read the requests of an app on your machine, and send them again, through DNS rebinding.
 
 ### Fixed
 - **`wsMaxPayloadLength`** of `app.listen()` works on Bun and on Node.js with `node:http`. Only uWebSockets.js used it; the others kept their own limit of 16 MB.
@@ -24,11 +29,11 @@ All notable changes to **BareJS** are documented in this file.
 - **`toSSG()`** writes pages whose path has a colon inside a part, such as `/docs:old`. They were left out. Their type no longer has a parameter either.
 - **A `/` in the pattern of a parameter**, as in `/:id{[^/]+}`, works. The route answered every request with `404`. Letters outside ASCII after a brace in a pattern, as in `/:x{(a{2}|ລາວ)}`, match too.
 - **JSX and `` html`` ``** leave out a function that is given as an attribute, a style value or a child. The page showed its source code.
-- **`mcp()`**: without `auth`, `GET /mcp` lists the tools, resources and prompts only when it is opened on `localhost`, an IP address or a host in `allowedOrigins`. A website could read them from a server on your machine through DNS rebinding. `POST` already refused such pages.
-- **`devtools()`** answers `403` when it is opened under a host name other than `localhost`, unless the name is in the new option `allowedHosts`. IP addresses work as before. A website could read the requests of an app on your machine, and send them again, through DNS rebinding.
 - **Validation errors** of Zod, Valibot, ArkType and other Standard Schema libraries: an answer lists at most 1,000 errors, and about 100,000 characters. A body of 22 KB could get an answer of 20 MB.
 - **Zod 3**: a wrong field named `toString` or `valueOf` gets `400`. It got `500`.
-- **`ctx.sse()` and generators** follow the `response` schema of the route, as `ctx.json()` does: a field that the schema does not name is not sent. The schema describes the data of an event, or the whole event as `{ data }`. An event that does not match ends the stream. `ctx.sse()` sent every field before, and a generator with a schema answered `500`.
+- **`listenCluster()` on Bun and Linux**: a worker that was busy for a moment gets new connections again. Sometimes it got none until another worker was busy, so with two workers one did all the work.
+- **`listenCluster()` on Bun**: workers that are still starting when the main process is killed end too. They started a cluster of their own, which kept the port and went on serving the old version of the app.
+- **`bareTransformer`** refuses more regular expressions from the other side that can take long on a short text, such as `a{0,99}aa*ba*$`: two open repeats together with a wide `{0,99}`.
 - **Request bodies**: a `Content-Type` such as `text/plain, application/x+json`, which is not one valid type, is no longer read as JSON.
 - **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
 

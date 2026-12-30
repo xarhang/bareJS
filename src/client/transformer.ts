@@ -17,6 +17,8 @@ const MAX_REGEXP_REPEATS = 6;
 const MAX_REGEXP_UNBOUNDED = 2;
 const MAX_REGEXP_REPEAT_BOUND = 100;
 const MAX_REGEXP_BOUNDED_WAYS = 1000;
+/** With two unbounded quantifiers, each of these ways costs as much as the cube of the text's length. */
+const MAX_REGEXP_BOUNDED_WAYS_WITH_TWO = 20;
 
 interface ParsedQuant {
   quant: boolean;
@@ -69,7 +71,7 @@ function parseQuantifierAt(src: string, i: number): ParsedQuant {
  * quantifier/alternation/lookaround (e.g. `(a+)+`, `(a|aa)*`, `(a?){25}a{25}`, `(?=a+)+`),
  * adjacent repeating variable quantifiers (`a*a*`, `(?:a*)(?:a*)`), more than two
  * unbounded quantifiers (`a*a*a*a*b`, `.*a.*b.*c`), and bounded quantifiers that together
- * allow too many combinations (`a{0,99}ba{0,99}ba{0,99}`).
+ * allow too many combinations (`a{0,99}ba{0,99}ba{0,99}`, and fewer next to two unbounded ones, as in `a{0,99}aa*ba*`).
  */
 function isSafeRegexpSource(src: string): boolean {
   type Frame = {
@@ -103,8 +105,9 @@ function isSafeRegexpSource(src: string): boolean {
       frame.quant = true;
       if (q.repeat && ++repeatCount > MAX_REGEXP_REPEATS) return false;
       if (q.variable && ++variableCount > MAX_REGEXP_REPEATS) return false;
-      if ((boundedWays *= q.ways ?? 1) > MAX_REGEXP_BOUNDED_WAYS) return false;
       if (q.unbounded && ++unboundedCount > MAX_REGEXP_UNBOUNDED) return false;
+      boundedWays *= q.ways ?? 1;
+      if (boundedWays > (unboundedCount < 2 ? MAX_REGEXP_BOUNDED_WAYS : MAX_REGEXP_BOUNDED_WAYS_WITH_TWO)) return false;
     }
     if (!frame.hasAtom) {
       frame.hasAtom = true;

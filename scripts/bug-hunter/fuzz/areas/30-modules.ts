@@ -50,7 +50,7 @@ const runFiles = async (c: Extract<Case, { kind: 'files' }>, t: Target): Promise
   const app = new BareJS();
   app.use(staticFile(dir, { maxAge, cacheMetadata: c.cached ? { ttlMs } : false, spa: c.spa, spaFallback: c.spaFallback || undefined }));
   app.get('/api', () => 'api');
-  const fallback = ['index.html', 'app.js', 'shell.html'].find((f) => f === (c.spaFallback || 'index.html').replace(/^\/+/, ''));
+  const fallback = ['index.html', 'app.js', 'shell.html'].find((f) => f === (c.spaFallback || 'index.html').replace(/^\/+|\/+$/g, ''));
   const tags: string[] = [];
   for (const a of c.fileActs) {
     if (a.act === 'wait') { const ms = Math.max(0, Math.floor(a.ms)); time += ms; clock.skip(ms); continue; }

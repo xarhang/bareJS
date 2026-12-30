@@ -244,6 +244,31 @@ const connectToMain = (): ClusterLink | undefined => {
   return { main: false, slot: Number(slot), call: peer.call, cast: peer.cast, on: (op, fn) => { handlers.set(op, fn); } };
 };
 
+/**
+ * Whether this is a worker whose main process ended before the worker was ready. Its parent is another process by then,
+ * so it would take itself for a main process, and start a cluster that nobody ends.
+ */
+export const hasLostMain = async (): Promise<boolean> => {
+  const proc = (globalThis as any).process;
+  const [pid, slot] = String(proc?.env?.[CLUSTER_ENV] ?? '').split(':');
+  if (!slot || typeof proc.send !== 'function') return false;
+  if (Number(pid) !== proc.ppid) {
+    try {
+      proc.kill(Number(pid), 0);
+      return false;
+    } catch (err: any) {
+      if (err?.code !== 'ESRCH') return false;
+    }
+    // Or it is a process that a worker started, with a channel of its own, which stays open. Bun notices the end of a
+    // channel only while something listens for it.
+    const heard = () => {};
+    proc.on('disconnect', heard);
+    for (let i = 0; i < 50 && proc.connected; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    proc.off('disconnect', heard);
+  }
+  return !proc.connected;
+};
+
 /** The connection to the shared state, or `undefined` when this process is not part of a cluster. */
 export const clusterLink = (): ClusterLink | undefined => {
   if (shared.checked) return shared.link;

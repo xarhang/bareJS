@@ -29,6 +29,7 @@ All notable changes to **BareJS** are documented in this file.
 - **Validation errors** of Zod, Valibot, ArkType and other Standard Schema libraries: an answer lists at most 1,000 errors, and about 100,000 characters. A body of 22 KB could get an answer of 20 MB.
 - **Zod 3**: a wrong field named `toString` or `valueOf` gets `400`. It got `500`.
 - **`ctx.sse()` and generators** follow the `response` schema of the route, as `ctx.json()` does: a field that the schema does not name is not sent. The schema describes the data of an event, or the whole event as `{ data }`. An event that does not match ends the stream. `ctx.sse()` sent every field before, and a generator with a schema answered `500`.
+- **`listenCluster()` on Bun**: workers that are still starting when the main process is killed end too. They started a cluster of their own, which kept the port and went on serving the old version of the app.
 - **Request bodies**: a `Content-Type` such as `text/plain, application/x+json`, which is not one valid type, is no longer read as JSON.
 - **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
 

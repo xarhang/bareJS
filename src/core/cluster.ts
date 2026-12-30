@@ -1,6 +1,6 @@
 import type { ServeTlsOptions } from '../runtime/types';
 import { clusterHub, type ClusterMember } from './cluster-hub';
-import { CLUSTER_ENV, clusterLink, markServing, type ClusterLink } from './cluster-link';
+import { CLUSTER_ENV, clusterLink, hasLostMain, markServing, type ClusterLink } from './cluster-link';
 import { setRevokedEntry } from '../security/revoked';
 import { timerMs } from './clock';
 import { usableCpus } from './cpus';
@@ -302,6 +302,9 @@ export async function startCluster(
     const clusterMod: any = await import('node:cluster');
     cluster = clusterMod.default ?? clusterMod;
   }
+
+  // node:cluster ends such a worker by itself
+  if (!cluster && (await hasLostMain())) process.exit(0);
 
   // `barejs/node` on Bun has the workers of node:cluster
   const canSteer = process.platform === 'linux' && !cluster;

@@ -1,0 +1,33 @@
+name: Probe
+on:
+  push:
+    branches: ['claude/cluster-hang-probe-*']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright-core install chromium
+      - run: bun run build
+      - run: bun test
+        if: ${{ !cancelled() }}
+      - run: node ./node_modules/vitest/vitest.mjs run
+        if: ${{ !cancelled() }}
+        env:
+          NODE_OPTIONS: --expose-gc
+      - run: node tests/node-smoke.mjs
+        if: ${{ !cancelled() }}

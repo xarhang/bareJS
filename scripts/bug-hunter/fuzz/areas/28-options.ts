@@ -445,7 +445,8 @@ const runHtml = async (c: Extract<Case, { kind: 'html' }>, t: Target): Promise<s
     const { html, raw } = await t.lib(c.from === 'html' ? 'html' : c.from === 'edge' ? 'edge' : undefined);
     r = html`<p title="${val}">${[val, raw('<b>1</b>')]}</p>`.toResponse(status, headers);
     want = `<p title="${esc(val)}">${esc(val)}<b>1</b></p>`;
-    if ((await raw(val).toResponse().text()) !== val.replace(/^\uFEFF/, '')) fail('options: raw() changes its text', val);
+    // text() of Deno keeps a BOM, the others leave it out
+    if ((await raw(val).toResponse().text()).replace(/^\uFEFF/, '') !== val.replace(/^\uFEFF/, '')) fail('options: raw() changes its text', val);
   }
   const got = (await r.text()).replace(/^\ufeff/, '').replace(/&#0*39;|&#x27;|&apos;/gi, "'");
   // Some runtimes drop a mark at the start

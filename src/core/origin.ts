@@ -15,16 +15,33 @@ const isLoopbackHost = (hostname: string): boolean =>
   hostname === 'localhost' || hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(hostname);
 
 /**
- * True when the `Host` of the request is a name that the owner of a page can point at this server (DNS rebinding). The
- * browser then lets the page read the answers. An IP address and `localhost` cannot be pointed anywhere else.
+ * The `Host` of the request, without its port, when it is a name that the owner of a page can point at this server (DNS
+ * rebinding). The browser then lets the page read the answers. `undefined` for an IP address and `localhost`, which
+ * cannot be pointed anywhere else, and `''` for a host that is not valid.
  */
-export function mayBeRebound(req: Request, allowed: string[] = []): boolean {
+const namedHost = (req: Request): string | undefined => {
   const host = req.headers.get('host');
-  if (host === null || allowed.includes('*')) return false;
-  const url = URL.canParse(`http://${host}`) ? new URL(`http://${host}`) : undefined;
-  if (!url) return true;
-  if (isLoopbackHost(url.hostname) || url.hostname.endsWith('.localhost') || /^(?:\[.*\]|\d+(?:\.\d+){3})$/.test(url.hostname)) return false;
+  if (host === null) return undefined;
+  if (!URL.canParse(`http://${host}`)) return '';
+  const { hostname } = new URL(`http://${host}`);
+  return isLoopbackHost(hostname) || hostname.endsWith('.localhost') || /^(?:\[.*\]|\d+(?:\.\d+){3})$/.test(hostname) ? undefined : hostname;
+};
+
+/** True when the request may come from a page that uses DNS rebinding. `allowed` has origins, or `*`. */
+export function mayBeRebound(req: Request, allowed: string[] = []): boolean {
+  if (allowed.includes('*') || namedHost(req) === undefined) return false;
+  const host = req.headers.get('host')!;
   return !allowed.some((a) => URL.canParse(a) && normalizeHost(new URL(a).protocol, host) === new URL(a).host);
+}
+
+/** The same for a list of host names. `.example.com` also allows the names below it. The port does not count. */
+export function isUnknownHost(req: Request, allowed: string[] = []): boolean {
+  if (allowed.includes('*')) return false;
+  const name = namedHost(req);
+  return name !== undefined && !allowed.some((a) => {
+    const host = a.toLowerCase();
+    return host !== '' && (host[0] === '.' ? name === host.slice(1) || name.endsWith(host) : name === host);
+  });
 }
 
 /**

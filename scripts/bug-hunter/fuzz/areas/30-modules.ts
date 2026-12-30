@@ -13,7 +13,7 @@ type Case =
   | { kind: 'cache'; cacheName: string; ignoreHeaders: string[]; ignoreValues: string[]; reads: string[]; asks: Array<{ team: string; user: string; other: string }> }
   | { kind: 'ssg'; origin: string; pages: string[]; dirIndex: boolean }
   | { kind: 'mcp'; include: string; maxTools: number; forwardHeaders: string[]; maxDepth: number; maxBodyBytes: number; mimeType: string; scopesSupported: string[]; resourceDocumentation: string; scopes: string[]; need: string[]; auth: boolean; depth: string; pad: number; mark: string }
-  | { kind: 'devtools'; showHeaders: string[]; redactHeaders: string[]; allowReplay: boolean; heads: string[]; replay: string }
+  | { kind: 'devtools'; showHeaders: string[]; redactHeaders: string[]; allowReplay: boolean; heads: string[]; replay: string; allowedHosts?: string[]; host?: string }
   | { kind: 'metrics'; buckets: number[]; paths: string[]; prefix: string }
   | { kind: 'queue'; storeKey: string; otherKey: string; jobs: Array<{ id: string; works: boolean }>; retryIds: string[] }
   | { kind: 'ai'; way: 'sse' | 'data'; emits: Array<{ e: 'text' | 'data' | 'toolCall' | 'toolResult' | 'usage' | 'error'; v: any; s: string }>; ends: 'return' | 'done' | 'throw' | 'cancel' }
@@ -202,7 +202,7 @@ const runDevtools = async (c: Extract<Case, { kind: 'devtools' }>, t: Target): P
   const { devtools } = await t.lib('devtools');
   const app = new BareJS();
   const [show, redact, heads] = [c.showHeaders, c.redactHeaders, c.heads].map((l) => l.map((h) => token(h).toLowerCase()).filter(Boolean)) as [string[], string[], string[]];
-  app.use(devtools({ enabled: true, showHeaders: show, redactHeaders: redact, allowReplay: c.allowReplay }));
+  app.use(devtools({ enabled: true, showHeaders: show, redactHeaders: redact, allowReplay: c.allowReplay, allowedHosts: c.allowedHosts }));
   let hits = 0;
   app.get('/x', () => { hits++; return 'ok'; });
   const known = ['accept-language', 'user-agent']; const logins = ['authorization', 'cookie', 'x-api-key'];
@@ -225,7 +225,15 @@ const runDevtools = async (c: Extract<Case, { kind: 'devtools' }>, t: Target): P
   if (!c.allowReplay && (r.status !== 404 || hits > 0)) fail('modules: devtools() replays although allowReplay is false', { status: r.status, hits });
   if (c.allowReplay && path === '/x' && (hits !== 1 || r.status !== 200)) fail('modules: devtools() does not replay', { status: r.status, hits });
   if ((await ask(app, '/__bare/api/replay', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.test' }, body: '{"path":"/x"}' })).ok) fail('modules: another site can replay', {});
-  return [`devtools:${c.allowReplay}:${show.length}:${redact.length}`];
+  // Only names on the list, addresses and localhost may open it: another name may be a website that points it at this machine
+  const host = c.host ?? 'localhost'; const allowed = c.allowedHosts ?? [];
+  const opens = /^(?:localhost|app\.localhost|127\.0\.0\.1|\[::1\]|10\.0\.0\.5)$/.test(host) || allowed.some((a) => a === '*' || a.toLowerCase() === host || (a.startsWith('.') && `.${host}`.endsWith(a)));
+  for (const [path, method] of [['', 'GET'], ['/api/state', 'GET'], ['/stream', 'GET'], ['/api/clear', 'POST'], ...(c.allowReplay ? [['/api/replay', 'POST']] : [])] as string[][]) {
+    const res = await ask(app, `/__bare${path}`, { method, headers: { host: `${host}:3000`, origin: `http://${host}:3000`, 'content-type': 'application/json' }, body: method === 'POST' ? '{"path":"/x"}' : undefined });
+    await res.body?.cancel();
+    if ((res.status === 200) !== opens) fail(`modules: devtools() ${opens ? 'refuses a host that may open it' : 'answers a host that is not allowed'}`, { path, host, allowed, status: res.status });
+  }
+  return [`devtools:${c.allowReplay}:${show.length}:${redact.length}:${opens}`];
 };
 
 const runMetrics = async (c: Extract<Case, { kind: 'metrics' }>, t: Target): Promise<string[]> => {
@@ -453,7 +461,7 @@ const gens: Record<Case['kind'], (r: Rng) => Case> = {
   cache: (r) => ({ kind: 'cache', cacheName: r.pick(['', 'v1']), ignoreHeaders: listOf(r, 0, 2, () => r.pick(['X-Team', 'x-user', 'x-secret-login'])), ignoreValues: listOf(r, 0, 2, () => r.pick(['who', 'conf'])), reads: listOf(r, 0, 2, () => r.pick(['team', 'who', 'conf'])), asks: listOf(r, 1, 5, () => ({ team: r.pick(['', '', 'a', 'b']), user: r.pick(['', '', 'bob', 'eve']), other: r.pick(['', '', '', 's']) })) }),
   ssg: (r) => ({ kind: 'ssg', origin: r.pick(['http://localhost', 'https://x.test', 'https://x.test/', 'https://x.test//']), pages: listOf(r, 1, 4, () => r.pick(['', 'about', 'a/b', 'a', 'index'])), dirIndex: r.bool() }),
   mcp: (r) => ({ kind: 'mcp', include: r.pick(['', '', 'a', 'z']), maxTools: r.pick([0, 1, 2, 3, 100]), forwardHeaders: listOf(r, 0, 2, () => r.pick(['X-Team', 'authorization', 'x-none'])), maxDepth: r.pick([1, 2, 5]), maxBodyBytes: r.pick([1024, 1100, 1e6]), mimeType: r.pick(['', 'text/plain', 'ລາວ']), scopesSupported: listOf(r, 0, 2, () => r.pick(['read', 'write', '"'])), resourceDocumentation: r.pick(['', 'guide']), scopes: listOf(r, 0, 2, () => r.pick(['read', 'write'])), need: listOf(r, 0, 2, () => r.pick(['read', 'write'])), auth: r.bool(), depth: r.pick(['', '0', '1', '4', '5', '-1', '1.5', 'x', '1e0']), pad: r.pick([0, 0, 940, 950, 1020, 5000]), mark: r.pick(['m', 'a, b', text(r)]) }),
-  devtools: (r) => { const l = () => listOf(r, 0, 2, () => r.pick(['X-Sso-User', 'x-mine', 'authorization', 'user-agent', 'accept-language'])); return { kind: 'devtools', showHeaders: l(), redactHeaders: l(), allowReplay: r.bool(), heads: listOf(r, 0, 2, () => r.pick(['x-mine', 'x-new'])), replay: r.pick(['/x', '/x', '//evil.test', '/__bare/api/clear', text(r)]) }; },
+  devtools: (r) => { const l = () => listOf(r, 0, 2, () => r.pick(['X-Sso-User', 'x-mine', 'authorization', 'user-agent', 'accept-language'])); return { kind: 'devtools', showHeaders: l(), redactHeaders: l(), allowReplay: r.bool(), heads: listOf(r, 0, 2, () => r.pick(['x-mine', 'x-new'])), replay: r.pick(['/x', '/x', '//evil.test', '/__bare/api/clear', text(r)]), allowedHosts: listOf(r, 0, 2, () => r.pick(['myapp.local', 'MyApp.local', '.example.dev', '*'])), host: r.pick(['localhost', 'app.localhost', '127.0.0.1', '[::1]', '10.0.0.5', 'myapp.local', 'a.myapp.local', 'example.dev', 'a.example.dev', 'evilexample.dev', 'evil.test', 'localhost.evil.test', '127.0.0.1.evil.test']) }; },
   metrics: (r) => ({ kind: 'metrics', buckets: listOf(r, 0, 5, () => r.pick([0.001, 0.002, 0.5, 1, 10, 1e-7, 1e21, 0.1])), paths: listOf(r, 1, 6, () => r.pick(['/fast', '/fast', '/slow'])), prefix: r.pick(['', 'app_', 'barejs_']) }),
   queue: (r) => ({ kind: 'queue', storeKey: r.pick(['', 'a', 'a:b', '*']), otherKey: r.pick(['', 'a', 'b', 'a:']), jobs: listOf(r, 1, 6, () => ({ id: r.pick(['1', '2', '3', 'x', 'ລາວ']), works: r.bool(0.4) })), retryIds: listOf(r, 0, 3, () => r.pick(['*', '1', '2', '3', 'none'])) }),
   ai: (r) => ({ kind: 'ai', way: r.pick(['sse', 'data'] as const), emits: listOf(r, 0, 6, () => ({ e: r.pick(['text', 'data', 'toolCall', 'toolResult', 'usage', 'error'] as const), v: r.pick(VALUES), s: r.bool() ? text(r) : r.pick(['id', '\n\nevent: done']) })), ends: r.pick(['return', 'return', 'done', 'throw', 'cancel'] as const) }),

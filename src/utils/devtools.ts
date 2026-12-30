@@ -9,6 +9,7 @@ import { clusterLink, sharedId } from '../core/cluster-link';
 import { isHarmlessHeader } from '../core/known-headers';
 import type { Context } from '../core/context';
 import { getNodeEnv, isProdEnv } from '../core/env';
+import { isUnknownHost } from '../core/origin';
 
 /** Configuration and type contract for `DevtoolsOptions`. */
 export interface DevtoolsOptions {
@@ -27,6 +28,12 @@ export interface DevtoolsOptions {
   showHeaders?: string[];
   /** Allow 1-click in-memory request replay from the UI (default: `true`). */
   allowReplay?: boolean;
+  /**
+   * Names under which DevTools may be opened, besides `localhost` and IP addresses, such as `['myapp.local']`, or
+   * `['.example.dev']` with all names below it. `'*'` allows any. Any other name may be that of a website that points it
+   * at your machine to read your requests (DNS rebinding).
+   */
+  allowedHosts?: string[];
 }
 
 /** Configuration and type contract for `DevtoolsEntry`. */
@@ -283,12 +290,18 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
       }
 
       const html = renderDevtoolsHtml(fullBase, allowReplay);
-      app.get(basePath, () => new Response(html, {
+      const checkHost = (ctx: Context): Response | null =>
+        isUnknownHost(ctx.req, options.allowedHosts)
+          ? ctx.problem(403, 'DevTools is not open to this host name. Add it to `allowedHosts` in devtools().')
+          : null;
+      app.get(basePath, (ctx: Context) => checkHost(ctx) ?? new Response(html, {
         status: 200,
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
       }));
 
-      app.get(`${basePath}/api/state`, () => {
+      app.get(`${basePath}/api/state`, (ctx: Context) => {
+        const denied = checkHost(ctx);
+        if (denied) return denied;
         const rawRoutes =
           typeof app.listRoutes === 'function'
             ? app.listRoutes()
@@ -303,6 +316,8 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
       });
 
       const checkSameOrigin = (ctx: Context): Response | null => {
+        const denied = checkHost(ctx);
+        if (denied) return denied;
         const fetchSite = ctx.req.headers.get('sec-fetch-site')?.trim().toLowerCase();
         if (fetchSite === 'cross-site') {
           return ctx.problem(403, 'Cross-site request to DevTools endpoint blocked');
@@ -398,6 +413,8 @@ export const devtools = (options: DevtoolsOptions = {}): { name: string; seed: s
       }
 
       app.get(`${basePath}/stream`, (ctx: Context) => {
+        const denied = checkHost(ctx);
+        if (denied) return denied;
         const encoder = new TextEncoder();
         const signal = ctx.req.signal;
         let onEntry: ((e: DevtoolsEntry) => void) | null = null;

@@ -25,6 +25,7 @@ All notable changes to **BareJS** are documented in this file.
 - **A `/` in the pattern of a parameter**, as in `/:id{[^/]+}`, works. The route answered every request with `404`. Letters outside ASCII after a brace in a pattern, as in `/:x{(a{2}|ລາວ)}`, match too.
 - **JSX and `` html`` ``** leave out a function that is given as an attribute, a style value or a child. The page showed its source code.
 - **`mcp()`**: without `auth`, `GET /mcp` lists the tools, resources and prompts only when it is opened on `localhost`, an IP address or a host in `allowedOrigins`. A website could read them from a server on your machine through DNS rebinding. `POST` already refused such pages.
+- **`devtools()`** answers `403` when it is opened under a host name other than `localhost`, unless the name is in the new option `allowedHosts`. IP addresses work as before. A website could read the requests of an app on your machine, and send them again, through DNS rebinding.
 - **Request bodies**: a `Content-Type` such as `text/plain, application/x+json`, which is not one valid type, is no longer read as JSON.
 - **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
 

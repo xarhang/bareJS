@@ -102,9 +102,12 @@ const runDown = async (c: Extract<Case, { kind: 'down' }>, t: Target): Promise<s
         if (c.leave === 'throw') throw mine;
         if (c.leave === 'abort') { stop.abort(); continue; }
         await sleep(250);
-        const kept = (await used()) - before;
+        let kept = (await used()) - before;
         // The windows of HTTP/2, 16 messages for the app, and what is on its way, for each call
-        if (kept > 12 * MB + calls * (2 * MB + 20 * size)) fail('grpc client: a stream that the app does not read fills the memory', `${Math.round(kept / MB)} MB for ${calls} calls with messages of ${size} bytes, ${sent} sent, ${n} read`);
+        const most = 12 * MB + calls * (2 * MB + 20 * size);
+        // Until the server is done with the messages that it packs now
+        for (let i = 0; i < 10 && kept > most; i++) { await sleep(200); kept = (await used()) - before; }
+        if (kept > most) fail('grpc client: a stream that the app does not read fills the memory', `${Math.round(kept / MB)} MB for ${calls} calls with messages of ${size} bytes, ${sent} sent, ${n} read`);
         const ping = await settle(client.Ping({ data: empty, num: 7 }) as Promise<any>, 3000);
         if (ping.value?.num !== 7) fail('grpc client: a slow stream holds up other calls', String(ping.error ?? 'no answer'));
       }

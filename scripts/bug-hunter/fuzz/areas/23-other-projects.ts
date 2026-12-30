@@ -322,7 +322,7 @@ const metricsRun = async (c: MetricsCase, t: Target): Promise<string[]> => {
     const labels: Record<string, string> = {};
     for (const { k, v } of x.labels) {
       // Two labels that get the same name in the output are a mistake of the app
-      const as = `${i} ${k.replace(/\W/g, '').replace(/^[_\d]+/, '')}`;
+      const as = `${i} ${k.replace(/[\W_]/g, '').replace(/^\d+/, '')}`;
       if (!used.has(as)) { labels[k] = v; used.add(as); }
     }
     // One name for a counter and a gauge is a mistake of the app

@@ -18,6 +18,7 @@ All notable changes to **BareJS** are documented in this file.
 - **`tracing()` and `serverTiming()`** add one `Server-Timing` to an empty response that the app returns for every request. Each request added one more.
 - **`otel().flush()` and `stop()`** wait for the exports that are already running, and give `false` when one of them failed. The last spans could be lost when the process ended.
 - **`kvStore()`**: `incr()` goes on from a number that `set()` stored; it gave `NaN`. `set(key, undefined)` stores `null`, also in `upstashStore()`.
+- **Parameters such as `/users/:user-id`**, with other characters than `a` to `z`, digits and `_`, are shown in the docs, are arguments of the tools of `mcp()`, and are filled in by `bareClient()`. The routes worked, but these three did not know the name. Patterns with braces inside, such as `/:year{[0-9]{4}}`, had the same fault in the docs and `mcp()`.
 - **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
 
 ## [0.90.1] - 2026-12-29

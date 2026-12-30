@@ -249,14 +249,14 @@ const runDocs = async (c: Extract<Case, { kind: 'docs' }>, t: Target): Promise<s
   if (!same(spec.servers ?? [], options.servers) || !same(spec.tags ?? [], options.tags) || !same(spec.security ?? [], options.security)) fail('docs: servers, tags or security are others', { servers: spec.servers, tags: spec.tags, security: spec.security });
   if (!same(spec.components?.securitySchemes ?? {}, schemes)) fail('docs: the securitySchemes are others', { got: spec.components, schemes });
   const wanted = new Map<string, any>();
-  for (const r of routes) if (!hidden.includes(r.path) && !(c.from === 'spec' && ['/docs', '/docs/json'].includes(r.path)) && !(c.from === 'app' && [at, `${at}/json`, '/docs', '/docs/json'].includes(r.path))) wanted.set(`${r.docVerb.toLowerCase()} ${join(moved, r.path).replace(/:(\w+)/g, '{$1}')}`, r);
+  for (const r of routes) if (!hidden.includes(r.path) && !(c.from === 'spec' && ['/docs', '/docs/json'].includes(r.path)) && !(c.from === 'app' && [at, `${at}/json`, '/docs', '/docs/json'].includes(r.path))) wanted.set(`${r.docVerb.toLowerCase()} ${join(moved, r.path).replace(/\/:([^/]+)/g, '/{$1}')}`, r);
   const found = Object.entries<any>(spec.paths).flatMap(([p, ops]) => Object.entries<any>(ops).map(([m, op]) => [`${m} ${p}`, op] as const));
   for (const [key] of found) if (!wanted.has(key) && !(moved !== '/' && /\/docs(?:\/json)?$/.test(key))) fail('docs: a path is listed that excludePaths hides, or that is no route', { key, excludePaths, moved });
   for (const [key, r] of wanted) {
     const op = found.find(([k]) => k === key)?.[1];
     if (!op) fail('docs: a route is missing', { key, found: found.map(([k]) => k) });
     if (op.summary !== (clean(r.summary) || op.summary) || (op.description ?? '') !== clean(r.about) || (op.tags?.[0] ?? '') !== clean(r.tag)) fail('docs: the detail of a route is another', { key, op, r });
-    const params = [...key.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+    const params = [...key.matchAll(/\{([^/]+)\}/g)].map((m) => m[1]);
     if (!same((op.parameters ?? []).map((p: any) => p.name), params)) fail('docs: the parameters of a path are others', { key, got: op.parameters });
   }
   const url = clean(c.page);

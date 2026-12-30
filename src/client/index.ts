@@ -114,7 +114,7 @@ const buildUrl = (baseUrl: string, path: string, options?: ClientRequestOptions)
         const inner = isOpt ? seg.slice(1, -1) : seg.slice(1);
         const braceIdx = inner.indexOf('{');
         const key = braceIdx > 0 && inner.endsWith('}') ? inner.slice(0, braceIdx) : inner;
-        if (/^[a-zA-Z0-9_]+$/.test(key)) {
+        if (key !== '') {
           if (params && Object.hasOwn(params, key) && params[key] !== undefined) {
             outParts.push(isOpt && params[key] === '' ? '' : encodePathSegment(params[key]));
           } else if (!isOpt) {

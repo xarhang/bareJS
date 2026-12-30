@@ -13,7 +13,7 @@ import { generateOpenAPISpec } from './openapi';
 import { followRef, standAlone } from './schema-refs';
 import { encodeText } from '../core/encode';
 import { EdgeRadixNode } from '../edge/radix';
-import { expandOptional } from '../core/route-path';
+import { PATH_PARAMS, expandOptional } from '../core/route-path';
 
 /** Configuration and type contract for `McpCustomTool`. */
 export interface McpCustomTool {
@@ -171,7 +171,7 @@ const routeToToolName = (method: string, path: string): string => {
     .map((seg) => {
       if (seg.startsWith(':')) {
         const base = seg.slice(1).replace(/\{.*\}$/, '').replace(/\?$/, '');
-        return `by_${base}`;
+        return `by_${base.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
       }
       if (seg === '*') return 'wildcard';
       return seg.replace(/[^a-zA-Z0-9_]/g, '_');
@@ -428,7 +428,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           if (options.include && !options.include({ method, path: normPath })) continue;
 
           const openApiPath = normPath
-            .replace(/(^|\/):([a-zA-Z0-9_]+)(?:\{[^}]+\})?\??(?=\/|$)/g, '$1{$2}')
+            .replace(PATH_PARAMS, '$1{$2}')
             .replace(/\/\*$/, '/{wildcard}');
           const op = (spec.paths as any)?.[openApiPath]?.[method.toLowerCase()];
 
@@ -461,10 +461,9 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           }
 
           // Fallback path param extraction if OpenAPI skipped it
-          const paramMatches = normPath.matchAll(/(?:^|\/):([a-zA-Z0-9_]+)(?:\{[^}]+\})?(\?)?(?=\/|$)/g);
-          for (const m of paramMatches) {
-            const pName = m[1]!;
-            const isOpt = Boolean(m[2]);
+          for (const m of normPath.matchAll(PATH_PARAMS)) {
+            const pName = m[2]!;
+            const isOpt = Boolean(m[3]);
             if (!paramNames.includes(pName)) {
               paramNames.push(pName);
               properties[pName] = { type: 'string' };
@@ -729,6 +728,7 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
           const querySet = new Set(tool.queryKeys ?? []);
           let resolvedPath = tool.routePath!;
           const isWildcardRoute = tool.routePath!.endsWith('/*');
+          const values = new Map<string, string>();
           for (const pName of paramSet) {
             const rawVal = args[pName];
             if (isWildcardRoute && pName === 'wildcard') {
@@ -764,12 +764,11 @@ export const mcp = (options: McpOptions = {}): { name: string; seed: string; ins
               ) {
                 return jsonRpcErr(id, -32602, `Invalid path parameter: ${pName}`);
               }
-              const encoded = encodeText(rawStr);
-              resolvedPath = resolvedPath.replace(new RegExp(`:${pName}(?:\\{[^}]+\\})?\\??`), encoded);
-            } else {
-              resolvedPath = resolvedPath.replace(new RegExp(`/:${pName}(?:\\{[^}]+\\})?\\?`), '').replace(new RegExp(`:${pName}(?:\\{[^}]+\\})?\\??`), '');
+              values.set(pName, encodeText(rawStr));
             }
           }
+          resolvedPath = resolvedPath.replace(PATH_PARAMS, (_, slash, name, optional) =>
+            values.has(name) ? slash + values.get(name) : optional ? '' : slash);
 
           let resolvedUrlObj: URL;
           try {

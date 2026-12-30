@@ -127,7 +127,7 @@ const isOneCssValue = (value: string): boolean => {
 const styleToString = (style: Record<string, any>): string => {
   let out = '';
   for (const [k, v] of Object.entries(style)) {
-    if (v === null || v === undefined || v === false) continue;
+    if (v === null || v === undefined || v === false || typeof v === 'function') continue;
     const prop = k.startsWith('--') ? k : k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
     const text = String(v);
     if (CSS_NAME_RE.test(prop) && isOneCssValue(text)) out += `${prop}:${text};`;
@@ -146,7 +146,8 @@ const renderAttrs = (props: Record<string, any>): string => {
   let mergedClass = '';
   for (const [rawKey, val] of Object.entries(props)) {
     if (rawKey === 'children' || rawKey === 'key' || rawKey === 'dangerouslySetInnerHTML') continue;
-    if (val === null || val === undefined) continue;
+    // The text of a function is its source code. The browser could not call `onClick={() => …}` of the server anyway.
+    if (val === null || val === undefined || typeof val === 'function') continue;
     const key = rawKey === 'className' ? 'class' : rawKey === 'htmlFor' ? 'for' : rawKey;
     if (!SAFE_ATTR_NAME_RE.test(key)) continue;
     if (val === false) {
@@ -210,7 +211,7 @@ const renderNodeInternal = (
   parentId?: number
 ): string | Promise<string> => {
   if (resolved instanceof Promise) return resolved.then((node) => renderNodeInternal(node, state, parentId));
-  if (resolved === null || resolved === undefined || typeof resolved === 'boolean') return '';
+  if (resolved === null || resolved === undefined || typeof resolved === 'boolean' || typeof resolved === 'function') return '';
   if (typeof resolved === 'string') return escapeHtml(resolved);
   if (typeof resolved === 'number') return String(resolved);
   if (isHtmlString(resolved)) return resolved.value;

@@ -725,7 +725,7 @@ const durable = agent.asWorkflow('support-agent', { store }); // every model/too
 ```
 - **Scope safety:** memory tools take the scope from your resolver / fixed scope — **never from model-supplied arguments** — so a prompt-injected model cannot read another tenant's data.
 - `createMemory().search()` is multilingual Unicode BM25 powered by `Intl.Segmenter` (proper dictionary word segmentation for English, Chinese, Japanese, Thai, Lao, Vietnamese, and all Unicode scripts) with optional vector + Reciprocal Rank Fusion when you pass `embed`.
-- `mcp()` accepts `application/json` only and refuses browser pages from other hosts; list web clients in `allowedOrigins`. Non-browser clients send no `Origin` and are not affected.
+- `mcp()` accepts `application/json` only and refuses browser pages from other hosts; list web clients in `allowedOrigins`. Non-browser clients send no `Origin` and are not affected. Without `auth`, a `GET` to a host name other than `localhost` shows the lists only if the name is in `allowedOrigins`; `POST` with `tools/list` works as before.
 - `toolsFromApp(app)` requires `mcp()` on the app; calls run through `app.fetch()` so validation, auth and middleware still apply. Use `toolsFromMcp(url, { headers })` for remote MCP servers.
 - Provider adapters are non-streaming; `agent.stream()` streams loop events (text per turn, tool calls/results, usage).
 

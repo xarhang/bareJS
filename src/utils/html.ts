@@ -51,7 +51,8 @@ const makeHtmlString = (value: string): HtmlString => ({
 export const raw = (trustedHtml: string): HtmlString => makeHtmlString(String(trustedHtml));
 
 const renderPart = (part: unknown): string => {
-  if (part === null || part === undefined || part === false) return '';
+  // A function would show its source code, which can hold what only the server should know
+  if (part === null || part === undefined || part === false || typeof part === 'function') return '';
   if (typeof part === 'object' && (part as any)[RAW_BRAND] === true) {
     return (part as HtmlString).value;
   }

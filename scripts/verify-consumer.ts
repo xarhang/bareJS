@@ -95,6 +95,11 @@ const notAny = <T>(_value: T, _check: IsAny<T> extends true ? never : true) => {
 const app = new BareJS().use(cors());
 // Without types for \`c\` this is an implicit \`any\`, which strict mode refuses
 app.get('/users/:id', (c) => { notAny(c.params, true); return c.json({ id: c.params.id }); });
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : never;
+const files = app.get('/files/:name{[^/]+}', () => 1).get('/files/:name{[^/]+}/v/:no{a/b}?', () => 1);
+type Names<P extends string> = typeof files extends BareJS<any, infer R, any> ? P extends keyof R ? R[P] extends { params: infer T } ? keyof T : never : never : never;
+const one: Same<Names<'GET /files/:name{[^/]+}'>, 'name'> = true;
+const two: Same<Names<'GET /files/:name{[^/]+}/v/:no{a/b}?'>, 'name' | 'no'> = true;
 new BareEdge().get('/', (c) => { notAny(c, true); return c.text('ok'); });
 notAny(createQueue(), true);
 `

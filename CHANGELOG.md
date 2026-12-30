@@ -22,6 +22,10 @@ All notable changes to **BareJS** are documented in this file.
 - **`app.ws()`** reads its path as the other routes do. `/rooms/:id{[0-9]+}` took any text and gave it as `ws.data.params['id{[0-9]+}']`, and `/chat/:lang?` did not open without the last part.
 - **`mcp()`**: when two tools have the same long name, the second one stays within 64 characters. Some clients refuse a longer name.
 - **`toSSG()`** writes pages whose path has a colon inside a part, such as `/docs:old`. They were left out. Their type no longer has a parameter either.
+- **A `/` in the pattern of a parameter**, as in `/:id{[^/]+}`, works. The route answered every request with `404`. Letters outside ASCII after a brace in a pattern, as in `/:x{(a{2}|ລາວ)}`, match too.
+- **JSX and `` html`` ``** leave out a function that is given as an attribute, a style value or a child. The page showed its source code.
+- **`mcp()`**: without `auth`, `GET /mcp` lists the tools, resources and prompts only when it is opened on `localhost`, an IP address or a host in `allowedOrigins`. A website could read them from a server on your machine through DNS rebinding. `POST` already refused such pages.
+- **Request bodies**: a `Content-Type` such as `text/plain, application/x+json`, which is not one valid type, is no longer read as JSON.
 - **`barejs/edge`**: a route such as `/users/:id?` counts as `/users` and `/users/:id` in `listRoutes()`, `findRouteIssues()`, `suggestRoute()` and the docs, as on `barejs`.
 
 ## [0.90.1] - 2026-12-29

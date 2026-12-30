@@ -41,18 +41,28 @@ export type InferResponseError<R> =
       : any;
 
 type CleanParam<S extends string> =
-  S extends `${infer Name}{${string}}` ? Name
+  S extends `${infer Name}{${string}` ? Name
   : S extends `${infer Name}?` ? Name
   : S;
+
+/** `[Param, Rest]`, where a `/` in the pattern of `:id{[^/]+}` does not end the parameter. */
+type SplitParam<Param extends string, Rest extends string> =
+  Param extends `${string}{${string}`
+    ? Param extends `${string}}` | `${string}}?` ? [Param, Rest]
+      : Rest extends `${infer More}/${infer After}` ? SplitParam<`${Param}/${More}`, After>
+      : [`${Param}/${Rest}`, never]
+    : [Param, Rest];
 
 /** Type definition for `ExtractRouteParams`. */
 export type ExtractRouteParams<P extends string> =
   P extends `:${string}` ? ExtractRouteParams<`/${P}`>
   // Only at the start of a segment: `/things:archive` has no parameter
-  : P extends `${string}/:${infer Param}/${infer Rest}`
-    ? (Param extends `${string}?`
-        ? { [K in CleanParam<Param>]?: string }
-        : { [K in CleanParam<Param>]: string }) & ExtractRouteParams<`/${Rest}`>
+  : P extends `${string}/:${infer First}/${infer Tail}`
+    ? SplitParam<First, Tail> extends [infer Param extends string, infer Rest extends string]
+      ? (Param extends `${string}?`
+          ? { [K in CleanParam<Param>]?: string }
+          : { [K in CleanParam<Param>]: string }) & ([Rest] extends [never] ? {} : ExtractRouteParams<`/${Rest}`>)
+      : never
     : P extends `${string}/:${infer Param}`
       ? (Param extends `${string}?`
           ? { [K in CleanParam<Param>]?: string }

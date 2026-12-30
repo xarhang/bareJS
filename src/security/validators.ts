@@ -15,6 +15,7 @@ import {
   coerceFields,
   createSchemaEngine,
   errorJSON,
+  flattenZodError,
   formatStandardResult,
   isStandardSchema,
   unwrapSchema,
@@ -168,7 +169,7 @@ export const zod = (schema: z.ZodSchema): Middleware => {
       return errorJSON({
         status: 'error',
         code: 'ZOD_ERROR',
-        errors: result.error.flatten()
+        errors: flattenZodError(result.error)
       });
     }
 

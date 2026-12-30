@@ -59,6 +59,43 @@ export const isStandardSchema = (schema: any): schema is StandardSchemaV1 =>
     typeof schema['~standard'].validate === 'function'
   );
 
+/** What an answer lists of the errors of a body: a small body can have a very large number of them, each with a long path. */
+const MAX_ISSUES = 1000;
+const MAX_ISSUE_CHARS = 100_000;
+
+/** The issues that fit in an answer, always the first one. */
+const listedIssues = (issues: any[]): Array<{ message: string; path?: any[] }> => {
+  const out: Array<{ message: string; path?: any[] }> = [];
+  let chars = 0;
+  for (let i = 0; i < issues.length && i < MAX_ISSUES; i++) {
+    const iss = issues[i];
+    const message = iss?.message || 'Validation failed';
+    const path = iss?.path ? iss.path.map((p: any) => (typeof p === 'object' && p !== null && 'key' in p ? p.key : p)) : undefined;
+    chars += String(message).length;
+    if (path) for (const p of path) chars += String(p).length + 1;
+    if (i > 0 && chars > MAX_ISSUE_CHARS) break;
+    out.push(path ? { message, path } : { message });
+  }
+  return out;
+};
+
+/** `error.flatten()` of Zod, for the issues that fit in an answer. Zod's own fails on a field such as `toString`. */
+export const flattenZodError = (error: any): { formErrors: string[]; fieldErrors: Record<string, string[]> } => {
+  const formErrors: string[] = [];
+  const fields = new Map<string, string[]>();
+  for (const { message, path } of listedIssues(error.issues)) {
+    if (!path?.length) {
+      formErrors.push(message);
+      continue;
+    }
+    const name = String(path[0]);
+    const list = fields.get(name);
+    if (list) list.push(message);
+    else fields.set(name, [message]);
+  }
+  return { formErrors, fieldErrors: Object.fromEntries(fields) };
+};
+
 export const formatStandardResult = (res: any): { ok: boolean; data?: any; error?: any } => {
   if (!res || typeof res !== 'object') {
     return { ok: false, error: { message: 'Invalid validator result' } };
@@ -66,10 +103,7 @@ export const formatStandardResult = (res: any): { ok: boolean; data?: any; error
   if (Array.isArray(res.issues)) {
     return {
       ok: false,
-      error: res.issues.map((iss: any) => ({
-        message: iss?.message || 'Validation failed',
-        ...(iss?.path ? { path: iss.path.map((p: any) => (typeof p === 'object' && p !== null && 'key' in p ? p.key : p)) } : {})
-      }))
+      error: listedIssues(res.issues)
     };
   }
   if ('value' in res) {
@@ -246,11 +280,11 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
       return (val: any) => {
         try {
           const r = schema.safeParse(val);
-          return r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() };
+          return r.success ? { ok: true, data: r.data } : { ok: false, error: flattenZodError(r.error) };
         } catch {
           if (typeof schema.safeParseAsync === 'function') {
             return schema.safeParseAsync(val).then(
-              (r: any) => (r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() }),
+              (r: any) => (r.success ? { ok: true, data: r.data } : { ok: false, error: flattenZodError(r.error) }),
               () => ({ ok: false, error: { message: 'Validation failed' } })
             );
           }
@@ -594,7 +628,7 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
       } catch {
         if (isZodBody) {
           return bodySchema.safeParseAsync(body).then((zr: any) => {
-            if (!zr.success) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: zr.error.flatten() });
+            if (!zr.success) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: flattenZodError(zr.error) });
             ctx.body = bodyProjector ? bodyProjector(zr.data) : zr.data;
             return next ? next() : undefined;
           });

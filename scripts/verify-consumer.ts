@@ -460,6 +460,64 @@ if (failed.length) {
     const out = await new Response(proc.stdout).text();
     if ((await proc.exited) !== 0) throw new Error(`TypeScript ${version}, ${name}:\n${out}`);
   })));
+  // A library that exports an app: its own declarations are written, and another project reads the types of its routes
+  writeFileSync(
+    join(workDir, 'library.tsx'),
+    `
+import { BareJS, cors, bareRpc, bareClient } from 'barejs';
+import { BareEdge } from 'barejs/edge';
+import { memoryStore } from 'barejs/store';
+import { Suspense } from 'barejs/jsx';
+
+export const app = new BareJS()
+  .derive(() => ({ started: 1 }))
+  .macro({ auth: { beforeHandle: (_ctx: any, _role: string) => undefined, resolve: () => ({ who: 'x' }) } })
+  .use(cors())
+  .get('/users/:id', { auth: 'admin' }, (ctx) => ({ id: ctx.params.id, n: ctx.started, who: ctx.who }))
+  .get('/maybe', () => ({ a: 1 }) as { a: number; b?: string });
+export const edge = new BareEdge().derive(() => ({ v: 1 })).get('/e/:slug?', (ctx) => ({ v: ctx.v }));
+export const rpc = bareRpc<typeof app>('http://localhost');
+export const client = bareClient<typeof app>('http://localhost');
+export const store = memoryStore();
+export const Page = () => <main class="a"><Suspense fallback={<i>wait</i>}><b>x</b></Suspense></main>;
+`
+  );
+  writeFileSync(
+    join(workDir, 'library-user.ts'),
+    `
+import { rpc, client } from './library-out/library.js';
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : never;
+export const read = async () => {
+  const user = await rpc.users({ id: 1 }).get();
+  if (user.ok) { const same: Same<typeof user.data, { id: string; n: number; who: string }> = true; void same; }
+  const maybe = await rpc.maybe.get();
+  if (maybe.ok) { const same: Same<typeof maybe.data, { a: number; b?: string }> = true; void same; }
+  const plain = await client.get('/maybe');
+  const same: Same<typeof plain, { a: number; b?: string }> = true;
+  // @ts-expect-error there is no such route
+  await rpc.nothing.get();
+  return same;
+};
+`
+  );
+  const strictest = { module: 'NodeNext', moduleResolution: 'NodeNext', skipLibCheck: false, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true };
+  await Promise.all(compilers.map(async ([version, tsc]) => {
+    const out = join(workDir, `library-out${version}`);
+    const steps = [
+      { file: 'library.tsx', options: { ...strictest, noEmit: false, declaration: true, emitDeclarationOnly: true, outDir: out, rootDir: workDir } },
+      { file: 'library-user.ts', options: strictest }
+    ];
+    for (const { file, options } of steps) {
+      const dir = file === 'library.tsx' ? workDir : out;
+      if (dir === out) writeFileSync(join(out, 'user.ts'), readFileSync(join(workDir, file), 'utf8').replace('./library-out/', './'));
+      const config = join(dir, `tsconfig.library.${version}.json`);
+      writeFileSync(config, JSON.stringify({ extends: join(workDir, 'tsconfig.json'), compilerOptions: options, include: [], files: [dir === out ? 'user.ts' : file] }));
+      const proc = Bun.spawn([...tsc, '-p', config], { cwd: workDir, stdout: 'pipe' });
+      const text = await new Response(proc.stdout).text();
+      if ((await proc.exited) !== 0) throw new Error(`TypeScript ${version}, ${file}:\n${text}`);
+    }
+  }));
+  console.log('✅ The declarations of a library with an app keep the types of its routes on TypeScript 5, 6 and 7 (exactOptionalPropertyTypes)!');
   // The live app must run without them
   for (const link of peerLinks) unlinkSync(link);
   // Edge and browser apps have no optional peers and no Node.js types

@@ -596,7 +596,7 @@ Options of `listen()` and `listenCluster()`:
 - `trustProxy` (`boolean | string[]`, default `false`): Same as `app.trustProxy()`.
 - `http2` / `http3` (`boolean`, default `false`): Bun 1.5 and later, only `listen()`.
 - `idleTimeout` (`number`, default of the runtime): Seconds before Bun closes a silent connection, only `listen()`.
-- `wsMaxPayloadLength` (`number`, default 16 MB): Largest WebSocket message on `uWebSockets.js`, only `listen()`.
+- `wsMaxPayloadLength` (`number`, default 16 MB): Largest WebSocket message in bytes. A larger one closes the connection. Only `listen()`.
 - `drainTimeoutMs` (`number`, default `5000`): Only `listenCluster()`: how long workers may finish open requests before they are stopped.
 
 #### `generateOpenAPISpec(routes, options)`

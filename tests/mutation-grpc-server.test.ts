@@ -1057,6 +1057,21 @@ describeGrpc('grpc() in an app', () => {
     expect(seen).toEqual(['api.test', 'api.test', undefined, 'api.test', 'api.test', undefined]);
   });
 
+  it('gives middleware the address of each call, and only headers that a request can have', async () => {
+    const seen: Array<[path: string, names: string[]]> = [];
+    const app = new BareJS();
+    app.use((ctx, next) => { seen.push([new URL(ctx.req.url).pathname, [...ctx.req.headers.keys()].sort()]); return next(); });
+    const own = await run(app, { host: '127.0.0.1', services: { S: { Go, Other: Go } } });
+    for (const path of ['/S/Go', '/S/Other', '/S/Other', '/S/Go']) expect((await own.call({}, path)).status).toBe(0);
+    expect(seen).toEqual(['/S/Go', '/S/Other', '/S/Other', '/S/Go'].map((path) => [path, ['content-type', 'host', 'te']]));
+    // HTTP/2 allows `host` in the place of `:authority`: it is one name, not two
+    const hosts: unknown[] = [];
+    const other = new BareJS();
+    other.use((ctx, next) => { hosts.push(ctx.req.headers.get('host')); return next(); });
+    expect((await (await run(other, { host: '127.0.0.1' })).call({ host: 'h.test' })).status).toBe(0);
+    expect(hosts).toEqual(['h.test']);
+  });
+
   it('listens where it is told', async () => {
     const own = await run(new BareJS(), { host: '127.0.0.1', drainTimeoutMs: 50 }, 'localhost');
     expect((await own.call()).status).toBe(0);

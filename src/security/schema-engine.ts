@@ -59,6 +59,43 @@ export const isStandardSchema = (schema: any): schema is StandardSchemaV1 =>
     typeof schema['~standard'].validate === 'function'
   );
 
+/** What an answer lists of the errors of a body: a small body can have a very large number of them, each with a long path. */
+const MAX_ISSUES = 1000;
+const MAX_ISSUE_CHARS = 100_000;
+
+/** The issues that fit in an answer, always the first one. */
+const listedIssues = (issues: any[]): Array<{ message: string; path?: any[] }> => {
+  const out: Array<{ message: string; path?: any[] }> = [];
+  let chars = 0;
+  for (let i = 0; i < issues.length && i < MAX_ISSUES; i++) {
+    const iss = issues[i];
+    const message = iss?.message || 'Validation failed';
+    const path = iss?.path ? iss.path.map((p: any) => (typeof p === 'object' && p !== null && 'key' in p ? p.key : p)) : undefined;
+    chars += String(message).length;
+    if (path) for (const p of path) chars += String(p).length + 1;
+    if (i > 0 && chars > MAX_ISSUE_CHARS) break;
+    out.push(path ? { message, path } : { message });
+  }
+  return out;
+};
+
+/** `error.flatten()` of Zod, for the issues that fit in an answer. Zod's own fails on a field such as `toString`. */
+export const flattenZodError = (error: any): { formErrors: string[]; fieldErrors: Record<string, string[]> } => {
+  const formErrors: string[] = [];
+  const fields = new Map<string, string[]>();
+  for (const { message, path } of listedIssues(error.issues)) {
+    if (!path?.length) {
+      formErrors.push(message);
+      continue;
+    }
+    const name = String(path[0]);
+    const list = fields.get(name);
+    if (list) list.push(message);
+    else fields.set(name, [message]);
+  }
+  return { formErrors, fieldErrors: Object.fromEntries(fields) };
+};
+
 export const formatStandardResult = (res: any): { ok: boolean; data?: any; error?: any } => {
   if (!res || typeof res !== 'object') {
     return { ok: false, error: { message: 'Invalid validator result' } };
@@ -66,10 +103,7 @@ export const formatStandardResult = (res: any): { ok: boolean; data?: any; error
   if (Array.isArray(res.issues)) {
     return {
       ok: false,
-      error: res.issues.map((iss: any) => ({
-        message: iss?.message || 'Validation failed',
-        ...(iss?.path ? { path: iss.path.map((p: any) => (typeof p === 'object' && p !== null && 'key' in p ? p.key : p)) } : {})
-      }))
+      error: listedIssues(res.issues)
     };
   }
   if ('value' in res) {
@@ -102,6 +136,32 @@ export interface RouteSchemas {
 }
 
 export type CheckResult = { ok: boolean; data?: any; error?: any };
+/** Checks a reply, and leaves out what its schema does not name. `_chunk` does it for a part of a stream, and throws when it does not fit. */
+interface ResponseFilter {
+  (val: any, status?: number): any;
+  _chunk?: (val: any, status: number, event?: Record<string, unknown>) => any;
+}
+
+/** Whether a part of a stream can have fields. Text, numbers, dates and bytes are sent as they are. */
+const hasFields = (val: unknown): boolean =>
+  val !== null && typeof val === 'object' && !(val instanceof Date || val instanceof URL || val instanceof ArrayBuffer || val instanceof Blob || ArrayBuffer.isView(val));
+
+/** The iterator that a handler returned, with every part of it through `filter`. */
+const filteredParts = (parts: any, filter: (val: any) => any): any => ({
+  async next() {
+    const step = await parts.next();
+    if (step.done) return step;
+    try {
+      return { done: false, value: await filter(step.value) };
+    } catch (e) {
+      await parts.return?.();
+      throw e;
+    }
+  },
+  return: (val: any) => Promise.resolve(parts.return?.(val)).then(() => ({ done: true, value: val })),
+  [Symbol.asyncIterator]() { return this; }
+});
+
 export type SchemaChecker = (val: any) => CheckResult | Promise<CheckResult>;
 
 /** BareJS exported `unwrapSchema`. */
@@ -246,11 +306,11 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
       return (val: any) => {
         try {
           const r = schema.safeParse(val);
-          return r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() };
+          return r.success ? { ok: true, data: r.data } : { ok: false, error: flattenZodError(r.error) };
         } catch {
           if (typeof schema.safeParseAsync === 'function') {
             return schema.safeParseAsync(val).then(
-              (r: any) => (r.success ? { ok: true, data: r.data } : { ok: false, error: r.error.flatten() }),
+              (r: any) => (r.success ? { ok: true, data: r.data } : { ok: false, error: flattenZodError(r.error) }),
               () => ({ ok: false, error: { message: 'Validation failed' } })
             );
           }
@@ -309,21 +369,26 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
     });
   };
 
-  const createResponseFilter = (rawSchema: any): ((val: any, status?: number) => any) => {
+  const createResponseFilter = (rawSchema: any): ResponseFilter => {
     const schema = unwrapSchema(rawSchema);
     if (isStatusResponseMap(schema)) {
-      const byStatus = new Map<number, (val: any, status?: number) => any>();
+      const byStatus = new Map<number, ResponseFilter>();
       for (const [codeStr, subSchema] of Object.entries(schema)) {
         const code = Number(codeStr);
         if (Number.isInteger(code) && code >= 100 && code <= 599) {
           byStatus.set(code, createResponseFilter(subSchema));
         }
       }
-      return (val: any, status?: number) => {
+      const pick: ResponseFilter = (val: any, status?: number) => {
         const code = status ?? (val instanceof Response ? val.status : 200);
         const filter = byStatus.get(code);
         return filter ? filter(val, code) : val;
       };
+      pick._chunk = (val, status, event) => {
+        const filter = byStatus.get(status);
+        return filter ? filter._chunk!(val, status, event) : val;
+      };
+      return pick;
     }
 
     const check = compileSingleSchema(schema);
@@ -341,23 +406,45 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
       return r.data;
     };
 
-    return (val: any) => {
-      if (val instanceof Response) return val;
+    const stripped = (val: any): CheckResult | Promise<CheckResult> => {
       let filtered = val;
       if (project) {
         try {
           filtered = project(val);
         } catch (e) {
-          if (e instanceof RangeError) return finalize({ ok: false, error: { message: 'Value is nested too deeply' } });
+          if (e instanceof RangeError) return { ok: false, error: { message: 'Value is nested too deeply' } };
           throw e;
         }
       }
-      const r = check(filtered);
-      if (r && typeof (r as any).then === 'function') {
-        return (r as Promise<CheckResult>).then(finalize);
-      }
-      return finalize(r as CheckResult);
+      return check(filtered);
     };
+    const isLater = (r: any): r is Promise<CheckResult> => typeof r?.then === 'function';
+
+    const chunk = (val: any, _status: number, event?: Record<string, unknown>): any => {
+      if (!hasFields(val)) return val;
+      const refuse = (r: CheckResult): never => {
+        throw new Error(`A part of a streamed reply does not match the response schema: ${JSON.stringify(r.error)}`);
+      };
+      const first = stripped(val);
+      // The schema names the data of an event, or the whole event: `{ data }`
+      const asEvent = (r: CheckResult): any => {
+        if (r.ok) return r.data;
+        if (!event) return refuse(r);
+        const whole = stripped({ ...event, data: val });
+        const pick = (w: CheckResult): any => (w.ok && w.data?.data !== undefined ? w.data.data : refuse(r));
+        return isLater(whole) ? whole.then(pick) : pick(whole);
+      };
+      return isLater(first) ? first.then(asEvent) : asEvent(first);
+    };
+
+    const filter: ResponseFilter = (val: any) => {
+      if (val instanceof Response) return val;
+      if (val !== null && typeof val === 'object' && typeof val.next === 'function') return filteredParts(val, (part) => chunk(part, 200));
+      const r = stripped(val);
+      return isLater(r) ? r.then(finalize) : finalize(r);
+    };
+    filter._chunk = chunk;
+    return filter;
   };
 
   const schemaValidator = (schemas: RouteSchemas): Middleware => {
@@ -594,7 +681,7 @@ export const createSchemaEngine = (compile?: SchemaCompiler): SchemaEngine => {
       } catch {
         if (isZodBody) {
           return bodySchema.safeParseAsync(body).then((zr: any) => {
-            if (!zr.success) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: zr.error.flatten() });
+            if (!zr.success) return errorJSON({ status: 'error', code: 'VALIDATION_FAILED', error: flattenZodError(zr.error) });
             ctx.body = bodyProjector ? bodyProjector(zr.data) : zr.data;
             return next ? next() : undefined;
           });

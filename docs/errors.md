@@ -66,7 +66,7 @@ if (!res.ok) {
 }
 ```
 
-**What to do:** Send the field that `error.path` names in the right type. In a browser form, check that numbers are not sent as text. The shape of `error` depends on the schema library: TypeBox and JSON Schema give `{ message, path }`, Zod gives `{ formErrors, fieldErrors }`, and Valibot, ArkType and other Standard Schema libraries give a list of `{ message, path }`. The older middleware `typebox()` and `standard()` put `message` and `path`, or `errors`, next to `code`.
+**What to do:** Send the field that `error.path` names in the right type. In a browser form, check that numbers are not sent as text. The shape of `error` depends on the schema library: TypeBox and JSON Schema give `{ message, path }`, Zod gives `{ formErrors, fieldErrors }`, and Valibot, ArkType and other Standard Schema libraries give a list of `{ message, path }`. The answer names at most 1,000 errors, or fewer when they are long. The older middleware `typebox()` and `standard()` put `message` and `path`, or `errors`, next to `code`.
 
 ### `ADDITIONAL_PROPERTIES`
 **Status:** 400. Inside `error` of `VALIDATION_FAILED`: the body has a field that a JSON Schema with `additionalProperties: false` does not list.
@@ -186,7 +186,7 @@ if (!res.ok) {
 }
 ```
 
-**What to do:** Correct the handler or the schema. A database that gives an ID as text is a common reason. In production, the reply has only `"message": "Internal Server Error"`, so reproduce it with `NODE_ENV` unset.
+**What to do:** Correct the handler or the schema. A database that gives an ID as text is a common reason. In production, the reply has only `"message": "Internal Server Error"`, so reproduce it with `NODE_ENV` unset. In `ctx.sse()` and generators, the status is already sent, so the stream ends with an error in place of this reply.
 
 ## Protection
 

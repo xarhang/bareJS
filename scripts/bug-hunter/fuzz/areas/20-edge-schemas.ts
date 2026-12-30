@@ -240,7 +240,7 @@ const build = (App: any, lib: { Type: any; Z: any }, c: Case): any => {
       case 'throw': throw Object.assign(new Error('E'), { status: 418 });
       case 'problem': return ctx.problem(400, 'x');
       case 'response': return Response.json({ a: 1 }, { status: 202 });
-      case 'generator': return (function* () { yield 'a'; yield { b: 1 }; })();
+      case 'generator': return (function* () { yield 'a'; yield c.value !== null && typeof c.value === 'object' ? c.value : { b: 1 }; })();
       case 'nothing': ctx.status(c.status === 200 ? 201 : c.status); return undefined;
       default: return c.value ?? 'a';
     }
@@ -296,7 +296,8 @@ const area: Area<Case> = {
       try { requests = apps.map(() => new Request(`http://localhost${c.mounted ? '/m' : ''}/r/${req.id.replace(/[^\w.%-]/g, '').replace(/^(\.|%2e){1,2}$/i, '') || '1'}${req.query ? `?${req.query}` : ''}`, init)); } catch { continue; }
       const seen = await Promise.all(apps.map(async (app, i) => {
         const res: Response = await app.fetch(requests[i]);
-        const body = await res.text();
+        // A part that does not match the schema cuts a stream off
+        const body = await res.text().catch((e) => { if (c.way !== 'generator') throw e; return 'cut off'; });
         // The text of an error comes from the checker, so only its code has to be the same
         let code: string | undefined;
         if (res.status >= 400) try { code = JSON.parse(body).code; } catch { /* not JSON */ }
@@ -308,7 +309,7 @@ const area: Area<Case> = {
       if (a!.same !== b!.same) fail('edge-schema-differs', { request: req, barejs: a!.same.slice(0, 400), edge: b!.same.slice(0, 400) });
       // Of two schemas for one status, the last one counts, as in an object
       const filters = [c.reply ?? c.replies?.findLast(([status]) => status === c.status)?.[1], c.outer].filter((s) => s !== undefined);
-      if (filters.some((s) => isClosed(s!.node)) && ['return', 'json', 'cookie'].includes(c.way) && [a, b].some((x) => x!.body.includes(SECRET))) {
+      if (filters.some((s) => isClosed(s!.node)) && ['return', 'json', 'cookie', 'generator'].includes(c.way) && [a, b].some((x) => x!.body.includes(SECRET))) {
         fail('reply-schema-leaks', { request: req, barejs: a!.body.slice(0, 300), edge: b!.body.slice(0, 300) });
       }
       signals.push(`${a!.status} ${filters.length > 0 ? c.way : 'request'}`);

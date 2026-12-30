@@ -113,7 +113,7 @@ app.post('/orders/:orderId', {
 
 - **A wrong request** gets `400` with a [code](errors.md#request-data) such as `VALIDATION_FAILED` and the place of the mistake.
 - **Unknown fields in the body** stay in `ctx.body` with TypeBox and JSON Schema unless you set `stripUnknown: true`. Set it before you write `ctx.body` to a database, or a client can send `role: 'admin'`.
-- **`response`** removes the fields that it does not name, such as a password hash. It can also hold one schema for each status: `{ 200: User, 404: NotFound }`.
+- **`response`** removes the fields that it does not name, such as a password hash. It can also hold one schema for each status: `{ 200: User, 404: NotFound }`. With `ctx.sse()` or a generator, it holds for each part that is sent.
 
 Every kind of schema works in these places: TypeBox (`Type`, comes with BareJS), Zod (`Z`, comes with BareJS), plain JSON Schema, and each library with Standard Schema, such as Valibot and ArkType:
 
@@ -420,6 +420,7 @@ app.get('/events', (ctx) => ctx.sse(async (send) => {
 }));
 ```
 
+- A `response` schema on a route with `ctx.sse()` describes the data of each event, and fields that it does not name are not sent. It can also describe the whole event: `Type.Object({ data: Order })`. An event that does not match ends the stream, because its status is already sent. Text is sent as it is.
 - `publish()` reaches the subscribers on Bun, Node.js and Deno, also in other [workers](#what-the-workers-share). It does not reach the sender.
 - Earlier middleware also runs when a socket is opened. Browsers cannot send an `Authorization` header there, so use a cookie or a value in the query string.
 - `ctx.onAbort(() => …)` and `ctx.signal` tell a handler that the client has left. Pass `ctx.signal` to `fetch()` to stop work that nobody waits for.

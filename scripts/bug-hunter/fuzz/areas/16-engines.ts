@@ -415,8 +415,8 @@ const wsRun = async (c: WsCase, t: any): Promise<string[]> => {
   return [`ws:${bad}:${refused}:${c.send.length}`];
 };
 
-const PIECES = ['a', 'b', 'users', ':id', ':id', ':name', ':n{[0-9]+}', ':n{[^.]+}', ':id?', ':n{\\d+}?', '*', 'a-b', 'x.y', 'v1:run', 'constructor', '__proto__', 'A', '%20', 'ws', 'g'];
-const VALUES = ['7', 'a', 'b', 'users', 'x.y', '%2f', 'a%2Fb', '%20', '%', '%zz', '%E0%A4', 'ລາວ', '😀', 'constructor', '__proto__', '', 'a b', '+', '%2e', '%252e', ':id', '*', 'v1:run', 'A', 'stop', '0', 'ws', 'toString', 'a;b', "'", '"'];
+const PIECES = ['a', 'b', 'users', ':id', ':id', ':name', ':n{[0-9]+}', ':n{[^.]+}', ':id?', ':n{\\d+}?', '*', 'a-b', 'x.y', 'v1:run', 'constructor', '__proto__', 'A', '%20', 'ws', 'g', 'toString', ':r{.*}', ':y{a.*}', "it's"];
+const VALUES = ['7', 'a', 'b', 'users', 'x.y', '%2f', 'a%2Fb', '%20', '%', '%zz', '%E0%A4', 'ລາວ', '😀', 'constructor', '__proto__', '', 'a b', '+', '%2e', '%252e', ':id', '*', 'v1:run', 'A', 'stop', '0', 'ws', 'toString', 'a;b', "'", '"', '%0A', 'a%0Ab', '%E2%80%A8', "it's"];
 const QUERIES = ['', '', 'a=1', 'a=stop', 'a=macro', 'a', 'a=', '=1', '&&', 'a=1&a=2', 'a=%zz', 'a=%20+', 'a[]=1&a[]=2', '__proto__=1', 'constructor=1', 'a=1&b=%E0%A4', 'a==b', 'a=1;b=2', '%61=9', 'a=ລາວ', 'b=x', '?a=1', 'a=1e3', 'a=0x10', `a=${'x'.repeat(1000)}`];
 const HEADERS = [{ name: 'x-a', value: '1' }, { name: 'x-a', value: 'stop' }, { name: 'x-a', value: 'throw' }, { name: 'x-b', value: 'stop' }, { name: 'X-A', value: '' }, { name: 'x-b', value: 'a, b' }, { name: 'cookie', value: 'a=1; b=%20; c' }, { name: 'content-type', value: 'application/json' }, { name: 'x-b', value: 'y'.repeat(600) }, { name: 'accept', value: '*/*' }];
 const PLACES: Place[] = ['root', 'root', 'root', 'group', 'sub', 'nested', 'useprefix', 'groupmw'];

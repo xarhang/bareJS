@@ -54,6 +54,12 @@ Run by hand on 2026-12-28 on a development version of 0.90.0, on Linux. BareJS w
 | `find-my-way`, the router of Fastify | The same route and parameters for 655,572 random requests |
 | Bugs that Express, Fastify, Hono and Elysia had and fixed | `other-frameworks`. All kinds of bugs of about 40 projects, open ones too: [KNOWN-BUGS.md](./KNOWN-BUGS.md) |
 
+### One idea in many spellings
+
+`attack-variants` sends each of these to a real server of every engine, in many spellings: paths around a login, line breaks in a parameter, headers that change the method, the path, the address or the host, headers named in `Connection`, folded or cut header lines, requests inside a body, tokens without a good signature, origins that look like yours, and file names of other computers and drives. Add new spellings there. The fuzz areas make up others.
+
+A guard counts only when a test fails without it: `test:mutate` checks this for the modules in its list.
+
 ### Faults, clocks and timing
 
 - Every single call to a store fails once, for `idempotency()`, `cache()`, workflows, the queue and `barejs/memory`: `store-faults`. A cut network and a client that leaves: areas 13 to 15 and 18.

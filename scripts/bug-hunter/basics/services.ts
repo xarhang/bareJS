@@ -255,7 +255,7 @@ checksOf('metrics')({ covers: ['metrics', 'metrics.{path,prefix,buckets,maxRoute
   await wrongOptions(['path', 'prefix', 'buckets', 'maxRoutes'], (o) => new t.App().use(t.lib.metrics(o)).get('/', () => 1).request('/'));
 });
 const devtools = checksOf('devtools');
-devtools({ covers: ['devtools', 'devtools.{path,enabled,maxEntries,redactHeaders,showHeaders,allowReplay}'], kind: 'basic', name: 'page, last requests, redaction, replay, off in production' }, async (t) => {
+devtools({ covers: ['devtools', 'devtools.{path,enabled,maxEntries,redactHeaders,showHeaders,allowReplay,allowedHosts}'], kind: 'basic', name: 'page, last requests, redaction, replay, off in production' }, async (t) => {
   env(t, 'NODE_ENV', 'development');
   let n = 0;
   const app = new t.App().use(t.lib.devtools({ path: '/dev', maxEntries: 10, redactHeaders: ['x-mine'], showHeaders: ['x-ok'] })).get('/a', () => ++n).get('/b', () => 1);
@@ -269,14 +269,17 @@ devtools({ covers: ['devtools', 'devtools.{path,enabled,maxEntries,redactHeaders
   is(n, 11);
   const off = await t.serve(new t.App().use(t.lib.devtools({ path: '/dev', allowReplay: false })).get('/a', () => 1));
   is((await replay(off)).status, 404);
+  const named = new t.App().use(t.lib.devtools({ allowedHosts: ['myapp.local'] }));
+  is((await named.request('/__bare', { headers: { host: 'myapp.local:3000' } })).status, 200);
+  is((await named.request('/__bare', { headers: { host: 'evil.test' } })).status, 403);
   is((await new t.App().use(t.lib.devtools({ enabled: false })).request('/__bare')).status, 404);
   env(t, 'NODE_ENV', 'production');
   is((await new t.App().use(t.lib.devtools()).request('/__bare')).status, 404);
   ok((await new t.App().use(t.lib.devtools({ enabled: true })).request('/__bare')).status !== 404);
 });
-devtools({ covers: ['devtools', 'devtools.{path,enabled,maxEntries,redactHeaders,showHeaders,allowReplay}'], kind: 'wrong-input', name: 'strange options, replay of another host or method, markup in a path' }, async (t) => {
+devtools({ covers: ['devtools', 'devtools.{path,enabled,maxEntries,redactHeaders,showHeaders,allowReplay,allowedHosts}'], kind: 'wrong-input', name: 'strange options, replay of another host or method, markup in a path' }, async (t) => {
   env(t, 'NODE_ENV', 'development');
-  await wrongOptions(['path', 'enabled', 'maxEntries', 'redactHeaders', 'allowReplay'], (o) => new t.App().use(t.lib.devtools(o)).get('/', () => 1).request('/'));
+  await wrongOptions(['path', 'enabled', 'maxEntries', 'redactHeaders', 'allowReplay', 'allowedHosts'], (o) => new t.App().use(t.lib.devtools(o)).get('/', () => 1).request('/'));
   const url = await t.serve(new t.App().use(t.lib.devtools()).get('/', () => 1));
   await each(['http://169.254.169.254/', '//evil.test/', '\\\\evil', '/%zz', null, 5, {}, ''], async (path: any) => { const r = await fetch(`${url}/__bare/api/replay`, jsonInit({ method: 'GET', path }, { origin: url })); ok(r.status < 500 || r.status === 502, String(r.status)); });
   ok((await fetch(`${url}/__bare/api/replay`, jsonInit({ method: 'CONNECT', path: '/' }, { origin: url }))).status >= 400);

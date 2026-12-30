@@ -5,6 +5,7 @@ import { isJsonType } from '../src/core/json-type';
 import { mayBeRebound } from '../src/core/origin';
 import { html } from '../src/utils/html';
 import { jsx, renderToReadableStream, renderToString } from '../src/utils/jsx';
+import { devtools } from '../src/utils/devtools';
 import { mcp } from '../src/utils/mcp';
 import { BareEdge } from '../src/edge';
 
@@ -59,6 +60,48 @@ describe('GET of mcp()', () => {
   it('compares the port of the names in allowedOrigins', () => {
     const at = (host: string) => mayBeRebound(new Request('http://localhost/', { headers: { host } }), ['http://a.test:8080']);
     expect([at('a.test:8080'), at('A.test:8080'), at('a.test'), at('a.test:81')]).toEqual([false, false, true, true]);
+  });
+});
+
+describe('the host of devtools()', () => {
+  const make = (allowedHosts?: string[]) => {
+    let deleted = 0;
+    const app = new BareJS();
+    app.use(devtools({ enabled: true, allowedHosts }));
+    app.get('/hidden-plan', () => 'x');
+    app.delete('/all', () => { deleted++; return 'x'; });
+    const ask = async (host: string | undefined, path: string, method = 'GET') => {
+      const headers: Record<string, string> = host === undefined ? {} : { host, origin: `http://${host}` };
+      if (method === 'POST') headers['content-type'] = 'application/json';
+      const res = await app.fetch(new Request(`http://localhost/__bare${path}`, { method, headers, body: method === 'POST' ? '{"method":"DELETE","path":"/all"}' : undefined }));
+      const text = path === '/stream' ? (await res.body?.cancel(), '') : await res.text();
+      return { status: res.status, text };
+    };
+    const all = async (host: string | undefined) => {
+      const out = [];
+      for (const [path, method] of [['', 'GET'], ['/api/state', 'GET'], ['/stream', 'GET'], ['/api/clear', 'POST'], ['/api/replay', 'POST']] as const) out.push(await ask(host, path, method));
+      return out;
+    };
+    return { all, deleted: () => deleted };
+  };
+
+  it('is refused on every path when another site can point it at this machine', async () => {
+    const { all, deleted } = make(['myapp.local', '.example.dev', '']);
+    for (const host of ['evil.test', 'evil.test:3000', 'localhost.evil.test', '127.0.0.1.evil.test', 'evil.test.', 'myapp.local.evil.test', 'evilmyapp.local', 'a.myapp.local', 'evilexample.dev', '%']) {
+      const got = await all(host);
+      expect([host, got.map((x) => x.status)]).toEqual([host, [403, 403, 403, 403, 403]]);
+      expect(got.map((x) => x.text).join()).not.toContain('hidden-plan');
+      expect(got[0]!.text).toContain('allowedHosts');
+    }
+    expect(deleted()).toBe(0);
+  });
+
+  it('works for an address, localhost and the names in allowedHosts', async () => {
+    for (const host of [undefined, 'localhost:3000', 'app.localhost', '127.0.0.1:3000', '192.168.1.5', '[::1]:3000']) expect((await make().all(host)).map((x) => x.status)).toEqual([200, 200, 200, 200, 200]);
+    const { all, deleted } = make(['MyApp.local', '.example.dev']);
+    for (const host of ['myapp.local', 'myapp.local:3000', 'MYAPP.local', 'example.dev', 'a.b.example.dev:81']) expect([host, (await all(host.toLowerCase())).map((x) => x.status)]).toEqual([host, [200, 200, 200, 200, 200]]);
+    expect(deleted()).toBe(5);
+    expect((await make(['*']).all('any.test')).map((x) => x.status)).toEqual([200, 200, 200, 200, 200]);
   });
 });
 
